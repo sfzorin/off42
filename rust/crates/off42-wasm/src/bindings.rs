@@ -99,6 +99,18 @@ pub fn presentation_outline(bytes: &[u8], from: &str) -> JsResult<String> {
     js(crate::presentation_outline(bytes, from))
 }
 
+#[wasm_bindgen(js_name = presentationFields)]
+pub fn presentation_fields(bytes: &[u8], format: &str, index: usize) -> JsResult<String> {
+    js(crate::media::presentation_fields(bytes, format, index).and_then(|(_, fields)|
+        serde_json::to_string(&fields).map_err(|e| e.to_string())))
+}
+
+#[wasm_bindgen(js_name = presentationWrite)]
+pub fn presentation_write(bytes: &[u8], format: &str, index: usize, fields: &str) -> JsResult<Vec<u8>> {
+    js(serde_json::from_str(fields).map_err(|e| e.to_string()).and_then(|value|
+        crate::media::presentation_write(bytes, format, index, value)))
+}
+
 #[wasm_bindgen(js_name = presentationConvert)]
 pub fn presentation_convert(bytes: &[u8], from: &str, to: &str) -> JsResult<Vec<u8>> {
     js(crate::presentation_convert(bytes, from, to))
@@ -107,6 +119,16 @@ pub fn presentation_convert(bytes: &[u8], from: &str, to: &str) -> JsResult<Vec<
 #[wasm_bindgen(js_name = pdfInfo)]
 pub fn pdf_info(bytes: &[u8]) -> JsResult<String> {
     js(crate::pdf_info(bytes))
+}
+
+#[wasm_bindgen(js_name = pdfRotatePage)]
+pub fn pdf_rotate_page(bytes: &[u8], index: usize) -> JsResult<Vec<u8>> {
+    js(crate::pdf_page_output(bytes, index, false))
+}
+
+#[wasm_bindgen(js_name = pdfExtractPage)]
+pub fn pdf_extract_page(bytes: &[u8], index: usize) -> JsResult<Vec<u8>> {
+    js(crate::pdf_page_output(bytes, index, true))
 }
 
 #[wasm_bindgen(js_name = barcodePng)]

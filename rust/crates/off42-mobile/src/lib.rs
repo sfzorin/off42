@@ -16,6 +16,9 @@ use serde::Deserialize;
 
 uniffi::setup_scaffolding!();
 
+mod editing;
+pub use editing::*;
+
 // MARK: - Errors
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
@@ -91,6 +94,7 @@ pub enum FileKind {
     Spreadsheet,
     Presentation,
     Pdf,
+    Image,
 }
 
 fn extension_of(name: &str) -> String {
@@ -118,6 +122,7 @@ pub fn file_kind(name: String) -> Option<FileKind> {
         "xlsx" | "ods" | "xls" | "csv" => FileKind::Spreadsheet,
         "pptx" | "odp" => FileKind::Presentation,
         "pdf" => FileKind::Pdf,
+        "png" | "jpg" | "jpeg" | "bmp" | "webp" => FileKind::Image,
         _ => return None,
     })
 }
@@ -130,6 +135,7 @@ pub fn save_formats(kind: FileKind) -> Vec<String> {
         FileKind::Spreadsheet => &["xlsx", "ods", "csv"],
         FileKind::Presentation => &["pptx", "odp"],
         FileKind::Pdf => &[],
+        FileKind::Image => &["png", "jpeg"],
     };
     list.iter().map(|s| s.to_string()).collect()
 }
@@ -152,6 +158,9 @@ pub fn mime_type(extension: String) -> String {
         "odp" => "application/vnd.oasis.opendocument.presentation",
         "pdf" => "application/pdf",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "bmp" => "image/bmp",
+        "webp" => "image/webp",
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     }
@@ -162,6 +171,16 @@ pub fn mime_type(extension: String) -> String {
 #[uniffi::export]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").into()
+}
+
+/// Decode a still image, optionally transform it, and export a snapshot on this call's worker thread.
+#[uniffi::export]
+pub fn image_output(bytes: Vec<u8>, action: String, format: String) -> Result<Vec<u8>> {
+    let handle = core(api::media::image_open(&bytes))?;
+    let result = api::media::image_edit(handle, &action)
+        .and_then(|_| api::media::image_save(handle, &format, false));
+    api::media::image_close(handle);
+    core(result)
 }
 
 // MARK: - Documents
@@ -276,6 +295,7 @@ pub struct SlideObject {
     pub kind: String,
     /// "title", "body", "footer" or none (placeholder role of imported slides).
     pub role: Option<String>,
+    pub image: Option<String>,
     pub text: String,
     pub cells: Vec<Vec<String>>,
 }

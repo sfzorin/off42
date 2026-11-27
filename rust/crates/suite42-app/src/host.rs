@@ -515,6 +515,8 @@ pub trait App {
     fn selected_cell(&self) -> Option<(usize, usize)> {
         None
     }
+    /// Immutable file and selected page for portable PDF preview.
+    fn pdf_page_source(&self) -> Result<Option<(std::sync::Arc<[u8]>, usize)>, String> { Ok(None) }
     fn image_zoom(&self) -> Option<f64> {
         None
     }
@@ -559,6 +561,9 @@ pub trait App {
     fn page_layout(&self) -> Option<RichPrint> {
         None
     }
+    fn document_body(&self) -> Option<&doc42_core::rich::State> { None }
+    fn edit_paragraph(&mut self, _id: u64, _text: &str) -> Result<(), String> { Err("No editable paragraph".into()) }
+
     fn rich_text(&self) -> Option<Vec<u8>> {
         None
     }

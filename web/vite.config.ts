@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 
 // Documents never leave the browser. The production page enforces that with a Content Security Policy:
@@ -21,6 +21,12 @@ function contentSecurityPolicy(): Plugin {
   return {
     name: 'off42-csp',
     apply: 'build',
+    generateBundle() {
+      for (const name of ['LICENSE', 'LICENSE.pdfium']) {
+        this.emitFile({ type: 'asset', fileName: 'licenses/pdfium/' + name,
+          source: readFileSync(new URL('./node_modules/@embedpdf/pdfium/' + name, import.meta.url)) });
+      }
+    },
     transformIndexHtml(html) {
       return html.replace(
         '<meta charset="UTF-8" />',

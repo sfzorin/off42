@@ -13,15 +13,16 @@ app) and written only where the user saves them (system save dialog) or hands th
 
 ## Screens
 
-Six sections, as on Android. On iPad a three-column `NavigationSplitView`: sections | open files (or a section's
+Seven sections, as on Android. On iPad a three-column `NavigationSplitView`: sections | open files (or a section's
 generators) | the open file. On iPhone the same split view collapses into a stack: sections → files → file. iPhone
 Pro Max in landscape shows the three columns too.
 
 | Section | What it does |
 | --- | --- |
-| Documents | DOCX, ODT, RTF, Markdown, HTML and TXT: the engine's HTML as a white page on a grey canvas in a `WKWebView` with JavaScript off, a non-persistent data store, every navigation but the initial page cancelled and a Content-Security-Policy that allows no network, frame or script (only inline styles and `data:` images/fonts); word, character and paragraph counts; **Save as** DOCX/ODT/RTF/MD/HTML/TXT. When a conversion would drop opaque Word/OpenDocument package parts, the app asks first. |
-| Spreadsheets | XLSX, ODS, CSV and XLS (read-only): grid with lazy rows and pinned column letters, numbers right-aligned, sheet tabs along the bottom, first 1000 rows × 100 columns. Save as XLSX/ODS/CSV; "Sheet values as CSV" (the only export for XLS). |
-| Presentations | PPTX and ODP as the engine reads them: each slide's title, bullets, tables and picture placeholders on a white 16:9 slide, a slide strip (left on iPad, bottom on iPhone), speaker notes under the slide, hidden slides dimmed. Save as PPTX/ODP. |
+| Documents | Create a DOCX or edit a paragraph in an opened document. DOCX, ODT, RTF, Markdown, HTML and TXT: the engine's HTML as a white page on a grey canvas in a `WKWebView` with JavaScript off, a non-persistent data store, every navigation but the initial page cancelled and a Content-Security-Policy that allows no network, frame or script (only inline styles and `data:` images/fonts); word, character and paragraph counts; **Save as** DOCX/ODT/RTF/MD/HTML/TXT. When a conversion would drop opaque Word/OpenDocument package parts, the app asks first. |
+| Spreadsheets | Create a workbook, tap a cell to edit its value or formula, or enter another address. XLSX, ODS, CSV and XLS (read-only): grid with lazy rows and pinned column letters, numbers right-aligned, sheet tabs along the bottom, first 1000 rows × 100 columns. Save as XLSX/ODS/CSV; "Sheet values as CSV" (the only export for XLS). |
+| Presentations | Create a deck, edit a slide title, body and notes, or add a slide. PPTX and ODP as the engine reads them: each slide's title, bullets, tables and embedded raster pictures on a white 16:9 slide, a slide strip (left on iPad, bottom on iPhone), speaker notes under the slide, hidden slides dimmed. Save as PPTX/ODP. |
+| Images | View PNG, JPEG, BMP and still WebP files. Rotate clockwise, flip horizontally, undo and redo. Save a lossless PNG working copy or export JPEG. |
 | PDF | Pages rendered by PDFKit (`PDFView`, continuous, with a page indicator); the engine's page count, metadata, bookmarks, attachments and form fields in an info sheet; save a copy, share. Password-protected PDFs show a notice. |
 | Labels & codes | Codes: QR, Data Matrix, Code 128, Aztec with a live preview; save PNG or SVG, share. Label sheets: A4 sheets from `text \| code \| copies` lines on a built-in stock (searchable) or a custom size, with a preview of the first page; save or share the PDF. Product marks: the 97 marks with search, category filter and a detail sheet (purpose, warnings, licence notes); save SVG or PNG at any width. |
 | Signatures & stamps | Six signature variants per name, form, pen and ink, each with "New impression", save and share as transparent PNG. Stamps from the built-in templates with editable fields (dates default to today), ink, live preview, new impression, save or share at 2× scale. |
@@ -50,9 +51,9 @@ messages are in English, and stamp template titles exist in English, Russian and
 
 ### Limits
 
-What the engine does not do on any platform yet is missing here too: editing, exporting documents/sheets/slides to
-PDF, slide pictures and layouts, PDF annotation and OCR. A drawn signature is an image, not a certificate-based
-digital signature. Large files are read into memory. There is no share extension: OFF42 appears in the share sheet's
+Office edits cover paragraph text, cell input and slide text and notes. Adding pictures or tables, arranging slide
+objects, exporting Office files to PDF, annotating PDFs and OCR remain outside the tablet editor. The signature
+tool exports a drawn image. Large files are read into memory. There is no share extension: OFF42 appears in the share sheet's
 app row and in "Open in" through its document types. Printing is not offered.
 
 ## Build

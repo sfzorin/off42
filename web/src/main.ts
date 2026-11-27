@@ -2279,7 +2279,7 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
 
 // MARK: - Presentations
 
-type SlideObject = { kind: string; role: 'title' | 'body' | 'footer' | null; text: string; cells: string[][] };
+type SlideObject = { image?: string | null; kind: string; role: 'title' | 'body' | 'footer' | null; text: string; cells: string[][] };
 type SlideOutline = { title: string; body: string; notes: string; hidden: boolean; objects: SlideObject[] };
 const SLIDE_W = 960;
 const SLIDE_H = 540;
@@ -2310,7 +2310,8 @@ function slideCard(slide: SlideOutline): HTMLElement {
       body.append(el('table', { className: 'slide-table' }, ...object.cells.map((row) =>
         el('tr', {}, ...row.map((text) => el('td', { textContent: text, dir: 'auto' }))))));
     } else if (object.kind === 'Picture') {
-      body.append(el('div', { className: 'slide-picture' }, icon('picture'), el('span', { textContent: t('slides.pictureLabel') })));
+      if (object.image) body.append(el('img', { className: 'slide-artwork', src: object.image, alt: object.text || t('slides.pictureLabel') }));
+      else body.append(el('div', { className: 'slide-picture' }, icon('picture'), el('span', { textContent: t('slides.pictureLabel') })));
     } else if (object.text) {
       if (object.role === 'footer') card.append(el('p', { className: 'slide-footer', textContent: object.text, dir: 'auto' }));
       else body.append(object.role === 'body' ? bulletList(object.text) : el('p', { textContent: object.text, dir: 'auto' }));
@@ -2443,7 +2444,12 @@ async function viewImage(ctx: Context): Promise<Editor> {
 async function viewPresentation(ctx: Context): Promise<Editor> {
   if (ctx.file.blank) return newPresentation(ctx);
   const { file, kind } = ctx;
-  const { slides } = await json<{ slides: SlideOutline[] }>('presentationOutline', file.bytes, kind);
+  let bytes = file.bytes;
+  let saved = bytes;
+  let previous: Uint8Array | undefined;
+  let following: Uint8Array | undefined;
+  let disposed = false;
+  let { slides } = await json<{ slides: SlideOutline[] }>('presentationOutline', file.bytes, kind);
   let index = 0;
   let zoomValue = 0;
   let notesShown = true;
@@ -2452,7 +2458,7 @@ async function viewPresentation(ctx: Context): Promise<Editor> {
   const stage = el('div', { className: 'slide-stage' }, scaler);
   const notes = el('div', { className: 'slide-notes', aria: { label: t('slides.notesTitle') } });
   const position = el('span', { className: 'slide-position' });
-  const thumbs = slides.map((slide, i) => {
+  const makeThumbs = () => slides.map((slide, i) => {
     const b = el('button', { type: 'button', className: `thumb${slide.hidden ? ' hidden-slide' : ''}`,
       aria: { label: t('slides.position', { index: i + 1, count: slides.length }) } },
       el('span', { className: 'thumb-number', textContent: String(i + 1) }),
@@ -2462,6 +2468,7 @@ async function viewPresentation(ctx: Context): Promise<Editor> {
     list.append(el('li', {}, b));
     return b;
   });
+  let thumbs = makeThumbs();
   const layout = () => {
     const card = scaler.firstElementChild as HTMLElement | null;
     if (!card) return;
@@ -2505,20 +2512,90 @@ async function viewPresentation(ctx: Context): Promise<Editor> {
     { label: t('menu.lastSlide'), icon: 'last', run: () => show(slides.length - 1) },
   ];
   show(0);
-  const convert = async (to: string) => ctx.save(await call<Uint8Array>('presentationConvert', file.bytes, kind, to), to);
+  const loadBytes = async (next: Uint8Array, selected: number) => {
+    const result = await json<{ slides: SlideOutline[] }>('presentationOutline', next, kind);
+    if (disposed) return;
+    bytes = next;
+    slides = result.slides;
+    list.replaceChildren();
+    thumbs = makeThumbs();
+    show(selected);
+    ctx.changed();
+  };
+  const history = async (undo: boolean) => {
+    const next = undo ? previous : following;
+    if (!next) return;
+    const source = bytes;
+    await loadBytes(next, index);
+    previous = undo ? undefined : source;
+    following = undo ? source : undefined;
+    ctx.changed();
+  };
+  let dialog: HTMLDialogElement | undefined;
+  const editSlide = async (add: boolean) => {
+    if (!slides.length) add = true;
+    const selected = add ? slides.length : index;
+    const values = add ? { title: '', body: '', notes: '' } : await json<DraftSlide>('presentationFields', bytes, kind, selected);
+    if (disposed || dialog) return;
+    const title = el('input', { value: values.title, dir: 'auto' });
+    const body = el('textarea', { value: values.body, rows: 5, dir: 'auto' });
+    const notes = el('textarea', { value: values.notes, rows: 3, dir: 'auto' });
+    const error = el('p', { role: 'alert' });
+    const apply = el('button', { type: 'submit', className: 'pill-button', textContent: t('common.done') });
+    const cancel = el('button', { type: 'button', className: 'tool', textContent: t('common.cancel') });
+    const form = el('form', { className: 'slide-edit-form' },
+      el('h2', { textContent: add ? t('slides.add') : t('menu.edit') }),
+      ...[[t('slides.title'),title],[t('slides.body'),body],[t('slides.notesTitle'),notes]].map(
+        ([label, input]) => el('label', {}, String(label), input as HTMLElement)),
+      error, el('div', { className: 'dialog-actions' }, cancel, apply));
+    const modal = el('dialog', { className: 'slide-edit-dialog', aria: { label: t('menu.slide') } }, form);
+    dialog = modal;
+    modal.addEventListener('close', () => { modal.remove(); dialog = undefined; }, { once: true });
+    cancel.onclick = () => modal.close();
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (apply.disabled) return;
+      apply.disabled = true;
+      const source = bytes;
+      try {
+        const change = { title: title.value, body: body.value, notes: notes.value };
+        if (add || JSON.stringify(change) !== JSON.stringify(values)) {
+          const next = await call<Uint8Array>('presentationWrite', source, kind, selected, JSON.stringify(change));
+          if (!modal.open || disposed) return;
+          await loadBytes(next, selected);
+          previous = source; following = undefined;
+          ctx.changed();
+        }
+        modal.close();
+      } catch (cause) { error.textContent = String(cause); }
+      finally { apply.disabled = false; }
+    };
+    document.body.append(modal);
+    modal.showModal();
+    title.focus();
+  };
+  const convert = async (to: string) => {
+    const current = bytes;
+    ctx.save(to === kind ? current : await call<Uint8Array>('presentationConvert', current, kind, to), to);
+    if (to === kind) saved = current;
+    ctx.changed();
+  };
   return {
-    body: slides.length
-      ? el('div', { className: 'slides-view' },
-        el('aside', { className: 'slide-strip', aria: { label: t('nav.presentations') } }, list,
-          el('p', { className: 'strip-note', textContent: t('slides.outlineNote') })),
-        el('div', { className: 'slide-main' }, stage, notes))
-      : el('div', { className: 'canvas failed' }, el('div', { className: 'failed-box' }, el('h2', { textContent: t('slides.none') }))),
-    toolbar: [tool('folder', t('menu.open'), () => $<HTMLInputElement>('file-input-presentations').click()),
+    body: el('div', { className: 'slides-view' },
+        el('aside', { className: 'slide-strip', aria: { label: t('nav.presentations') } }, list),
+        el('div', { className: 'slide-main' }, stage, notes)),
+    toolbar: [tool('rename', t('menu.edit'), () => editSlide(false)), tool('plus', t('slides.add'), () => editSlide(true)), 'sep', tool('folder', t('menu.open'), () => $<HTMLInputElement>('file-input-presentations').click()),
       tool('print', t('menu.print'), ctx.print), 'sep',
       tool(rtl() ? 'next' : 'prev', t('menu.previousSlide'), () => show(index - 1)), position,
       tool(rtl() ? 'prev' : 'next', t('menu.nextSlide'), () => show(index + 1)), 'sep', zoom.button, 'sep', notesButton],
     exports: [['pptx', 'Microsoft PowerPoint'], ['odp', t('format.odp')]].map(([ext, label]) => ({ label, ext, run: () => convert(ext) })),
     menus: [
+      { label: t('menu.edit'), items: () => [
+        { label: t('edit.undo'), icon: 'undo', disabled: !previous, run: () => history(true) },
+        { label: t('edit.redo'), icon: 'redo', disabled: !following, run: () => history(false) },
+        SEP, { label: t('menu.edit'), icon: 'rename', run: () => editSlide(false) },
+        { label: t('slides.add'), icon: 'plus', run: () => editSlide(true) },
+      ] },
       { label: t('menu.view'), items: () => [...zoom.items(), SEP,
         { label: t('slides.notesTitle'), icon: 'notes', checked: notesShown, run: toggleNotes }, ...fullScreenItem()] },
       { label: t('menu.slide'), items: () => navigation },
@@ -2534,14 +2611,18 @@ async function viewPresentation(ctx: Context): Promise<Editor> {
       else return;
       e.preventDefault();
     },
-    dispose: () => observer.disconnect(),
+    download: () => convert(kind),
+    dirty: () => bytes !== saved,
+    edited: () => bytes !== file.bytes,
+    undo: () => history(true), redo: () => history(false),
+    dispose: () => { disposed = true; dialog?.close(); observer.disconnect(); },
   };
 }
 
 // MARK: - PDF
 
 type PdfInfo = {
-  encrypted: boolean; pages: number; metadata: Record<string, string>; bookmarks: string[]; attachments: string[];
+  encrypted: boolean; editable: boolean; pages: number; metadata: Record<string, string>; bookmarks: string[]; attachments: string[];
   formFields: { name: string; kind: string; value: string }[];
 };
 
@@ -2566,10 +2647,9 @@ function bookmarkTree(lines: string[]): HTMLElement {
 async function viewPdf(ctx: Context): Promise<Editor> {
   const { file } = ctx;
   const info = await json<PdfInfo>('pdfInfo', file.bytes);
-  const note = el('p', { className: 'canvas-note' }, icon('info'), el('span', { textContent: t('pdf.noRendering') }));
   if (info.encrypted) {
     return {
-      body: el('div', { className: 'canvas pdf-canvas' }, note, el('article', { className: 'summary-page' },
+      body: el('div', { className: 'canvas pdf-canvas' }, el('article', { className: 'summary-page' },
         icon('lock', 'icon big'), el('h1', { textContent: t('pdf.encrypted') }), el('p', { className: 'muted', textContent: t('pdf.encryptedText') }))),
       toolbar: [], exports: [],
     };
@@ -2634,13 +2714,105 @@ async function viewPdf(ctx: Context): Promise<Editor> {
     b.addEventListener('click', () => showSection(s.id));
     return b;
   });
+  let page = 0;
+  let requestId = 0;
+  const canvas = el('canvas', { className: 'pdf-paper' });
+  const progress = el('span', { className: 'pdf-position', aria: { live: 'polite' } });
+  const error = el('p', { className: 'muted', role: 'status' });
+  const stage = el('div', { className: 'canvas pdf-canvas' }, error, canvas);
+  const createWorker = () => new Worker(new URL('./pdf.worker.ts', import.meta.url), { type: 'module' });
+  let worker = createWorker();
+  let bytes = file.bytes, saved = bytes;
+  let undoBytes: Uint8Array | undefined, redoBytes: Uint8Array | undefined;
+  let closed = false, editing = false;
+  const previous = el('button', { type: 'button', className: 'tool' }, icon('prev'));
+  const next = el('button', { type: 'button', className: 'tool' }, icon('next'));
+  const render = (index: number) => {
+    page = Math.max(0, Math.min(info.pages - 1, index));
+    previous.disabled = page === 0;
+    next.disabled = page + 1 >= info.pages;
+    previous.setAttribute('aria-label', t('pdf.pages') + ' ' + number(Math.max(1, page)));
+    next.setAttribute('aria-label', t('pdf.pages') + ' ' + number(Math.min(info.pages, page + 2)));
+    progress.textContent = number(page + 1) + ' / ' + number(info.pages);
+    stage.setAttribute('aria-busy', 'true');
+    canvas.hidden = true;
+    canvas.setAttribute('aria-label', t('pdf.pages') + ' ' + number(page + 1));
+    worker.postMessage({bytes: requestId === 0 ? bytes : undefined, id: ++requestId, page,
+      width: Math.min(2048, Math.ceil((stage.clientWidth || 1000) * window.devicePixelRatio))});
+  };
+  const fail = () => {
+    stage.setAttribute('aria-busy', 'false');
+    canvas.hidden = true;
+    error.textContent = t('files.failed');
+    stage.append(summary);
+  };
+  const onPage = (event: MessageEvent) => {
+    const { data } = event;
+    if (event.currentTarget !== worker || data.id !== requestId) return;
+    if (data.error) { fail(); return; }
+    canvas.width = data.width;
+    canvas.height = data.height;
+    canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data.pixels), data.width, data.height), 0, 0);
+    error.textContent = '';
+    summary.remove();
+    canvas.hidden = false;
+    stage.scrollTop = 0;
+    stage.setAttribute('aria-busy', 'false');
+  };
+  const attach = () => { worker.onmessage = onPage; worker.onerror = fail; };
+  attach();
+  const reopen = (updated: Uint8Array) => {
+    bytes = updated;
+    worker.terminate();
+    worker = createWorker();
+    attach();
+    requestId = 0;
+    render(page);
+    ctx.changed();
+  };
+  const rotate = async () => {
+    if (editing) return;
+    editing = true;
+    const source = bytes;
+    try {
+      const next = await call<Uint8Array>('pdfRotatePage', source, page);
+      if (closed) return;
+      undoBytes = source; redoBytes = undefined;
+      reopen(next);
+    } finally { editing = false; }
+  };
+  const history = (undo: boolean) => {
+    const target = undo ? undoBytes : redoBytes;
+    if (!target || editing) return;
+    undoBytes = undo ? undefined : bytes;
+    redoBytes = undo ? bytes : undefined;
+    reopen(target);
+  };
+  const extract = async () => {
+    const index = page;
+    const single = await call<Uint8Array>('pdfExtractPage', bytes, index);
+    if (!closed) download(single, stem(file.name) + '-' + (index + 1) + '.pdf', MIME.pdf);
+  };
+  previous.onclick = () => render(page - 1);
+  next.onclick = () => render(page + 1);
+  render(0);
   return {
-    body: el('div', { className: 'pdf-view' }, el('div', { className: 'canvas pdf-canvas' }, note, summary), panel),
-    toolbar: [tool('folder', t('menu.open'), () => $<HTMLInputElement>('file-input-pdf').click()), 'sep', ...sectionButtons],
+    body: el('div', { className: 'pdf-view' }, stage, panel),
+    toolbar: [tool('folder', t('menu.open'), () => $<HTMLInputElement>('file-input-pdf').click()), 'sep',
+      previous, progress, next, 'sep', ...(info.editable ? [tool('refresh', t('images.rotate'), rotate)] : []), ...sectionButtons],
+    dispose: () => { closed = true; worker.terminate(); },
+    download: async () => { ctx.save(bytes, 'pdf'); saved = bytes; ctx.changed(); },
+    dirty: () => bytes !== saved, edited: () => bytes !== file.bytes,
+    undo: () => history(true), redo: () => history(false),
     exports: [],
+    extraExports: info.editable ? [{ label: t('pdf.extractPage'), run: extract }] : [],
     actions: [toggle],
     fileItems: [{ label: t('pdf.document'), icon: 'info', run: () => showSection('document') }],
-    menus: [{ label: t('menu.view'), items: () => [
+    menus: [...(info.editable ? [{ label: t('menu.edit'), items: () => [
+      { label: t('images.rotate'), icon: 'refresh', run: rotate },
+      { label: t('edit.undo'), icon: 'undo', disabled: !undoBytes, run: () => history(true) },
+      { label: t('edit.redo'), icon: 'redo', disabled: !redoBytes, run: () => history(false) },
+    ] }] : []), { label: t('menu.view'), items: () => [
       { label: t('pdf.panel'), icon: 'panel', checked: !panel.hidden, run: () => setPanel(panel.hidden) }, SEP,
       ...sections.map((s) => ({ label: s.label, checked: !panel.hidden && active === s.id, radio: true, run: () => showSection(s.id) })),
       SEP, ...fullScreenItem()] }],

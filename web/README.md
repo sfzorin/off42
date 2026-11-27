@@ -32,8 +32,8 @@ Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool name
 | --- | --- | --- |
 | DOCX, ODT, RTF, Markdown, HTML, text, or a blank document | An editable A4 page drawn by the engine: paragraphs with their bold/italic/underline/strike, size, font and colour runs, headings, lists, alignment and indents, links (shown, not followed); tables and pictures are shown and not editable. Word count in the toolbar, *Document statistics* (words, characters, paragraphs, format, size); zoom; print. Documents with tracked changes open as before, as the core's HTML on a sandboxed page, marked *View only* | DOCX, ODT, RTF, Markdown, HTML, text |
 | XLSX, ODS, XLS (read-only), CSV, or a blank workbook | A full-width grid with column letters and row numbers, sticky headers and the selected row/column highlighted; a formula bar with the cell address (or range) and the cell's input (a formula, not its result), editable; click, shift-click, drag and arrow-key selection with the sum and count of numbers in a status chip; sheet tabs at the bottom, a sheet list and a Sheet menu; calculated, formatted values (bold, italic, underline shown); first 1000 rows × 100 columns; print of the current sheet | XLSX, ODS, CSV, displayed values of a sheet as CSV |
-| PPTX, ODP | A slide strip with the selected slide ringed, the slide as a 16:9 card (fit or zoomed) with its text, tables and picture placeholders, speaker notes below (can be hidden); arrow keys, Home/End and the Slide menu move between slides; print of all slides | PPTX, ODP |
-| PDF | A summary page (title, author, pages, size, properties, bookmarks as contents) with a one-line note that page rendering is not available; a side panel (toggle) with document properties, bookmark tree, attachments and form fields | — (Download returns the PDF) |
+| PPTX, ODP | A slide strip with the selected slide ringed, the slide as a 16:9 card (fit or zoomed) with its text, tables and embedded raster pictures, speaker notes below (can be hidden); arrow keys, Home/End and the Slide menu move between slides; edit titles, body text and notes or append a slide; print of all slides | PPTX, ODP |
+| PDF | Page images rendered by a bundled PDFium worker with previous/next navigation, clockwise page rotation, Undo/Redo and export of the current page as PDF; a side panel (toggle) with document properties, bookmark tree, attachments and form fields | PDF |
 
 ### Editing
 
@@ -87,7 +87,7 @@ English text appears before another language.
 
 ### Limitations
 
-- New presentations support slide titles, body text, speaker notes, adding slides and PPTX/ODP downloads. Imported decks open in outline view. PDFs and older XLS workbooks open for viewing.
+- New and imported presentations support slide titles, body text, speaker notes, adding slides and PPTX/ODP downloads. Imported layouts use outline cards with embedded raster pictures. PDFs support page rotation and single-page extraction. Older XLS workbooks open for viewing.
 - The image editor opens individual PNG, JPEG, BMP and still WebP images. It rotates, flips and exports them using IMG42, with Undo and Redo. Animated images require the native app.
 - Documents: no editing of tables, pictures, headers/footers, fonts, sizes or colours (they are shown and kept); no
   tracked changes — documents that have them are view-only. Headings are saved as outline levels (Word's navigation
@@ -99,8 +99,8 @@ English text appears before another language.
   formats in ODS); files saved by off42 reopen fully editable. Currency formats use a symbol before or after the
   number (`"€"#,##0.00`, `#,##0.00 "₽"`); bracketed locale codes (`[$€-407]`) are shown unformatted.
 - No page rendering or PDF output for documents, spreadsheets or presentations: the cores have no PDF writer for
-  them (the desktop apps print through the operating system), and PDF page rendering needs PDFium for wasm32.
-- Presentations show their text, tables and picture placeholders, not rendered slides.
+  them (the desktop apps print through the operating system), while the PDF viewer uses a separate bundled PDFium module.
+- Presentations use an outline layout with text, tables and previews of embedded raster pictures.
 - Stamps use only the bundled Noto Sans font (Latin, Cyrillic, Greek); stamp templates for Chinese, Japanese,
   Korean, Arabic or Hebrew text need fonts that a browser does not expose to WebAssembly.
 - Large spreadsheets show their first 1000 rows and 100 columns (conversions include everything).
@@ -148,8 +148,9 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   navigation, DOCX → ODT package-parts confirmation), recent files (search, reopening from memory, re-prompt after
   a reload, removal), spreadsheets (formula bar, header highlight, range sum, XLSX/ODS/CSV, values CSV, a two-sheet
   workbook `test/fixtures/sheets.xlsx` with tabs, sheet list and Sheet menu, print), routing of a file to its app,
-  presentations (strip ring, 16:9, notes toggle, arrow keys, Slide menu, PPTX/ODP, print of every slide) and the
-  PDF fixture `test/fixtures/sample.pdf` (summary page, side panel sections and toggle, no conversions); one
+  presentations (creation, edits and speaker notes after reopening, embedded pictures, slide navigation, PPTX/ODP,
+  print of every slide) and the PDF fixture `test/fixtures/sample.pdf` (rendered pages, navigation, rotation,
+  undo, single-page export and the information panel); one
   snackbar replacing the previous message; codes, label sheets, marks, signature variants and the stamp editor;
   languages (language path with the catalog held back to show that no English appears, language menu, browser default,
   RTL drawer, bar and menus, localized names from the cores), the dark theme and the phone layout (bar sizes, ⋮

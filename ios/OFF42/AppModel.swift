@@ -7,6 +7,7 @@ struct PendingExport: Identifiable {
     let id = UUID()
     let name: String
     let bytes: Data
+    let source: OpenedFile?
     var ext: String { (name as NSString).pathExtension.lowercased() }
 }
 
@@ -39,7 +40,57 @@ final class AppModel {
     var notice: Notice?
     var question: ConversionQuestion?
     var pendingExport: PendingExport?
+    private var exportInFlight: PendingExport?
+    private var savedBytes: [Int: Data] = [:]
+    var closing: OpenedFile?
+    var editIndex = 0
+    var editAddress = "A1"
     var importing: AppSection?
+
+    var editingID: Int?
+    var previous: [Int: OpenedFile] = [:]
+    var following: [Int: OpenedFile] = [:]
+
+    func beginEdit(_ file: OpenedFile, index: Int = 0, address: String = "A1") {
+        editIndex = index
+        editAddress = address
+        editingID = file.id
+    }
+
+    func requestClose(_ file: OpenedFile) {
+        if savedBytes[file.id] != file.bytes { closing = file } else { close(file) }
+    }
+
+    func create(_ section: AppSection) async {
+        guard let kind = section.fileKind, let creation = section.creation else { return }
+        do {
+            let bytes = try await Engine.run { try officeBlank(kind: kind) }
+            if let file = await openBytes(name: tr(creation.name) + "." + creation.ext, type: nil, bytes: bytes) {
+                beginEdit(file)
+            }
+        } catch { notify(error.engineMessage, error: true) }
+    }
+
+    func replace(_ source: OpenedFile, with bytes: Data, asPNG: Bool = false) async throws {
+        let edited = try await Engine.run {
+            OpenedFile.load(id: source.id, name: asPNG ? source.stem + ".png" : source.name, ext: asPNG ? "png" : source.ext, kind: source.kind, bytes: bytes)
+        }
+        if let error = edited.error { throw NSError(domain: "OFF42", code: 1, userInfo: [NSLocalizedDescriptionKey: error]) }
+        guard let i = files.firstIndex(where: { $0.id == source.id && $0.bytes == source.bytes }) else {
+            throw CancellationError()
+        }
+        previous[source.id] = source
+        following[source.id] = nil
+        files[i] = edited
+    }
+
+    func history(_ file: OpenedFile, undo: Bool) {
+        guard let i = files.firstIndex(where: { $0.id == file.id }),
+              let saved = undo ? previous[file.id] : following[file.id] else { return }
+        if undo { following[file.id] = files[i]; previous[file.id] = nil }
+        else { previous[file.id] = files[i]; following[file.id] = nil }
+        files[i] = saved
+    }
 
     private var nextID = 1
 
@@ -60,6 +111,10 @@ final class AppModel {
     }
 
     func close(_ file: OpenedFile) {
+        savedBytes[file.id] = nil
+        previous[file.id] = nil
+        following[file.id] = nil
+        if editingID == file.id { editingID = nil }
         files.removeAll { $0.id == file.id }
         let section = AppSection.of(file.kind)
         if selectedFile[section] == file.id { selectedFile[section] = nil }
@@ -120,6 +175,7 @@ final class AppModel {
         guard let file = try? await Engine.run({ OpenedFile.load(id: id, name: name, ext: ext, kind: kind, bytes: bytes) }) else {
             return nil
         }
+        savedBytes[id] = bytes
         files.append(file)
         let section = AppSection.of(kind)
         selectedFile[section] = id
@@ -136,15 +192,17 @@ final class AppModel {
         defer { busy -= 1 }
         do {
             let bytes = try await Engine.run { () -> Data in
+                if file.ext == format { return file.bytes }
                 switch file.kind {
                 case .document:
                     return try documentConvert(bytes: file.bytes, from: file.ext, to: format, dropPackageParts: dropPackageParts)
                 case .spreadsheet: return try spreadsheetConvert(bytes: file.bytes, from: file.ext, to: format)
                 case .presentation: return try presentationConvert(bytes: file.bytes, from: file.ext, to: format)
+                case .image: return file.ext == format ? file.bytes : try imageOutput(bytes: file.bytes, action: "info", format: format)
                 case .pdf: return file.bytes
                 }
             }
-            output(name: "\(file.stem).\(format)", bytes: bytes)
+            output(name: "\(file.stem).\(format)", bytes: bytes, source: format == file.ext ? file : nil)
         } catch let Off42Error.PackagePartsWouldBeLost(message) {
             question = ConversionQuestion(fileID: file.id, format: format, message: message)
         } catch {
@@ -170,24 +228,30 @@ final class AppModel {
     }
 
     /// Asks for a destination for bytes (the system save dialog through fileExporter).
-    func output(name: String, bytes: Data) {
+    func output(name: String, bytes: Data, source: OpenedFile? = nil) {
         let name = Files.safeName(name)
         if let directory = testExportDirectory {
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try bytes.write(to: directory.appendingPathComponent(name), options: .atomic)
+                if let source { savedBytes[source.id] = source.bytes }
                 notify(tr("saved", name))
             } catch {
                 notify(tr("file_unwritable") + " " + error.localizedDescription, error: true)
             }
             return
         }
-        pendingExport = PendingExport(name: name, bytes: bytes)
+        let item = PendingExport(name: name, bytes: bytes, source: source)
+        exportInFlight = item
+        pendingExport = item
     }
 
     func exportFinished(_ result: Result<URL, Error>, name: String) {
+        defer { exportInFlight = nil }
         switch result {
-        case .success: notify(tr("saved", name))
+        case let .success(url):
+            if let source = exportInFlight?.source, files.contains(where: { $0.id == source.id }) { savedBytes[source.id] = source.bytes }
+            notify(tr("saved", url.lastPathComponent))
         case let .failure(error):
             if (error as NSError).code != NSUserCancelledError { notify(error.localizedDescription, error: true) }
         }

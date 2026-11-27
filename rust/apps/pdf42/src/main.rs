@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod decorations;
+mod image_export;
 #[cfg(windows)]
 use suite42_app::pdf::label_region;
 use suite42_app::pdf::{batch_headers, merge, page_export};
@@ -149,7 +150,6 @@ struct Pdf {
     )>,
     #[cfg(windows)]
     print_ready: Option<Result<suite42_app::PrintJob, String>>,
-    #[cfg(windows)]
     export_pending: Option<(
         std::sync::mpsc::Receiver<Result<(), String>>,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -411,6 +411,15 @@ fn technical_id(selection: pdf42_core::AnnotationSelection) -> u64 {
     }
 }
 impl suite42_app::App for Pdf {
+    fn pdf_page_source(&self) -> Result<Option<(std::sync::Arc<[u8]>, usize)>, String> {
+        let Some(doc) = &self.doc else { return Ok(None) };
+        let source = match doc.signature_source() {
+            Some(original) => original.clone(),
+            None => std::sync::Arc::from(doc.save_snapshot()?.0),
+        };
+        Ok(Some((source, doc.current())))
+    }
+
     fn supports_technical_elements(&self) -> bool {
         true
     }
@@ -763,6 +772,17 @@ impl suite42_app::App for Pdf {
             });
             page_changed = true;
         }
+        if let Some((receiver, _, _, _, path)) = &self.export_pending {
+            use std::sync::mpsc::TryRecvError;
+            let completed = match receiver.try_recv() {
+                Ok(Ok(())) => Some(format!("Exported {}", path.display())),
+                Ok(Err(error)) => Some(error),
+                Err(TryRecvError::Disconnected) => Some("Image export worker stopped".into()),
+                Err(TryRecvError::Empty) => None,
+            };
+            if completed.is_some() { self.operation_error = completed; self.export_pending = None; }
+            page_changed = true;
+        }
         #[cfg(windows)]
         {
             let mut changed = page_changed|self.poll_ocr();
@@ -910,18 +930,6 @@ impl suite42_app::App for Pdf {
                 }
             }
 
-            if let Some((rx, _, _, _, _)) = &self.export_pending {
-                if let Ok(result) = rx.try_recv() {
-                    let (_, _, _, _, path) = self.export_pending.take().unwrap();
-                    self.operation_error = Some(match result {
-                        Ok(()) => format!("Exported {}", path.display()),
-                        Err(e) => e,
-                    });
-                    changed = true;
-                } else {
-                    changed = true;
-                }
-            }
             if let Some((rx, _, _, _)) = &self.print_pending {
                 if let Ok(result) = rx.try_recv() {
                     self.print_pending = None;
@@ -2468,8 +2476,6 @@ impl suite42_app::App for Pdf {
         let doc = self.doc.as_mut().ok_or("Open a PDF first")?;
         match id {
             60 | 61 => {
-                #[cfg(windows)]
-                {
                     let first = self.export_first.max(1);
                     let last = if self.export_last == 0 {
                         doc.page_count()
@@ -2499,7 +2505,7 @@ impl suite42_app::App for Pdf {
                     let progress = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
                     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let total = pages.len();
-                    let rx = render::export_async(
+                    let rx = image_export::export_async(
                         bytes,
                         pages,
                         dpi,
@@ -2510,12 +2516,7 @@ impl suite42_app::App for Pdf {
                     );
                     self.export_pending = Some((rx, progress, cancel, total, path.to_path_buf()));
                     self.operation_error = None;
-                    return Ok(());
-                }
-                #[cfg(not(windows))]
-                {
-                    Err("PDF image export requires Windows".into())
-                }
+                    Ok(())
             }
             48 => {
                 doc.add_attachment(path)?;
@@ -2874,7 +2875,6 @@ impl suite42_app::App for Pdf {
                 total
             );
         }
-        #[cfg(windows)]
         if let Some((_, progress, _, total, _)) = &self.export_pending {
             return format!(
                 "Exporting images: {} of {} pages",
@@ -3063,26 +3063,8 @@ impl suite42_app::App for Pdf {
             }
             49 | 50 => d.attachments().is_ok_and(|v| !v.is_empty()),
             55..=58 | 79 => d.bookmarks().is_ok_and(|v| !v.is_empty()),
-            60 | 61 => {
-                #[cfg(windows)]
-                {
-                    self.export_pending.is_none()
-                }
-                #[cfg(not(windows))]
-                {
-                    false
-                }
-            }
-            62 => {
-                #[cfg(windows)]
-                {
-                    self.export_pending.is_some()
-                }
-                #[cfg(not(windows))]
-                {
-                    false
-                }
-            }
+            60 | 61 => self.export_pending.is_none(),
+            62 => self.export_pending.is_some(),
             52|118 => {
                 #[cfg(windows)]
                 {
@@ -3348,7 +3330,6 @@ impl suite42_app::App for Pdf {
             return Ok(());
         }
         if id == 62 {
-            #[cfg(windows)]
             if let Some((_, _, cancel, _, _)) = &self.export_pending {
                 cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }

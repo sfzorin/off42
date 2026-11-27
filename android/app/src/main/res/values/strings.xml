@@ -4,6 +4,28 @@
     <string name="app_name" translatable="false">OFF42</string>
     <string name="section_pdf" translatable="false">PDF</string>
     <string name="file_size" translatable="false">%1$s KB</string>
+    <string name="nav_more">More</string>
+    <string name="image_rotate">Rotate clockwise</string>
+    <string name="image_flip">Flip horizontally</string>
+    <string name="section_images">Images</string>
+    <string name="discard_edits">“%1$s” has changes that were not downloaded. Close it and lose them?</string>
+    <string name="discard_button">Close without saving</string>
+    <string name="new_doc">New document</string>
+    <string name="new_book">New spreadsheet</string>
+    <string name="new_deck">Create a presentation</string>
+    <string name="blank_doc_name">Untitled document</string>
+    <string name="blank_book_name">Untitled spreadsheet</string>
+    <string name="blank_deck_name">Untitled presentation</string>
+    <string name="edit_office">Edit</string>
+    <string name="editor_body">Document text</string>
+    <string name="editor_paragraphs">Paragraphs</string>
+    <string name="editor_cell">Cell %1$s</string>
+    <string name="editor_formula">Formula</string>
+    <string name="editor_title">Slide title</string>
+    <string name="editor_slide_body">Slide text</string>
+    <string name="editor_add_slide">Add slide</string>
+    <string name="editor_undo">Undo</string>
+    <string name="editor_redo">Redo</string>
     <string name="section_labels">Labels &amp; codes</string>
     <string name="section_marks">Signatures &amp; stamps</string>
     <string name="width_mm">Width, mm</string>

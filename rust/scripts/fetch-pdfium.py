@@ -27,10 +27,10 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def download_archive():
+def download_archive(url=URL):
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(URL, timeout=60) as response:
+            with urllib.request.urlopen(url, timeout=60) as response:
                 return response.read(100_000_001)
         except (urllib.error.URLError, TimeoutError, http.client.IncompleteRead) as error:
             if isinstance(error, urllib.error.HTTPError) and error.code not in (408, 429, 500, 502, 503, 504):
@@ -50,7 +50,35 @@ def check_dll(data):
         raise ValueError("PDFium DLL must be Windows x64")
 
 
+def linux(output, arch):
+    url = URL.replace("pdfium-win-x64", "pdfium-linux-" + arch)
+    expected = {"x64": "e1c3ce6e270cb5e0c20816b379ad9f2c1309972697c505f508de92bf5e7d6659",
+                "arm64": "8b8818f2ec57d1b213d952ca6d7f0ffeca9d0110487d0e20ad83ba918bc92efa"}[arch]
+    override = os.environ.get("PDFIUM_ARCHIVE")
+    archive = Path(override).read_bytes() if override else download_archive(url)
+    if sha(archive) != expected:
+        raise ValueError("Linux PDFium archive checksum mismatch")
+    licenses = output / "licenses" / "pdfium"
+    licenses.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile() as stream:
+        stream.write(archive)
+        stream.seek(0)
+        with tarfile.open(fileobj=stream, mode="r:gz") as tar:
+            for member in tar:
+                if not member.isfile():
+                    continue
+                if member.name == "lib/libpdfium.so":
+                    target = output / "libpdfium.so"
+                elif member.name == "LICENSE" or member.name.startswith("licenses/"):
+                    target = licenses / ("PDFium-LICENSE" if member.name == "LICENSE" else Path(member.name).name)
+                else:
+                    continue
+                target.write_bytes(tar.extractfile(member).read())
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] in ("--linux", "--linux-arm64"):
+        return linux(Path(sys.argv[2]), "arm64" if sys.argv[1] == "--linux-arm64" else "x64")
     if len(sys.argv) != 2:
         raise ValueError("Usage: fetch-pdfium.py OUTPUT_DIRECTORY")
     output = Path(sys.argv[1])

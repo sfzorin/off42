@@ -95,16 +95,17 @@ each app runs in `crates/egui42`, an egui window (X11 or Wayland) laid out like 
   Save as ▸ formats and exports, Import, Close; Edit; View with zoom, Appearance and Language; one menu per command
   group; Help); one toolbar strip with Undo/Redo, zoom and the app's commands as icon buttons (label in the
   tooltip); a Save button; one snackbar; a status chip with the word count, page/slide position or picture size.
-- **DOC42**: plain text on a white page. Edits reach the model after a pause or when the page loses focus; documents
-  with rich formatting refuse plain-text edits (the page reverts and says why). **XLS42**: formula bar with the cell
+- **DOC42** shows headings, styled runs, lists, tables and embedded pictures. Click a paragraph in the body or a
+  table cell to edit its text while preserving surrounding formatting. Paragraphs protected by revision tracking
+  remain readable. Plain-text files also support continuous typing on the page. **XLS42**: formula bar with the cell
   name, grid with column letters and row numbers, Shift-click ranges, sheet tabs with Add sheet, a Sum chip.
   **PPT42**: slide thumbnails and the current slide drawn from the shared scene, with the slide's title/body text
-  below. **PDF42**: page strip and a placeholder page (no PDFium on Linux yet). **IMG42/SCN42**: the picture fitted.
+  below. **PDF42**: page strip, rendered pages and PNG/JPEG page export through the bundled PDFium library. **IMG42/SCN42**: the picture fitted.
 - In-window file chooser, input forms, confirmation, information, list-choice and colour dialogs; copy commands use
   the system clipboard. Light and dark themes follow the system or View ▸ Appearance; Inter is bundled.
 
 App options: `--convert`, `--text`, `--items`, `--table`, `--export ID`, `--formats`, `--commands`. WYSIWYG rich text,
-rulers, slide shows, canvas editing with the mouse, printing, scanning, OCR, PDFium rendering/search/text
+rulers, slide shows, canvas editing with the mouse, printing, scanning, OCR, PDF search/text
 extraction/editing, system-certificate signing, clipboard reads, recovery and the remaining settings dialogs are
 missing; such commands are disabled in menus ("Not available on Linux yet") or report it. Shared stores
 (`suite42_app::storage::local_data`) use `$XDG_DATA_HOME/off42` or `~/.local/share/off42` on Linux and

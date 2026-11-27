@@ -9,14 +9,15 @@ It covers what the web app covers, with the same engine calls. It is offline: th
 
 ## Screens
 
-Six sections. Large screens (expanded width) show a navigation rail and the opened files next to the selected file;
+Seven sections. Large screens (expanded width) show a navigation rail and the opened files next to the selected file;
 medium widths show the rail with list → file navigation; phones show a bottom navigation bar.
 
 | Section | What it does |
 | --- | --- |
-| Documents | Opens DOCX, ODT, RTF, Markdown, HTML and TXT. Preview of the engine's HTML in a WebView with JavaScript off, no file/content access and every network or subresource load blocked; word, character and paragraph counts; **Save as** DOCX/ODT/RTF/MD/HTML/TXT. When a conversion would drop opaque Word/OpenDocument package parts, the app asks first. |
-| Spreadsheets | Opens XLSX, ODS, CSV and XLS (read-only). Virtualised grid (rows in a `LazyColumn`, sticky column header, row numbers, shared horizontal scroll, numbers right-aligned), sheet tabs, first 1000 rows × 100 columns. Save as XLSX/ODS/CSV; "Sheet values as CSV" (the only export for XLS). |
-| Presentations | Opens PPTX and ODP as outline cards (title, bullets, tables, picture placeholders, notes, hidden slides) in an adaptive grid. Save as PPTX/ODP. |
+| Documents | Create a DOCX or edit a paragraph in an opened document. Opens DOCX, ODT, RTF, Markdown, HTML and TXT. Preview of the engine's HTML in a WebView with JavaScript off, no file/content access and every network or subresource load blocked; word, character and paragraph counts; **Save as** DOCX/ODT/RTF/MD/HTML/TXT. When a conversion would drop opaque Word/OpenDocument package parts, the app asks first. |
+| Spreadsheets | Create a workbook, tap a cell to edit its value or formula, or enter another address. Opens XLSX, ODS, CSV and XLS (read-only). Virtualised grid (rows in a `LazyColumn`, sticky column header, row numbers, shared horizontal scroll, numbers right-aligned), sheet tabs, first 1000 rows × 100 columns. Save as XLSX/ODS/CSV; "Sheet values as CSV" (the only export for XLS). |
+| Presentations | Create a deck, edit a slide title, body and notes, or add a slide. Opens PPTX and ODP as outline cards (title, bullets, tables, embedded raster pictures, notes, hidden slides) in an adaptive grid. Save as PPTX/ODP. |
+| Images | View PNG, JPEG, BMP and still WebP files. Rotate clockwise, flip horizontally, undo and redo. Save a lossless PNG working copy or export JPEG. |
 | PDF | Pages rendered on the device by Android's `PdfRenderer` at the shown width, plus the engine's page count, metadata, bookmarks, attachments and form fields. Save a copy or share. Password-protected PDFs show a notice. |
 | Labels & codes | QR, Data Matrix, Code 128 and Aztec with a live preview; save PNG or SVG, share. A4 label sheets from `text \| code \| copies` lines on any of the built-in stocks (searchable) or a custom size, with a preview of the first page; save or share the PDF. The 97 product marks with search, category filter and a detail view (purpose, warnings, licence notes); save SVG or PNG at any width. |
 | Signatures & stamps | Six signature variants per name, form, pen and ink, each with "New impression", save and share as transparent PNG. Stamps from the built-in templates with editable fields (dates default to today), ink, live preview, new impression, save or share at 2× scale. |
@@ -40,9 +41,9 @@ Turkish only, and their field labels and categories are English.
 
 ### Limits
 
-What the engine does not do on any platform yet is missing here too: editing, exporting documents/sheets/slides to
-PDF, slide pictures and layouts, PDF annotation and OCR. A drawn signature is an image, not a certificate-based
-digital signature. Large files are read into memory.
+Office edits cover paragraph text, cell input and slide text and notes. Adding pictures or tables, arranging slide
+objects, exporting Office files to PDF, annotating PDFs and OCR remain outside the tablet editor. The signature
+tool exports a drawn image. Large files are read into memory.
 
 ## Build
 

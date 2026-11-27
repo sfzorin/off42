@@ -38,6 +38,7 @@ enum FileContent {
     case spreadsheet(Workbook)
     case presentation([Slide])
     case pdf(PdfInfo)
+    case image(Data)
 }
 
 /// A file opened in this session. Bytes stay in memory; nothing is written unless the user saves or shares.
@@ -67,6 +68,8 @@ struct OpenedFile: Identifiable {
                                                            maxCols: UInt32(Engine.maxCols)))
             case .presentation:
                 content = .presentation(try presentationOutline(bytes: bytes, from: ext))
+            case .image:
+                content = .image(try imageOutput(bytes: bytes, action: "info", format: "png"))
             case .pdf:
                 content = .pdf(try pdfInfo(bytes: bytes))
             }
@@ -84,7 +87,7 @@ enum Files {
         if name.contains("."), fileKind(name: fromName) != nil { return fromName }
         guard let type else { return fromName }
         // Exact type first, then the most specific supertype (CSV, Markdown and HTML are plain text too).
-        let known = ["docx", "odt", "rtf", "md", "html", "csv", "xlsx", "ods", "xls", "pptx", "odp", "pdf", "txt"]
+        let known = ["docx", "odt", "rtf", "md", "html", "csv", "xlsx", "ods", "xls", "pptx", "odp", "pdf", "png", "jpeg", "bmp", "webp", "txt"]
         let candidates = known.compactMap { ext in UTType(filenameExtension: ext).map { (ext, $0) } }
         if let exact = candidates.first(where: { $0.1 == type }) { return exact.0 }
         return candidates.first { type.conforms(to: $0.1) }?.0 ?? fromName
@@ -109,6 +112,7 @@ enum Files {
         case .spreadsheet: extensions = ["xlsx", "ods", "xls", "csv"]
         case .presentation: extensions = ["pptx", "odp"]
         case .pdf: extensions = ["pdf"]
+        case .image: extensions = ["png", "jpg", "jpeg", "bmp", "webp"]
         }
         var types: [UTType] = []
         for ext in extensions {

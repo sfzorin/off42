@@ -1318,6 +1318,7 @@ dependencies = [
  "image",
  "suite42-app",
  "suite42-core",
+ "tempfile",
  "win42",
 ]
 
@@ -1503,12 +1504,14 @@ dependencies = [
 name = "egui42"
 version = "0.1.0"
 dependencies = [
+ "doc42-core",
  "eframe",
  "egui_kittest",
  "image",
  "resvg",
  "suite42-app",
  "suite42-core",
+ "suite42-pdf-raster",
 ]
 
 [[package]]
@@ -3368,6 +3371,7 @@ dependencies = [
 name = "off42-mobile"
 version = "0.1.0"
 dependencies = [
+ "edit42",
  "off42-wasm",
  "serde",
  "serde_json",
@@ -3378,8 +3382,10 @@ dependencies = [
 name = "off42-wasm"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "doc42-core",
  "edit42",
+ "image",
  "img42-core",
  "label42",
  "marks42",
@@ -4682,7 +4688,9 @@ dependencies = [
 name = "suite42-pdf-raster"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5800,6 +5808,7 @@ dependencies = [
  "sha2 0.10.9",
  "suite42-app",
  "suite42-core",
+ "suite42-pdf-raster",
  "tempfile",
  "windows",
  "windows-sys 0.61.2",

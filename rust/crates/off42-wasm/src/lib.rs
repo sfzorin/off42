@@ -300,6 +300,7 @@ pub fn presentation_outline(bytes: &[u8], from: &str) -> Result<String> {
         DeckSource::Pptx(s) => s.outline_role(slide, object),
         DeckSource::Odp(s) => s.outline_role(slide, object),
     };
+    let mut preview_budget = 48 * 1024 * 1024;
     let slides: Vec<Value> = deck
         .slides()
         .iter()
@@ -319,6 +320,7 @@ pub fn presentation_outline(bytes: &[u8], from: &str) -> Result<String> {
                         "role": role,
                         "text": o.text,
                         "cells": o.cells,
+                        "image": if o.kind == ObjectKind::Picture { media::slide_preview(&o.media, &mut preview_budget) } else { None },
                     })
                 })
                 .collect();
@@ -351,6 +353,15 @@ pub fn presentation_convert(bytes: &[u8], from: &str, to: &str) -> Result<Vec<u8
 
 use pdf42_core::{PdfDocument, PdfOpenProbe};
 
+pub fn pdf_page_output(bytes: &[u8], index: usize, extract: bool) -> Result<Vec<u8>> {
+    let mut doc = PdfDocument::open_bytes(bytes)?;
+    if !doc.allows_changes() { return Err("This PDF is read-only".into()); }
+    if index >= doc.page_count() { return Err("No such PDF page".into()); }
+    if extract { return doc.prepare_page_extraction()?.extract(&[index]); }
+    doc.rotate(index, 90)?;
+    Ok(doc.save_snapshot()?.0)
+}
+
 /// What pdf42 reads from a PDF, as JSON: page count, metadata, bookmarks, attachments and form fields.
 /// Encrypted PDFs report `{encrypted: true}` only.
 pub fn pdf_info(bytes: &[u8]) -> Result<String> {
@@ -368,6 +379,7 @@ pub fn pdf_info(bytes: &[u8]) -> Result<String> {
         doc.form_fields().into_iter().map(|(name, kind, value)| json!({"name": name, "kind": kind, "value": value})).collect();
     Ok(json_string(&json!({
         "encrypted": false,
+        "editable": doc.allows_changes(),
         "pages": doc.page_count(),
         "metadata": metadata,
         "bookmarks": doc.bookmarks().unwrap_or_default(),

@@ -10,9 +10,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use suite42_core::session::{publish_bundle, FileIdentity};
 
+mod document_body;
 mod files;
 mod icons;
 mod scene;
+mod pdf_page;
 mod theme;
 mod ui;
 pub use ui::Host;

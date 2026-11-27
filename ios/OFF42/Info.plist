@@ -81,6 +81,13 @@
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
+			<key>CFBundleTypeName</key><string>Raster image</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array><string>public.png</string><string>public.jpeg</string><string>com.microsoft.bmp</string><string>org.webmproject.webp</string></array>
+		</dict>
+		<dict>
 			<key>CFBundleTypeName</key>
 			<string>Word document</string>
 			<key>CFBundleTypeRole</key>

@@ -101,8 +101,8 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(dialog.pendingExport?.bytes.prefix(2), Data("PK".utf8))
 
         let photo = await dialog.openBytes(name: "photo.jpeg", type: nil, bytes: Data([0xFF, 0xD8]))
-        XCTAssertNil(photo)
-        XCTAssertEqual(dialog.notice?.isError, true)
+        XCTAssertEqual(photo?.kind, .image)
+        XCTAssertNotNil(photo?.error)
     }
 
     func testFileNamesAndTypes() {

@@ -22,6 +22,7 @@ required-features = ["cli"]
 cli = ["uniffi/cli"]
 
 [dependencies]
+edit42 = { path = "../edit42" }
 # The capability set is the web API's: off42-wasm's plain Rust functions (its JavaScript exports are wasm32-only).
 off42-wasm = { path = "../off42-wasm" }
 serde = { version = "1", features = ["derive"] }

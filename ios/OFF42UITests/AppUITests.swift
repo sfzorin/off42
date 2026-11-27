@@ -263,6 +263,24 @@ final class AppUITests: XCTestCase {
         screenshot("2-spreadsheet")
     }
 
+    func testNewPresentationEditsAndSaves() throws {
+        launch()
+        showSection("presentations")
+        tapRow("new-file")
+        let title = wait("editor_title")
+        title.tap()
+        title.typeText("Quarterly results")
+        let notes = wait("slides_notes_title")
+        notes.tap()
+        notes.typeText("Discuss totals")
+        wait("apply-edit").tap()
+        saveAs("pptx")
+        let (_, bytes) = written(prefix: "", ext: "pptx")
+        let field = try officeRead(bytes: bytes, ext: "pptx", index: 0, address: "")
+        XCTAssertEqual(field.title, "Quarterly results")
+        XCTAssertEqual(field.notes, "Discuss totals")
+    }
+
     func testPresentationsShowTheirSlides() {
         launch(open: ["sample.odp", "sample.pptx"])
         for name in ["sample.odp", "sample.pptx"] {

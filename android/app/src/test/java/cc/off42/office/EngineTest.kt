@@ -22,6 +22,23 @@ import org.junit.Test
  */
 class EngineTest {
     @Test
+    fun nativeEditorsCreateSaveAndReopenThroughKotlin() {
+        for ((kind, ext) in listOf(FileKind.DOCUMENT to "docx", FileKind.SPREADSHEET to "xlsx", FileKind.PRESENTATION to "pptx")) {
+            val bytes = cc.off42.mobile.officeBlank(kind)
+            val field = cc.off42.mobile.officeRead(bytes, ext, 0u, "B2")
+            val content = if (kind == FileKind.SPREADSHEET) "=2+3" else "Пример"
+            val value = field.copy(text = content, title = "Отчёт", notes = "Итоги")
+            val saved = cc.off42.mobile.officeWrite(bytes, ext, 0u, "B2", value)
+            val opened = cc.off42.mobile.officeRead(saved, ext, 0u, "B2")
+            assertEquals(content, opened.text)
+            if (kind == FileKind.PRESENTATION) {
+                assertEquals(value.title, opened.title)
+                assertEquals(value.notes, opened.notes)
+            }
+        }
+    }
+
+    @Test
     fun columnNamesAndNumbers() {
         assertEquals("A", columnName(0))
         assertEquals("Z", columnName(25))
@@ -50,7 +67,7 @@ class EngineTest {
         assertEquals("pdf", extensionFor("download", "application/pdf"))
         assertEquals("xls", extensionFor("export", "application/vnd.ms-excel"))
         assertEquals(FileKind.SPREADSHEET, kindOf("ods"))
-        assertEquals(null, kindOf("jpeg"))
+        assertEquals(FileKind.IMAGE, kindOf("jpeg"))
     }
 
     @Test

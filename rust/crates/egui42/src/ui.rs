@@ -70,6 +70,9 @@ pub struct Host {
     snack: Option<Snack>,
     texture: Option<egui::TextureHandle>,
     image_stamp: u64,
+    document_body: crate::document_body::Body,
+    pub(crate) pdf_thumbnails: std::collections::BTreeMap<usize, crate::pdf_page::Preview>,
+    pub(crate) pdf_page: Option<crate::pdf_page::Preview>,
     icons: Icons,
     scenes: SceneTextures,
     input: Option<InputForm>,
@@ -107,6 +110,9 @@ impl Host {
             snack: None,
             texture: None,
             image_stamp: 0,
+            document_body: Default::default(),
+            pdf_page: None,
+            pdf_thumbnails: Default::default(),
             icons: Icons::default(),
             scenes: SceneTextures::default(),
             input: None,
@@ -159,6 +165,9 @@ impl Host {
         self.edited_at = None;
         self.image_stamp += 1;
         self.texture = None;
+        self.pdf_page = None;
+        self.pdf_thumbnails.clear();
+        self.document_body = Default::default();
     }
 
     pub(crate) fn snack_text(&self) -> Option<String> {
@@ -168,6 +177,11 @@ impl Host {
     /// Hand typed text to the model before any command, save or selection change. A model
     /// that refuses the edit (for example a rich document) keeps its text and the page reverts.
     pub(crate) fn commit_text(&mut self) {
+        if let Some((id, text)) = self.document_body.take_edit() {
+            if let Err(error) = self.app.edit_paragraph(id, &text) {
+                self.snack = Some(Snack { text: error, error: true, at: Instant::now() });
+            }
+        }
         if !self.text_edited {
             return;
         }
@@ -1445,7 +1459,12 @@ impl Host {
             let left = ((avail - page_w) / 2.0).max(16.0);
             ui.horizontal(|ui| {
                 ui.add_space(left);
-                let pdf_pages = readonly && self.app.name() == "PDF42" && !self.app.items().is_empty();
+                if readonly && self.app.name() == "PDF42" && !self.app.items().is_empty() {
+                    let preview = self.pdf_page.get_or_insert_with(|| crate::pdf_page::Preview::new(ui.ctx().clone(), self.app.pdf_page_source(), [1500, 2000]));
+                    let frame = ui.vertical(|ui| preview.show(ui, page_w));
+                    Self::landmark(ui, frame.response.rect, Role::Document, "Page");
+                    return;
+                }
                 let frame = ui.vertical(|ui| {
                     // Paper grows with its text; at least one page tall.
                     let top = ui.cursor().min;
@@ -1459,12 +1478,8 @@ impl Host {
                         v.text_cursor.stroke = Stroke::new(1.5, p.paper_text);
                         v.selection.bg_fill = Color32::from_rgb(0xc9, 0xdc, 0xfb);
                         v.override_text_color = Some(p.paper_text);
-                        if pdf_pages {
-                            let (rect, _) = ui.allocate_exact_size(Vec2::new(page_w - 2.0 * mx, page_h - 2.0 * my), Sense::hover());
-                            let page = self.app.items().get(self.app.selected()).cloned().unwrap_or_default();
-                            let anchor = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 220.0 * zoom), Vec2::new(rect.width(), 40.0));
-                            ui.painter().text(anchor.center() - Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, page, theme::semibold(16.0), p.paper_text);
-                            scene::centered_text(ui.painter(), anchor.translate(Vec2::new(0.0, 14.0)),&tr("Page images need PDFium, which the Linux preview does not include yet"), Color32::from_rgb(0x5b, 0x5f, 0x66));
+                        if let Some(document) = self.app.document_body() {
+                            self.document_body.show(ui, document, zoom, p.paper_text);
                         } else if readonly {
                             ui.add(egui::Label::new(RichText::new(&self.text).size(15.0 * zoom).color(p.paper_text)).wrap());
                         } else {
@@ -1495,6 +1510,7 @@ impl Host {
             });
             ui.add_space(32.0);
         });
+        if self.document_body.commit_requested() { self.commit_text(); }
         if changed {
             self.text_edited = true;
             self.edited_at = Some(Instant::now());
@@ -1647,17 +1663,29 @@ impl Host {
             .show_separator_line(false)
             .frame(Frame::new().fill(p.bg).inner_margin(Margin { left: 12, right: 12, top: 16, bottom: 12 }))
             .show(root, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 12.0;
-                    for (i, item) in items.iter().enumerate().take(5000) {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                let mut source = None;
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, 150.0, items.len(), |ui, visible| {
+                    self.pdf_thumbnails.retain(|i,_| *i >= visible.start.saturating_sub(4) && *i < visible.end.saturating_add(4));
+                    for i in visible {
+                        let item = &items[i];
+                        let preview = self.pdf_thumbnails.entry(i).or_insert_with(|| {
+                            let snapshot = source.get_or_insert_with(|| self.app.pdf_page_source()).clone();
+                            crate::pdf_page::Preview::new(ui.ctx().clone(), snapshot.map(|s| s.map(|(bytes,_)| (bytes,i))), [192,248])
+                        });
                         let (row, response) = ui.allocate_exact_size(Vec2::new(156.0, 150.0), Sense::click());
-                        let card = Rect::from_center_size(Pos2::new(row.center().x, row.top() + 64.0), Vec2::new(96.0, 124.0));
+                        let center = Pos2::new(row.center().x, row.top() + 64.0);
+                        let bounds = Vec2::new(132.0, 124.0);
+                        let texture = preview.texture(ui);
+                        let size = texture.map(|t| {
+                            let size = t.size_vec2();
+                            size * (bounds.x / size.x).min(bounds.y / size.y)
+                        }).unwrap_or(Vec2::new(96.0,124.0));
+                        let card = Rect::from_center_size(center,size);
                         ui.painter().add(theme::paper_shadow(p.dark).as_shape(card, 0.0));
                         ui.painter().rect_filled(card, 0.0, p.paper);
-                        for k in 0..6 {
-                            let y = card.top() + 18.0 + k as f32 * 12.0;
-                            let w = if k == 5 { 40.0 } else { 66.0 };
-                            ui.painter().hline(card.left() + 15.0..=card.left() + 15.0 + w, y, Stroke::new(2.0, Color32::from_rgb(0xe3, 0xe6, 0xea)));
+                        if let Some(texture) = texture {
+                            ui.painter().image(texture.id(), card, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0,1.0)), Color32::WHITE);
                         }
                         if i == selected {
                             ui.painter().rect_stroke(card.expand(3.0), 4.0, Stroke::new(2.0, self.info.accent), StrokeKind::Outside);
@@ -1681,7 +1709,9 @@ impl Host {
         Self::landmark(root, r, Role::List, "Pages");
         if let Some(i) = clicked {
             self.app.select(i);
+            let thumbnails = std::mem::take(&mut self.pdf_thumbnails);
             self.reload();
+            self.pdf_thumbnails = thumbnails;
         }
     }
 

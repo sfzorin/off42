@@ -942,6 +942,25 @@ impl App for Doc {
         self.selection = selection;
         Ok(())
     }
+    fn document_body(&self) -> Option<&State> {
+        (!self.doc.can_edit_plain()).then(|| self.doc.state())
+    }
+
+    fn edit_paragraph(&mut self, id: u64, text: &str) -> Result<(), String> {
+        use doc42_core::rich::ops;
+        let state = self.doc.state();
+        if state.track_changes { return Err("Tracked text needs the review editor".into()); }
+        let p = ops::paragraph(state, id).ok_or("Paragraph no longer exists")?;
+        let before = ops::text(p);
+        if before == text { return Ok(()); }
+        let start = before.chars().zip(text.chars()).take_while(|(a,b)| a == b).map(|(c,_)| c.len_utf8()).sum::<usize>();
+        let suffix = before[start..].chars().rev().zip(text[start..].chars().rev()).take_while(|(a,b)| a == b).map(|(c,_)| c.len_utf8()).sum::<usize>();
+        let range = start..before.len()-suffix;
+        let replacement = &text[start..text.len()-suffix];
+        let style = ops::style_at(p,start);
+        self.doc.transact(|state| ops::replace_text(state, id, range, replacement, style)).map(|_| ()).map_err(|e| e.to_string())
+    }
+
     fn prepare_rich_word(&mut self,native:&[u16],range:(usize,usize),replacement:&str)->Result<Vec<u8>,String>{
         self.pending_word=None;
         let word=native.get(range.0..range.1).and_then(|v|String::from_utf16(v).ok()).ok_or("Invalid word range")?;
@@ -3933,6 +3952,36 @@ mod word_edit_regression {
     }
 }
 
+#[cfg(test)]
+mod portable_body_tests {
+    use super::*;
+
+    #[test]
+    fn edit_formatted_text_keeps_other_runs_and_round_trips() {
+        let folder = tempfile::tempdir().unwrap();
+        let input = folder.path().join("Report.md");
+        let output = folder.path().join("Edited.docx");
+        std::fs::write(&input, "# Report\n\nСтоимость **123** рублей").unwrap();
+        let mut app = Doc::new();
+        app.open(&input).unwrap();
+        let id = app.document_body().unwrap().blocks.iter().find_map(|b| match b {
+            Block::Paragraph(p) if p.runs.iter().any(|r| r.text.contains("рублей")) => Some(p.id),
+            _ => None,
+        }).unwrap();
+        app.edit_paragraph(id, "Итого 123 рублей").unwrap();
+        assert!(app.dirty());
+        app.save(&output).unwrap();
+        let mut reopened = Doc::new();
+        reopened.open(&output).unwrap();
+        let p = reopened.document_body().unwrap().blocks.iter().find_map(|b| match b {
+            Block::Paragraph(p) if p.runs.iter().any(|r| r.text.contains("Итого")) => Some(p),
+            _ => None,
+        }).unwrap();
+        assert_eq!(doc42_core::rich::ops::text(p), "Итого 123 рублей");
+        assert!(p.runs.iter().any(|r| r.text == "123" && r.style.bold));
+    }
+}
+
 #[cfg(all(test, not(windows)))]
 mod linux_window {
     #[test]
@@ -3943,7 +3992,7 @@ mod linux_window {
         let sample: Option<std::path::PathBuf> = { let p = dir.join("Quarterly report.md");
             std::fs::write(&p, "# Quarterly report\n\nRevenue grew by **12%** while costs stayed flat.\n\n## Next steps\n\n- Hire two engineers\n- Ship the browser version\n").unwrap();
             Some(p) };
-        egui42::testing::capture_states(env!("CARGO_PKG_NAME"), || Box::new(super::Doc::new()), sample.as_deref(), &["Page", "Document text"]);
+        egui42::testing::capture_states(env!("CARGO_PKG_NAME"), || Box::new(super::Doc::new()), sample.as_deref(), &["Page", "Quarterly report"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
