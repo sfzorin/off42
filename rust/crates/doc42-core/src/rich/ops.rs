@@ -436,3 +436,13 @@ pub fn delete_range(s: &mut State, from: &Position, to: &Position) -> Result<(),
     shift_sections_for_removal(s, first + 1);
     Ok(())
 }
+
+/// The smallest contiguous replacement between two UTF-8 strings, on character boundaries.
+/// Keep runs and anchors outside this range when a platform editor submits a whole paragraph.
+pub fn text_delta<'a>(before: &str, after: &'a str) -> (std::ops::Range<usize>, &'a str) {
+    let start: usize = before.chars().zip(after.chars()).take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8()).sum();
+    let tail: usize = before[start..].chars().rev().zip(after[start..].chars().rev())
+        .take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum();
+    (start..before.len() - tail, &after[start..after.len() - tail])
+}

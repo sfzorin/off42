@@ -1,17 +1,13 @@
 //! UniFFI bindings over the off42 cores for the Android app (Kotlin) and the iPad/iPhone app (Swift),
 //! ARCHITECTURE.md D10/D11.
 //!
-//! The capability set and the core calls are those of the web version: every function here calls the plain Rust
-//! API of `off42-wasm` (which on native targets is an ordinary library; its JavaScript exports exist only for
-//! wasm32) and turns its JSON results into typed records. Bytes in, bytes out: no file paths, no network, no
-//! threads. Calls are synchronous and some take seconds on large files, so clients run them off the UI thread.
-//!
+//! Converts shared application results into UniFFI records for Kotlin and Swift.
 //! Errors are [`Off42Error`], a Kotlin/Swift exception with a variant per kind of failure the UI handles
 //! differently; the message is the core's (English).
 
 use std::collections::HashMap;
 
-use off42_wasm as api;
+use suite42_app::office as api;
 use serde::Deserialize;
 
 uniffi::setup_scaffolding!();
@@ -176,11 +172,7 @@ pub fn version() -> String {
 /// Decode a still image, optionally transform it, and export a snapshot on this call's worker thread.
 #[uniffi::export]
 pub fn image_output(bytes: Vec<u8>, action: String, format: String) -> Result<Vec<u8>> {
-    let handle = core(api::media::image_open(&bytes))?;
-    let result = api::media::image_edit(handle, &action)
-        .and_then(|_| api::media::image_save(handle, &format, false));
-    api::media::image_close(handle);
-    core(result)
+    core(api::image_output(&bytes, &action, &format))
 }
 
 // MARK: - Documents

@@ -93,9 +93,15 @@ enum DocxStyles {
         var extras = Extras()
         guard var zip = try? ZipArchive(data: data),
               let docData = zip["word/document.xml"],
-              let doc = try? XMLDocument(data: docData, options: [.nodePreserveWhitespace]),
-              let stylesData = zip["word/styles.xml"],
-              let styles = try? XMLDocument(data: stylesData, options: []).rootElement() else { return (data, extras) }
+              let doc = try? XMLDocument(data: docData, options: [.nodePreserveWhitespace]) else { return (data, extras) }
+        // A styles part is optional. Direct formatting, images and fields still need the normal import pass.
+        let styles: XMLElement
+        if let stylesData = zip["word/styles.xml"] {
+            guard let root = try? XMLDocument(data: stylesData).rootElement() else { return (data, extras) }
+            styles = root
+        } else {
+            styles = XMLElement(name: "w:styles", uri: ns)
+        }
 
         let themeFonts = themeFontNames(zip)
         let formats = listFormats(zip)

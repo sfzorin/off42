@@ -2,9 +2,9 @@ name: Web
 on:
   push:
     branches: ['main']
-    paths: ['web/**', 'rust/**', 'website/**', 'assistant/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'rust/**', 'website/**', 'assistant/**', 'scripts/check-office-interop.mjs', 'scripts/tests/office-package.py', '.github/workflows/web.yml']
   pull_request:
-    paths: ['web/**', 'rust/**', 'website/**', 'assistant/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'rust/**', 'website/**', 'assistant/**', 'scripts/check-office-interop.mjs', 'scripts/tests/office-package.py', '.github/workflows/web.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -87,6 +87,10 @@ jobs:
       - name: Build the wasm package
         working-directory: web
         run: npm run build:wasm
+      - name: Exchange six editable formats between the web engine and the CLI
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -p off42-cli
+          node scripts/check-office-interop.mjs rust/target/debug/off42 --wasm
       - name: Build the web app
         working-directory: web
         run: npm run build

@@ -93,7 +93,7 @@ struct ParaPatch {
     first: Option<i32>,
     before: Option<u32>,
     after: Option<u32>,
-    line: Option<i32>,
+    line: Option<(i32, u32)>,
     tabs: Option<Vec<i32>>,
     extra: BTreeMap<String, String>,
 }
@@ -423,9 +423,14 @@ fn para_patch(n: roxmltree::Node<'_, '_>) -> Result<ParaPatch, Error> {
             (Some(F), "margin-bottom") => p.after = Some(nonnegative(a.value())?),
             (Some(F), "line-height") => {
                 if a.value().ends_with('%') {
+                    let percent: f64 = a.value().trim_end_matches('%').parse().map_err(bad)?;
+                    if !percent.is_finite() || percent <= 0.0 || percent * 2.4 > u32::MAX as f64 {
+                        return Err(unsupported("ODT line-height percentage"));
+                    }
+                    p.line = Some((0, (percent * 2.4).round() as u32));
                     p.extra.insert(attr_key(a)?, a.value().into());
                 } else {
-                    p.line = Some(length(a.value())?)
+                    p.line = Some((length(a.value())?, 0))
                 }
             }
             _ => {
@@ -482,6 +487,9 @@ fn apply_para(t: &mut ParagraphStyle, p: &ParaPatch) {
     if let Some(v) = &p.tabs {
         t.tabs_twips = v.clone();
     }
+    if p.line.is_some() {
+        t.odt_extra.remove("fo:line-height");
+    }
     t.odt_extra.extend(p.extra.clone());
     if let Some(v) = p.align {
         t.alignment = v
@@ -502,7 +510,7 @@ fn apply_para(t: &mut ParagraphStyle, p: &ParaPatch) {
         t.after_twips = v
     }
     if let Some(v) = p.line {
-        t.line_twips = v
+        (t.line_twips, t.line_multiple_240) = v
     }
 }
 fn read_parts(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, Error> {
@@ -1718,7 +1726,9 @@ impl Writer {
         } else {
             ""
         };
-        let line = if p.style.line_twips == 0 {
+        let line = if p.style.line_multiple_240 > 0 && !p.style.odt_extra.contains_key("fo:line-height") {
+            format!(r#" fo:line-height="{}%""#, f64::from(p.style.line_multiple_240) / 2.4)
+        } else if p.style.line_twips == 0 {
             String::new()
         } else {
             format!(" fo:line-height=\"{}pt\"", p.style.line_twips as f64 / 20.0)

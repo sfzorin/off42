@@ -4,6 +4,10 @@ on:
     branches: ['main']
     paths:
       - 'ios/**'
+      - 'scripts/check-office-interop.mjs'
+      - 'scripts/tests/office-package.py'
+      - 'web/test/fixtures/slide-picture.pptx'
+      - 'scripts/tests/mobile-interop/**'
       - 'appstore/ios/**'
       - 'rust/**'
       - 'android/app/src/androidTest/assets/fixtures/**'
@@ -13,6 +17,10 @@ on:
   pull_request:
     paths:
       - 'ios/**'
+      - 'scripts/check-office-interop.mjs'
+      - 'scripts/tests/office-package.py'
+      - 'web/test/fixtures/slide-picture.pptx'
+      - 'scripts/tests/mobile-interop/**'
       - 'appstore/ios/**'
       - 'rust/**'
       - 'android/app/src/androidTest/assets/fixtures/**'
@@ -56,6 +64,13 @@ jobs:
         run: python3 appstore/ios/make_listings.py --check
       - name: Static libraries, Swift bindings and XCFramework
         run: sh rust/scripts/build-mobile-apple.sh
+      - name: Exchange six editable formats through the generated mobile bindings
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -p off42-cli
+          xcrun swiftc -I rust/build/apple/headers -L rust/target/debug -loff42_mobile \
+            -Xlinker -rpath -Xlinker "$PWD/rust/target/debug" rust/build/apple/swift/Off42Mobile.swift \
+            scripts/tests/mobile-interop/main.swift -o "$RUNNER_TEMP/off42-mobile-interop"
+          node scripts/check-office-interop.mjs rust/target/debug/off42 --mobile "$RUNNER_TEMP/off42-mobile-interop"
       - name: The Swift bindings type-check against the generated module
         working-directory: rust/build/apple
         run: |

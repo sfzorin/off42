@@ -43,6 +43,7 @@ impl fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+fn is_zero_spacing(value: &u32) -> bool { *value == 0 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Project,
@@ -116,6 +117,9 @@ pub struct ParagraphStyle {
     pub before_twips: u32,
     pub after_twips: u32,
     pub line_twips: i32,
+    /// Proportional line height in 240ths of a line; zero selects absolute/default spacing.
+    #[serde(default, skip_serializing_if = "is_zero_spacing")]
+    pub line_multiple_240: u32,
     #[serde(default)]
     pub tabs_twips: Vec<i32>,
     pub list: Option<ListMarker>,
@@ -726,6 +730,11 @@ fn validate(s: &State) -> Result<(), Error> {
     ) -> Result<(), Error> {
         if p.id == 0 || !ids.insert(p.id) {
             return Err(Error::Invalid("duplicate paragraph ID".into()));
+        }
+        if p.style.line_multiple_240 > i32::MAX as u32
+            || (p.style.line_multiple_240 != 0 && p.style.line_twips != 0)
+        {
+            return Err(Error::Invalid("invalid paragraph line spacing".into()));
         }
         if p.style.tabs_twips.len() > 64
             || p.style.tabs_twips.iter().any(|v| *v < 0 || *v > 100_000)

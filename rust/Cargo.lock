@@ -3355,13 +3355,16 @@ name = "off42-cli"
 version = "0.1.0"
 dependencies = [
  "doc42-core",
+ "edit42",
  "image",
  "img42-core",
  "label42",
  "marks42",
  "pdf42-core",
  "ppt42-core",
+ "serde_json",
  "suite42-app",
+ "suite42-core",
  "suite42-pdf-text",
  "tempfile",
  "xls42-core",
@@ -3371,10 +3374,9 @@ dependencies = [
 name = "off42-mobile"
 version = "0.1.0"
 dependencies = [
- "edit42",
- "off42-wasm",
  "serde",
  "serde_json",
+ "suite42-app",
  "uniffi",
 ]
 
@@ -3382,19 +3384,14 @@ dependencies = [
 name = "off42-wasm"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
- "doc42-core",
  "edit42",
  "image",
  "img42-core",
- "label42",
  "marks42",
- "pdf42-core",
  "ppt42-core",
- "serde",
  "serde_json",
+ "suite42-app",
  "wasm-bindgen",
- "xls42-core",
 ]
 
 [[package]]
@@ -4653,8 +4650,10 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 name = "suite42-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "doc42-core",
+ "edit42",
  "image",
  "img42-core",
  "label42",

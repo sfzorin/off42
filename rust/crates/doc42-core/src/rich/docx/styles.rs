@@ -29,7 +29,7 @@ struct ParaPatch {
     first: Option<i32>,
     before: Option<u32>,
     after: Option<u32>,
-    line: Option<i32>,
+    line: Option<(i32, u32)>,
     tabs: Option<Vec<i32>>,
     list: Option<Option<ListMarker>>,
     keep_with_next: Option<bool>,
@@ -38,7 +38,7 @@ struct ParaPatch {
     outline_level: Option<u8>,
 }
 pub(super) struct Styles {
-    defs: HashMap<String, Patch>,
+    defs: HashMap<String, Result<Patch, Error>>,
     default_run: RunPatch,
     default_para: ParaPatch,
     default_paragraph: Option<String>,
@@ -113,14 +113,11 @@ impl Styles {
                 let id = val(node, "styleId")
                     .ok_or_else(|| bad("style without ID"))?
                     .to_owned();
-                let mut patch = Patch::default();
-                for item in node.children().filter(|n| n.is_element()) {
-                    match item.tag_name().name() {
-                        "basedOn" => patch.base = val(item, "val").map(str::to_owned),
-                        "rPr" => patch.run = s.run_patch(item)?,
-                        "pPr" => patch.para = para_patch(item, numbering)?,
-                        _ => {}
-                    }
+                // A template may define features that no paragraph in the file uses.
+                // Keep the original styles part and report unsupported styles on use.
+                let patch = s.style_patch(node, numbering);
+                if let Err(error @ (Error::Invalid(_) | Error::Limit)) = &patch {
+                    return Err(error.clone());
                 }
                 if val(node, "type") == Some("paragraph")
                     && matches!(val(node, "default"), Some("1" | "true"))
@@ -131,6 +128,18 @@ impl Styles {
             }
         }
         Ok(s)
+    }
+    fn style_patch(&self, node: Node<'_>, numbering: &numbering::Numbering) -> Result<Patch, Error> {
+        let mut patch = Patch::default();
+        for item in node.children().filter(|n| n.is_element()) {
+            match item.tag_name().name() {
+                "basedOn" => patch.base = val(item, "val").map(str::to_owned),
+                "rPr" => patch.run = self.run_patch(item)?,
+                "pPr" => patch.para = para_patch(item, numbering)?,
+                _ => {}
+            }
+        }
+        Ok(patch)
     }
     fn run_patch(&self, node: Node<'_>) -> Result<RunPatch, Error> {
         let mut p = RunPatch::default();
@@ -222,7 +231,8 @@ impl Styles {
         let def = self
             .defs
             .get(id)
-            .ok_or_else(|| Error::Unsupported(format!("missing DOCX style {id}")))?;
+            .ok_or_else(|| Error::Unsupported(format!("missing DOCX style {id}")))?
+            .as_ref().map_err(Clone::clone)?;
         if let Some(base) = &def.base {
             self.apply_chain(base, t, p, seen)?;
         }
@@ -354,7 +364,14 @@ fn para_patch(node: Node<'_>, numbering: &numbering::Numbering) -> Result<ParaPa
                     p.after = Some(num(c, "after", 0)?)
                 }
                 if val(c, "line").is_some() {
-                    p.line = Some(num(c, "line", 0)?)
+                    let line = num(c, "line", 0)?;
+                    p.line = Some(match (val(c, "lineRule"), line) {
+                        (Some("auto"), 240 | 0) => (0, 0),
+                        (Some("auto"), n) if n > 0 => (0, n as u32),
+                        // Older OFF42 documents stored exact twips without an explicit rule.
+                        (None | Some("exact"), _) => (line, 0),
+                        _ => return Err(Error::Unsupported("DOCX paragraph line spacing".into())),
+                    })
                 }
             }
             _ => {}
@@ -426,6 +443,6 @@ fn apply_para(t: &mut ParagraphStyle, p: &ParaPatch) {
         t.after_twips = v
     }
     if let Some(v) = p.line {
-        t.line_twips = v
+        (t.line_twips, t.line_multiple_240) = v
     }
 }

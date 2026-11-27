@@ -40,18 +40,6 @@ impl Doc {
             reload_editor: false,
         }
     }
-    fn format(id: &str) -> Result<Format, String> {
-        match id {
-            "doc42" => Ok(Format::Project),
-            "txt" => Ok(Format::Text),
-            "rtf" => Ok(Format::Rtf),
-            "docx" => Ok(Format::Docx),
-            "odt" => Ok(Format::Odt),
-            "html" | "htm" => Ok(Format::Html),
-            "md" | "markdown" => Ok(Format::Markdown),
-            _ => Err("Unsupported format".into()),
-        }
-    }
     fn table_anchor(
         &self,
         index: usize,
@@ -400,7 +388,7 @@ impl Doc {
                     && s.first_line_twips == 0
                     && s.before_twips == 0
                     && s.after_twips == 0
-                    && s.line_twips == 0
+                    && s.line_twips == 0 && s.line_multiple_240 == 0
                     && s.tabs_twips.is_empty()
                     && !s.keep_lines
                     && !s.keep_with_next
@@ -953,11 +941,8 @@ impl App for Doc {
         let p = ops::paragraph(state, id).ok_or("Paragraph no longer exists")?;
         let before = ops::text(p);
         if before == text { return Ok(()); }
-        let start = before.chars().zip(text.chars()).take_while(|(a,b)| a == b).map(|(c,_)| c.len_utf8()).sum::<usize>();
-        let suffix = before[start..].chars().rev().zip(text[start..].chars().rev()).take_while(|(a,b)| a == b).map(|(c,_)| c.len_utf8()).sum::<usize>();
-        let range = start..before.len()-suffix;
-        let replacement = &text[start..text.len()-suffix];
-        let style = ops::style_at(p,start);
+        let (range, replacement) = ops::text_delta(&before, text);
+        let style = ops::style_at(p, range.start);
         self.doc.transact(|state| ops::replace_text(state, id, range, replacement, style)).map(|_| ()).map_err(|e| e.to_string())
     }
 
@@ -1037,7 +1022,7 @@ impl App for Doc {
     }
     fn save_snapshot(&mut self, format: &str) -> Result<Option<(u64, Vec<u8>)>, String> {
         let snapshot = self.doc.snapshot();
-        let bytes = RichDocument::encode_snapshot(snapshot.clone(), Self::format(format)?)
+        let bytes = RichDocument::encode_snapshot(snapshot.clone(), suite42_app::office::document_format(format)?)
             .map_err(|e| e.to_string())?;
         // The native host publishes synchronously; discard abandoned attempts.
         self.snapshots.clear();
@@ -1055,7 +1040,7 @@ impl App for Doc {
         path: &Path,
         is_current: bool,
     ) -> Result<Option<(u64, suite42_core::session::SaveBundle)>, String> {
-        if Self::format(format)? != Format::Markdown {
+        if suite42_app::office::document_format(format)? != Format::Markdown {
             return Ok(self
                 .save_snapshot_to(format, path, is_current)?
                 .map(|(revision, main)| {
@@ -1579,7 +1564,11 @@ impl App for Doc {
                 fields: vec![
                     ("Before", format!("{}", p.style.before_twips as f64 / 20.0)),
                     ("After", format!("{}", p.style.after_twips as f64 / 20.0)),
-                    ("Line", format!("{}", p.style.line_twips as f64 / 20.0)),
+                    ("Line", if p.style.line_multiple_240 == 0 {
+                        (f64::from(p.style.line_twips) / 20.0).to_string()
+                    } else {
+                        format!("{}%", f64::from(p.style.line_multiple_240) / 2.4)
+                    }),
                 ],
             })
         } else {
@@ -2184,14 +2173,24 @@ impl App for Doc {
             if values.len() != 3 {
                 return Err("Invalid spacing".into());
             }
-            let mut converted = Vec::new();
-            for value in values {
-                let n = value.parse::<f64>().map_err(|_| "Invalid spacing")?;
+            let points = |value: &str| -> Result<u32, String> {
+                let n = value.trim().parse::<f64>().map_err(|_| "Invalid spacing")?;
                 if !n.is_finite() || !(0.0..=10000.0).contains(&n) {
                     return Err("Spacing must be 0–10000 points".into());
                 }
-                converted.push((n * 20.0).round() as u32);
-            }
+                Ok((n * 20.0).round() as u32)
+            };
+            let before = points(&values[0])?;
+            let after = points(&values[1])?;
+            let (line, multiple) = if let Some(percent) = values[2].trim().strip_suffix('%') {
+                let units = (percent.trim().parse::<f64>().map_err(|_| "Invalid spacing")? * 2.4).round();
+                if !(1.0..=f64::from(i32::MAX)).contains(&units) {
+                    return Err("Invalid relative line height".into());
+                }
+                (0, units as u32)
+            } else {
+                (points(&values[2])? as i32, 0)
+            };
             let pos = self
                 .doc
                 .position_from_utf16(self.selection.0)
@@ -2210,9 +2209,13 @@ impl App for Doc {
                     _ => None,
                 })
                 .ok_or("Paragraph not found")?;
-            style.before_twips = converted[0];
-            style.after_twips = converted[1];
-            style.line_twips = converted[2] as i32;
+            style.before_twips = before;
+            style.after_twips = after;
+            if (style.line_twips, style.line_multiple_240) != (line, multiple) {
+                style.line_twips = line;
+                style.line_multiple_240 = multiple;
+                style.odt_extra.remove("fo:line-height");
+            }
             self.doc
                 .set_paragraph_style(
                     pos.paragraph,
@@ -2559,7 +2562,7 @@ impl App for Doc {
             }
             Ok(image)
         };
-        let doc = RichDocument::decode_with_resources(&data, Self::format(&ext)?, &resolve)
+        let doc = RichDocument::decode_with_resources(&data, suite42_app::office::document_format(&ext)?, &resolve)
             .map_err(|e| e.to_string())?;
         doc.rich_edit_projection()
             .map_err(|e| format!("Cannot safely display this document: {e}"))?;
@@ -2576,7 +2579,7 @@ impl App for Doc {
             .to_ascii_lowercase();
         let bytes = self
             .doc
-            .encode(Self::format(&ext)?)
+            .encode(suite42_app::office::document_format(&ext)?)
             .map_err(|e| e.to_string())?;
         let mut f = std::fs::OpenOptions::new()
             .write(true)
@@ -2993,6 +2996,20 @@ mod tests {
             .fragments
             .iter()
             .any(|f| matches!(f.text, suite42_app::PrintText::PageCount)));
+    }
+    #[test]
+    fn spacing_dialog_preserves_relative_height_when_changing_margins() {
+        let mut app = Doc::new();
+        app.edit("Text".into()).unwrap();
+        app.input_action(314, &["0".into(), "0".into(), "150%".into()]).unwrap();
+        let mut fields: Vec<_> = app.input_request(314).unwrap().fields.into_iter().map(|(_, v)| v).collect();
+        assert_eq!(fields[2], "150%");
+        fields[1] = "12".into();
+        app.input_action(314, &fields).unwrap();
+        let bytes = app.doc.encode(Format::Docx).unwrap();
+        let doc = RichDocument::decode(&bytes, Format::Docx).unwrap();
+        let Block::Paragraph(p) = &doc.state().blocks[0] else { panic!() };
+        assert_eq!((p.style.after_twips, p.style.line_multiple_240), (240, 360));
     }
     #[test]
     fn heading_level_survives_formats_and_undo() {

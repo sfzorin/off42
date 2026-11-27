@@ -160,7 +160,18 @@ fn css(s: &str, text: &mut TextStyle, para: &mut ParagraphStyle) -> Result<(), E
                 para.after_twips = u32::try_from((points(v)? * 20.0).round() as i64)
                     .map_err(|_| err("negative margin"))?
             }
-            "line-height" => para.line_twips = (points(v)? * 20.0).round() as i32,
+            "line-height" => {
+                if let Ok(ratio) = v.parse::<f64>() {
+                    if !ratio.is_finite() || ratio <= 0.0 || ratio * 240.0 > u32::MAX as f64 {
+                        return Err(Error::Unsupported("invalid relative line height".into()));
+                    }
+                    para.line_multiple_240 = (ratio * 240.0).round() as u32;
+                    para.line_twips = 0;
+                } else {
+                    para.line_multiple_240 = 0;
+                    para.line_twips = (points(v)? * 20.0).round() as i32;
+                }
+            }
             _ => return Err(err(format!("HTML CSS property {k}"))),
         }
     }
@@ -829,7 +840,9 @@ fn paragraph_markup(p: &Paragraph, tag: &str) -> Result<String, Error> {
         Alignment::Right => "right",
         Alignment::Justify => "justify",
     };
-    let mut line = if p.style.line_twips == 0 {
+    let mut line = if p.style.line_multiple_240 > 0 {
+        format!(";line-height:{}", f64::from(p.style.line_multiple_240) / 240.0)
+    } else if p.style.line_twips == 0 {
         String::new()
     } else {
         format!(";line-height:{}pt", p.style.line_twips as f64 / 20.0)
