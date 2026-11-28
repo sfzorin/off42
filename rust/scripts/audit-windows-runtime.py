@@ -60,8 +60,10 @@ def imports(blob):
         rva, size = unpack("<II", optional + 112 + directory * 8)
         if not rva and not size:
             continue
-        if not rva or size < width or size > width * 1024:
+        if not rva or size < width:
             raise ValueError("Invalid PE import directory")
+        # MinGW includes name and thunk data after the descriptor array in this extent.
+        offset(rva, size)
         terminated = False
         for index in range(min(size // width, 1024)):
             fields = unpack("<" + "I" * (width // 4), offset(rva + index * width, width))
