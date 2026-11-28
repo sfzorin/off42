@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the 1024 × 1024 App Store / home screen icon from the site's "42" mark (website/public/assets/favicon.svg):
+"""Draws the 1024 × 1024 App Store / home screen icon from the site's "42" mark (web/public/favicon.svg):
 the same strokes and colours on a full square, since iOS applies its own corner mask. Needs Pillow.
 
     python3 ios/scripts/make-icon.py      (writes ios/OFF42/Assets.xcassets/AppIcon.appiconset/icon-1024.png)

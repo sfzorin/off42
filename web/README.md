@@ -108,7 +108,7 @@ English text appears before another language.
   Russian and Turkish only, stamp categories and field names in English only; product mark names and descriptions
   exist in 11 languages (other languages show English).
 - The engine is one wasm file of 13.2 MB (5.4 MB with gzip -9, 5.2 MB with zstd -3, 4.2 MB with brotli -11; measured with the editing layer of stage 2). The
-  site-wide `Cache-Control: no-transform` is replaced for `/app/*` in `website/public/_headers`, so Cloudflare may
+  site-wide `Cache-Control: no-transform` is replaced for `/app/*` in `public/_headers` in the site repository, so Cloudflare may
   compress it (its compression list includes `application/wasm`); whether it does can only be checked after
   deployment, by requesting the wasm file with `Accept-Encoding: br, gzip` and looking at `Content-Encoding`.
   Cloudflare's static assets have no documented support for serving precompressed `.br`/`.gz` copies, so none are
@@ -133,8 +133,8 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   reports that the file must be opened again); `src/wasm` is generated and not committed.
 - `web/test/smoke.mjs` — Node loads the wasm package and exercises every export on fixtures.
 - `web/test/offline.mjs` — checks that the production build is self-contained (CSP, no remote URLs).
-- `web/test/ui.mjs` — headless Chromium (Playwright) drives the built page served at `/app/` with the headers of
-  `website/public/_headers` (`test/serve.mjs`, so the site's Content-Security-Policy applies as on off42.cc): the
+- `web/test/ui.mjs` — headless Chromium (Playwright) drives the built page served at `/app/` with the hosting headers in
+  `test/fixtures/hosting-headers` by default (`test/serve.mjs`, so the site's Content-Security-Policy applies as on off42.cc): the
   loading screen and the worker; the home screen (no fake tiles, the tile opens the file picker); the drawer (focus
   trap, Esc, scrim, switching apps); About and the language menu (20 languages, current one checked, keyboard);
   each editor through its menu bar, toolbar and keyboard — creating and editing a blank document (typing, Enter,
@@ -157,9 +157,9 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   menu with the same commands, bottom toolbar, 44 px targets, no horizontal scrolling); the snackbar never overlaps
   the sheet-tab bar or the phone toolbar. It fails on any request
   outside the page's origin or any page error.
-  `--dir ../website/public/app` tests the published copy; `--url <app URL>` tests an app served elsewhere, for
-  example by `npx wrangler dev` in `website/`; `--screenshots <dir>` saves screenshots of the main screens.
-- `web/scripts/publish-to-site.sh`, `web/scripts/site-build.mjs` — publishing to off42.cc (below).
+  `--dir /path/to/site/dist/app --headers /path/to/site/public/_headers` tests a site build; `--url <app URL>` tests an app served elsewhere, for
+  example by `npx wrangler dev` in the site repository; `--screenshots <dir>` saves screenshots of the main screens.
+- `web/scripts/package.sh` and `web/scripts/site-build.mjs` build and verify the website distribution.
 
 ## Build
 
@@ -191,27 +191,24 @@ the build does not run it.
 The cdylib crate type is requested on the command line only, so native workspace builds of `off42-wasm` stay a
 plain library.
 
-## Publishing on off42.cc
+## Website distribution
 
-The site is built by Cloudflare Workers Builds from `main`, which runs Node only and cannot compile Rust. The built
-app is therefore committed to `website/public/app/`, and the site generator copies it to `dist/app/`:
+From this office checkout, build the browser editor and its matching assistant interface with
 
 ```sh
-cd web
-npm run publish:site     # sh scripts/publish-to-site.sh: build:wasm, build, npm test, copy dist/ to
-                         #   website/public/app, write website/public/app/BUILD.txt
-npm run test:ui -- --dir ../website/public/app
-cd ../website && node scripts/build.mjs && node scripts/check.mjs
+npm --prefix web ci
+npm --prefix web run package
+npm --prefix web run check:package
+npm --prefix web run test:ui -- --dir release/app
 ```
 
-`BUILD.txt` records a SHA-256 over the sources (web/ without tests and generated files, and the off42-wasm crate
-without its tests) and the hash and size of every published file. CI (`.github/workflows/web.yml`, job `site-app`)
-runs `node web/scripts/site-build.mjs check website/public/app` and fails when the sources changed without
-republishing, a published file was edited, or a file exceeds Cloudflare's 25 MiB static asset limit. The source hash includes the app, its tool schemas, the Rust dependency crates and their embedded resources. Rebuild when those inputs change.
+The artifact `web/release/` contains the static app, localized tool names, the server prompt, document and spreadsheet tool definitions, and the schema validator. `BUILD.txt` identifies the inputs by SHA-256 and records the size and SHA-256 of every output. The Web workflow exercises the same package and uploads it as `off42-web`.
+
+In the separate `off42-site` checkout, run `npm run editor:import -- /absolute/path/to/web/release`, then `npm run build && npm run check && npm run test:assistant`. Commit the imported version to update the site's pinned editor. These commands run locally. The product and site can ship on independent schedules.
 
 The bundle uses shared assets under `/app/assets/`. The Worker handles video ranges and `/api/assistant`. Localized tool pages are served
 as static assets, whose MIME type follows the file extension (`.wasm` → `application/wasm`, checked with
-`wrangler dev` 4.166 and the browser test). Responses carry the site-wide headers from `website/public/_headers`;
+`wrangler dev` 4.166 and the browser test). Responses carry the site-wide headers from `public/_headers` in the site repository;
 its Content-Security-Policy allows `'wasm-unsafe-eval'` and `blob:` images for the app, and the page's own
 `<meta>` policy (scripts, styles, wasm and fetches from its own origin only) applies on top of it. The engine
 worker is a same-origin script, allowed by `script-src 'self'`. For `/app/*` the file replaces the site's

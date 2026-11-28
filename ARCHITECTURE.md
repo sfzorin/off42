@@ -14,7 +14,7 @@ OFF42 has six editor families (PDF42, DOC42, XLS42, PPT42, IMG42, SCN42). Their 
 | — portable app services | `rust/crates/suite42-app` | ~12k lines | Phase 1: the `App` host contract and its data types, recovery, recents, preferences, localization, labels, generators, grid and page geometry; PDF comparison/text export/merge/Bates/OCR pipeline/signature binding, Goal Seek/Solver/sorting/charts/sheet print pages, scan naming and history, slide outline and show overlays, image batch and background removal. Builds for `wasm32` |
 | — Windows UI | `rust/crates/win42` | ~16k lines | Win32 shell only (windows, dialogs, drawing, clipboard, PDFium loading, OCR engine, spelling, theme); re-exports the `suite42-app` contract under its old names |
 | — app crates | `rust/apps/*` | ~23k lines | Win32 wiring of each app model; PDFium, WinRT, CryptoAPI, WIA and Windows OCR bindings |
-| Website | Node generator (`website/`), Cloudflare | — | 20 languages |
+| Website | Node generator and Cloudflare Worker in the standalone `off42-site` repository | — | 20 languages |
 | Linux | Rust, egui | — | Six desktop editors and the `off42` CLI over the Rust cores |
 | Web | TypeScript, WebAssembly | — | Document, spreadsheet, presentation, PDF and image tools over the shared Rust cores |
 | Android and iPadOS | Kotlin/Compose and SwiftUI, UniFFI | — | Two native interfaces to `off42-mobile` and its shared Rust services |
@@ -130,7 +130,7 @@ An optional assistant panel in the web editors (documents and spreadsheets first
   in the Rust core (stage 2 editing), so every assistant change is one Undo step and the same commands can later reach
   Windows, Linux, Android and iPad.
 - The agent loop runs in the browser; tools execute locally on the open document. Requests go to a same-origin
-  Cloudflare Worker (`off42.cc/api/assistant`) that holds the OpenRouter API key as a secret (`OPENROUTER_API_KEY`,
+  Cloudflare Worker in `off42-site` (`off42.cc/api/assistant`) that holds the OpenRouter API key as a secret (`OPENROUTER_API_KEY`,
   set by the owner with `wrangler secret put`) and forwards to OpenRouter's chat-completions API with tool calling. The key never reaches the browser; the page still makes no requests to other origins.
 - Open to everyone without an account. Spending is limited in money, not requests (owner's decision 2026-11-26):
   - a spending session is one anonymous browser ID on one UTC calendar day. Its $0.10 of model cost is shared

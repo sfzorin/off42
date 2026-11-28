@@ -1,8 +1,0 @@
-node_modules/
-dist/
-build-manifest.json
-.cloudflare/
-.wrangler/
-.env*
-!.env.example
-qa/

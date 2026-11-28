@@ -6,7 +6,7 @@ automatically.
 | Item | Where |
 | --- | --- |
 | Title (≤30), short (≤80) and full description, 20 languages | [listing.json](listing.json); `python3 android/play/generate-metadata.py` writes `metadata/<locale>/*.txt` (the `fastlane supply` layout) and checks the limits |
-| App icon, 512 × 512 | [icon-512.png](icon-512.png) (the site icon, `website/public/assets/icon-512.png`) |
+| App icon, 512 × 512 | [icon-512.png](icon-512.png) (OFF42 brand icon) |
 | Phone and 10-inch tablet screenshots | CI artifacts `android-screenshots-phone` and `android-screenshots-tablet` of the Android workflow (`phone-*.png`, `tablet-*.png`, light theme 1–7 and dark theme 8), taken by the instrumented tests on a Pixel 6 and a Pixel Tablet emulator, API 34 |
 | Privacy policy | https://off42.cc/en/privacy/ (also in the other 19 language paths, for example https://off42.cc/ru/privacy/) |
 | Support page | https://off42.cc/en/support/ |

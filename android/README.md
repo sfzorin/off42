@@ -27,7 +27,7 @@ Files are opened with the section's **Open file** button (`ACTION_OPEN_DOCUMENT`
 (`ACTION_CREATE_DOCUMENT`) or shared through a `FileProvider` limited to the app's `cache/shared` folder. Engine calls
 run on `Dispatchers.Default`; open files and pending saves live in a `ViewModel`, so rotation keeps them.
 
-The theme follows the system light/dark setting (brand colours from `website/public/assets/favicon.svg`); the
+The theme follows the system light/dark setting (brand colours from `web/public/favicon.svg`); the
 adaptive launcher icon is the site's "42" mark, with a monochrome layer for themed icons.
 
 ### Languages

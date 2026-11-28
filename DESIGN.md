@@ -660,7 +660,7 @@ These complement the behavioral suites and must not be reported as editing or co
 
 ## OFF42 website contracts
 
-The public product website lives in `website/`, independently of the macOS and Windows app builds.
+The public product website lives in the standalone `off42-site` repository, independently of the macOS and Windows app builds.
 A dependency-free Node generator renders 14 route types for the same 20 language
 codes as `Kit42.Language`. Routes use `/<locale>/`; Arabic sets `dir=rtl`. Shared
 header, footer, feature illustrations, download cards and language navigation use
@@ -672,15 +672,15 @@ large headings, a generated paper still life and clearly identified CSS/SVG work
 illustrations. These illustrations are not screenshots or evidence of app behavior.
 Responsive grids collapse for small screens; screen-reader labels must use clipping,
 not negative horizontal positioning (which creates RTL overflow). Normal text contrast
-must remain at least 4.5:1. `website/QA.md` retains the reproduced regression scenarios.
+must remain at least 4.5:1. The site repository’s `QA.md` retains the reproduced regression scenarios.
 
 Every page has localized HTML, a unique title/canonical, 20 hreflang links plus
 x-default, social metadata and a single H1. Feature FAQs have matching JSON-LD. Each localized home page
 embeds that language's demo video (MP4 with a JPEG poster); the build check requires both for all 20 languages.
-The sitemap enumerates all 280 canonical localized routes. The root selects English
+The sitemap enumerates 300 localized product routes and 140 editor routes. The root selects English
 through an HTTP redirect; the site does not silently change language based on location.
 
-`website/site.config.json` owns the GitHub destination and nullable platform release
+The site repository’s `site.config.json` owns the GitHub destination and nullable platform release
 entries. A null entry renders an unavailable status and real source/release links.
 Direct downloads require a real HTTPS installer URL, version, architecture and system
 requirements; SHA-256 can be shown. Publishing the website never builds, installs,

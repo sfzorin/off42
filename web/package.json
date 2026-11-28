@@ -11,8 +11,8 @@
     "preview": "vite preview",
     "test": "node test/smoke.mjs && node test/offline.mjs",
     "test:ui": "node test/ui.mjs",
-    "publish:site": "sh scripts/publish-to-site.sh",
-    "check:site": "node scripts/site-build.mjs check ../website/public/app"
+    "package": "sh scripts/package.sh",
+    "check:package": "node scripts/site-build.mjs check release"
   },
   "devDependencies": {
     "@types/emscripten": "1.41.6",

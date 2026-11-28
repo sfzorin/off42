@@ -1361,13 +1361,6 @@ MIT — see [LICENSE](LICENSE).
 
 ## OFF42 public website
 
-The OFF42 product website is live at [off42.cc](https://off42.cc), with a
-[Russian version](https://off42.cc/ru/), 20 languages and separate feature pages (280 pages in all).
-Each home page shows a localized demo video and a section on QR codes, product marks and labels.
-Its source is in [`website/`](website/README.md). Build with `cd website && npm run build`,
-verify with `npm run check`, and preview with `npm run preview` (Node.js 22+; no dependency installation).
-Cloudflare Workers Static Assets hosts only `website/dist/`; native app builds are separate.
-The GitHub URL and installer availability are configured once in `website/site.config.json`.
-The download pages link to the macOS DMG and Windows ZIP previews on GitHub Releases, with their SHA-256 digests,
-and to source/build instructions. The website does not imply a signed or notarised application release.
-See its README for release synchronization and publishing steps.
+The [OFF42 website](https://off42.cc) and its [Russian edition](https://off42.cc/ru/) share 20 languages, 300 product pages and 140 direct editor entry pages. The standalone `off42-site` repository owns their hosting, marketing content, videos, download links and the server for the web assistant. Installers and source releases remain in this office repository.
+
+The browser editor builds here from the shared Rust cores. Run `npm --prefix web run package` to produce a checked distribution at `web/release/`. The site imports a chosen version of that distribution. See the [web build and handoff instructions](web/README.md#website-distribution).

@@ -1,12 +1,12 @@
 // Headless browser test of the production build: serves it at /app/ with the headers off42.cc sends
-// (website/public/_headers, including the site's Content-Security-Policy), drives the page in headless Chromium
+// (the hosting headers, including Content-Security-Policy), drives the page in headless Chromium
 // (Playwright) and checks the loading screen, the app shell (drawer, language menu, help, home screens with recent
 // files), every editor through its menus and toolbar (documents, spreadsheets, presentations, PDF), conversions and
 // downloads, printing, creating and editing documents and spreadsheets (typing, styles, formulas, rows, Undo/Redo,
 // Edited/Saved, downloads checked by reopening them through the engine), the tool screens (labels & codes, signatures & stamps), languages and right-to-left layout,
 // the dark theme and the phone layout, and that the page makes no request outside its own origin.
-// Run after `npm run build`; pass `--dir ../website/public/app` to test the copy published on the site,
-// `--url <app URL>` to test an app served elsewhere (for example `npx wrangler dev` in website/), and
+// Run after `npm run build`; pass `--dir release/app` to test the copy published on the site,
+// `--url <app URL>` to test an app served elsewhere (for example `npx wrangler dev` in the site checkout), and
 // `--screenshots <dir>` to save screenshots of the main screens.
 // CHROMIUM_PATH may point at an existing headless Chromium; otherwise Playwright's own build is used
 // (`npx playwright install chromium`).
@@ -24,7 +24,7 @@ const dir = resolve(arg('--dir') ?? join(root, 'dist'));
 const shots = arg('--screenshots') ? resolve(arg('--screenshots')) : undefined;
 if (shots) mkdirSync(shots, { recursive: true });
 const server = arg('--url') ? { origin: new URL(arg('--url')).origin, close: async () => {} }
-  : await serveApp(dir, join(root, '..', 'website', 'public', '_headers'));
+  : await serveApp(dir, arg('--headers') ?? join(root, 'test/fixtures/hosting-headers'));
 const origin = server.origin;
 const app = arg('--url') ?? `${origin}/app/`;
 console.log(`testing ${app}${arg('--url') ? '' : ` (serving ${dir})`}`);
@@ -910,7 +910,7 @@ try {
   await step('image editor: rotate a landscape image, undo and reopen the exported JPEG', async () => {
     await page.goto(app+'ru/images/');
     await ready(page);
-    await open('images','landscape.jpg',readFileSync(join(root,'../website/public/assets/og-image.jpg')));
+    await open('images','landscape.jpg',readFileSync(join(root,'test/fixtures/landscape.jpg')));
     await page.waitForSelector('#images .image-stage img');
     assert.equal(await page.textContent('#images .slide-position'),'1200 × 630');
     await page.getByRole('button',{name:'Повернуть по часовой стрелке'}).click();

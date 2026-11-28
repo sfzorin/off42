@@ -203,7 +203,7 @@ check('new two-slide deck saves title, text and notes in PPTX and ODP', () => {
   }
 });
 check('IMG42 rotates pixels and Undo restores their original dimensions', () => {
-  const id=off42.imageOpen(repoFile('website/public/assets/og-image.jpg'));
+  const id=off42.imageOpen(fixture('landscape.jpg'));
   const info=action=>JSON.parse(off42.imageEdit(id,action));
   assert.equal(info('info').width,1200);
   const original=off42.imageSave(id,'png',false);
