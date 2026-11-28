@@ -108,7 +108,7 @@ English text appears before another language.
   Russian and Turkish only, stamp categories and field names in English only; product mark names and descriptions
   exist in 11 languages (other languages show English).
 - The engine is one wasm file of 13.2 MB (5.4 MB with gzip -9, 5.2 MB with zstd -3, 4.2 MB with brotli -11; measured with the editing layer of stage 2). The
-  site-wide `Cache-Control: no-transform` is replaced for `/app/*` in `public/_headers` in the site repository, so Cloudflare may
+  site-wide `Cache-Control: no-transform` is replaced for hashed files under `/app/assets/*` in `public/_headers` in the site repository, so Cloudflare may
   compress it (its compression list includes `application/wasm`); whether it does can only be checked after
   deployment, by requesting the wasm file with `Accept-Encoding: br, gzip` and looking at `Content-Encoding`.
   Cloudflare's static assets have no documented support for serving precompressed `.br`/`.gz` copies, so none are
@@ -211,10 +211,8 @@ as static assets, whose MIME type follows the file extension (`.wasm` → `appli
 `wrangler dev` 4.166 and the browser test). Responses carry the site-wide headers from `public/_headers` in the site repository;
 its Content-Security-Policy allows `'wasm-unsafe-eval'` and `blob:` images for the app, and the page's own
 `<meta>` policy (scripts, styles, wasm and fetches from its own origin only) applies on top of it. The engine
-worker is a same-origin script, allowed by `script-src 'self'`. For `/app/*` the file replaces the site's
-`Cache-Control: public, no-transform` (detached with `! Cache-Control`; Cloudflare applies rules in file order):
-the page is revalidated on every visit, the content-hashed files under `/app/assets/` are cached for a year, and
-without `no-transform` the edge may compress them.
+worker is a same-origin script, allowed by `script-src 'self'`. Editor pages revalidate on every visit and carry `no-transform` to prevent edge script injection. Content-hashed
+files under `/app/assets/` can be compressed and cached for a year.
 
 ## Core crates on wasm32-unknown-unknown
 
