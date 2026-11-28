@@ -147,7 +147,7 @@ fun pickerTypes(kind: FileKind): Array<String> = when (kind) {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "application/vnd.oasis.opendocument.presentation", "application/octet-stream",
     )
-    FileKind.IMAGE -> arrayOf("image/png", "image/jpeg", "image/bmp", "image/webp")
+    FileKind.IMAGE -> arrayOf("image/png", "image/jpeg", "image/bmp", "image/webp", "image/gif")
     FileKind.PDF -> arrayOf("application/pdf")
 }
 
@@ -417,6 +417,7 @@ private fun EmptyDetail(section: Section, open: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() -> Unit)?) {
     val editorState by viewModel.state.collectAsStateWithLifecycle()
@@ -439,10 +440,10 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
                     Text(sizeText(file.bytes.size), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (file.content != null && file.kind != FileKind.PDF && file.extension != "xls") {
+                if (file.content != null && (file.content as? FileContent.Spreadsheet)?.workbook?.readOnly != true) {
                     if (file.id in editorState.previous) TextButton(onClick = { viewModel.history(file, true) }) { Text(stringResource(R.string.editor_undo)) }
                     if (file.id in editorState.following) TextButton(onClick = { viewModel.history(file, false) }) { Text(stringResource(R.string.editor_redo)) }
-                    if (file.kind != FileKind.IMAGE) TextButton(onClick = { viewModel.edit(file.id) }, modifier = Modifier.testTag("edit-file")) { Text(stringResource(R.string.edit_office)) }
+                    if (file.kind != FileKind.IMAGE && file.kind != FileKind.PDF) TextButton(onClick = { viewModel.edit(file.id) }, modifier = Modifier.testTag("edit-file")) { Text(stringResource(R.string.edit_office)) }
                 }
             }
         }
@@ -454,13 +455,15 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
             is FileContent.Presentation -> PresentationViewer(viewModel, file, content.slides)
             is FileContent.Image -> {
                 PngImage(content.png, file.name, Modifier.weight(1f).fillMaxWidth(), checker = true)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "rotate") }) { Text(stringResource(R.string.image_rotate)) }
+                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "rotate_left") }) { Text(stringResource(R.string.image_rotate_left)) }
+                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "flip_vertical") }) { Text(stringResource(R.string.image_flip_vertical)) }
                     TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "flip") }) { Text(stringResource(R.string.image_flip)) }
                 }
                 SaveAsRow(cc.off42.mobile.saveFormats(file.kind)) { viewModel.saveAs(file, it) }
             }
-            is FileContent.Pdf -> PdfViewer(viewModel, file, content.info)
+            is FileContent.Pdf -> PdfViewer(viewModel, file, content.info, editorState.busy)
         }
     }
 }

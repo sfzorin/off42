@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">更多</string>
     <string name="image_rotate">順時針旋轉</string>
+    <string name="image_rotate_left">向左旋轉</string>
+    <string name="image_flip_vertical">垂直翻轉</string>
     <string name="image_flip">水平翻轉</string>
     <string name="section_images">圖片</string>
     <string name="discard_edits">「%1$s」有尚未下載的變更。要關閉並捨棄這些變更嗎？</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">文件預覽</string>
     <string name="doc_convert_anyway">%1$s。\n\n仍要轉換嗎？%2$s 無法容納的樣式、設定和其他部分會被捨棄；文字與支援的格式會保留。</string>
     <string name="sheet_values_csv">工作表數值（CSV）</string>
+    <string name="sheet_signed_read_only">此活頁簿以唯讀模式開啟，以保留數位簽章。</string>
     <string name="sheet_read_only">XLS 活頁簿為唯讀：請將數值匯出為 CSV。</string>
     <string name="sheet_truncated">僅顯示前 %1$d 列和前 %2$d 欄。</string>
     <string name="slides_hidden">已隱藏</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">圖片</string>
     <string name="slides_outline_note">投影片以文字和表格顯示；完整呈現即將推出</string>
     <string name="pdf_encrypted">此 PDF 受密碼保護。</string>
+    <string name="pdf_extract_page">將目前頁面另存為 PDF</string>
     <string name="pdf_pages">頁數</string>
     <string name="pdf_bookmarks">書籤</string>
     <string name="pdf_attachments">附件</string>

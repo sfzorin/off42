@@ -7,6 +7,19 @@ fn s(text: &str) -> String {
 }
 
 #[test]
+fn edit_and_extract_second_pdf_page() {
+    let source = include_bytes!("../../../apps/pdf42/fixtures/page-export.pdf").to_vec();
+    let info = pdf_info(source.clone()).unwrap();
+    assert!(info.editable && info.pages > 1);
+    let edited = pdf_page_output(source.clone(), 1, false).unwrap();
+    assert_ne!(source, edited);
+    assert_eq!(pdf_info(edited.clone()).unwrap().pages, info.pages);
+    let single = pdf_page_output(edited, 1, true).unwrap();
+    assert_eq!(pdf_info(single).unwrap().pages, 1);
+    assert!(pdf_page_output(source, info.pages, false).is_err());
+}
+
+#[test]
 fn files_are_classified_by_extension() {
     assert_eq!(file_kind(s("Report.DOCX")), Some(FileKind::Document));
     assert_eq!(file_kind(s("notes.markdown")), Some(FileKind::Document));
@@ -237,6 +250,15 @@ fn image_edits_preserve_pixels_and_swap_dimensions() {
     assert_ne!(w,h);
     let turned = image_output(png.to_vec(), s("rotate"), s("png")).unwrap();
     assert_eq!(size(&turned), (h,w));
+    let original = image_output(png.to_vec(), s("info"), s("png")).unwrap();
+    assert_eq!(image_output(turned.clone(), s("rotate_left"), s("png")).unwrap(), original);
+    let vertical = image_output(png.to_vec(), s("flip_vertical"), s("png")).unwrap();
+    assert_ne!(vertical, original);
+    assert_eq!(image_output(vertical, s("flip_vertical"), s("png")).unwrap(), original);
+    for format in save_formats(FileKind::Image) {
+        let encoded = image_output(turned.clone(), s("info"), format).unwrap();
+        assert_eq!(size(&image_output(encoded, s("info"), s("png")).unwrap()), (h, w));
+    }
     let flipped = image_output(turned.clone(), s("flip"), s("png")).unwrap();
     assert_ne!(flipped, turned);
     assert_eq!(image_output(flipped, s("flip"), s("png")).unwrap(), turned);

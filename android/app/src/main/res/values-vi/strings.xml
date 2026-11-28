@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Thêm</string>
     <string name="image_rotate">Xoay theo chiều kim đồng hồ</string>
+    <string name="image_rotate_left">Xoay trái</string>
+    <string name="image_flip_vertical">Lật dọc</string>
     <string name="image_flip">Lật ngang</string>
     <string name="section_images">Hình ảnh</string>
     <string name="discard_edits">“%1$s” có thay đổi chưa được tải xuống. Đóng và bỏ các thay đổi?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Xem trước tài liệu</string>
     <string name="doc_convert_anyway">%1$s.\n\nVẫn chuyển đổi? Kiểu, thiết lập và các phần khác mà %2$s không lưu được sẽ bị bỏ qua; văn bản và định dạng được hỗ trợ vẫn được giữ lại.</string>
     <string name="sheet_values_csv">Giá trị trang tính dạng CSV</string>
+    <string name="sheet_signed_read_only">Sổ làm việc được mở ở chế độ chỉ đọc để giữ nguyên chữ ký số.</string>
     <string name="sheet_read_only">Sổ làm việc XLS chỉ đọc được: hãy xuất giá trị ra CSV.</string>
     <string name="sheet_truncated">Đang hiển thị %1$d hàng và %2$d cột đầu tiên.</string>
     <string name="slides_hidden">ẩn</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Hình ảnh</string>
     <string name="slides_outline_note">Trang chiếu được hiển thị dạng văn bản và bảng; chế độ hiển thị đầy đủ sắp có</string>
     <string name="pdf_encrypted">PDF này được bảo vệ bằng mật khẩu.</string>
+    <string name="pdf_extract_page">Lưu trang hiện tại dưới dạng PDF</string>
     <string name="pdf_pages">Trang</string>
     <string name="pdf_bookmarks">Dấu trang</string>
     <string name="pdf_attachments">Tệp đính kèm</string>

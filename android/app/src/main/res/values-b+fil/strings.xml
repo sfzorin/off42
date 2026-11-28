@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Higit pa</string>
     <string name="image_rotate">I-rotate pakanan</string>
+    <string name="image_rotate_left">Iikot pakaliwa</string>
+    <string name="image_flip_vertical">I-flip nang patayo</string>
     <string name="image_flip">I-flip nang pahalang</string>
     <string name="section_images">Mga larawan</string>
     <string name="discard_edits">May mga pagbabago ang “%1$s” na hindi pa na-download. Isara at mawawala ang mga ito?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Preview ng dokumento</string>
     <string name="doc_convert_anyway">%1$s.\n\nI-convert pa rin? Hindi isasama ang mga style, setting at iba pang bahaging hindi kayang hawakan ng %2$s; mananatili ang text at ang sinusuportahang formatting.</string>
     <string name="sheet_values_csv">Mga value ng sheet bilang CSV</string>
+    <string name="sheet_signed_read_only">Para mapanatili ang digital na lagda, binuksan ang workbook para sa pagbasa lamang.</string>
     <string name="sheet_read_only">Read-only ang mga XLS workbook: i-export ang mga value bilang CSV.</string>
     <string name="sheet_truncated">Ipinapakita ang unang %1$d row at %2$d column.</string>
     <string name="slides_hidden">nakatago</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Larawan</string>
     <string name="slides_outline_note">Ipinapakita ang mga slide bilang text at table; malapit na ang buong pag-render</string>
     <string name="pdf_encrypted">Protektado ng password ang PDF na ito.</string>
+    <string name="pdf_extract_page">I-save ang kasalukuyang pahina bilang PDF</string>
     <string name="pdf_pages">Mga pahina</string>
     <string name="pdf_bookmarks">Mga bookmark</string>
     <string name="pdf_attachments">Mga attachment</string>

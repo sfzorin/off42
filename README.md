@@ -22,7 +22,7 @@ See [Windows scope and limits](rust/README.md#implemented-scope-and-limits) for 
 | **PDF42** | reading, editing, signing PDFs | PDF, images | PDF (also signed, compressed, password-protected), DOCX, RTF, HTML, TXT, PNG/JPEG |
 | **DOC42** | rich documents and page layout | DOCX, DOC, RTF, ODT, Markdown, TXT, HTML | the same + PDF |
 | **XLS42** | spreadsheets, formulas and charts | XLSX, XLS (97–2003), ODS, CSV/TSV | XLSX, ODS, CSV, PDF |
-| **IMG42** | viewing and quick editing of images | JPEG, PNG, HEIC, AVIF, WebP, GIF, TIFF, PSD, RAW, SVG, PDF, … | writable original formats; PNG, JPEG, HEIC, TIFF, AVIF where supported |
+| **IMG42** | viewing and quick editing of images | JPEG, PNG, HEIC, AVIF, WebP, GIF, TIFF, PSD, RAW, SVG, PDF, … | writable original formats, lossless WebP, PNG, JPEG, HEIC, TIFF and AVIF where supported |
 | **PPT42** | presentations and slide shows | PPTX, ODP (PPT: a message suggesting conversion) | PPTX/ODP, POTX/OTP templates, PDF (slides, notes pages), PNG/JPEG, outline RTF/Markdown, MP4/MOV |
 | **SCN42** | scanning, page cleanup and OCR | scanners (USB, network, AirScan), iPhone/iPad camera, images, PDF | searchable PDF, PDF/A-style, multi-page TIFF, JPEG, PNG, HEIC, TXT/RTF |
 
@@ -78,6 +78,8 @@ or normal PDF export. Paper/printer tolerances still require a physical test. Ne
 available in English, Russian and Turkish; other interface languages currently use English fallback.
 
 ## Current status
+
+[Feature parity across the six platform editions](PARITY.md) tracks which editor actions are available, which file exchanges have been exercised and where compatibility work remains.
 
 This README describes the source as of **2026-11-08**. [Regression checks](#regression-checks) lists reproducible
 commands and coverage limits. Publishing source on GitHub does not update an installed app or imply a notarized
@@ -140,6 +142,8 @@ An iPad and iPhone app (`ios/`, SwiftUI over the same cores) does the same on iO
 not on the App Store yet; CI builds an unsigned archive and runs its tests on simulators. See [ios/README.md](ios/README.md).
 
 ## Build and install on macOS
+
+Distribution and format-test builds use the Rust toolchain alongside Xcode. `sh scripts/build-mac.sh --product IMG42` links the same lossless WebP encoder used by the other platforms. `build.sh` also links it in the sandboxed App Store edition.
 
 ```bash
 git clone https://github.com/sfzorin/off42.git && cd off42
@@ -1148,7 +1152,7 @@ PDF checks and records an explicit SKIP when either is missing. The checks use g
 do not need a physical scanner or XCTest, and do not open interactive windows:
 
 ```bash
-swift build
+sh scripts/build-mac.sh
 .build/debug/PDF42 --selftest
 .build/debug/XLS42 --selftest
 .build/debug/PPT42 --selftest
@@ -1266,7 +1270,7 @@ without visible windows. Run them in a normal logged-in macOS session when those
 Native interface checks require a logged-in macOS desktop and access to WindowServer:
 
 ```bash
-swift build
+sh scripts/build-mac.sh
 python3 scripts/audit-ui.py
 # Optional: only the behavioral checks, or screenshots for one app.
 python3 scripts/audit-ui.py --mode tests

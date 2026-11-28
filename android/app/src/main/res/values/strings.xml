@@ -6,6 +6,8 @@
     <string name="file_size" translatable="false">%1$s KB</string>
     <string name="nav_more">More</string>
     <string name="image_rotate">Rotate clockwise</string>
+    <string name="image_rotate_left">Rotate left</string>
+    <string name="image_flip_vertical">Flip vertically</string>
     <string name="image_flip">Flip horizontally</string>
     <string name="section_images">Images</string>
     <string name="discard_edits">“%1$s” has changes that were not downloaded. Close it and lose them?</string>
@@ -36,6 +38,7 @@
     <string name="doc_preview">Document preview</string>
     <string name="doc_convert_anyway">%1$s.\n\nConvert anyway? Styles, settings and other parts that %2$s cannot hold are left out; the text and supported formatting are kept.</string>
     <string name="sheet_values_csv">Sheet values as CSV</string>
+    <string name="sheet_signed_read_only">Read-only to preserve the digital signature.</string>
     <string name="sheet_read_only">XLS workbooks are read-only: export the values as CSV.</string>
     <string name="sheet_truncated">Showing the first %1$d rows and %2$d columns.</string>
     <string name="slides_hidden">hidden</string>
@@ -43,6 +46,7 @@
     <string name="slides_picture">Picture</string>
     <string name="slides_outline_note">Slides are shown as text and tables; full slide rendering is coming</string>
     <string name="pdf_encrypted">This PDF is password-protected.</string>
+    <string name="pdf_extract_page">Save current page as PDF</string>
     <string name="pdf_pages">Pages</string>
     <string name="pdf_bookmarks">Bookmarks</string>
     <string name="pdf_attachments">Attachments</string>

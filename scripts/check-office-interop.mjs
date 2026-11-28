@@ -59,23 +59,23 @@ function editWithClient(input, output, format, family) {
   }
 }
 
-function seedFile(format, family, path, cell, preserved) {
+function seedFile(format, family, path, cell) {
   const changes = { text: family === 'book' ? spreadsheet : stem };
   if (family === 'slides') Object.assign(changes, { title: slideTitle, notes });
   cli(['new', path('blank')]);
-  // Vendor metadata in an ODP must survive a same-format edit through the overlay writer.
-  let blank = path('blank');
-  if (preserved) {
-    const withMetadata = path('blank-with-metadata');
-    copyFileSync(blank, withMetadata);
-    packageCheck('add-opaque', withMetadata);
-    blank = withMetadata;
-  }
+  const blank = path('blank');
+  packageCheck('add-opaque', blank);
   cli(['field', 'set', blank, path('seed'), '0', ...cell], changes);
   let input = path('seed');
   if (family === 'doc') {
     cli(['edit', input, path('styled')], { command: 'apply_text_style', find: 'Смета', bold: true });
     input = path('styled');
+  }
+  if (family === 'book') {
+    const examples = path('formulas');
+    cli(['edit', input, examples], { command: 'set_cells', sheet: 0, range: 'A1:A2',
+      values: [['=HYPERLINK("https://example.org","OFF42")'], ['=INFO("recalc")']] });
+    input = examples;
   }
   return input;
 }
@@ -83,22 +83,39 @@ function seedFile(format, family, path, cell, preserved) {
 function check(format, family) {
   const path = name => join(root, name + '.' + format);
   const cell = family === 'book' ? ['C3'] : [];
-  const preserved = format === 'odp' && (mode === '--wasm' || mode === '--mobile');
-  const input = mode === '--from-mac' ? join(adapter, 'mac.' + format) : seedFile(format, family, path, cell, preserved);
+  const input = mode === '--from-mac' ? join(adapter, 'mac.' + format) : seedFile(format, family, path, cell);
   const output = path('returned');
   const didEdit = mode !== '--mac';
   editWithClient(input, output, format, family);
-  if (preserved) {
-    const copy = path('copy');
-    cli(['convert', output, copy]);
-    packageCheck('check-opaque', copy);
+  packageCheck('check-opaque', output);
+  if (mode === '--mac') {
+    assert(readFileSync(input).equals(readFileSync(output)), format + ' changed on an unedited save');
+    const changed = path('native-edited');
+    const native = (name, ...args) => execFileSync(join(resolve(adapter), name), args, { encoding: 'utf8' });
+    if (family === 'slides') {
+      native('PPT42', '--set-notes', output, changed, '1', notes + '!');
+      assert.equal(JSON.parse(cli(['field', 'get', changed, '0'])).notes, notes + '!');
+    } else if (family === 'book') {
+      native('XLS42', '--convert', output, changed, 'freeze');
+      assert.match(native('XLS42', '--info', changed), /frozen 3x1/);
+      const csv = join(root, format + '-calculated.csv');
+      native('XLS42', '--convert', changed, csv);
+      assert.match(readFileSync(csv, 'utf8'), /OFF42[^\n]*\nAutomatic/);
+    } else {
+      native('DOC42', '--replace', output, changed, '👩‍💻', '👩‍💻!');
+      assert.equal(JSON.parse(cli(['field', 'get', changed, '0'])).text, stem + '!');
+    }
+    packageCheck('check-opaque', changed);
   }
   if (corpus) copyFileSync(output, join(corpus, 'mac.' + format));
   const actual = JSON.parse(cli(['field', 'get', output, '0', ...cell]));
   assert.equal(actual.count, 1);
   if (family === 'book') {
     assert.equal(actual.text, didEdit ? '=20+23' : spreadsheet);
-    assert.equal(cli(['text', output]).trim(), didEdit ? '43' : '42');
+    const rows = cli(['text', output]).trim().split(/\r?\n/);
+    assert.equal(rows[0].trim(), 'OFF42');
+    assert.equal(rows[1].trim(), 'Automatic');
+    assert.equal(rows[2].trim(), didEdit ? '43' : '42');
   } else {
     assert.equal(actual.text, stem + (didEdit ? '!' : ''));
     if (family === 'doc') {
@@ -133,13 +150,21 @@ try {
   if (mode === '--from-mac') {
     copyFileSync(join(adapter, 'mac-picture.pptx'), seed);
   } else {
+    packageCheck('add-opaque', picture);
     cli(['field', 'set', picture, seed, '0'], { title: slideTitle, text: stem, notes });
   }
   editWithClient(seed, returned, 'pptx', 'slides');
   if (corpus) copyFileSync(returned, join(corpus, 'mac-picture.pptx'));
   packageCheck('check-picture', picture, returned);
+  packageCheck('check-opaque', returned);
   assert.equal(JSON.parse(cli(['field', 'get', returned, '0'])).text, stem + (mode === '--mac' ? '' : '!'));
   console.log('PPTX embedded picture survives a neighbouring text edit');
+  if (mode === '--mobile') {
+    const bridge = resolve(adapter);
+    execFileSync(bridge, [fileURLToPath(new URL('../rust/apps/pdf42/fixtures/page-export.pdf', import.meta.url)), join(root, 'page.pdf'), 'pdf']);
+    execFileSync(bridge, [fileURLToPath(new URL('../rust/crates/win42/fixtures/ocr-english.png', import.meta.url)), join(root, 'mirrored.webp'), 'image']);
+    console.log('Mobile PDF rotation and extraction, image transforms and WebP round trip OK');
+  }
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

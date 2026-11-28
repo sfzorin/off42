@@ -31,10 +31,20 @@ enum SpreadsheetFile {
         if let expected, detected != expected { throw ZipError.corrupt }
         switch detected {
         case .xls: return try XLSReader.read(data)
-        case .ods: return try ODS.read(data)
-        case .xlsx: return try XLSX.read(data)
+        case .ods, .xlsx:
+            let ods = detected == .ods
+            var workbook = ods ? try ODS.read(data) : try XLSX.read(data)
+            let reference = Calculator.recalculate(workbook)
+            workbook.packageSource = try OfficePackageSource(original: data, format: ods ? "ods" : "xlsx",
+                projection: ods ? ODS.write(reference) : XLSX.write(reference))
+            return workbook
         case .spreadsheetML: return try SpreadsheetML.read(data)
         case .csv: return XLSX.readCSV(data)
         }
+    }
+
+    static func writePackage(_ workbook: Workbook, ods: Bool) throws -> Data {
+        let bytes = ods ? ODS.write(workbook) : XLSX.write(workbook)
+        return try workbook.packageSource?.saving(bytes, as: ods ? "ods" : "xlsx") ?? bytes
     }
 }

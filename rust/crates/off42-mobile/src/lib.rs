@@ -118,7 +118,7 @@ pub fn file_kind(name: String) -> Option<FileKind> {
         "xlsx" | "ods" | "xls" | "csv" => FileKind::Spreadsheet,
         "pptx" | "odp" => FileKind::Presentation,
         "pdf" => FileKind::Pdf,
-        "png" | "jpg" | "jpeg" | "bmp" | "webp" => FileKind::Image,
+        "png" | "jpg" | "jpeg" | "bmp" | "webp" | "gif" => FileKind::Image,
         _ => return None,
     })
 }
@@ -131,7 +131,7 @@ pub fn save_formats(kind: FileKind) -> Vec<String> {
         FileKind::Spreadsheet => &["xlsx", "ods", "csv"],
         FileKind::Presentation => &["pptx", "odp"],
         FileKind::Pdf => &[],
-        FileKind::Image => &["png", "jpeg"],
+        FileKind::Image => api::RASTER_SAVE_FORMATS,
     };
     list.iter().map(|s| s.to_string()).collect()
 }
@@ -156,6 +156,7 @@ pub fn mime_type(extension: String) -> String {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "bmp" => "image/bmp",
+        "gif" => "image/gif",
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
@@ -351,6 +352,7 @@ pub struct FormField {
 pub struct PdfInfo {
     /// Password-protected: nothing else is read.
     pub encrypted: bool,
+    pub editable: bool,
     pub pages: u32,
     /// Title, Author, Subject, Keywords, Creator, Producer when present.
     pub metadata: Vec<MetadataEntry>,
@@ -364,6 +366,8 @@ pub struct PdfInfo {
 struct PdfInfoJson {
     encrypted: bool,
     #[serde(default)]
+    editable: bool,
+    #[serde(default)]
     pages: u32,
     #[serde(default)]
     metadata: serde_json::Map<String, serde_json::Value>,
@@ -373,6 +377,12 @@ struct PdfInfoJson {
     attachments: Vec<String>,
     #[serde(default)]
     form_fields: Vec<FormField>,
+}
+
+/// Rotate a page clockwise or extract it as a standalone PDF, using the shared page editor.
+#[uniffi::export]
+pub fn pdf_page_output(bytes: Vec<u8>, index: u32, extract: bool) -> Result<Vec<u8>> {
+    core(api::pdf_page_output(&bytes, index as usize, extract))
 }
 
 /// What pdf42 reads from a PDF: pages, metadata, bookmarks, attachments, form fields.
@@ -388,6 +398,7 @@ pub fn pdf_info(bytes: Vec<u8>) -> Result<PdfInfo> {
         .collect();
     Ok(PdfInfo {
         encrypted: info.encrypted,
+        editable: info.editable,
         pages: info.pages,
         metadata,
         bookmarks: info.bookmarks,

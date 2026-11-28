@@ -83,8 +83,7 @@ final class SheetDocument: NSDocument {
         if Self.isCSV(typeName) {
             return try XLSX.writeCSV(workbook.sheets[editor?.sheetIndex ?? 0], date1904: workbook.date1904)
         }
-        if typeName.contains("opendocument") || typeName.lowercased().hasSuffix("ods") { return ODS.write(workbook) }
-        return XLSX.write(workbook)
+        return try SpreadsheetFile.writePackage(workbook, ods: typeName.contains("opendocument") || typeName.lowercased().hasSuffix("ods"))
     }
 
     /// Applies an undoable change to the workbook, recalculates and refreshes the window.

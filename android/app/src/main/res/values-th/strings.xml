@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">เพิ่มเติม</string>
     <string name="image_rotate">หมุนตามเข็มนาฬิกา</string>
+    <string name="image_rotate_left">หมุนซ้าย</string>
+    <string name="image_flip_vertical">พลิกแนวตั้ง</string>
     <string name="image_flip">พลิกแนวนอน</string>
     <string name="section_images">รูปภาพ</string>
     <string name="discard_edits">“%1$s” มีการเปลี่ยนแปลงที่ยังไม่ได้ดาวน์โหลด ปิดและทิ้งการเปลี่ยนแปลงหรือไม่</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">ตัวอย่างเอกสาร</string>
     <string name="doc_convert_anyway">%1$s\n\nต้องการแปลงต่อหรือไม่ สไตล์ การตั้งค่า และส่วนอื่นๆ ที่ %2$s เก็บไว้ไม่ได้จะถูกตัดออก ส่วนข้อความและการจัดรูปแบบที่รองรับจะยังคงอยู่</string>
     <string name="sheet_values_csv">ค่าในชีตเป็น CSV</string>
+    <string name="sheet_signed_read_only">เปิดสมุดงานแบบอ่านอย่างเดียวเพื่อรักษาลายเซ็นดิจิทัล</string>
     <string name="sheet_read_only">เวิร์กบุ๊ก XLS เป็นแบบอ่านอย่างเดียว ให้ส่งออกค่าเป็น CSV</string>
     <string name="sheet_truncated">แสดง %1$d แถวและ %2$d คอลัมน์แรก</string>
     <string name="slides_hidden">ซ่อนอยู่</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">รูปภาพ</string>
     <string name="slides_outline_note">สไลด์แสดงเป็นข้อความและตาราง การแสดงผลสไลด์เต็มรูปแบบกำลังจะมา</string>
     <string name="pdf_encrypted">PDF นี้มีการป้องกันด้วยรหัสผ่าน</string>
+    <string name="pdf_extract_page">บันทึกหน้าปัจจุบันเป็น PDF</string>
     <string name="pdf_pages">หน้า</string>
     <string name="pdf_bookmarks">บุ๊กมาร์ก</string>
     <string name="pdf_attachments">ไฟล์แนบ</string>

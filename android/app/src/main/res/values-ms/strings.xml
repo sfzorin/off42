@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Lagi</string>
     <string name="image_rotate">Putar ikut arah jam</string>
+    <string name="image_rotate_left">Putar Kiri</string>
+    <string name="image_flip_vertical">Balik Menegak</string>
     <string name="image_flip">Balikkan mendatar</string>
     <string name="section_images">Imej</string>
     <string name="discard_edits">“%1$s” mempunyai perubahan yang belum dimuat turun. Tutup dan hilangkan perubahan itu?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Pratonton dokumen</string>
     <string name="doc_convert_anyway">%1$s.\n\nTukar juga? Gaya, tetapan dan bahagian lain yang tidak dapat disimpan oleh %2$s akan ditinggalkan; teks dan pemformatan yang disokong dikekalkan.</string>
     <string name="sheet_values_csv">Nilai helaian sebagai CSV</string>
+    <string name="sheet_signed_read_only">Buku kerja dibuka untuk bacaan sahaja bagi mengekalkan tandatangan digital.</string>
     <string name="sheet_read_only">Buku kerja XLS adalah baca sahaja: eksport nilainya sebagai CSV.</string>
     <string name="sheet_truncated">Memaparkan %1$d baris dan %2$d lajur pertama.</string>
     <string name="slides_hidden">tersembunyi</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Gambar</string>
     <string name="slides_outline_note">Slaid dipaparkan sebagai teks dan jadual; paparan slaid penuh akan datang</string>
     <string name="pdf_encrypted">PDF ini dilindungi kata laluan.</string>
+    <string name="pdf_extract_page">Simpan halaman semasa sebagai PDF</string>
     <string name="pdf_pages">Halaman</string>
     <string name="pdf_bookmarks">Penanda buku</string>
     <string name="pdf_attachments">Lampiran</string>

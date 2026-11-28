@@ -91,7 +91,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxcursor-dev libxrandr-dev \
             libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers \
-            fonts-noto-cjk fonts-noto-core
+            fonts-noto-cjk fonts-noto-core tesseract-ocr tesseract-ocr-eng poppler-utils
       - uses: actions/cache@v4
         with:
           path: |
@@ -101,6 +101,8 @@ jobs:
           restore-keys: linux-shots-${{ hashFiles('rust/Cargo.lock') }}-
       - name: Provide pinned Linux PDFium for the UI tests
         run: python3 scripts/fetch-pdfium.py --linux target/debug/deps
+      - name: Recognize an invoice and read its searchable PDF through the Linux app
+        run: cargo test --locked -p scn42 recognize_scan_and_export_searchable_pdf_from_menus -- --ignored
       - name: Render the Linux app windows
         env:
           OFF42_SHOTS_DIR: ${{ github.workspace }}/rust/build/linux-ui-shots
@@ -163,9 +165,10 @@ jobs:
           XLSX/ODS/CSV and PPTX/ODP, export them to plain-layout PDF, print text, merge and extract PDF pages, make
           QR/Data Matrix/Code 128/Aztec barcodes and A4 label sheets, render 97 product and conformity marks, and
           generate handwritten signatures and stamps (\`off42 --help\`).
-          PDF42, DOC42, XLS42, PPT42, IMG42 and SCN42 are also included as rough experimental windows (X11 or Wayland):
-          item list, text or cell table, image preview, commands and Save As. Page canvases, rich-text editing,
-          printing, scanning, OCR, PDF rendering and signing are Windows/macOS only for now.
+          PDF42, DOC42, XLS42, PPT42, IMG42 and SCN42 include desktop windows for X11 and Wayland.
+          PDF42 renders pages with PDFium and extracts individual pages. DOC42 displays styled text, tables and images.
+          SCN42 can recognize imported pages with an installed Tesseract language pack and export a searchable PDF.
+          The Linux interface still lacks system printing and scanner acquisition.
 
           Extract the archive and run an app, or run \`./install.sh\` to add desktop entries for the current user.
           The executables are unsigned and need glibc, OpenGL and X11 or Wayland.

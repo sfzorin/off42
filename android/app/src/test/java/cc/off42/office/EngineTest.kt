@@ -39,6 +39,27 @@ class EngineTest {
     }
 
     @Test
+    fun rasterDirectionsWorkThroughKotlin() {
+        val source = java.awt.image.BufferedImage(3, 2, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        source.setRGB(0, 0, 0xffff0000.toInt())
+        source.setRGB(2, 1, 0xff00ff00.toInt())
+        val original = java.io.ByteArrayOutputStream().use {
+            javax.imageio.ImageIO.write(source, "png", it)
+            it.toByteArray()
+        }
+        fun edit(action: String) = javax.imageio.ImageIO.read(
+            cc.off42.mobile.imageOutput(original, action, "png").inputStream())
+        val left = edit("rotate_left")
+        assertEquals(2, left.width)
+        assertEquals(3, left.height)
+        assertEquals(source.getRGB(0, 0), left.getRGB(0, 2))
+        assertEquals(source.getRGB(2, 1), left.getRGB(1, 0))
+        val vertical = edit("flip_vertical")
+        assertEquals(source.getRGB(0, 0), vertical.getRGB(0, 1))
+        assertEquals(source.getRGB(2, 1), vertical.getRGB(2, 0))
+    }
+
+    @Test
     fun columnNamesAndNumbers() {
         assertEquals("A", columnName(0))
         assertEquals("Z", columnName(25))

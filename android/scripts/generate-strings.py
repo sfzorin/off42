@@ -28,6 +28,8 @@ FOLDERS = {"en": "values", "id": "values-in", "fil": "values-b+fil", "zh-Hans": 
 WEB_STRINGS = {
     "nav_more": ("bar.more", []),
     "image_rotate": ("images.rotate", []),
+    "image_rotate_left": ("images.rotateLeft", []),
+    "image_flip_vertical": ("images.flipVertical", []),
     "image_flip": ("images.flip", []),
     "section_images": ("nav.images", []),
     "discard_edits": ("edit.discard", [("name", "s")]),
@@ -58,6 +60,7 @@ WEB_STRINGS = {
     "doc_preview": ("doc.preview", []),
     "doc_convert_anyway": ("doc.convertAnyway", [("error", "s"), ("format", "s")]),
     "sheet_values_csv": ("sheet.valuesCsv", []),
+    "sheet_signed_read_only": ("sheet.signedReadOnly", []),
     "sheet_read_only": ("sheet.readOnly", []),
     "sheet_truncated": ("sheet.truncated", [("rows", "d"), ("columns", "d")]),
     "slides_hidden": ("slides.hidden", []),
@@ -66,6 +69,7 @@ WEB_STRINGS = {
 
     "slides_outline_note": ("slides.outlineNote", []),
     "pdf_encrypted": ("pdf.encrypted", []),
+    "pdf_extract_page": ("pdf.extractPage", []),
     "pdf_pages": ("pdf.pages", []),
     "pdf_bookmarks": ("pdf.bookmarks", []),
     "pdf_attachments": ("pdf.attachments", []),

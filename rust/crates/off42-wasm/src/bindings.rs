@@ -195,6 +195,10 @@ pub fn stamp_png(template: &str, values: &str, ink: &str, impression: &str, pixe
 pub fn presentation_create(slides: &str, format: &str) -> JsResult<Vec<u8>> {
     js(crate::media::presentation_create(slides, format))
 }
+#[wasm_bindgen(js_name = imageSaveFormats)]
+pub fn image_save_formats() -> Vec<String> {
+    suite42_app::office::RASTER_SAVE_FORMATS.iter().map(|s| s.to_string()).collect()
+}
 #[wasm_bindgen(js_name = imageOpen)]
 pub fn image_open(bytes: &[u8]) -> JsResult<u32> { js(crate::media::image_open(bytes)) }
 #[wasm_bindgen(js_name = imageEdit)]

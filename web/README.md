@@ -88,7 +88,7 @@ English text appears before another language.
 ### Limitations
 
 - New and imported presentations support slide titles, body text, speaker notes, adding slides and PPTX/ODP downloads. Imported layouts use outline cards with embedded raster pictures. PDFs support page rotation and single-page extraction. Older XLS workbooks open for viewing.
-- The image editor opens individual PNG, JPEG, BMP and still WebP images. It rotates, flips and exports them using IMG42, with Undo and Redo. Animated images require the native app.
+- The image editor opens and exports PNG, JPEG, BMP, still WebP and single-frame GIF. It rotates in either direction and flips on either axis using IMG42, with Undo and Redo. Animated images require the native app.
 - Documents: no editing of tables, pictures, headers/footers, fonts, sizes or colours (they are shown and kept); no
   tracked changes — documents that have them are view-only. Headings are saved as outline levels (Word's navigation
   pane and tables of contents see them; a new DOCX has no heading styles, so Word may show them in the body style while

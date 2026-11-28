@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">المزيد</string>
     <string name="image_rotate">تدوير باتجاه عقارب الساعة</string>
+    <string name="image_rotate_left">تدوير لليسار</string>
+    <string name="image_flip_vertical">قلب رأسي</string>
     <string name="image_flip">قلب أفقيًا</string>
     <string name="section_images">الصور</string>
     <string name="discard_edits">يحتوي «%1$s» على تغييرات لم تُنزَّل. هل تريد إغلاقه وفقدانها؟</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">معاينة المستند</string>
     <string name="doc_convert_anyway">%1$s.\n\nهل تريد التحويل على أي حال؟ ستُستبعد الأنماط والإعدادات والأجزاء الأخرى التي لا يستطيع %2$s الاحتفاظ بها، ويُحتفظ بالنص والتنسيق المدعوم.</string>
     <string name="sheet_values_csv">قيم الورقة بتنسيق CSV</string>
+    <string name="sheet_signed_read_only">فُتح المصنف للقراءة فقط للحفاظ على التوقيع الرقمي.</string>
     <string name="sheet_read_only">مصنفات XLS للقراءة فقط: صدّر القيم بتنسيق CSV.</string>
     <string name="sheet_truncated">يُعرض بداية الورقة فقط — الصفوف: %1$d، الأعمدة: %2$d.</string>
     <string name="slides_hidden">مخفية</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">صورة</string>
     <string name="slides_outline_note">تُعرض الشرائح كنصوص وجداول؛ العرض الكامل للشرائح قادم قريبًا</string>
     <string name="pdf_encrypted">ملف PDF هذا محمي بكلمة مرور.</string>
+    <string name="pdf_extract_page">حفظ الصفحة الحالية كملف PDF</string>
     <string name="pdf_pages">الصفحات</string>
     <string name="pdf_bookmarks">الإشارات المرجعية</string>
     <string name="pdf_attachments">المرفقات</string>

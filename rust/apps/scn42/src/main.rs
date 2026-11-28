@@ -1576,6 +1576,50 @@ mod rescan_tests {
 #[cfg(all(test, not(windows)))]
 mod linux_window {
     #[test]
+    #[ignore = "requires Tesseract with English data and pdftotext"]
+    fn recognize_scan_and_export_searchable_pdf_from_menus() {
+        use egui42::testing::egui_kittest::kittest::{NodeT as _, Queryable};
+        use suite42_app::App;
+
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("invoice.scn42");
+        let image = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/win42/fixtures/ocr-english.png");
+        let mut scan = super::new_scn();
+        scan.import_open(&image).unwrap();
+        scan.save(&project).unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::new_scn()), Some(&project), false);
+        window.get_by_label("Recognize Text...").click();
+        window.run_steps(3);
+        window.get_by_label("OK").click();
+        let start = std::time::Instant::now();
+        loop {
+            window.run_steps(2);
+            if !window.get_by_label("Undo").accesskit_node().is_disabled() { break; }
+            assert!(start.elapsed().as_secs() < 30, "recognition did not create an undoable edit");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        window.get_by_label("Save").click();
+        window.run_steps(3);
+        let reopened = scn42_core::ScanDocument::open_project(&project).unwrap();
+        assert!(reopened.recognized_text().contains("1234567890"));
+
+        window.get_by_label("File").click();
+        window.run_steps(3);
+        let menu = window.get_all_by_label_contains("Save as").last().unwrap().rect();
+        window.hover_at(menu.center());
+        window.run_steps(4);
+        window.get_by_label_contains("Export PDF...").click();
+        window.run_steps(3);
+        window.get_all_by_label("Save").last().unwrap().click();
+        window.run_steps(3);
+        let pdf = dir.path().read_dir().unwrap().filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .find(|path| path.extension().is_some_and(|ext| ext == "pdf")).unwrap();
+        let text = std::process::Command::new("pdftotext").arg(pdf).arg("-").output().unwrap();
+        assert!(text.status.success());
+        assert!(String::from_utf8(text.stdout).unwrap().contains("1234567890"));
+    }
+
+    #[test]
     fn linux_window_states() {
         let dir = std::env::temp_dir().join(format!("off42-ui-{}-{}", env!("CARGO_PKG_NAME"), std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

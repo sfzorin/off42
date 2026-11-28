@@ -4,6 +4,9 @@ import PackageDescription
 // App extensions start in NSExtensionMain instead of main.
 let extensionEntry = ["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"]
 
+// Distribution builds use scripts/build-mac.sh to link the shared Rust image codec.
+let imageLibrary = Context.environment["OFF42_MAC_IMAGE_LIBRARY"]
+
 // Suite42: PDF42, DOC42, XLS42, IMG42, PPT42, SCN42. Every app shares Kit42 (menus, toolbar, look, localization).
 let package = Package(
     name: "Suite42",
@@ -30,7 +33,10 @@ let package = Package(
         .executableTarget(name: "PDF42", dependencies: ["Kit42"], path: "Sources/PDF42"),
         .executableTarget(name: "XLS42", dependencies: ["Kit42"], path: "Sources/XLS42"),
         .executableTarget(name: "DOC42", dependencies: ["Kit42"], path: "Sources/DOC42"),
-        .executableTarget(name: "IMG42", dependencies: ["Kit42"], path: "Sources/IMG42"),
+        .systemLibrary(name: "COff42Image", path: "Sources/COff42Image"),
+        .executableTarget(name: "IMG42", dependencies: imageLibrary == nil ? ["Kit42"] : ["Kit42", "COff42Image"],
+                          path: "Sources/IMG42", swiftSettings: imageLibrary == nil ? [] : [.define("OFF42_MAC_IMAGE_CORE")],
+                          linkerSettings: imageLibrary.map { [.unsafeFlags([$0])] } ?? []),
         .executableTarget(name: "PPT42", dependencies: ["Kit42"], path: "Sources/PPT42"),
         .executableTarget(name: "SCN42", dependencies: ["Kit42"], path: "Sources/SCN42"),
         .executableTarget(name: "P11Bridge42", path: "Sources/P11Bridge42"),

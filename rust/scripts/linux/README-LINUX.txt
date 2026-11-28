@@ -18,6 +18,8 @@ a bundled PDFium viewer, a Commands menu, Export (file actions) and Save As (the
 
 PDF42 shows PDF pages offline and exports selected pages to a ZIP of PNG or JPEG images. Keep libpdfium.so next to the executables.
 DOC42 displays styled paragraphs, headings, tables and pictures. Click editable text in a paragraph or table cell to change it.
+In SCN42, open a scanned image and use Recognize Text with an installed Tesseract executable and language pack.
+Save the scan project to keep the recognized words, or choose File → Save as → Export PDF to create a searchable PDF.
 
 App command line (every app):
   --convert IN OUT     open IN and save OUT, e.g. DOC42 --convert notes.md notes.docx

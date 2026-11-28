@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Mehr</string>
     <string name="image_rotate">Im Uhrzeigersinn drehen</string>
+    <string name="image_rotate_left">Nach links drehen</string>
+    <string name="image_flip_vertical">Vertikal spiegeln</string>
     <string name="image_flip">Horizontal spiegeln</string>
     <string name="section_images">Bilder</string>
     <string name="discard_edits">„%1$s“ hat Änderungen, die nicht heruntergeladen wurden. Schließen und die Änderungen verwerfen?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Dokumentvorschau</string>
     <string name="doc_convert_anyway">%1$s.\n\nTrotzdem konvertieren? Formatvorlagen, Einstellungen und andere Teile, die %2$s nicht aufnehmen kann, entfallen; der Text und die unterstützte Formatierung bleiben erhalten.</string>
     <string name="sheet_values_csv">Blattwerte als CSV</string>
+    <string name="sheet_signed_read_only">Zum Erhalt der digitalen Signatur ist die Arbeitsmappe schreibgeschützt.</string>
     <string name="sheet_read_only">XLS-Arbeitsmappen sind schreibgeschützt: Exportiere die Werte als CSV.</string>
     <string name="sheet_truncated">Angezeigt werden die ersten %1$d Zeilen und %2$d Spalten.</string>
     <string name="slides_hidden">ausgeblendet</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Bild</string>
     <string name="slides_outline_note">Folien werden als Text und Tabellen gezeigt; die vollständige Darstellung folgt</string>
     <string name="pdf_encrypted">Dieses PDF ist passwortgeschützt.</string>
+    <string name="pdf_extract_page">Aktuelle Seite als PDF speichern</string>
     <string name="pdf_pages">Seiten</string>
     <string name="pdf_bookmarks">Lesezeichen</string>
     <string name="pdf_attachments">Anhänge</string>

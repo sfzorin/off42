@@ -62,7 +62,7 @@ fun SpreadsheetViewer(viewModel: Off42ViewModel, file: OpenedFile, workbook: Wor
                 Text(stringResource(R.string.sheet_values_csv))
             }
         }) { viewModel.saveAs(file, it) }
-        if (workbook.readOnly) Note(stringResource(R.string.sheet_read_only))
+        if (workbook.readOnly) Note(stringResource(if (file.extension == "xls") R.string.sheet_read_only else R.string.sheet_signed_read_only))
         if (sheet.truncated) Note(stringResource(R.string.sheet_truncated, MAX_ROWS, MAX_COLS))
         if (workbook.sheets.size > 1) {
             PrimaryScrollableTabRow(selectedTabIndex = current, edgePadding = 8.dp) {

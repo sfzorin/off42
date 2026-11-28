@@ -4,7 +4,7 @@ use crate::CellContent;
 pub(super) fn scalar_handles(n: &str) -> bool {
     matches!(
         n,
-        "NA" | "ISLOGICAL"
+        "INFO" | "NA" | "ISLOGICAL"
             | "ISERR"
             | "ISEVEN"
             | "ISODD"
@@ -74,6 +74,23 @@ fn scalar(arg: &Arg) -> Value {
         _ => Value::Error("#VALUE!"),
     }
 }
+pub(super) fn workbook_info(args: &[Arg], sheets: usize) -> Value {
+    let [arg] = args else { return Value::Error("#VALUE!") };
+    let key = match arg.scalar() {
+        Ok(value) => value.display().to_ascii_lowercase(),
+        Err(error) => return Value::Error(error),
+    };
+    match key.as_str() {
+        "numfile" => finite(sheets as f64),
+        "recalc" => Value::Text("Automatic".into()),
+        "origin" => Value::Text("$A:$A$1".into()),
+        "release" => Value::Text(env!("CARGO_PKG_VERSION").into()),
+        "system" if cfg!(target_os = "macos") => Value::Text("mac".into()),
+        "system" if cfg!(target_os = "windows") => Value::Text("pcdos".into()),
+        _ => Value::Error("#VALUE!"),
+    }
+}
+
 pub(super) fn call(n: &str, a: &[Arg]) -> Value {
     if n == "NA" {
         return Value::Error(if a.is_empty() { "#N/A" } else { "#VALUE!" });

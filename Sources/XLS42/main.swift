@@ -31,7 +31,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--roundtrip"), CommandLine.argu
             print("  \(ref.a1) \(c.input.prefix(50)) → \(NumberFormat.format(c.value, c.style.numberFormat, date1904: wb.date1904).text)")
         }
     }
-    try XLSX.write(wb).write(to: URL(fileURLWithPath: args[i + 2]))
+    try SpreadsheetFile.writePackage(wb, ods: false).write(to: URL(fileURLWithPath: args[i + 2]))
     exit(0)
 }
 
@@ -81,9 +81,9 @@ if let i = CommandLine.arguments.firstIndex(of: "--convert"), CommandLine.argume
     let data: Data
     switch out.pathExtension.lowercased() {
     case "xml": data = try SpreadsheetML.write(wb)
-    case "ods": data = ODS.write(wb)
+    case "ods": data = try SpreadsheetFile.writePackage(wb, ods: true)
     case "csv": data = try SheetExport.csv(wb.sheets[0], delimiter: ",", bom: true, date1904: wb.date1904)
-    default: data = XLSX.write(wb)
+    default: data = try SpreadsheetFile.writePackage(wb, ods: false)
     }
     try data.write(to: out)
     print("\(out.pathExtension): \(data.count) bytes")

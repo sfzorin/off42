@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Altro</string>
     <string name="image_rotate">Ruota in senso orario</string>
+    <string name="image_rotate_left">Ruota a sinistra</string>
+    <string name="image_flip_vertical">Capovolgi verticalmente</string>
     <string name="image_flip">Rifletti orizzontalmente</string>
     <string name="section_images">Immagini</string>
     <string name="discard_edits">«%1$s» ha modifiche non scaricate. Chiuderlo e perderle?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Anteprima del documento</string>
     <string name="doc_convert_anyway">%1$s.\n\nConvertire comunque? Stili, impostazioni e altre parti che %2$s non può contenere vengono omessi; il testo e la formattazione supportata vengono mantenuti.</string>
     <string name="sheet_values_csv">Valori del foglio in CSV</string>
+    <string name="sheet_signed_read_only">La cartella di lavoro è in sola lettura per preservare la firma digitale.</string>
     <string name="sheet_read_only">Le cartelle di lavoro XLS sono di sola lettura: esporta i valori in CSV.</string>
     <string name="sheet_truncated">Sono mostrate le prime %1$d righe e %2$d colonne.</string>
     <string name="slides_hidden">nascosta</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Immagine</string>
     <string name="slides_outline_note">Le diapositive sono mostrate come testo e tabelle; la visualizzazione completa arriverà presto</string>
     <string name="pdf_encrypted">Questo PDF è protetto da password.</string>
+    <string name="pdf_extract_page">Salva la pagina corrente come PDF</string>
     <string name="pdf_pages">Pagine</string>
     <string name="pdf_bookmarks">Segnalibri</string>
     <string name="pdf_attachments">Allegati</string>

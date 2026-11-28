@@ -230,6 +230,9 @@ impl SpreadsheetSession {
                 })
                 .collect();
         }
+        if self.book.is_signed() {
+            return Err("The signed workbook is read-only to preserve its digital signature.".into());
+        }
         if self.book.is_read_only() {
             return Err("XLS workbooks are read-only: save the values as CSV or open an XLSX or ODS copy.".into());
         }
@@ -329,7 +332,7 @@ impl SpreadsheetSession {
         Ok(json!({
             "kind": "spreadsheet",
             "editable": !read_only,
-            "reason": if read_only { Some("XLS workbooks are read-only: export the values as CSV.") } else { None },
+            "reason": if self.book.is_signed() { Some("The signed workbook is read-only to preserve its digital signature.") } else if read_only { Some("XLS workbooks are read-only: export the values as CSV.") } else { None },
             "readOnly": read_only,
             "sheets": sheets.iter().map(|(_, name)| json!({ "name": name })).collect::<Vec<_>>(),
             "active": active,

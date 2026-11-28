@@ -1,3 +1,4 @@
+import PDFKit
 import UIKit
 import XCTest
 
@@ -307,6 +308,14 @@ final class AppUITests: XCTestCase {
         wait("pdf-info-pages")
         XCTAssertTrue(app.staticTexts["Pages"].exists)
         wait("done").tap()
+        wait("pdf-page-actions").tap()
+        menuItem("pdf-rotate", label: "Rotate clockwise").tap()
+        waitUntil(20, "rotation did not finish") { self.element("pdf-page-actions").isEnabled }
+        wait("pdf-page-actions").tap()
+        menuItem("pdf-extract", label: "Save current page as PDF").tap()
+        let extracted = PDFDocument(data: written("sample-1.pdf"))
+        XCTAssertEqual(extracted?.pageCount, 1)
+        XCTAssertEqual(extracted?.page(at: 0)?.rotation, 90)
     }
 
     func testSaveAsConvertsThroughTheSaveFlow() {

@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Lainnya</string>
     <string name="image_rotate">Putar searah jarum jam</string>
+    <string name="image_rotate_left">Putar Kiri</string>
+    <string name="image_flip_vertical">Balik Vertikal</string>
     <string name="image_flip">Balik horizontal</string>
     <string name="section_images">Gambar</string>
     <string name="discard_edits">“%1$s” memiliki perubahan yang belum diunduh. Tutup dan buang perubahan?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Pratinjau dokumen</string>
     <string name="doc_convert_anyway">%1$s.\n\nTetap konversi? Gaya, pengaturan, dan bagian lain yang tidak dapat disimpan oleh %2$s akan dihilangkan; teks dan format yang didukung tetap dipertahankan.</string>
     <string name="sheet_values_csv">Nilai sheet sebagai CSV</string>
+    <string name="sheet_signed_read_only">Buku kerja dibuka hanya-baca untuk mempertahankan tanda tangan digital.</string>
     <string name="sheet_read_only">Workbook XLS hanya dapat dibaca: ekspor nilainya sebagai CSV.</string>
     <string name="sheet_truncated">Menampilkan %1$d baris dan %2$d kolom pertama.</string>
     <string name="slides_hidden">tersembunyi</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Gambar</string>
     <string name="slides_outline_note">Slide ditampilkan sebagai teks dan tabel; tampilan slide lengkap segera hadir</string>
     <string name="pdf_encrypted">PDF ini dilindungi kata sandi.</string>
+    <string name="pdf_extract_page">Simpan halaman ini sebagai PDF</string>
     <string name="pdf_pages">Halaman</string>
     <string name="pdf_bookmarks">Penanda</string>
     <string name="pdf_attachments">Lampiran</string>

@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Ещё</string>
     <string name="image_rotate">Повернуть по часовой стрелке</string>
+    <string name="image_rotate_left">Повернуть влево</string>
+    <string name="image_flip_vertical">Отразить по вертикали</string>
     <string name="image_flip">Отразить по горизонтали</string>
     <string name="section_images">Изображения</string>
     <string name="discard_edits">В «%1$s» есть изменения, которые не были скачаны. Закрыть и потерять их?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Предпросмотр документа</string>
     <string name="doc_convert_anyway">%1$s.\n\nВсё равно конвертировать? Стили, настройки и другие части, которые %2$s не может хранить, будут опущены; текст и поддерживаемое форматирование сохранятся.</string>
     <string name="sheet_values_csv">Значения листа в CSV</string>
+    <string name="sheet_signed_read_only">Книга открыта для чтения, чтобы сохранить цифровую подпись.</string>
     <string name="sheet_read_only">Книги XLS доступны только для чтения: экспортируйте значения в CSV.</string>
     <string name="sheet_truncated">Показано начало листа — строк: %1$d, столбцов: %2$d.</string>
     <string name="slides_hidden">скрыт</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Изображение</string>
     <string name="slides_outline_note">Слайды показаны как текст и таблицы; полноценная отрисовка появится позже</string>
     <string name="pdf_encrypted">Этот PDF защищён паролем.</string>
+    <string name="pdf_extract_page">Сохранить текущую страницу в PDF</string>
     <string name="pdf_pages">Страницы</string>
     <string name="pdf_bookmarks">Закладки</string>
     <string name="pdf_attachments">Вложения</string>

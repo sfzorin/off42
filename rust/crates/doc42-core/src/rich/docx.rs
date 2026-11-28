@@ -773,22 +773,37 @@ fn allowed(n: roxmltree::Node<'_, '_>, names: &[&str]) -> Result<(), Error> {
     }
     Ok(())
 }
+// A package producer can attach custom XML or binary data outside Word's model.
+// These auxiliary parts travel in docx_parts together with their original OPC registry.
+fn auxiliary_part(name: &str) -> bool {
+    let first = name.split('/').next().unwrap_or_default();
+    !["word", "_rels", "_xmlsignatures", "[content_types].xml"]
+        .iter()
+        .any(|reserved| first.eq_ignore_ascii_case(reserved))
+}
+
 fn safe_part_name(name: &str) -> bool {
     !name.contains("..")
-        && !name.starts_with('/')
-        && ([
-            "[Content_Types].xml",
-            "_rels/.rels",
-            "word/document.xml",
-            "word/styles.xml",
-            "word/stylesWithEffects.xml",
-            "word/numbering.xml",
-            "word/settings.xml",
-            "word/fontTable.xml",
-            "word/webSettings.xml",
-            "word/_rels/document.xml.rels",
-        ]
-        .contains(&name)
+        && !name.contains(['\\', ':'])
+        && !name.chars().any(char::is_control)
+        && !name.split('/').any(|p| p.is_empty() || p == ".")
+        && !["%2e", "%2f", "%5c", "%00"]
+            .iter()
+            .any(|v| name.to_ascii_lowercase().contains(v))
+        && (auxiliary_part(name)
+            || [
+                "[Content_Types].xml",
+                "_rels/.rels",
+                "word/document.xml",
+                "word/styles.xml",
+                "word/stylesWithEffects.xml",
+                "word/numbering.xml",
+                "word/settings.xml",
+                "word/fontTable.xml",
+                "word/webSettings.xml",
+                "word/_rels/document.xml.rels",
+            ]
+            .contains(&name)
             || name.starts_with("docProps/")
             || name.starts_with("word/theme/")
             || name.starts_with("word/media/")
@@ -841,6 +856,16 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
             .filter(|n| n.is_element() && n.tag_name().name() == "Relationship")
         {
             let t = r.attribute("Type").unwrap_or("");
+            if r.attribute("TargetMode").unwrap_or("Internal") == "Internal" {
+                if let Some(part) = r
+                    .attribute("Target")
+                    .and_then(|path| path.strip_prefix("../").or_else(|| path.strip_prefix('/')))
+                {
+                    if auxiliary_part(part) && parts.contains_key(part) {
+                        continue;
+                    }
+                }
+            }
             if ![
                 "/styles",
                 "/settings",

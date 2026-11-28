@@ -43,10 +43,10 @@ QL_TYPES=(
 if [[ "${SUITE42_APP_STORE:-}" == "1" ]]; then
   [[ "$INSTALL" == "install" ]] && { echo "The App Store variant is not installed by build.sh" >&2; exit 1; }
   PRODUCTS=.build/app-store/release
-  swift build -c release --scratch-path .build/app-store -Xswiftc -DAPP_STORE
+  sh scripts/build-mac.sh -c release --scratch-path .build/app-store -Xswiftc -DAPP_STORE
 else
   PRODUCTS=.build/release
-  swift build -c release
+  sh scripts/build-mac.sh -c release
 fi
 
 # P11Bridge42 hosts the user's smart-card PKCS#11 module out of process. It is universal so that an Intel-only module

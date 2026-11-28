@@ -4,7 +4,7 @@ Status: agreed by the project owner on 2026-11-26. Changing a decision needs the
 
 ## 1. Where we are
 
-off42 has two independent implementations of the same six apps (PDF42, DOC42, XLS42, PPT42, IMG42, SCN42):
+OFF42 has six editor families (PDF42, DOC42, XLS42, PPT42, IMG42, SCN42). Their file engines and interfaces are at different stages of migration.
 
 | Part | Technology | Size | Notes |
 | --- | --- | --- | --- |
@@ -15,11 +15,13 @@ off42 has two independent implementations of the same six apps (PDF42, DOC42, XL
 | — Windows UI | `rust/crates/win42` | ~16k lines | Win32 shell only (windows, dialogs, drawing, clipboard, PDFium loading, OCR engine, spelling, theme); re-exports the `suite42-app` contract under its old names |
 | — app crates | `rust/apps/*` | ~23k lines | Win32 wiring of each app model; PDFium, WinRT, CryptoAPI, WIA and Windows OCR bindings |
 | Website | Node generator (`website/`), Cloudflare | — | 20 languages |
-| Linux | PR #4, paused | — | egui host + `off42` CLI over the Rust cores |
-| Web | `web/`, `rust/crates/off42-wasm`, `rust/crates/edit42` | — | off42.cc/app (phase 3); documents and spreadsheets editable (phase 8, stage 2) |
+| Linux | Rust, egui | — | Six desktop editors and the `off42` CLI over the Rust cores |
+| Web | TypeScript, WebAssembly | — | Document, spreadsheet, presentation, PDF and image tools over the shared Rust cores |
+| Android and iPadOS | Kotlin/Compose and SwiftUI, UniFFI | — | Two native interfaces to `off42-mobile` and its shared Rust services |
 
-Every feature is written twice, once in Swift and once in Rust. `rust/PARITY.md` tracks the drift, and some
-ports (for example `marks42`) must stay bit-identical to Swift by hand.
+Most AppKit file operations still use Swift implementations. IMG42 now uses the shared Rust WebP encoder.
+The [feature matrix](PARITY.md) compares all six platforms, including operations present only outside the Mac.
+The [Windows audit](rust/PARITY.md) records the detailed history of that port.
 
 ## 2. Decisions
 
@@ -187,10 +189,10 @@ The format crates own the document model, edits, calculation, import and seriali
 
 ### Compatibility checks and next migration steps
 
-1. For a shared feature, exercise a real client saving and another opening the result. The six-format exchange test covers styled Unicode text, formulas and calculated values, slide text and notes. An independent ZIP/XML reader follows the picture relationship after an adjacent text edit and compares the original image bytes. The web and mobile tests also check that an additional ODP package part survives a text edit. The macOS formats workflow hands the actual files produced by Swift to native Linux and Windows jobs that reopen, edit and check them. See [the executable test](scripts/check-office-interop.mjs).
+1. For a shared feature, exercise a real client saving and another opening the result. The six-format exchange test covers styled Unicode text, formulas and calculated values, slide text and notes. An independent ZIP/XML reader follows the picture relationship after an adjacent text edit and compares the original image bytes. All six formats carry registered foreign parts. The tests check package relationships, a nested image and real edits, including the Mac editors. The macOS formats workflow hands the actual files produced by Swift to native Linux and Windows jobs that reopen, edit and check them. See [the executable test](scripts/check-office-interop.mjs).
 2. Extend the fixtures with the objects edited next: embedded pictures, tables, merged cells and formula references. Verify the changed object and its untouched neighbours, and verify native or browser undo on the same command.
-3. Port missing operations to their format core and expose them through the existing adapters. Move Mac paths individually once the shared implementation passes the Mac feature corpus. The first presentation migration target is retaining foreign package parts on same-format saves: the current Mac PPTX and ODP writers re-create the package and omit unrecognized entries.
-4. Track UI access to each tested operation separately from file compatibility. Rendering, clipboard, file access and printing remain host responsibilities.
+3. Port missing operations to their format core and expose them through the existing adapters. Move Mac paths individually once the shared implementation passes the Mac feature corpus. The Mac office writers use a shared source-package adapter for same-format saves. The WebP encoder is linked directly from img42-core into the shipping AppKit editor. Embedded markup and richer presentation edits remain migration coverage targets.
+4. Track UI access to each tested operation separately from file compatibility in the [bidirectional feature matrix](PARITY.md). Rendering, clipboard, file access and printing remain host responsibilities.
 
 ## 4. Rules until the plan is done
 

@@ -6,6 +6,11 @@ struct FileDetailView: View {
     @Environment(AppModel.self) private var model
     let file: OpenedFile
 
+    private var readOnlyWorkbook: Bool {
+        if case let .spreadsheet(workbook)? = file.content { return workbook.readOnly }
+        return false
+    }
+
     var body: some View {
         Group {
             switch file.content {
@@ -21,7 +26,7 @@ struct FileDetailView: View {
             }
         }
         .toolbar {
-            if file.kind != .pdf && file.ext != "xls" && file.content != nil {
+            if !readOnlyWorkbook && file.content != nil {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if model.previous[file.id] != nil {
                         Button { model.history(file, undo: true) } label: { Label(tr("editor_undo"), systemImage: "arrow.uturn.backward") }
@@ -29,8 +34,8 @@ struct FileDetailView: View {
                     if model.following[file.id] != nil {
                         Button { model.history(file, undo: false) } label: { Label(tr("editor_redo"), systemImage: "arrow.uturn.forward") }
                     }
-                    if file.kind != .image {
-                    Button { model.beginEdit(file) } label: { Label(tr("edit_office"), systemImage: "pencil") }
+                    if file.kind != .image && file.kind != .pdf {
+                        Button { model.beginEdit(file) } label: { Label(tr("edit_office"), systemImage: "pencil") }
                         .accessibilityIdentifier("edit-file")
                     }
                 }
@@ -69,6 +74,8 @@ private struct RasterImageView: View {
 
     @ViewBuilder private var controls: some View {
         Button { transform("rotate") } label: { Label(tr("image_rotate"), systemImage: "rotate.right") }
+        Button { transform("rotate_left") } label: { Label(tr("image_rotate_left"), systemImage: "rotate.left") }
+        Button { transform("flip_vertical") } label: { Label(tr("image_flip_vertical"), systemImage: "arrow.up.and.down") }
         Button { transform("flip") } label: { Label(tr("image_flip"), systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
     }
 
@@ -198,7 +205,7 @@ struct SpreadsheetView: View {
         VStack(spacing: 0) {
             if workbook.readOnly || sheet?.truncated == true {
                 VStack(alignment: .leading, spacing: 4) {
-                    if workbook.readOnly { Text(tr("sheet_read_only")) }
+                    if workbook.readOnly { Text(tr(file.ext == "xls" ? "sheet_read_only" : "sheet_signed_read_only")) }
                     if sheet?.truncated == true { Text(tr("sheet_truncated", Engine.maxRows, Engine.maxCols)) }
                 }
                 .font(.footnote)

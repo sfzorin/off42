@@ -2287,6 +2287,15 @@ impl suite42_app::App for Pdf {
         self.operation_error = None;
         Ok(())
     }
+    fn suggested_export_name(&self, id: u16) -> Option<String> {
+        let stem = Path::new(&self.source_file_name).file_stem()?.to_str()?;
+        match id {
+            33 => Some(format!("{stem}-{}", self.doc.as_ref()?.current() + 1)),
+            80 => Some(format!("{stem}-pages")),
+            _ => None,
+        }
+    }
+
     fn file_actions(&self) -> &'static [suite42_app::FileAction] {
         &[
             suite42_app::FileAction {
@@ -3998,6 +4007,31 @@ mod vector_print_tests {
 
 #[cfg(all(test, not(windows)))]
 mod linux_window {
+    #[test]
+    fn extract_current_page_from_file_menu_preserves_the_open_file() {
+        use egui42::testing::egui_kittest::kittest::{NodeT as _, Queryable};
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("report.pdf");
+        let original = include_bytes!("../fixtures/page-export.pdf");
+        std::fs::write(&source, original).unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Pdf::default()), Some(&source), false);
+        window.get_by_label("File").click();
+        window.run_steps(3);
+        let menu = window.get_all_by_label_contains("Save as").last().unwrap().rect();
+        window.hover_at(menu.center());
+        window.run_steps(4);
+        window.get_by_label_contains("Extract Current Page").click();
+        window.run_steps(3);
+        window.get_all_by_label("Save").last().unwrap().click();
+        window.run_steps(4);
+        let result = lopdf::Document::load(dir.path().join("report-1.pdf")).unwrap();
+        let input = lopdf::Document::load_mem(original).unwrap();
+        assert_eq!(result.get_pages().len(), 1);
+        assert_eq!(result.extract_text(&[1]).unwrap(), input.extract_text(&[1]).unwrap());
+        assert_eq!(std::fs::read(source).unwrap(), original);
+    }
+
     #[test]
     fn linux_window_states() {
         let dir = std::env::temp_dir().join(format!("off42-ui-{}-{}", env!("CARGO_PKG_NAME"), std::process::id()));

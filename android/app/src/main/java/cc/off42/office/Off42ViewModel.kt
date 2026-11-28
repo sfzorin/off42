@@ -135,6 +135,19 @@ class Off42ViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun editPdfPage(file: OpenedFile, index: Int, extract: Boolean) {
+        if (_state.value.busy) return
+        busy(true)
+        viewModelScope.launch {
+            try {
+                val bytes = engine { cc.off42.mobile.pdfPageOutput(file.bytes, index.toUInt(), extract) }
+                if (extract) output(file.stem + "-" + (index + 1) + ".pdf", bytes)
+                else replace(file, engine { load(file.id, file.name, file.extension, file.kind, bytes) })
+            } catch (err: Exception) { notify(err.message ?: err.toString(), true) }
+            finally { busy(false) }
+        }
+    }
+
     private fun replace(file: OpenedFile, updated: OpenedFile) {
         updated.error?.let { error(it) }
         _state.update { s ->

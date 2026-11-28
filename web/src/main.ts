@@ -91,7 +91,7 @@ const MIME: Record<string, string> = {
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   odp: 'application/vnd.oasis.opendocument.presentation',
   pdf: 'application/pdf',
-  jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', bmp: 'image/bmp',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', bmp: 'image/bmp', gif: 'image/gif',
   png: 'image/png',
   svg: 'image/svg+xml',
 };
@@ -2237,7 +2237,7 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     exports: snap.readOnly ? [] : [['xlsx', 'Microsoft Excel'], ['ods', t('format.ods')], ['csv', 'CSV']]
       .map(([ext, label]) => ({ label, ext, run: () => convert(ext) })),
     extraExports: [{ label: t('sheet.valuesCsv'), run: valuesCsv }],
-    badge: snap.readOnly ? { text: t('sheet.readOnlyBadge'), title: t('sheet.readOnly') } : undefined,
+    badge: snap.readOnly ? { text: t('sheet.readOnlyBadge'), title: t(kind === 'xls' ? 'sheet.readOnly' : 'sheet.signedReadOnly') } : undefined,
     menus: [
       ...(editable ? [{ label: t('menu.edit'), items: editMenu }] : []),
       { label: t('menu.view'), items: () => [...zoom.items(), SEP, ...fullScreenItem()] },
@@ -2387,6 +2387,7 @@ function newPresentation(ctx: Context): Editor {
 }
 
 async function viewImage(ctx: Context): Promise<Editor> {
+  const formats = await call<string[]>('imageSaveFormats');
   const id = await call<number>('imageOpen', ctx.file.bytes);
   const preview = el('img', { alt: ctx.file.name });
   const stage = el('div', { className: 'image-stage' }, preview);
@@ -2433,9 +2434,11 @@ async function viewImage(ctx: Context): Promise<Editor> {
   try { await refresh('info'); } catch (error) { dispose(); throw error; }
   return {
     body: stage, toolbar: [tool('refresh', t('images.rotate'), () => edit('rotate'), t('images.rotate')),
-      tool('flip', t('images.flip'), () => edit('flip'), t('images.flip')), 'sep', undo, redo, 'sep',
+      tool('refresh', t('images.rotateLeft'), () => edit('rotate_left'), t('images.rotateLeft')),
+      tool('flip', t('images.flip'), () => edit('flip'), t('images.flip')),
+      tool('flip', t('images.flipVertical'), () => edit('flip_vertical'), t('images.flipVertical')), 'sep', undo, redo, 'sep',
       tool('zoomIn', t('menu.actualSize'), () => stage.classList.toggle('actual')), dimensions],
-    exports: ['png','jpeg'].map(ext => ({ ext, label: ext.toUpperCase(), run: () => save(ext, ext === ctx.kind) })),
+    exports: formats.map(ext => ({ ext, label: ext.toUpperCase(), run: () => save(ext, ext === ctx.kind) })),
     download: () => save(ctx.kind, true), undo: () => edit('undo'), redo: () => edit('redo'),
     dirty: () => dirty, edited: () => edited, dispose,
   };
@@ -3250,7 +3253,7 @@ async function start() {
       blank: { label: () => t('home.blankSpreadsheet'), menu: () => t('menu.newSpreadsheet'), untitled: () => t('spreadsheets.untitled'), ext: 'xlsx' } },
     { id: 'presentations', logo: 'ppt', extensions: ['pptx', 'odp'], formats: 'PPTX, ODP', view: viewPresentation,
       blank: { label: () => t('home.blankPresentation'), menu: () => t('home.blankPresentation'), untitled: () => t('presentations.untitled'), ext: 'pptx' } },
-    { id: 'images', logo: 'img', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp'], formats: 'PNG, JPEG, BMP, WebP', view: viewImage },
+    { id: 'images', logo: 'img', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif'], formats: 'PNG, JPEG, BMP, WebP, GIF', view: viewImage },
     { id: 'pdf', logo: 'pdf', extensions: ['pdf'], formats: 'PDF', view: viewPdf },
   ];
   for (const spec of apps) {

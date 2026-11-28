@@ -1,10 +1,10 @@
 name: macOS file formats
 on:
   pull_request:
-    paths: ['Sources/**', 'Resources/**', 'Package.swift', 'rust/**', 'scripts/check-office-interop.mjs', 'scripts/tests/office-package.py', 'web/test/fixtures/slide-picture.pptx', 'scripts/*cli.py', 'scripts/*printer*.py', 'scripts/keynote-fixture-audit.py', '.github/workflows/macos-formats.yml']
+    paths: ['Sources/**', 'Resources/**', 'Package.swift', 'rust/**', 'scripts/check-office-interop.mjs', 'scripts/tests/office-package.py', 'web/test/fixtures/slide-picture.pptx', 'scripts/*cli.py', 'scripts/build-mac.sh', 'scripts/*printer*.py', 'scripts/keynote-fixture-audit.py', '.github/workflows/macos-formats.yml']
   push:
     branches: [main]
-    paths: ['Sources/**', 'Resources/**', 'Package.swift', 'rust/**', 'scripts/check-office-interop.mjs', 'scripts/tests/office-package.py', 'web/test/fixtures/slide-picture.pptx', 'scripts/*cli.py', 'scripts/*printer*.py', 'scripts/keynote-fixture-audit.py', '.github/workflows/macos-formats.yml']
+    paths: ['Sources/**', 'Resources/**', 'Package.swift', 'rust/**', 'scripts/check-office-interop.mjs', 'scripts/tests/office-package.py', 'web/test/fixtures/slide-picture.pptx', 'scripts/*cli.py', 'scripts/build-mac.sh', 'scripts/*printer*.py', 'scripts/keynote-fixture-audit.py', '.github/workflows/macos-formats.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,11 +21,11 @@ jobs:
         run: |
           command -v pdftotext >/dev/null || brew install poppler
           python -m pip install pypdf pillow
+      - uses: dtolnay/rust-toolchain@stable
       - name: Build the suite and check the language catalogs
         run: |
-          swift build
+          sh scripts/build-mac.sh
           python scripts/check_strings.py
-      - uses: dtolnay/rust-toolchain@stable
       - name: Exchange six editable formats between the Mac apps and the portable engine
         run: |
           cargo build --locked --manifest-path rust/Cargo.toml -p off42-cli
@@ -45,6 +45,7 @@ jobs:
         run: |
           python scripts/audit-presentations-cli.py
           python scripts/audit-images-cli.py
+          python scripts/audit-scans-cli.py
       - name: Check PDF and printer-job conversions
         run: |
           python scripts/audit-pdf-cli.py

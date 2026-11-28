@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Daha fazla</string>
     <string name="image_rotate">Saat yönünde döndür</string>
+    <string name="image_rotate_left">Sola döndür</string>
+    <string name="image_flip_vertical">Dikey çevir</string>
     <string name="image_flip">Yatay çevir</string>
     <string name="section_images">Görseller</string>
     <string name="discard_edits">“%1$s” indirilmemiş değişiklikler içeriyor. Kapatılsın ve değişiklikler kaybolsun mu?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Belge önizlemesi</string>
     <string name="doc_convert_anyway">%1$s.\n\nYine de dönüştürülsün mü? %2$s biçiminin tutamadığı stiller, ayarlar ve diğer bölümler dışarıda bırakılır; metin ve desteklenen biçimlendirme korunur.</string>
     <string name="sheet_values_csv">CSV olarak sayfa değerleri</string>
+    <string name="sheet_signed_read_only">Dijital imzayı korumak için çalışma kitabı salt okunur açıldı.</string>
     <string name="sheet_read_only">XLS çalışma kitapları salt okunurdur: değerleri CSV olarak dışa aktarın.</string>
     <string name="sheet_truncated">İlk %1$d satır ve %2$d sütun gösteriliyor.</string>
     <string name="slides_hidden">gizli</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Resim</string>
     <string name="slides_outline_note">Slaytlar metin ve tablo olarak gösterilir; tam görüntüleme yakında</string>
     <string name="pdf_encrypted">Bu PDF parola korumalıdır.</string>
+    <string name="pdf_extract_page">Geçerli sayfayı PDF olarak kaydet</string>
     <string name="pdf_pages">Sayfalar</string>
     <string name="pdf_bookmarks">Yer işaretleri</string>
     <string name="pdf_attachments">Ekler</string>

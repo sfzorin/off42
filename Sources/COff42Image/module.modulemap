@@ -1,0 +1,4 @@
+module COff42Image {
+    header "off42_image.h"
+    export *
+}

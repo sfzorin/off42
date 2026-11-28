@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Mais</string>
     <string name="image_rotate">Rodar no sentido horário</string>
+    <string name="image_rotate_left">Rodar para a esquerda</string>
+    <string name="image_flip_vertical">Inverter verticalmente</string>
     <string name="image_flip">Inverter horizontalmente</string>
     <string name="section_images">Imagens</string>
     <string name="discard_edits">“%1$s” tem alterações que não foram baixadas. Fechar e perdê-las?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Prévia do documento</string>
     <string name="doc_convert_anyway">%1$s.\n\nConverter mesmo assim? Estilos, configurações e outras partes que o %2$s não comporta serão omitidos; o texto e a formatação compatível são mantidos.</string>
     <string name="sheet_values_csv">Valores da planilha em CSV</string>
+    <string name="sheet_signed_read_only">A pasta de trabalho está no modo somente leitura para preservar a assinatura digital.</string>
     <string name="sheet_read_only">Pastas de trabalho XLS são somente leitura: exporte os valores como CSV.</string>
     <string name="sheet_truncated">Mostrando as primeiras %1$d linhas e %2$d colunas.</string>
     <string name="slides_hidden">oculto</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Imagem</string>
     <string name="slides_outline_note">Os slides aparecem como texto e tabelas; a renderização completa virá em breve</string>
     <string name="pdf_encrypted">Este PDF está protegido por senha.</string>
+    <string name="pdf_extract_page">Salvar a página atual como PDF</string>
     <string name="pdf_pages">Páginas</string>
     <string name="pdf_bookmarks">Marcadores</string>
     <string name="pdf_attachments">Anexos</string>

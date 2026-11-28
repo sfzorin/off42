@@ -85,7 +85,7 @@
 			<key>CFBundleTypeRole</key><string>Editor</string>
 			<key>LSHandlerRank</key><string>Alternate</string>
 			<key>LSItemContentTypes</key>
-			<array><string>public.png</string><string>public.jpeg</string><string>com.microsoft.bmp</string><string>org.webmproject.webp</string></array>
+			<array><string>public.png</string><string>public.jpeg</string><string>com.microsoft.bmp</string><string>org.webmproject.webp</string><string>com.compuserve.gif</string></array>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>

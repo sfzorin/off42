@@ -919,6 +919,11 @@ try {
     await page.waitForSelector('#images .slide-position:text-is("1200 × 630")');
     await page.getByRole('button',{name:'Повторить',exact:true}).click();
     await page.waitForSelector('#images .slide-position:text-is("630 × 1200")');
+    await page.getByRole('button',{name:'Повернуть влево',exact:true}).click();
+    await page.waitForSelector('#images .slide-position:text-is("1200 × 630")');
+    await page.getByRole('button',{name:'Отразить по вертикали',exact:true}).click();
+    await page.getByRole('button',{name:'Повернуть по часовой стрелке',exact:true}).click();
+    await page.waitForSelector('#images .slide-position:text-is("630 × 1200")');
     await shoot(page,'image-editor-ru');
     const jpg=await downloadBytes(()=>page.click('#images .download-pill'));
     await open('images',jpg.name,jpg.bytes);

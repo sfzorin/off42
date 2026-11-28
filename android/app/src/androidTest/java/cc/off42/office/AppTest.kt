@@ -187,6 +187,11 @@ class AppTest {
         waitFor("pdf-info")
         waitFor("pdf-page-0")
         screenshot("4-pdf")
+        node("pdf-rotate-0").performScrollTo().performClick()
+        val extracted = stubSaveDialog("extracted.pdf")
+        compose.waitUntil(30_000) { runCatching { node("pdf-extract-0").assertIsEnabled() }.isSuccess }
+        node("pdf-extract-0").performScrollTo().performClick()
+        assertEquals(1u, cc.off42.mobile.pdfInfo(awaitWritten(extracted)).pages)
     }
 
     @Test

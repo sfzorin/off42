@@ -3,6 +3,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="nav_more">Más</string>
     <string name="image_rotate">Girar a la derecha</string>
+    <string name="image_rotate_left">Girar a la izquierda</string>
+    <string name="image_flip_vertical">Voltear verticalmente</string>
     <string name="image_flip">Voltear horizontalmente</string>
     <string name="section_images">Imágenes</string>
     <string name="discard_edits">«%1$s» tiene cambios que no se han descargado. ¿Cerrarlo y perderlos?</string>
@@ -33,6 +35,7 @@
     <string name="doc_preview">Vista previa del documento</string>
     <string name="doc_convert_anyway">%1$s.\n\n¿Convertir de todos modos? Se omiten los estilos, los ajustes y otras partes que %2$s no puede contener; se conservan el texto y el formato compatible.</string>
     <string name="sheet_values_csv">Valores de la hoja como CSV</string>
+    <string name="sheet_signed_read_only">El libro es de solo lectura para conservar la firma digital.</string>
     <string name="sheet_read_only">Los libros XLS son de solo lectura: exporta los valores como CSV.</string>
     <string name="sheet_truncated">Se muestran las primeras %1$d filas y %2$d columnas.</string>
     <string name="slides_hidden">oculta</string>
@@ -40,6 +43,7 @@
     <string name="slides_picture">Imagen</string>
     <string name="slides_outline_note">Las diapositivas se muestran como texto y tablas; la vista completa llegará pronto</string>
     <string name="pdf_encrypted">Este PDF está protegido con contraseña.</string>
+    <string name="pdf_extract_page">Guardar la página actual como PDF</string>
     <string name="pdf_pages">Páginas</string>
     <string name="pdf_bookmarks">Marcadores</string>
     <string name="pdf_attachments">Archivos adjuntos</string>

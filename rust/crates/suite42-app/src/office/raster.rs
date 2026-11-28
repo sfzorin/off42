@@ -1,9 +1,13 @@
 use super::Result;
 use img42_core::ImageDocument;
 
+pub const RASTER_SAVE_FORMATS: &[&str] = &["png", "jpeg", "bmp", "webp", "gif"];
+
 pub fn apply_image_action(image: &mut ImageDocument, action: &str) -> Result<()> {
     match action {
         "rotate" => image.rotate_cw(),
+        "rotate_left" => image.rotate_ccw(),
+        "flip_vertical" => image.flip_vertical(),
         "flip" => image.flip_horizontal(),
         "undo" => {
             image.undo();

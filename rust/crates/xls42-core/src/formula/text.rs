@@ -25,7 +25,7 @@ impl Arg {
 pub(super) fn handles(name: &str) -> bool {
     matches!(
         name,
-        "FIXED" | "DOLLAR" | "ROMAN" | "ARABIC" | "PROPER"
+        "HYPERLINK" | "FIXED" | "DOLLAR" | "ROMAN" | "ARABIC" | "PROPER"
             | "CLEAN"
             | "NUMBERVALUE"
             | "TEXTBEFORE"
@@ -296,6 +296,14 @@ pub(super) fn call(name: &str, raw: &[Arg]) -> Value {
     let args = Args(raw);
     let result: Result<Value> = (|| {
         if matches!(name,"FIXED"|"DOLLAR"|"ROMAN"|"ARABIC"){return formatted::calculate(name,&args);}
+        if name == "HYPERLINK" {
+            args.count(1, 2)?;
+            let target = args.text(0)?;
+            return match raw.get(1) {
+                None | Some(Arg::Missing) => Ok(Value::Text(target)),
+                Some(label) => label.scalar(),
+            };
+        }
         if matches!(name, "CONCAT" | "CONCATENATE") {
             args.count(1, 1024)?;
             return join(raw, "", false);
@@ -471,6 +479,10 @@ mod tests {
     #[test]
     fn text_functions_match_reference_examples_and_bounds() {
         let cases = [
+            (r#"=HYPERLINK("https://example.org","OFF42")"#, "OFF42"),
+            (r##"=HYPERLINK("#Sheet2!B3")"##, "#Sheet2!B3"),
+            (r#"=INFO("RECALC")"#, "Automatic"),
+            (r#"=INFO("numfile")"#, "1"),
             (r#"=TEXTJOIN("-",FALSE,"a","","b")"#, "a--b"),
             (r#"=TEXTBEFORE("john.smith@x.com","@")"#, "john.smith"),
             (r#"=TEXTAFTER("a-b-c","-",2)"#, "c"),
