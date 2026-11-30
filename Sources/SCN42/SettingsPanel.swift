@@ -6,7 +6,7 @@ final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// The settings inspector: a few clear choices (preset, source, colour, resolution, paper, clean-up),
+/// The settings inspector: a few clear choices (preset, colour, resolution, paper, clean-up),
 /// the rest behind "More Options", and one big Scan button at the bottom.
 final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
     private(set) var settings = Store.settings
@@ -14,7 +14,6 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
     var onPreset: ((Int) -> Void)?
 
     let preset = NSPopUpButton(frame: .zero, pullsDown: false)
-    let source = NSSegmentedControl()
     let duplex = NSButton(checkboxWithTitle: L("Both sides (duplex)"), target: nil, action: nil)
     let color = NSSegmentedControl()
     let resolution = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -38,7 +37,9 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
     let overviewButton = NSButton(title: L("Overview"), target: nil, action: #selector(ScanWindowController.overviewAction(_:)))
     let hint = NSTextField(wrappingLabelWithString: "")
     private var resolutions = ScanSettings.resolutions
-    private var sources: [ScanSource] = ScanSource.allCases
+    private(set) var sources: [ScanSource] = []
+    // Some drivers announce the glass before the feeder. Remember the user's choice across that interval.
+    private var unavailableChoice: (source: ScanSource, duplex: Bool)?
     private var supportsDuplex = false
     private var capabilitiesKnown = false
     private var mainGrid: NSGridView?
@@ -57,11 +58,6 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         preset.target = self
         preset.action = #selector(presetChanged)
         preset.toolTip = L("Ready-made settings for documents, photos, receipts and drafts")
-
-        source.segmentStyle = .rounded
-        source.trackingMode = .selectOne
-        source.target = self
-        source.action = #selector(changed)
 
         color.segmentCount = ColorMode.allCases.count
         for m in ColorMode.allCases {
@@ -139,7 +135,7 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         advanced.spacing = 8
 
         let main = grid([
-            (L("Preset"), preset), (L("Source"), source), ("", duplex), (L("Colour"), color), (L("Resolution"), resolution),
+            (L("Preset"), preset), ("", duplex), (L("Colour"), color), (L("Resolution"), resolution),
             (L("Paper size"), paper), ("", customRow),
         ])
         mainGrid = main
@@ -156,7 +152,6 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
         }
         advancedGrid.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
-        source.segmentDistribution = .fillEqually
         color.segmentDistribution = .fillEqually
         // One label width for all sections, so the controls line up.
         let all = [main, cleanup, advancedGrid]
@@ -276,23 +271,23 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
 
     /// The scanner's possibilities: sources, duplex, resolutions.
     func update(scanner: ScannerBackend?, capabilitiesReady: Bool = true) {
-        sources = scanner?.sources ?? [.flatbed, .feeder]
-        source.segmentCount = sources.count
-        for (i, s) in sources.enumerated() {
-            source.setLabel(s == .flatbed ? L("Glass") : s == .feeder ? L("Feeder") : L("Film"), forSegment: i)
-            source.setToolTip(s.title, forSegment: i)
-            source.setWidth(0, forSegment: i)
+        sources = scanner?.sources ?? []
+        var s = settings
+        if let choice = unavailableChoice, sources.contains(choice.source) {
+            s.source = choice.source
+            s.duplex = choice.duplex
+            unavailableChoice = nil
+        } else if !sources.isEmpty, !sources.contains(s.source), unavailableChoice == nil {
+            unavailableChoice = (s.source, s.duplex)
         }
-        resolutions = Array(Set(scanner?.resolutions.filter { (50...4800).contains($0) } ?? ScanSettings.resolutions)).sorted()
+        capabilitiesKnown = capabilitiesReady && sources.contains(s.source) && s.source == settings.source
+        resolutions = capabilitiesKnown ? Array(Set(scanner?.resolutions.filter { (50...4800).contains($0) } ?? [])).sorted() : ScanSettings.resolutions
         if resolutions.isEmpty { resolutions = ScanSettings.resolutions }
         resolution.removeAllItems()
         for r in resolutions { resolution.addItem(withTitle: L("%d dpi", r)) }
-        let enabled = scanner != nil
-        for c in [source, color, resolution, paper, preset] as [NSControl] { c.isEnabled = enabled || c === preset || c === color }
-        supportsDuplex = scanner?.supportsDuplex ?? false
-        capabilitiesKnown = scanner != nil && capabilitiesReady
-        duplex.isEnabled = capabilitiesKnown && supportsDuplex
-        apply(settings)
+        paper.isEnabled = scanner != nil
+        supportsDuplex = capabilitiesKnown && scanner?.supportsDuplex == true
+        apply(s)
     }
 
     func apply(_ s: ScanSettings) {
@@ -304,14 +299,13 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         if capabilitiesKnown { s.resolution = resolutions.min { abs($0 - s.resolution) < abs($1 - s.resolution) } ?? s.resolution }
         if s.source != .feeder || (capabilitiesKnown && !supportsDuplex) { s.duplex = false }
         settings = s
-        source.selectedSegment = sources.firstIndex(of: s.source) ?? 0
         duplex.state = s.duplex ? .on : .off
-        mainGrid?.row(at: 2).isHidden = s.source != .feeder
+        mainGrid?.row(at: 1).isHidden = s.source != .feeder || sources.isEmpty
         color.selectedSegment = s.colorMode.rawValue
         let r = resolutions.min { abs($0 - s.resolution) < abs($1 - s.resolution) } ?? s.resolution
         resolution.selectItem(at: resolutions.firstIndex(of: r) ?? 0)
         paper.selectItem(at: s.paper.rawValue)
-        mainGrid?.row(at: 6).isHidden = s.paper != .custom
+        mainGrid?.row(at: 5).isHidden = s.paper != .custom
         customW.doubleValue = (s.customWidth * 2.54 * 10).rounded() / 10
         customH.doubleValue = (s.customHeight * 2.54 * 10).rounded() / 10
         crop.state = s.autoCrop ? .on : .off
@@ -332,11 +326,9 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
 
     private func read() -> ScanSettings {
         var s = settings
-        if sources.indices.contains(source.selectedSegment) { s.source = sources[source.selectedSegment] }
-        let currentCapabilities = capabilitiesKnown && s.source == settings.source
-        if currentCapabilities { s.duplex = supportsDuplex && duplex.state == .on }
+        if capabilitiesKnown { s.duplex = supportsDuplex && duplex.state == .on }
         s.colorMode = ColorMode(rawValue: color.selectedSegment) ?? .color
-        if currentCapabilities, resolutions.indices.contains(resolution.indexOfSelectedItem) { s.resolution = resolutions[resolution.indexOfSelectedItem] }
+        if capabilitiesKnown, resolutions.indices.contains(resolution.indexOfSelectedItem) { s.resolution = resolutions[resolution.indexOfSelectedItem] }
         s.paper = PaperSize(rawValue: paper.indexOfSelectedItem) ?? .auto
         if customW.doubleValue > 0 { s.customWidth = customW.doubleValue / 2.54 }
         if customH.doubleValue > 0 { s.customHeight = customH.doubleValue / 2.54 }
@@ -375,12 +367,34 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
 
     @objc private func changed() {
         guard hasValidInput else { onChange?(settings); return }
-        let s = read()
+        saveChanges(read())
+    }
+
+    func chooseSource(_ source: ScanSource) {
+        guard sources.contains(source) else { return }
+        unavailableChoice = nil
+        if settings.source == source {
+            persistSettings()
+            onChange?(settings)
+            return
+        }
+        var s = settings
+        s.source = source
+        saveChanges(s)
+    }
+
+    private func saveChanges(_ s: ScanSettings) {
         guard s != settings else { return }
         apply(s)
-        Store.settings = settings
+        persistSettings()
         markCustom()
         onChange?(settings)
+    }
+
+    private func persistSettings() {
+        var saved = settings
+        if let choice = unavailableChoice { saved.source = choice.source; saved.duplex = choice.duplex }
+        Store.settings = saved
     }
 
     @objc private func presetChanged() {
@@ -398,7 +412,7 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         Store.presetIndex = i
         preset.selectItem(at: i)
         apply(s)
-        Store.settings = settings
+        persistSettings()
         onChange?(settings)
     }
 

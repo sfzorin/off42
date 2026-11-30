@@ -43,6 +43,25 @@ extension ScanWindowController {
         Store.settings = feeder
         let restored = SettingsPanelController(); _ = restored.view
         check(restored.settings.source == .feeder && restored.settings.duplex, "saved duplex survives opening a panel before device discovery")
+        let lateDevice = AuditScanner()
+        lateDevice.sources = []
+        p.apply(feeder)
+        choose(lateDevice)
+        check(settings.source == .feeder && settings.duplex && !sourcePicker.isEnabled && !canScan,
+              "an unknown source list preserves the preferred feeder without enabling Scan")
+        lateDevice.sources = [.flatbed]
+        statusChanged(Notification(name: DeviceManager.statusChanged, object: lateDevice))
+        check(sourcePicker.titleOfSelectedItem == ScanSource.flatbed.title && canScan, "the single available glass is visible")
+        lateDevice.sources = [.flatbed, .feeder]
+        statusChanged(Notification(name: DeviceManager.statusChanged, object: lateDevice))
+        check(sourcePicker.titleOfSelectedItem == ScanSource.feeder.title && sourcePicker.isEnabled && settings.duplex
+              && preparedSource == .feeder && canScan, "a feeder announced later restores the displayed selection and duplex")
+        inspector.show(history: true)
+        check(sourcePicker.window === window && !sourcePicker.isHiddenOrHasHiddenAncestor,
+              "the source can still be chosen with History open")
+        inspector.show(history: false)
+        sourcePicker.selectItem(at: 0); action(sourcePicker)
+        choose(device)
         device.prepared = .feeder; restored.update(scanner: device)
         check(restored.settings.duplex && restored.duplex.state == .on && restored.duplex.isEnabled, "supported feeder restores saved duplex after capabilities arrive")
         Store.settings = storedSettings; device.prepared = .flatbed
@@ -56,11 +75,11 @@ extension ScanWindowController {
         check(p.resolution.itemTitles.contains(L("%d dpi", 173)), "nonstandard supported scanner resolutions remain selectable")
         p.resolution.selectItem(at: 1); action(p.resolution)
         check(settings.resolution == 173, "displayed resolution equals the request model")
-        p.source.selectedSegment = 1; action(p.source)
+        sourcePicker.selectItem(at: 1); action(sourcePicker)
         check(device.prepared == .feeder && p.duplex.isEnabled && settings.source == .feeder, "choosing Feeder prepares its capabilities before the first scan")
         p.duplex.performClick(nil)
         check(settings.duplex, "duplex checkbox updates the request model")
-        p.source.selectedSegment = 0; action(p.source)
+        sourcePicker.selectItem(at: 0); action(sourcePicker)
         check(settings.source == .flatbed && !p.duplex.isEnabled && !settings.duplex, "flatbed does not retain an unsupported duplex request")
         device.resolutions = [75, 300]; p.update(scanner: device)
         device.deferPreparation = true

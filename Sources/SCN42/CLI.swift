@@ -82,6 +82,7 @@ enum CLI {
             print("\(condition ? "PASS" : "FAIL") \(name)")
             if !condition { failures += 1 }
         }
+        checkScannerSourceSelection(check)
         check(ScannerStatus.afterWarmUp(selectingSource: true, acquiring: false) == .busy,
               "warm-up completion preserves a pending source-selection reservation")
         check(ScannerStatus.afterWarmUp(selectingSource: false, acquiring: true) == .scanning(0),
@@ -138,6 +139,57 @@ enum CLI {
         failures += ScanRecoveryAudit.run()
         status = failures == 0 ? 0 : 1
         print("SCN42 selftest: \(failures) failures")
+    }
+
+    private static func checkScannerSourceSelection(_ check: (Bool, String) -> Void) {
+        final class Unit: ICScannerFunctionalUnit {
+            var kind: ICScannerFunctionalUnitType = .flatbed
+            override var type: ICScannerFunctionalUnitType { kind }
+            override var state: ICScannerFunctionalUnitState { .ready }
+        }
+        final class Device: ICScannerDevice {
+            var opened = false
+            var advertised: [NSNumber] = []
+            var current = Unit()
+            var requested: ICScannerFunctionalUnitType?
+            var startedScan = false
+            override var hasOpenSession: Bool { opened }
+            override var availableFunctionalUnitTypes: [NSNumber] { advertised }
+            override var selectedFunctionalUnit: ICScannerFunctionalUnit { current }
+            override func requestOpenSession() {}
+            override func requestCloseSession() {}
+            override func requestSelect(_ type: ICScannerFunctionalUnitType) { requested = type }
+            override func requestScan() { startedScan = true }
+        }
+        let device = Device(), scanner = ICScanner(device: device)
+        let glass = device.current, feeder = Unit()
+        feeder.kind = .documentFeeder
+        scanner.open()
+        defer { scanner.close() }
+        device.opened = true
+        scanner.device(device, didOpenSessionWithError: nil)
+        check(scanner.sources.isEmpty, "opening a session does not invent a glass source")
+        device.advertised = [glass, feeder].map { NSNumber(value: $0.type.rawValue) }
+        scanner.scannerDevice(device, didSelect: glass, error: nil)
+        check(scanner.sources == [.flatbed, .feeder] && scanner.status == .ready,
+              "the driver publishes its sources when the functional unit becomes ready")
+
+        var prepared: Bool?
+        scanner.prepare(source: .feeder) { prepared = $0 == nil }
+        scanner.scannerDevice(device, didSelect: glass, error: nil)
+        check(device.requested == .documentFeeder && prepared == nil && scanner.status == .busy,
+              "an initial glass notification cannot confirm a pending feeder request")
+        device.current = feeder
+        scanner.scannerDevice(device, didSelect: feeder, error: nil)
+        check(prepared == true && scanner.status == .ready, "the matching feeder confirmation completes preparation")
+
+        device.current = glass
+        let request = ScanRequest(source: .feeder, resolution: 300, colorMode: .gray, bitDepth: 8,
+                                  area: CGRect(x: 0, y: 0, width: 1, height: 1), paper: nil, duplex: false)
+        var scanFailed = false
+        scanner.scan(request, page: { _ in }, done: { scanFailed = $0 != nil })
+        scanner.scannerDevice(device, didSelect: feeder, error: nil)
+        check(scanFailed && !device.startedScan, "a feeder callback cannot start a scan while the glass is selected")
     }
 
     static func load(_ path: String, index: Int = 0) -> RawScan? {

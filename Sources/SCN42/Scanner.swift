@@ -113,7 +113,7 @@ final class DeviceManager: NSObject, ICDeviceBrowserDelegate {
     private(set) var scanners: [ScannerBackend] = []
     private(set) var finishedLocalSearch = false
     private var browser: ICDeviceBrowser?
-    /// Posted when scanners come or go (object: nil) and when one's status changes (object: the scanner).
+    /// Posted when scanners come or go (object: nil) and when one's status or sources change (object: the scanner).
     static let changed = Notification.Name("SCN42.devicesChanged")
     static let statusChanged = Notification.Name("SCN42.scannerStatus")
 
@@ -179,7 +179,10 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
     let device: ICScannerDevice
     var onStatus: ((ScannerStatus) -> Void)?
     private(set) var status: ScannerStatus = .offline { didSet { if status != oldValue { onStatus?(status) } } }
-    private var pendingSelect: [(Error?) -> Void] = []
+    private var sessionReady = false
+    private var sourceTimer: Timer?
+    private(set) var sources: [ScanSource] = []
+    private var pendingSelect: (type: ICScannerFunctionalUnitType, deadline: TimeInterval, completion: (Error?) -> Void)?
     private var overviewDone: ((Result<CGImage, Error>) -> Void)?
     private var scanPage: ((RawScan) -> Void)?
     private var scanDone: ((Error?) -> Void)?
@@ -204,23 +207,35 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
         return L("Network")
     }
 
-    var sources: [ScanSource] {
-        var s: [ScanSource] = []
-        for n in device.availableFunctionalUnitTypes {
-            switch ICScannerFunctionalUnitType(rawValue: n.uintValue) {
-            case .flatbed: s.append(.flatbed)
-            case .documentFeeder: s.append(.feeder)
-            case .positiveTransparency, .negativeTransparency: if !s.contains(.transparency) { s.append(.transparency) }
-            default: break
+    private func refreshSources() {
+        guard device.hasOpenSession else { return }
+        let available = device.availableFunctionalUnitTypes.compactMap { ICScannerFunctionalUnitType(rawValue: $0.uintValue) }
+        if !sessionReady {
+            // Some modules expose readiness on the selected unit before the device delegate reports it.
+            guard !available.isEmpty, device.selectedFunctionalUnit.state == .ready else { return }
+            sessionReady = true
+        }
+        let updated = ScanSource.allCases.filter { source in
+            switch source {
+            case .flatbed: return available.contains(.flatbed)
+            case .feeder: return available.contains(.documentFeeder)
+            case .transparency: return available.contains(.positiveTransparency) || available.contains(.negativeTransparency)
             }
         }
-        return s.isEmpty ? [.flatbed] : s
+        if updated != sources {
+            sources = updated
+            onStatus?(status)
+        }
+        if status == .connecting { status = .ready }
     }
 
-    var supportsDuplex: Bool { (device.selectedFunctionalUnit as? ICScannerFunctionalUnitDocumentFeeder)?.supportsDuplexScanning ?? false }
+    var supportsDuplex: Bool {
+        guard sessionReady, device.hasOpenSession else { return false }
+        return (device.selectedFunctionalUnit as? ICScannerFunctionalUnitDocumentFeeder)?.supportsDuplexScanning ?? false
+    }
 
     var resolutions: [Int] {
-        guard device.hasOpenSession else { return ScanSettings.resolutions }
+        guard sessionReady, device.hasOpenSession else { return ScanSettings.resolutions }
         let fu = device.selectedFunctionalUnit
         let preferred = fu.preferredResolutions.map { $0 }
         let all = preferred.isEmpty ? fu.supportedResolutions.map { $0 } : preferred
@@ -229,7 +244,7 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
     }
 
     var glassSize: CGSize {
-        guard device.hasOpenSession else { return CGSize(width: 8.5, height: 11.69) }
+        guard sessionReady, device.hasOpenSession else { return CGSize(width: 8.5, height: 11.69) }
         let fu = device.selectedFunctionalUnit
         let size = fu.physicalSize
         let perInch = unitsPerInch(fu.measurementUnit)
@@ -249,24 +264,25 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
     }
 
     func open() {
-        guard !device.hasOpenSession else {
-            if status == .offline || status == .connecting { status = .ready }
-            return
-        }
+        guard !device.hasOpenSession, status != .connecting else { return }
         status = .connecting
         device.delegate = self
         device.requestOpenSession()
     }
 
     func close() {
-        progressTimer?.invalidate()
-        finishPending(ScanError(message: L("The scanner is not available")))
-        status = .offline
+        endSession(ScanError(message: L("The scanner is not available")))
         if device.hasOpenSession { device.requestCloseSession() }
         try? FileManager.default.removeItem(at: folder)
     }
 
+    private var sourceUnavailable: ScanError {
+        ScanError(message: L("This part of the scanner (glass or feeder) is not available."))
+    }
+
     private func select(_ source: ScanSource, _ completion: @escaping (Error?) -> Void) {
+        guard sources.contains(source) else { completion(sourceUnavailable); return }
+        guard pendingSelect == nil else { completion(ScanError(message: L("The scanner is busy"))); return }
         let type: ICScannerFunctionalUnitType
         switch source {
         case .flatbed: type = .flatbed
@@ -275,17 +291,15 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
             type = device.availableFunctionalUnitTypes.contains(NSNumber(value: ICScannerFunctionalUnitType.positiveTransparency.rawValue)) ? .positiveTransparency : .negativeTransparency
         }
         if device.selectedFunctionalUnit.type == type { completion(nil); return }
-        pendingSelect.append(completion)
+        pendingSelect = (type, ProcessInfo.processInfo.systemUptime + 30, completion)
         device.requestSelect(type)
     }
 
     func prepare(source: ScanSource, completion: @escaping (Error?) -> Void) {
-        guard status.canScan, sources.contains(source) else {
-            completion(ScanError(message: status.text)); return
-        }
+        guard status.canScan else { completion(ScanError(message: status.text)); return }
         status = .busy
         select(source) { [weak self] error in
-            self?.status = error.map { .error(ScanError.describe($0)) } ?? .ready
+            if self?.status == .busy { self?.status = .ready }
             completion(error)
         }
     }
@@ -293,8 +307,8 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
     private func finishPending(_ error: Error) {
         progressTimer?.invalidate()
         let selection = pendingSelect, overview = overviewDone, scan = scanDone
-        pendingSelect = []; overviewDone = nil; scanDone = nil; scanPage = nil
-        selection.forEach { $0(error) }
+        pendingSelect = nil; overviewDone = nil; scanDone = nil; scanPage = nil
+        selection?.completion(error)
         overview?(.failure(error)); scan?(error)
     }
 
@@ -303,7 +317,10 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
         requestGeneration = UUID(); let token = requestGeneration
         status = .busy
         select(.flatbed) { [self] error in
-            if let error { status = .error(ScanError.describe(error)); completion(.failure(error)); return }
+            if let error {
+                if status == .busy { status = .ready }
+                completion(.failure(error)); return
+            }
             guard requestGeneration == token else { completion(.failure(ScanError(message: L("The scan was cancelled.")))); return }
             let fu = device.selectedFunctionalUnit
             guard fu.canPerformOverviewScan else {
@@ -321,13 +338,16 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
 
     func scan(_ request: ScanRequest, page: @escaping (RawScan) -> Void, done: @escaping (Error?) -> Void) {
         guard status.canScan else { done(ScanError(message: status.text)); return }
-        guard (50...4800).contains(request.resolution), sources.contains(request.source),
+        guard (50...4800).contains(request.resolution),
               request.area.minX.isFinite, request.area.minY.isFinite, request.area.width.isFinite, request.area.height.isFinite,
               request.area.width > 0, request.area.height > 0 else { done(CocoaError(.coderInvalidValue)); return }
         requestGeneration = UUID(); let token = requestGeneration
         status = .busy
         select(request.source) { [self] error in
-            if let error { status = .error(ScanError.describe(error)); done(error); return }
+            if let error {
+                if status == .busy { status = .ready }
+                done(error); return
+            }
             guard requestGeneration == token else { done(ScanError(message: L("The scan was cancelled."))); return }
             let fu = device.selectedFunctionalUnit
             if fu.supportedMeasurementUnits.contains(Int(ICScannerMeasurementUnit.inches.rawValue)) { fu.measurementUnit = .inches }
@@ -388,39 +408,80 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
     // ICDeviceDelegate
 
     func device(_ device: ICDevice, didOpenSessionWithError error: Error?) {
-        if let error { status = .error(ScanError.describe(error)) } else { status = .ready }
+        guard status != .offline else {
+            if device.hasOpenSession { device.requestCloseSession() }
+            return
+        }
+        if let error { status = .error(ScanError.describe(error)) }
+        else { startMonitoringSession() }
+    }
+
+    private func endSession(_ error: Error) {
+        sessionReady = false
+        sourceTimer?.invalidate(); sourceTimer = nil
+        sources = []
+        status = .offline
+        finishPending(error)
     }
 
     func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {
-        status = .offline; finishPending(error ?? ScanError(message: L("The scanner is not available")))
+        endSession(error ?? ScanError(message: L("The scanner is not available")))
     }
+
     func didRemove(_ device: ICDevice) {
-        status = .offline; finishPending(ScanError(message: L("The scanner is not available")))
+        endSession(ScanError(message: L("The scanner is not available")))
     }
-    func deviceDidBecomeReady(_ device: ICDevice) { if status == .connecting { status = .ready } }
+
+    func deviceDidBecomeReady(_ device: ICDevice) {
+        guard status != .offline else { return }
+        sessionReady = true
+        startMonitoringSession()
+    }
+
+    private func startMonitoringSession() {
+        guard device.hasOpenSession else { return }
+        // Drivers can publish more units after readiness. Image Capture has no sources-changed delegate.
+        if sourceTimer == nil {
+            sourceTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+                guard let self else { timer.invalidate(); return }
+                self.refreshSources()
+                if let pending = self.pendingSelect, ProcessInfo.processInfo.systemUptime >= pending.deadline {
+                    self.pendingSelect = nil
+                    pending.completion(self.sourceUnavailable)
+                }
+            }
+            sourceTimer?.tolerance = 0.25
+        }
+        refreshSources()
+    }
 
     func device(_ device: ICDevice, didEncounterError error: Error?) {
         if let error { status = .error(ScanError.describe(error)); finishPending(error) }
     }
 
     func device(_ device: ICDevice, didReceiveStatusInformation info: [ICDeviceStatus: Any]) {
-        guard let note = info[.statusNotificationKey] as? String else { return }
+        guard status != .offline, let note = info[.statusNotificationKey] as? String else { return }
         if note == ICScannerStatusWarmingUp { status = .warmingUp }
         else if note == ICScannerStatusWarmUpDone {
-            guard device.hasOpenSession else { return }
-            status = .afterWarmUp(selectingSource: !pendingSelect.isEmpty, acquiring: scanDone != nil || overviewDone != nil)
+            guard sessionReady, device.hasOpenSession else {
+                if status == .warmingUp { status = .connecting }
+                return
+            }
+            status = .afterWarmUp(selectingSource: pendingSelect != nil, acquiring: scanDone != nil || overviewDone != nil)
         }
     }
 
     // ICScannerDeviceDelegate
 
     func scannerDevice(_ scanner: ICScannerDevice, didSelect functionalUnit: ICScannerFunctionalUnit, error: Error?) {
-        let waiting = pendingSelect
-        pendingSelect = []
-        waiting.forEach { $0(error) }
-        if waiting.isEmpty, scanDone == nil, overviewDone == nil, device.hasOpenSession {
-            status = error.map { .error(ScanError.describe($0)) } ?? .ready
-        }
+        guard status != .offline, scanner.hasOpenSession else { return }
+        defer { refreshSources() }
+        guard let pending = pendingSelect else { return }
+        // Image Capture also announces its initial unit. That callback can arrive during our request.
+        guard error != nil || functionalUnit.type == pending.type else { return }
+        pendingSelect = nil
+        let selectionError = error ?? (scanner.selectedFunctionalUnit.type == pending.type ? nil : sourceUnavailable)
+        pending.completion(selectionError)
     }
 
     func scannerDevice(_ scanner: ICScannerDevice, didScanTo url: URL) {
@@ -435,21 +496,23 @@ final class ICScanner: NSObject, ScannerBackend, ICScannerDeviceDelegate {
     }
 
     func scannerDevice(_ scanner: ICScannerDevice, didCompleteOverviewScanWithError error: Error?) {
+        guard sessionReady, scanner.hasOpenSession, pendingSelect == nil, scanDone == nil else { return }
         progressTimer?.invalidate()
-        status = .ready
         let done = overviewDone
         overviewDone = nil
+        status = .ready
         if let error { done?(.failure(ScanError(message: ScanError.describe(error)))) }
         else if let image = scanner.selectedFunctionalUnit.overviewImage { done?(.success(image)) }
         else { done?(.failure(ScanError(message: L("The scanner sent no overview image.")))) }
     }
 
     func scannerDevice(_ scanner: ICScannerDevice, didCompleteScanWithError error: Error?) {
+        guard sessionReady, scanner.hasOpenSession, pendingSelect == nil, overviewDone == nil else { return }
         progressTimer?.invalidate()
-        status = .ready
         let done = scanDone
         scanDone = nil
         scanPage = nil
+        status = .ready
         done?(error.map { ScanError(message: ScanError.describe($0)) })
     }
 }
