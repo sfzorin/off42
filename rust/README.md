@@ -114,9 +114,13 @@ each app runs in `crates/egui42`, an egui window (X11 or Wayland) laid out like 
   below. **PDF42**: page strip, rendered pages and PNG/JPEG page export through the bundled PDFium library. **IMG42/SCN42**: the picture fitted.
 - In-window file chooser, input forms, confirmation, information, list-choice and colour dialogs; copy commands use
   the system clipboard. Light and dark themes follow the system or View ▸ Appearance; Inter is bundled.
+- **SCN42** discovers scanners through SANE. Install `scanimage` (`sane-utils` on Debian and Ubuntu) and the
+  backend for your scanner. Click **Source** to choose a device and paper source, then **From Scanner**.
+  The status bar shows your selection, and SCN42 remembers it the next time you open the app. The glass captures
+  one page. The document feeder adds pages in order and offers duplex when its driver lists a duplex source.
 
 App options: `--convert`, `--text`, `--items`, `--table`, `--export ID`, `--formats`, `--commands`. WYSIWYG rich text,
-rulers, slide shows, canvas editing with the mouse, printing, scanning, OCR, PDF search/text
+rulers, slide shows, canvas editing with the mouse, printing, PDF search/text
 extraction/editing, system-certificate signing, clipboard reads, recovery and the remaining settings dialogs are
 missing; such commands are disabled in menus ("Not available on Linux yet") or report it. Shared stores
 (`suite42_app::storage::local_data`) use `$XDG_DATA_HOME/off42` or `~/.local/share/off42` on Linux and
@@ -148,7 +152,11 @@ and adds menu entries and `~/.local/bin` links without root.
 | PPT42 | Mixed-run in-place text editing, 187 preset shapes with adjustment handles, native objects, multi-selection, grouping and rotation, slides, timed cut/fade/push-left slideshow transitions and printing; PPTX/ODP adapters | Complex source text and existing source-group structural edits are guarded. Complex source transforms and rotated source groups may be preserved without rendering. ODP transition duration is limited to 250/500/1000 ms. Charts, themes and object-animation playback are on the development branch (after preview 4); master/layout editing, SmartArt text editing and media playback are incomplete. |
 | PDF42 | WinRT rendering; PDFium search, selection and supported top-level text-object edits; annotations, forms, nested bookmarks, attachments, password-prompted PDF open and AES-128 copy, compression, printing, image export and raster redaction | Complex text, forms and navigation remain guarded. Protected files use conservative permissions; new AES-128 passwords require 1–32 printable ASCII characters, and original permissions and encryption are not preserved. Encrypted interoperability is unverified. Redaction removes metadata, attachments, forms and navigation. Detached CMS integrity and Windows cached certificate-chain trust can be inspected. A first detached approval signature can be created in a separate copy. Trusted timestamps and PDF/A conformance remain open. |
 | IMG42 | Transforms, tone, text, masks and lasso; directory navigation, GIF/WebP frames, multipage TIFF, PDF and bounded SVG import; standard EXIF fields, DPI/ICC, folder batch export and printing | Proprietary MakerNote, TIFF EXIF subdirectories, palette/CMYK and floating-point TIFF remain limited. TIFF and PNG support 16-bit edits; other 16-bit sources may require conversion. Some PNG metadata requires a converted copy; profile conversion is not color-managed. Batch PNG/JPEG exports the first frame; TIFF exports all frames, with explicit 8-bit white flattening. |
-| SCN42 | Asynchronous WIA acquisition, PDF import and WIC processing; v4 projects with stable page IDs, DPI, OCR language and geometry; batch built-in or external Tesseract OCR, Unicode searchable PDF, deskew, perspective correction, cleanup, compression, image/TIFF export and printing | The bundled OCR backend is verified on Windows; optional external Tesseract needs its own data. Physical devices have not been exercised. |
+| SCN42 | WIA scanner and paper source selection, flatbed and feeder acquisition, duplex on supported devices, and the Windows scanner dialog. PDF import and WIC processing, v4 projects with stable page IDs, DPI, OCR language and geometry, batch built-in or external Tesseract OCR, Unicode searchable PDF, deskew, perspective correction, cleanup, compression, image/TIFF export and printing | The bundled OCR backend is verified on Windows. Optional external Tesseract needs its own data. Physical WIA devices still need testing. |
+
+In SCN42 on Windows, click **Source** and select your scanner's **Flatbed**, **Document Feeder**, or
+**Both sides (duplex)** when available. The status bar shows the saved selection. **From Scanner** and
+**Rescan Page** use that source. Select **Default** to use the Windows scanner dialog.
 
 Shared save snapshots detect changes to existing destinations and use atomic replacement. Multi-file saves stage
 sidecars before the main document with verified reuse and best-effort rollback; they are not OS-atomic. Async open

@@ -23,7 +23,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxcursor-dev libxrandr-dev \
-            libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev
+            libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev sane-utils
       - uses: actions/cache@v4
         with:
           path: |
@@ -35,6 +35,8 @@ jobs:
         run: python3 scripts/fetch-pdfium.py --linux target/debug/deps
       - name: Test portable crates and apps
         run: cargo test --locked --workspace
+      - name: Scan from a virtual SANE feeder and flatbed through SCN42
+        run: cargo test --locked -p scn42 sane_integration::source_picker_scans_feeder_then_flatbed -- --ignored --exact
       - name: Check that the Win32 host does not pull in the egui host
         run: |
           if cargo tree --locked --target x86_64-pc-windows-msvc -p win42 -p doc42 -e normal -i eframe 2>/dev/null | grep -q eframe; then
@@ -168,7 +170,8 @@ jobs:
           PDF42, DOC42, XLS42, PPT42, IMG42 and SCN42 include desktop windows for X11 and Wayland.
           PDF42 renders pages with PDFium and extracts individual pages. DOC42 displays styled text, tables and images.
           SCN42 can recognize imported pages with an installed Tesseract language pack and export a searchable PDF.
-          The Linux interface still lacks system printing and scanner acquisition.
+          SCN42 acquires pages from flatbeds and document feeders through an installed SANE backend and scanimage.
+          The Linux interface still lacks system printing.
 
           Extract the archive and run an app, or run \`./install.sh\` to add desktop entries for the current user.
           The executables are unsigned and need glibc, OpenGL and X11 or Wayland.

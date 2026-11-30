@@ -4271,6 +4271,7 @@ dependencies = [
  "tempfile",
  "win42",
  "windows",
+ "windows-future",
 ]
 
 [[package]]
