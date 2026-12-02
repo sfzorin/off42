@@ -380,12 +380,17 @@ def audit_generators(process, main, binary, output, results, local_app_data):
         return width, height, ink
 
     def pick_variant(title, belongs, timeout=25):
-        # The shell picker opens after the last PNG is closed. During generation
-        # the main window may be busy, so only query titles of actual shell dialogs.
+        # The shell picker opens after the last PNG is closed. Read its system
+        # caption without sending messages to the busy generator thread.
+        def find_picker():
+            caption = c.create_unicode_buffer(len(title) + 2)
+            for dialog in windows(process.pid):
+                if classname(dialog) == "#32770" and u.IsWindowEnabled(dialog):
+                    if u.GetWindowTextW(dialog, caption, len(caption)) and caption.value == title:
+                        return dialog
+            return None
         started = time.monotonic()
-        wait_for(lambda: next((h for h in windows(process.pid) if classname(h) == "#32770"
-                               and u.IsWindowEnabled(h) and text(h) == title), None),
-                 title, process, timeout=timeout)
+        picker = wait_for(find_picker, title, process, timeout=timeout)
         elapsed = time.monotonic() - started
         print(f"{title}: picker ready in {elapsed:.2f}s", flush=True)
         variants = sorted(scratch.glob("*.png"))
@@ -393,7 +398,7 @@ def audit_generators(process, main, binary, output, results, local_app_data):
         assert len({hashlib.sha256(path.read_bytes()).digest() for path in variants}) == 6, (title, "duplicate images")
         sizes = {inked(path, 300) for path in variants}
         assert len(sizes) > 1, "variants differ"
-        choose_file(process, variants[1])
+        assert choose_file(process, variants[1]) == picker
         click(modal(process, native_class="#32770"), 1)
         return variants[1]
 
