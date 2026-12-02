@@ -4302,7 +4302,7 @@ def audit(binary, output, extended, pictures=False, technical=False, labels=Fals
     environment = os.environ.copy()
     environment["OFF42_UI_TRACE_FILE"] = str(output / (binary.stem + "-commands.log"))
     environment["OFF42_AUDIT_OUTPUT"]=str(output)
-    if binary.stem.lower() == "scn42" and ocr:
+    if binary.stem.lower() == "scn42" and (ocr or ocr_only):
         environment["LOCALAPPDATA"] = str(output / "scan-audit-settings")
     process = subprocess.Popen([str(binary)] + ([str(startup)] if startup else []), env=environment)
     results = {"app": binary.name, "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(), "checks": []}
