@@ -3770,7 +3770,14 @@ def audit_scan_history(process, main, output, results, lossless, targets):
     child = OwnedChildProcess(pid)
     try:
         window = modal(child, native_class="Suite42Native")
-        wait_for(lambda: any("1 pages | PDF pages imported" in text(h) for h in windows(child.pid, window)),
+        def imported_single_page():
+            for handle in windows(child.pid, window):
+                fields = text(handle).split(" | ")
+                if fields[0] == "1 pages" and "PDF pages imported" in fields:
+                    return True
+            return False
+
+        wait_for(imported_single_page,
                  "single page reopened from scan history", child)
         assert text(main) == original_caption and u.IsWindowEnabled(main)
     finally:
