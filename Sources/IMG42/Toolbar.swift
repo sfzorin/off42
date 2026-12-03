@@ -44,12 +44,15 @@ final class ImageToolbar: NSObject, NSSharingServicePickerDelegate {
             .flexibleSpace,
             .group(id: "zoom", label: L("Zoom"), [Cmd.zoomOut, Cmd.actualSize, Cmd.zoomIn]),
             .view(id: "highlight", label: L("Highlight"), highlight),
-            .group(id: "image", label: L("Image"), [Cmd.removeBackground, Cmd.rotateLeft, Cmd.rotateRight]),
+            .group(id: "rotate", label: L("Rotate"), [Cmd.rotateLeft, Cmd.rotateRight]),
             .command(Cmd.markupBar),
             .command(Cmd.adjust),
             .command(Cmd.info),
             .view(id: "share", label: L("Share"), share),
             .search(id: "search", placeholder: L("Search Text"), action: #selector(ImageWindowController.searchChanged(_:))),
+        ], optional: [
+            // Remove Background is in the Image menu; the default toolbar keeps frequent actions only.
+            .command(Cmd.removeBackground),
         ])
     }
 

@@ -510,4 +510,9 @@ let doc42Strings: [[String]] = [
     ["Invalid page setup", "Неверные параметры страницы", "Geçersiz sayfa ayarı"],
     ["Use non-negative finite measurements and leave at least 36 points of height and width for each text column.", "Введите конечные неотрицательные размеры и оставьте не менее 36 пунктов высоты и ширины для каждой колонки текста.", "Sonlu, negatif olmayan ölçüler kullanın ve her metin sütunu için en az 36 punto yükseklik ve genişlik bırakın."],
     ["Enter a valid page range containing at least one document page.", "Введите допустимый диапазон, содержащий хотя бы одну страницу документа.", "Belgedeki en az bir sayfayı içeren geçerli bir sayfa aralığı girin."],
+    ["Format Bar", "Панель форматирования", "Biçim Çubuğu"],
+    ["Format Panel", "Панель «Формат»", "Biçim Paneli"],
+    ["Indent", "Отступ", "Girinti"],
+    ["Paragraph and page format", "Формат абзаца и страницы", "Paragraf ve sayfa biçimi"],
+    ["Spacing", "Интервал", "Aralık"],
 ]

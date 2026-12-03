@@ -579,14 +579,14 @@ extension DocWindowController {
         guard let g = tableGrid, let storage = textView.textStorage else { NSSound.beep(); return }
         let m = TableModel(g, storage)
         let textWidth = paged.setup(at: g.range.location).columnWidth
-        let widths = NSTextField(string: m.widths.map { String(format: "%.1f", $0 * textWidth / 100 / DocRuler.cm) }.joined(separator: "; "))
+        let widths = NSTextField(string: m.widths.map { LocalizedDecimal.string(Double($0 * textWidth / 100 / DocRuler.cm), fractionDigits: 1) }.joined(separator: "; "))
         let borders = NSPopUpButton(frame: .zero, pullsDown: false)
         borders.addItems(withTitles: [L("Keep"), L("All"), L("Outer"), L("Inner"), L("None")])
         let first = m.rows.first?.compactMap { $0 }.first?.props ?? CellProps()
-        let lineWidth = NSTextField(string: String(format: "%.1f", first.borders.max() ?? 0.5))
+        let lineWidth = NSTextField(string: LocalizedDecimal.string(Double(first.borders.max() ?? 0.5), fractionDigits: 1))
         let lineColor = NSColorWell(frame: NSRect(x: 0, y: 0, width: 44, height: 24))
         lineColor.color = first.colors.first ?? .gray
-        let padding = NSTextField(string: String(format: "%.1f", first.padding))
+        let padding = NSTextField(string: LocalizedDecimal.string(Double(first.padding), fractionDigits: 1))
         let shading = NSColorWell(frame: NSRect(x: 0, y: 0, width: 44, height: 24))
         let me = g.cell(containing: textView.selectedRange().location)
         shading.color = me?.block.backgroundColor ?? .white
