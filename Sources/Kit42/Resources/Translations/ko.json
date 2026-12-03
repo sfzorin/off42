@@ -3519,5 +3519,10 @@
   "Indent": "들여쓰기",
   "Paragraph and page format": "단락 및 페이지 포맷",
   "Spacing": "간격",
-  "Animations": "애니메이션"
+  "Animations": "애니메이션",
+  "Markup View": "마크업 보기",
+  "Formatted": "서식 적용",
+  "Formatted document": "서식이 적용된 문서",
+  "Markdown or HTML text of the file": "파일의 Markdown 또는 HTML 텍스트",
+  "Edit Markup": "마크업 편집"
 }

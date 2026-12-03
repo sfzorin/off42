@@ -3519,5 +3519,10 @@
   "Indent": "المسافة البادئة",
   "Paragraph and page format": "تنسيق الفقرة والصفحة",
   "Spacing": "التباعد",
-  "Animations": "الحركات"
+  "Animations": "الحركات",
+  "Markup View": "عرض الترميز",
+  "Formatted": "منسق",
+  "Formatted document": "المستند المنسق",
+  "Markdown or HTML text of the file": "نص Markdown أو HTML للملف",
+  "Edit Markup": "تحرير الترميز"
 }

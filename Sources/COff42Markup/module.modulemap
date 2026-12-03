@@ -1,0 +1,4 @@
+module COff42Markup {
+    header "off42_markup.h"
+    export *
+}

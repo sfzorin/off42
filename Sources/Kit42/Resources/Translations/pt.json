@@ -3519,5 +3519,10 @@
   "Indent": "Avanço",
   "Paragraph and page format": "Formato de parágrafo e página",
   "Spacing": "Espaçamento",
-  "Animations": "Animações"
+  "Animations": "Animações",
+  "Markup View": "Visualização da marcação",
+  "Formatted": "Formatado",
+  "Formatted document": "Documento formatado",
+  "Markdown or HTML text of the file": "Texto Markdown ou HTML do arquivo",
+  "Edit Markup": "Editar marcação"
 }

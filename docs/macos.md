@@ -534,6 +534,23 @@ The capabilities below describe the current source. The regression scenarios bel
   styles and page settings; other formats retain only the features they support. Markdown: GitHub tables, nested lists,
   code, links, strikethrough, pictures by relative path. TXT contains plain text. UTF-8/UTF-16/Windows-1251 are detected;
   the original text encoding is retained when all characters fit, otherwise saving uses UTF-8.
+- Markdown and HTML files are edited as their own text. The shared Rust core (`doc42-core` `markup`, also behind
+  `off42 markup`) parses the file; every character of the formatted view knows its exact source range, and every
+  formatting run knows its delimiters or tags. Typing, deleting, pasting, Enter, Bold/Italic/Strikethrough
+  (Underline in HTML), Heading/Quote/Normal styles, bulleted/numbered lists and Replace All become edits of the file
+  text at those positions, after which it is parsed again. Saving writes that text with its byte order mark and
+  encoding, so everything that was not edited — front matter, comments, link definitions, `<head>`, scripts,
+  attributes, spacing, line endings — stays byte for byte. Typed Markdown characters are escaped only where they
+  would otherwise become markup. Markdown cannot store an empty paragraph: after Enter at the end of a paragraph the
+  new one exists in the view until something is typed into it. Commands the source cannot express (fonts, colours,
+  alignment, tables, pictures, comments, fields, track changes) are disabled for these files; Enter inside a table
+  cell beeps. The status bar's Formatted | Markup switch and View › Markup View (⌥⌘U) show the file text in a
+  highlighted, editable view (find and toolbar search work there); its edits become one undo step ("Edit Markup")
+  when the formatted view returns and are applied before saving. Undo in the formatted view restores source text;
+  characters typed in a row are one step. Save As another format turns the file into an ordinary document. DOC42
+  built without the core (plain `swift build` before `scripts/build-mac.sh` has built `libdoc42_core.a`) converts
+  Markdown/HTML on opening instead. SwiftPM caches the manifest, so a library built after the first `swift build` is
+  picked up by `scripts/build-mac.sh` (which passes it explicitly) or after `Package.swift` changes.
 - Export: PDF (paginated A4/Letter), Word .docx/.doc, RTF, ODT, HTML, Markdown, text.
 - Real pages on screen (text flows across sheets), paper size, orientation, margins, header/footer, page numbers —
   printing and PDF export use the document's page settings. Table rows/columns insert/delete.

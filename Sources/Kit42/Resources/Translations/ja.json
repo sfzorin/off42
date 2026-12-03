@@ -3519,5 +3519,10 @@
   "Indent": "インデント",
   "Paragraph and page format": "段落とページのフォーマット",
   "Spacing": "間隔",
-  "Animations": "アニメーション"
+  "Animations": "アニメーション",
+  "Markup View": "マークアップ表示",
+  "Formatted": "書式付き",
+  "Formatted document": "書式付きの書類",
+  "Markdown or HTML text of the file": "ファイルの Markdown または HTML テキスト",
+  "Edit Markup": "マークアップを編集"
 }

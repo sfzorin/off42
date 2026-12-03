@@ -3519,5 +3519,10 @@
   "Indent": "Retrait",
   "Paragraph and page format": "Format du paragraphe et de la page",
   "Spacing": "Espacement",
-  "Animations": "Animations"
+  "Animations": "Animations",
+  "Markup View": "Vue du balisage",
+  "Formatted": "Mis en forme",
+  "Formatted document": "Document mis en forme",
+  "Markdown or HTML text of the file": "Texte Markdown ou HTML du fichier",
+  "Edit Markup": "Modifier le balisage"
 }

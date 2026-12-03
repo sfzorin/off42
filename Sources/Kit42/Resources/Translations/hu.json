@@ -3519,5 +3519,10 @@
   "Indent": "Behúzás",
   "Paragraph and page format": "Bekezdés- és oldalformátum",
   "Spacing": "Térköz",
-  "Animations": "Animációk"
+  "Animations": "Animációk",
+  "Markup View": "Jelölőnézet",
+  "Formatted": "Formázott",
+  "Formatted document": "Formázott dokumentum",
+  "Markdown or HTML text of the file": "A fájl Markdown- vagy HTML-szövege",
+  "Edit Markup": "Jelölés szerkesztése"
 }
