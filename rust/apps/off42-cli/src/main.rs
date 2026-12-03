@@ -25,6 +25,7 @@ macro_rules! out {
 }
 
 mod editor;
+mod ocr;
 
 const USAGE: &str = "off42 — documents, spreadsheets, presentations, PDF, images, labels and marks
 
@@ -39,6 +40,7 @@ Usage:
                                     DOCX/ODT result IDs address OUT; refresh older IDs after structural edits.
                                     An object removed later in the same batch has a null output ID.
   off42 text IN                     print text (documents, sheets, slides, PDF)
+  off42 ocr IMAGE                   recognize text in a single image using Apple Vision (macOS)
   off42 markup IN                   Markdown/HTML formatted view as JSON blocks, each character mapped to
                                     its exact source range (UTF-16 positions)
   off42 markup edit IN OUT          apply formatted-view commands (JSON object or array on stdin), e.g.
@@ -47,6 +49,8 @@ Usage:
   off42 info IN                     summary: kind, pages/sheets/slides, size
   off42 pdf merge OUT IN...         merge PDF files
   off42 pdf from-images OUT.pdf IMAGE...   create one A4 page per PNG or JPEG in argument order
+  off42 pdf ocr IN.pdf OUT.pdf [--pages RANGE]   make scanned pages searchable using Apple Vision (macOS)
+                                    pages with existing text are skipped, e.g. --pages 1,3-5
   off42 pdf extract IN PAGES OUT [--split]   copy pages, e.g. \"1,3-5\" (reverse: \"5-3\");
                                     --split writes one PDF per page into a ZIP
   off42 pdf compare OLD NEW         list words removed and added, page by page
@@ -64,8 +68,8 @@ Usage:
 
 Families: documents doc42 docx rtf odt html md txt; sheets xls42 xlsx xls ods csv (xls and xls42 read-only);
 slides pptx odp json; images png jpg tif gif webp bmp; pdf. OUT for signature/stamp is a file
-name prefix: OUT-1.png, OUT-2.png... PDF merge, page extraction, image-to-PDF and PDF text export
-require a new output file. OCR is not available in the CLI.
+name prefix: OUT-1.png, OUT-2.png... PDF merge, page extraction, image-to-PDF, PDF OCR and PDF text export
+require a new output file.
 ";
 
 fn main() {
@@ -100,6 +104,14 @@ fn run(args: &[String]) -> Result<()> {
         ["convert", input, output] => convert(Path::new(input), Path::new(output)),
         ["markup", "edit", input, output] => markup_edit(Path::new(input), Path::new(output)),
         ["markup", input] => markup_blocks(Path::new(input)),
+        ["ocr", input] => {
+            let text = ocr::recognize(Path::new(input))?;
+            if !text.is_empty() {
+                out!("{text}");
+            }
+            Ok(())
+        }
+        ["ocr", ..] => Err("Usage: off42 ocr IMAGE".into()),
         ["text", input] => {
             out!("{}", text(&mut load(Path::new(input))?)?);
             Ok(())
@@ -112,6 +124,17 @@ fn run(args: &[String]) -> Result<()> {
             let paths: Vec<&Path> = inputs.iter().map(Path::new).collect();
             images_to_pdf(&paths, Path::new(output))
         }
+        ["pdf", "ocr", input, output, rest @ ..] => {
+            let pages = match rest {
+                [] => None,
+                ["--pages", range] => Some(*range),
+                _ => return Err("Usage: off42 pdf ocr IN.pdf OUT.pdf [--pages RANGE]".into()),
+            };
+            let output = Path::new(output);
+            ocr::recognize_pdf(Path::new(input), output, pages)?;
+            wrote(output)
+        }
+        ["pdf", "ocr", ..] => Err("Usage: off42 pdf ocr IN.pdf OUT.pdf [--pages RANGE]".into()),
         ["pdf", "merge", output, inputs @ ..] if !inputs.is_empty() => {
             let paths: Vec<PathBuf> = inputs.iter().map(PathBuf::from).collect();
             let worker = merge::Worker::start(paths, PathBuf::from(output))?;
@@ -343,7 +366,7 @@ fn text(loaded: &mut Loaded) -> Result<String> {
                 format!("--- Slide {}: {}\n{}\n", i + 1, fields.title, fields.body)
             })
             .collect(),
-        Loaded::Image(_) => return Err("images have no text (OCR is not part of the CLI)".into()),
+        Loaded::Image(_) => return Err("For text in an image, use `off42 ocr IMAGE` on macOS".into()),
         Loaded::Pdf(bytes) => pdf_text(bytes)?,
     })
 }

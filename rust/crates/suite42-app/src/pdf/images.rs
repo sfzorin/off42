@@ -2,6 +2,8 @@
 mod jpeg;
 mod png;
 
+pub use jpeg::validate_jpeg_structure;
+
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 use std::{
     fs,

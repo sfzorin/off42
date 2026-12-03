@@ -59,7 +59,7 @@ checks the WebAssembly build. Stored preference, history and recovery formats ar
 merge, page export, text export and comparison, label sheets, codes, marks, signatures and stamps are the same
 `suite42-app` services the apps call. No window system is involved. PDF text uses
 `suite42_app::pdf::lopdf_text` (lopdf) on every platform: plain text in content-stream order, without character styles
-or glyph positions. PDFium for Linux and macOS (architecture decision D7) is not wired in yet.
+or glyph positions. The reader follows nested PDF forms when a third-party page stores all its text in forms. On pages that mix ordinary text and external forms, it extracts the ordinary text. PDFium for Linux and macOS (architecture decision D7) is not wired in yet.
 
 | Command | What it does |
 | --- | --- |
@@ -67,8 +67,10 @@ or glyph positions. PDFium for Linux and macOS (architecture decision D7) is not
 | `off42 markup IN` | Markdown/HTML formatted view as JSON blocks; each rendered character maps to its exact source range (UTF-16). |
 | `off42 markup edit IN OUT` | Apply formatted-view commands from stdin (`replace`, `toggle`, `style`, `list`, `source`, `replaceAll`); only edited text changes in the file, and its encoding and byte order mark are kept. |
 | `off42 text IN` / `off42 info IN` | Text of documents, all sheets (calculated values, tab-separated), slide titles and bodies, PDF text; summary counts. |
+| `off42 ocr IMAGE` | Reads a single PNG, JPEG, TIFF or BMP image with Apple Vision on macOS and prints the recognized lines. A blank image produces empty output. Multi-frame files report an error. |
 | `off42 convert IN.pdf OUT.txt\|rtf\|html\|docx` | PDF42 text export (all pages; text only). |
 | `off42 pdf from-images OUT.pdf IMAGE...` | Creates a new PDF with one A4 page per PNG or JPEG in the order supplied. Each image is centered and large images scale down to fit. For a single image, use `off42 convert photo.jpg photo.pdf`. |
+| `off42 pdf ocr IN.pdf OUT.pdf [--pages RANGE]` | Makes scanned pages searchable on macOS. Apple Vision recognizes the text and the shared PDF engine adds an invisible layer. The original file is preserved. |
 | `off42 pdf merge OUT IN...`, `off42 pdf extract IN PAGES OUT [--split]` | PDF42 merge and page export (`1,3-5`, reverse `5-3`; `--split` writes a ZIP with one PDF per page). |
 | `off42 pdf compare OLD NEW` | PDF42 text comparison: words removed and added per page. |
 | `off42 barcode FORMAT VALUE OUT.png [--width MM]` | QR, Data Matrix, Code 128, Aztec. |
@@ -78,9 +80,11 @@ or glyph positions. PDFium for Linux and macOS (architecture decision D7) is not
 
 For example, `off42 pdf from-images album.pdf cover.jpg diagram.png` places the cover first. JPEG photos up to 64 megapixels keep their compressed image data. Static PNG images up to 16 megapixels retain transparency and up to 16 bits per channel. The command accepts grayscale and RGB JPEGs and reports an error for CMYK JPEGs.
 
-PDF merge, image-to-PDF, page export and text export require a new output file. Not in the CLI: OCR (Tesseract is not built
-for Linux or macOS yet), scanning, printing, PDF rendering to images, PDF signing and verification, form filling,
-watermarks/numbering, image editing, faithful (laid-out) document/slide/sheet PDF. `cargo test -p off42-cli` covers
+Use `off42 pdf ocr scan.pdf searchable.pdf --pages 1,3-5` to recognize pages 1 and 3 through 5. Omitting `--pages` selects the whole document. Recognition respects the displayed rotation and crop. It skips the full rectangles of visible annotations (including highlights) and redaction annotations. A page that already contains searchable text is skipped in full, even if it also contains a scan. If no text is added, the output is a byte-for-byte copy of the input. Password-protected PDFs and files with signature fields are refused. Use `off42 text searchable.pdf` to read the added text.
+
+PDF merge, image-to-PDF, PDF OCR, page export and text export require a new output file. OCR in the CLI uses the system frameworks on macOS.
+Remaining CLI work includes scanning, printing, PDF rendering to images, PDF signing and verification, form filling,
+watermarks/numbering, image editing, faithful (laid-out) document and sheet PDF. `cargo test -p off42-cli` covers
 the conversions, PDF merge/extract/split, text export and comparison, codes, labels (text and artwork), marks,
 signatures and stamps. The Windows ZIP includes `off42.exe`.
 

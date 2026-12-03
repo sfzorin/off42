@@ -102,30 +102,9 @@ struct Markers {
     icc_bytes: usize,
 }
 
-// zune-jpeg does not expose JFIF density, and tolerates a missing end marker
-// in some scans. Walk actual segments so marker-like bytes inside metadata
-// (e.g. an EXIF thumbnail) cannot masquerade as the end of the main image.
 fn inspect_markers(bytes: &[u8]) -> Result<Markers, String> {
-    let mut rest = bytes
-        .strip_prefix(&[0xff, 0xd8])
-        .ok_or("Missing JPEG start marker")?;
     let mut markers = Markers::default();
-    let mut had_scan = false;
-    loop {
-        rest = rest.strip_prefix(&[0xff]).ok_or("Missing JPEG marker")?;
-        while let Some(after_fill) = rest.strip_prefix(&[0xff]) {
-            rest = after_fill;
-        }
-        let (&marker, segment) = rest.split_first().ok_or("Truncated JPEG marker")?;
-        if marker == 0xd9 && had_scan {
-            return Ok(markers);
-        }
-        let size = segment.get(..2).ok_or("Truncated JPEG segment length")?;
-        let length = usize::from(u16::from_be_bytes([size[0], size[1]]));
-        let payload = segment
-            .get(2..length)
-            .ok_or("Invalid JPEG segment length")?;
-        rest = &segment[length..];
+    visit_segments(bytes, |marker, payload| {
         match marker {
             0xe0 if payload.starts_with(b"JFIF\0") => {
                 let fields = payload.get(7..12).ok_or("Truncated JPEG JFIF density")?;
@@ -134,7 +113,7 @@ fn inspect_markers(bytes: &[u8]) -> Result<Markers, String> {
                 let to_inches = match fields[0] {
                     1 => 1.0,
                     2 => 2.54,
-                    _ => continue,
+                    _ => return Ok(()),
                 };
                 if x != 0 && y != 0 {
                     markers.density = Some((f64::from(x) * to_inches, f64::from(y) * to_inches));
@@ -149,11 +128,46 @@ fn inspect_markers(bytes: &[u8]) -> Result<Markers, String> {
                     return Err("JPEG ICC profile is too large".into());
                 }
             }
-            0xda => {
-                rest = after_scan(rest)?;
-                had_scan = true;
-            }
             _ => (),
+        }
+        Ok(())
+    })?;
+    Ok(markers)
+}
+
+/// Check that the main JPEG scan ends, regardless of its color model or any bytes after EOI.
+/// JPEG decoders may tolerate a missing end marker, and an EXIF thumbnail can contain its own EOI.
+pub fn validate_jpeg_structure(bytes: &[u8]) -> Result<(), String> {
+    visit_segments(bytes, |_, _| Ok(()))
+}
+
+fn visit_segments(
+    bytes: &[u8],
+    mut visit: impl FnMut(u8, &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut rest = bytes
+        .strip_prefix(&[0xff, 0xd8])
+        .ok_or("Missing JPEG start marker")?;
+    let mut had_scan = false;
+    loop {
+        rest = rest.strip_prefix(&[0xff]).ok_or("Missing JPEG marker")?;
+        while let Some(after_fill) = rest.strip_prefix(&[0xff]) {
+            rest = after_fill;
+        }
+        let (&marker, segment) = rest.split_first().ok_or("Truncated JPEG marker")?;
+        if marker == 0xd9 && had_scan {
+            return Ok(());
+        }
+        let size = segment.get(..2).ok_or("Truncated JPEG segment length")?;
+        let length = usize::from(u16::from_be_bytes([size[0], size[1]]));
+        let payload = segment
+            .get(2..length)
+            .ok_or("Invalid JPEG segment length")?;
+        rest = &segment[length..];
+        visit(marker, payload)?;
+        if marker == 0xda {
+            rest = after_scan(rest)?;
+            had_scan = true;
         }
     }
 }
