@@ -68,6 +68,7 @@ or glyph positions. PDFium for Linux and macOS (architecture decision D7) is not
 | `off42 markup edit IN OUT` | Apply formatted-view commands from stdin (`replace`, `toggle`, `style`, `list`, `source`, `replaceAll`); only edited text changes in the file, and its encoding and byte order mark are kept. |
 | `off42 text IN` / `off42 info IN` | Text of documents, all sheets (calculated values, tab-separated), slide titles and bodies, PDF text; summary counts. |
 | `off42 convert IN.pdf OUT.txt\|rtf\|html\|docx` | PDF42 text export (all pages; text only). |
+| `off42 pdf from-images OUT.pdf IMAGE...` | Creates a new PDF with one A4 page per PNG or JPEG in the order supplied. Each image is centered and large images scale down to fit. For a single image, use `off42 convert photo.jpg photo.pdf`. |
 | `off42 pdf merge OUT IN...`, `off42 pdf extract IN PAGES OUT [--split]` | PDF42 merge and page export (`1,3-5`, reverse `5-3`; `--split` writes a ZIP with one PDF per page). |
 | `off42 pdf compare OLD NEW` | PDF42 text comparison: words removed and added per page. |
 | `off42 barcode FORMAT VALUE OUT.png [--width MM]` | QR, Data Matrix, Code 128, Aztec. |
@@ -75,7 +76,9 @@ or glyph positions. PDFium for Linux and macOS (architecture decision D7) is not
 | `off42 marks list`, `off42 marks render ID OUT.png` | The 97 product and conformity marks. |
 | `off42 signature NAME OUT`, `off42 stamp list`, `off42 stamp ID OUT --set KEY=VALUE` | Handwritten signature and stamp variants (`OUT-1.png`...), `--seed` for repeatable output. |
 
-PDF merge, page export and text export never replace an existing file. Not in the CLI: OCR (Tesseract is not built
+For example, `off42 pdf from-images album.pdf cover.jpg diagram.png` places the cover first. JPEG photos up to 64 megapixels keep their compressed image data. Static PNG images up to 16 megapixels retain transparency and up to 16 bits per channel. The command accepts grayscale and RGB JPEGs and reports an error for CMYK JPEGs.
+
+PDF merge, image-to-PDF, page export and text export require a new output file. Not in the CLI: OCR (Tesseract is not built
 for Linux or macOS yet), scanning, printing, PDF rendering to images, PDF signing and verification, form filling,
 watermarks/numbering, image editing, faithful (laid-out) document/slide/sheet PDF. `cargo test -p off42-cli` covers
 the conversions, PDF merge/extract/split, text export and comparison, codes, labels (text and artwork), marks,

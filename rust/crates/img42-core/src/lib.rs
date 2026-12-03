@@ -13,9 +13,9 @@ use std::{
     sync::Arc,
 };
 
-const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_DIMENSION: u32 = 16_384;
-const MAX_PIXELS: u64 = 16_000_000;
+pub const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_DIMENSION: u32 = 16_384;
+pub const MAX_PIXELS: u64 = 16_000_000;
 const HISTORY_LIMIT: usize = 4;
 
 #[derive(Debug)]
