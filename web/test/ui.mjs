@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { serveApp } from './serve.mjs';
 import { chromium } from 'playwright';
+import { checkChatButton, checkDocumentChat } from './assistant-chat.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = join(root, 'test', 'fixtures');
@@ -806,6 +807,12 @@ try {
     assert.equal(png.bytes.subarray(1, 4).toString(), 'PNG');
   });
 
+  await step('document chat writes a poem, remembers a follow-up, and clears history for a new file or withdrawn consent', async () => {
+    const doc = await newPage();
+    try { await checkDocumentChat(doc, { app, ready, shoot }); }
+    finally { await doc.context().close(); }
+  });
+
   await step('assistant consent, local tools, formula export and one Undo for a multi-turn edit', async () => {
     await page.goto(app+'en/spreadsheets/');
     await ready(page);
@@ -830,6 +837,7 @@ try {
     });
     await page.route('**/app/challenge/?*',route=>route.fulfill({contentType:'text/html',body:'<script>parent.postMessage({off42Challenge:"fixture-token"},location.origin)</script>'}));
     await page.click('#spreadsheets .blank-tile');
+    await checkChatButton(page, 'spreadsheets');
     await page.getByRole('button',{name:'File assistant',exact:true}).click();
     assert.equal(apiCalls,0,'no assistant requests before consent');
     await page.getByRole('button',{name:'Agree and continue'}).click();
@@ -1039,6 +1047,13 @@ try {
     assert.ok(more.width >= 44 && more.height >= 44);
     const toolbar = await phone.locator('#documents .toolbar').boundingBox();
     assert.ok(toolbar.y + toolbar.height >= 843 && toolbar.height >= 56, `toolbar at the bottom ${JSON.stringify(toolbar)}`);
+    const chatButton = await checkChatButton(phone, 'documents');
+    await clearOf(phone, '#documents .assistant-launcher', '#documents .toolbar');
+    await chatButton.tap();
+    await phone.getByRole('dialog', {name:'File assistant'}).waitFor();
+    const panel = await phone.locator('#documents .assistant-dialog').boundingBox();
+    assert.ok(panel.x >= 0 && panel.y >= 0 && panel.x + panel.width <= 391 && panel.y + panel.height <= toolbar.y + 1);
+    await phone.getByRole('button', {name:'Close assistant'}).tap();
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
     await shoot(phone, '18-phone-document');
     await phone.click('#documents .overflow-button');
