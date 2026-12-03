@@ -242,7 +242,9 @@ Typical PDF42 layout; other apps add their own formula bar, notes, inspectors or
   (Rotate ← → group in PDF42, IMG42 and SCN42; Highlight). Known exception: the Russian "Zoom" key is shared with
   Window › Zoom, so IMG42's zoom group reads "Масштабировать" while PDF42/DOC42 override it as "Масштаб". Related variants share one
   `ToolbarElement.menu` button (`NSMenuToolbarItem`; XLS42 Sort: Ascending, Descending, Sort…).
-- A control with only one possible value is shown as text, not as a one-segment control.
+- A control with only one possible value is shown as text, not as a one-segment control (SCN42 single scanner source).
+- SCN42 chooses the scanner source in the Settings panel under the preset summary, not above the preview: it is a
+  scan setting like colour and resolution. A source the driver has not announced yet stays remembered (`unavailableChoice`).
 - Decimal values in editable fields go through `LocalizedDecimal` (region decimal comma/point, ASCII digits, no
   grouping); field parsers accept both separators. File formats and CLI output keep ".".
 - Default toolbars hold only frequent actions. A command that already has a home elsewhere (zoom when the window has

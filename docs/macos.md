@@ -814,10 +814,10 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
 
 - Scanners: devices made available by Image Capture (ImageCaptureCore: USB, network/Bonjour, AirScan/eSCL), picked in the
   toolbar and remembered; status in plain words (connecting, warming up, busy, feeder empty or jammed, needs a driver…).
-  The **Source** menu above the preview shows the current choice and lets you switch between the flatbed, document feeder and film unit as available.
-  Select **Document Feeder** for a stack of pages, then **Both sides (duplex)** in Settings if the feeder supports it. **Scan with iPhone or iPad** (Continuity Camera: Take Photo,
+  **Source** in the Settings panel (Glass / Feeder / Film, as the device announces them) shows the current choice; a scanner
+  with one source shows its name instead. Select **Feeder** for a stack of pages, then **Both sides (duplex)** if the feeder supports it. **Scan with iPhone or iPad** (Continuity Camera: Take Photo,
   Scan Documents) from the toolbar, File menu or welcome window — no scanner needed.
-- Settings: presets Document, Photo, Receipt, Draft plus your own (Scan › Save Settings as Preset…, ⌃⌘1…); colour
+- Settings: presets Document, Photo, Receipt, Draft plus your own (Scan › Save Settings as Preset…, ⌃⌘1…); source, colour
   (colour / gray / B&W), resolution, paper size (Auto, A4, Letter, Legal, A5, A6, business card, custom). More Options:
   bit depth, brightness, contrast, B&W threshold, descreen. Device source selection completes before using that source's
   resolution, duplex and paper capabilities; pending selection preserves the requested DPI/duplex. Switching source
