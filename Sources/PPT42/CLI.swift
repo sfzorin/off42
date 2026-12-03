@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Headless checks: --info, --export, --convert, --demo, --render.
 enum CLI {

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     /// K42_SCRIPT=auditpagination after opening the rich DOCX fixture. Isolated copies

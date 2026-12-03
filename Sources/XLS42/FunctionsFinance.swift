@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// Time value of money as in Excel/LibreOffice (type 0: end of period, 1: beginning).
 enum Finance {

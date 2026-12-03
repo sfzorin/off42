@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 #if OFF42_MAC_MARKUP_CORE
 import COff42Markup
 #endif

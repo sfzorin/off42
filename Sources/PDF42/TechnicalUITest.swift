@@ -1,6 +1,6 @@
 import AppKit
 import CoreText
-import Kit42
+import Shared
 import PDFKit
 
 extension EditorWindowController {
@@ -97,18 +97,6 @@ extension EditorWindowController {
             return (black, red)
         }
         func vectorOnly(_ data: Data) -> Bool { String(decoding: data, as: UTF8.self).range(of: #"/Subtype\s*/Image"#, options: .regularExpression) == nil }
-        func nativeLabelsPreview() -> PDFDocument? {
-            pump {
-                guard let content = window.attachedSheet?.contentView else { return false }
-                return views(content).compactMap { $0 as? PDFView }.first?.document != nil
-            }
-            let output = window.attachedSheet?.contentView.map(views)?.compactMap { $0 as? PDFView }.first?.document
-            if output == nil {
-                print("PDF technical label diagnostic:", "sheet", window.attachedSheet?.title ?? "none", "tool", pdfView.tool, "region", pdfView.labelRegionSelection,
-                      "fields", window.attachedSheet?.contentView.map(views)?.compactMap { ($0 as? NSTextField)?.stringValue } ?? [])
-            }
-            return output
-        }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var page = reset(fixture())
@@ -163,52 +151,6 @@ extension EditorWindowController {
             check(operation.run(), "native PDF print operation saves to file")
             let printed = try Data(contentsOf: printURL), printPixels = pixelCounts(printed)
             check(printPixels.black > 100 && printPixels.red > 30, "print-to-file retains code appearance and red annotation")
-
-            // Export commits visible text and removes redacted content before building either source.
-            page = reset(fixture(text: true))
-            let secret = doc.pdf.findString("SECRET REMOVE", withOptions: []).first!, originalText = doc.pdf.findString("ORIGINAL TEXT", withOptions: []).first!
-            grouped {
-                add(RedactOverlay(bounds: secret.bounds(for: page).insetBy(dx: -2, dy: -2), color: .black), to: page, name: "Audit Redaction")
-                editPageText(originalText, on: page)
-            }
-            if let editor = pdfView.inlineEditor?.field.currentEditor() as? NSTextView { editor.insertText("CURRENT CONTENT", replacementRange: editor.selectedRange()) }
-            check(pdfView.hasPendingTextEdit, "label fixture includes a pending native text edit")
-            let full = try grouped { try makePageLabelSource(page) }
-            let fullText = full.pdfData.flatMap(PDFDocument.init(data:))?.string ?? ""
-            check(fullText.contains("CURRENT CONTENT") && !fullText.contains("SECRET REMOVE") && !fullText.contains("ORIGINAL TEXT"), "page labels use committed edits and destructive redaction snapshot")
-            page.rotation = 90; let crop = CGRect(x: 20, y: 30, width: 320, height: 400); page.setBounds(crop, for: .cropBox)
-            let region = CGRect(x: 40, y: 100, width: 270, height: 320)
-            let regionSource = try makePageLabelSource(page, region: region)
-            let regionPDF = regionSource.pdfData.flatMap(PDFDocument.init(data:))
-            check(regionPDF?.page(at: 0)?.bounds(for: .mediaBox).size == CGSize(width: 320, height: 270), "region snapshot applies rotation at exact physical size")
-            check(regionPDF?.string?.contains("CURRENT CONTENT") == true && regionPDF?.string?.contains("SECRET REMOVE") == false, "region snapshot retains current rendered content without redacted text")
-            check(page.rotation == 90 && page.bounds(for: .cropBox) == crop, "source geometry remains unchanged after both snapshots")
-
-            manager.removeAllActions(); doc.updateChangeCount(.changeCleared); pdfView.layoutDocumentView(); pdfView.go(to: page)
-            send(Cmd.createLabels)
-            pump { window.attachedSheet != nil }
-            let chooser = window.attachedSheet?.contentView.map(views)?.compactMap { $0 as? NSButton }.first { $0.title == L("Select Region") }
-            check(chooser != nil, "Create Labels exposes compact page/region chooser")
-            chooser?.performClick(nil); pump { pdfView.labelRegionSelection && window.attachedSheet == nil }
-            check(pdfView.labelRegionSelection && pdfView.tool == .crop, "chooser enters transient region gesture")
-            mouse(.leftMouseDown, region.origin, on: page)
-            mouse(.leftMouseDragged, CGPoint(x: region.maxX, y: region.maxY), on: page)
-            mouse(.leftMouseUp, CGPoint(x: region.maxX, y: region.maxY), on: page)
-            let preview = nativeLabelsPreview()
-            check(preview?.pageCount ?? 0 > 0 && !pdfView.labelRegionSelection && pdfView.tool == .select, "native region drag opens generated labels and returns to selection")
-            check(page.bounds(for: .cropBox) == crop && page.rotation == 90 && !doc.isDocumentEdited && !manager.canUndo, "region gesture does not crop or dirty the source")
-            if let data = preview?.dataRepresentation() {
-                let labelsURL = directory.appendingPathComponent("labels.pdf")
-                try data.write(to: labelsURL, options: .atomic)
-                let labels = PDFDocument(url: labelsURL)
-                check(labels?.pageCount ?? 0 > 0 && labels?.string?.contains("CURRENT CONTENT") == true && labels?.string?.contains("SECRET REMOVE") == false, "generated label preview saves and reopens with current safe content")
-                check(vectorOnly(data), "label output retains vector content")
-            } else { check(false, "label output is available for saving") }
-            closeSheet()
-            send(Cmd.createLabels); pump { window.attachedSheet != nil }
-            window.attachedSheet?.contentView.map(views)?.compactMap { $0 as? NSButton }.first { $0.title == L("Current Page") }?.performClick(nil)
-            check(nativeLabelsPreview() != nil, "Current Page chooser generates labels through native dialog")
-            closeSheet()
         } catch { check(false, "scenario completed: " + error.localizedDescription) }
         print("PDF technical: \(checks) checks, \(failures) failures")
         return failures == 0

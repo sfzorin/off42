@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Format › Cells… (⌥⌘1): numbers (categories, custom code, preview), font and effects, alignment (rotation,
 /// indent, wrap, shrink to fit), borders (line style, colour, outer/inner lines), background, protection.

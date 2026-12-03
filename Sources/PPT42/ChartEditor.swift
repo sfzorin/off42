@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Chart data editor: a small grid (first row: series names, first column: categories) and the chart type.
 final class ChartDataEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate {

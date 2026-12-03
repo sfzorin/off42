@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension InspectorController {
     func buildAnimationPane() { animationPane.build() }

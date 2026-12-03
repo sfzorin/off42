@@ -1,7 +1,7 @@
 import Compression
 import CryptoKit
 import Foundation
-import Kit42
+import Shared
 
 /// Signature formats offered when signing.
 enum PAdESLevel: Int, CaseIterable, Comparable {

@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import Kit42
+import Shared
 import Security
 
 /// Minimal DER builder on top of `Timestamp.Node` (parser/encoder).

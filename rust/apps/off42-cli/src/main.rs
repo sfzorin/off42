@@ -54,6 +54,15 @@ Usage:
                (TEXT... | --from FILE | --artwork FILE)   artwork: one-page PDF, PNG or JPEG
                                     one label per line; with --code, \"text<TAB>code\"
   off42 labels stocks               list built-in label sheets
+  off42 lbl templates [--lang ru]   LBL42 ready labels (home and warehouse/production shelves)
+  off42 lbl new TEMPLATE OUT.lbl42 [--lang ru] [--diameter MM]   start a label from a template
+  off42 lbl stocks [QUERY]          sheets by pack number, size (70x37) or labels per sheet, with analogs
+  off42 lbl check IN.lbl42 [--data FILE]   every label checked: counts, sheets and problems as JSON
+  off42 lbl out IN.lbl42 OUT [--data FILE] [--test] [--index N] [--dpi D]
+                                    OUT .pdf: A4 sheets (roll target: one label per page; --test adds
+                                    die-cut outlines for plain paper); .png/.svg: label N; .zpl .tspl
+                                    .ezpl .sbpl .bin: label-printer file. --data takes CSV/TSV/XLSX/ODS
+                                    with a header row as the list
   off42 marks list                  list product and conformity marks
   off42 marks render ID OUT.png [--width MM]
   off42 signature NAME OUT [--count N] [--form F] [--pen P] [--ink I] [--seed S]
@@ -133,6 +142,7 @@ fn run(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
+        ["lbl", rest @ ..] => lbl(rest),
         ["labels", output, rest @ ..] => labels(Path::new(output), rest),
         ["marks", "list"] => {
             for m in label42::symbols() {
@@ -444,6 +454,72 @@ fn number(s: &str) -> Result<f64> {
     s.trim().parse().map_err(|_| format!("not a number: {s}"))
 }
 
+/// LBL42 documents (`label42::api`): the same requests the LBL42 windows send.
+fn lbl(a: &[&str]) -> Result<()> {
+    let call = |name: &str, request: serde_json::Value| -> Result<serde_json::Value> {
+        let text = label42::api::call(name, &request.to_string())?;
+        serde_json::from_str(&text).map_err(|e| e.to_string())
+    };
+    let lang = |rest: &[&str]| -> Result<String> { Ok(option(rest, "--lang")?.unwrap_or("en").to_owned()) };
+    let load = |path: &str, rest: &[&str]| -> Result<label42::LabelDocument> {
+        let text = String::from_utf8(read(Path::new(path))?).map_err(|_| format!("{path} is not an LBL42 label"))?;
+        let mut doc = label42::LabelDocument::from_json(&text)?;
+        if let Some(data) = option(rest, "--data")? {
+            doc.data = Some(label42::api::import_file(data, &read(Path::new(data))?, true)?);
+            if doc.batch.mode == label42::design::Mode::Same {
+                doc.batch.mode = label42::design::Mode::List;
+            }
+            doc.validate()?;
+        }
+        Ok(doc)
+    };
+    match a {
+        ["templates", rest @ ..] => {
+            for t in call("templates", serde_json::json!({"lang": lang(rest)?}))?.as_array().into_iter().flatten() {
+                out!("{}\t{}\t{}\t{}x{} mm\t{}", t["id"].as_str().unwrap_or(""), t["shelf"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or(""), t["width"], t["height"], t["stock"].as_str().unwrap_or(""));
+            }
+            Ok(())
+        }
+        ["new", template, output, rest @ ..] => {
+            let diameter = option(rest, "--diameter")?.map(number).transpose()?;
+            let doc = label42::templates::template(template, &lang(rest)?, diameter)?;
+            write(Path::new(output), doc.to_json().as_bytes())
+        }
+        ["stocks", query @ ..] => {
+            for s in label42::api::stocks(&query.join(" "))? {
+                out!("{}\t{}\t{}x{} mm\t{} per sheet", s["id"].as_str().unwrap_or(""), s["name"].as_str().unwrap_or(""), s["width"], s["height"], s["perSheet"]);
+            }
+            Ok(())
+        }
+        ["check", input, rest @ ..] => {
+            let report = label42::check(&load(input, rest)?)?;
+            out!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+            Ok(())
+        }
+        ["out", input, output, rest @ ..] => {
+            let doc = load(input, rest)?;
+            let index: usize = option(rest, "--index")?.map(|v| v.parse().map_err(|_| "--index is a label number from 0")).transpose()?.unwrap_or(0);
+            let bytes = match extension(Path::new(output)).as_str() {
+                "pdf" if rest.contains(&"--test") => label42::output::sheet_pdf(&doc, true)?,
+                "pdf" if doc.output.target == label42::design::Target::Roll => label42::output::roll_pdf(&doc)?,
+                "pdf" => label42::output::sheet_pdf(&doc, false)?,
+                "png" => label42::output::label_png(&doc, index, option(rest, "--dpi")?.map(number).transpose()?.unwrap_or(300.0))?,
+                "svg" => label42::output::label_svg(&doc, index)?.into_bytes(),
+                "zpl" | "tspl" | "ezpl" | "sbpl" | "bin" => {
+                    let (bytes, ext) = label42::output::printer_file(&doc)?;
+                    if ext != extension(Path::new(output)) {
+                        return Err(format!("the label printer {} takes .{ext} files", doc.output.printer));
+                    }
+                    bytes
+                }
+                other => return Err(format!("cannot write .{other} labels; use pdf, png, svg or a printer file")),
+            };
+            write(Path::new(output), &bytes)
+        }
+        _ => Err("usage: off42 lbl templates | new | stocks | check | out (see off42 --help)".into()),
+    }
+}
+
 fn labels(output: &Path, rest: &[&str]) -> Result<()> {
     let code = option(rest, "--code")?;
     let copies = option(rest, "--copies")?.unwrap_or("1");
@@ -618,6 +694,29 @@ mod tests {
         let written = std::fs::read(p("b.htm")).unwrap();
         assert_eq!(written, markup::encode("<p>Привет, всем</p>\n", markup::TextEncoding::Windows1251));
         assert!(markup_apply(&p("a.md"), &p("c.md"), r#"{"op":"bogus"}"#).is_err());
+    }
+
+    #[test]
+    fn lbl_templates_data_and_every_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |n: &str| dir.path().join(n).to_string_lossy().into_owned();
+        run_ok(&["lbl", "new", "stock-items", &p("s.lbl42"), "--lang", "ru"]);
+        std::fs::write(p("list.csv"), "Артикул;Наименование;Количество\n000742;Винт;2\n000743;Шайба;1\n").unwrap();
+        run_ok(&["lbl", "out", &p("s.lbl42"), &p("s.pdf"), "--data", &p("list.csv")]);
+        let pdf = lopdf::Document::load(p("s.pdf")).unwrap();
+        assert_eq!(pdf.get_pages().len(), 1);
+        run_ok(&["lbl", "out", &p("s.lbl42"), &p("test.pdf"), "--test"]);
+        run_ok(&["lbl", "out", &p("s.lbl42"), &p("one.png"), "--index", "2", "--dpi", "200"]);
+        run_ok(&["lbl", "out", &p("s.lbl42"), &p("one.svg")]);
+        assert!(std::fs::read_to_string(p("one.svg")).unwrap().starts_with("<svg"));
+        run_ok(&["lbl", "new", "location", &p("l.lbl42")]);
+        run_ok(&["lbl", "out", &p("l.lbl42"), &p("l.zpl")]);
+        assert_eq!(std::fs::read_to_string(p("l.zpl")).unwrap().matches("^XA").count(), 3);
+        assert!(run(&["lbl".into(), "out".into(), p("l.lbl42"), p("l.tspl")]).is_err(), "Zebra takes ZPL");
+        run_ok(&["lbl", "new", "cable-flag", &p("c.lbl42"), "--diameter", "6"]);
+        run_ok(&["lbl", "check", &p("c.lbl42")]);
+        run_ok(&["lbl", "stocks", "70x37"]);
+        run_ok(&["lbl", "templates", "--lang", "ru"]);
     }
 
     #[test]

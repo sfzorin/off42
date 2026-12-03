@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// A paragraph or character style: what it sets (nil: inherited from `basedOn`, then from Body).
 /// Ids are Word style ids ("Heading1", "Normal", custom ones), so .docx keeps them as they are.
@@ -162,6 +162,7 @@ final class StyleSheet {
     static func font(family: String?, size: CGFloat, weight: Int, italic: Bool) -> NSFont {
         let fam = family ?? Styles.defaultFamily
         var font = NSFontManager.shared.font(withFamily: fam, traits: [], weight: weight, size: size)
+            ?? FontLibrary.shared.substitute(for: fam).flatMap { NSFontManager.shared.font(withFamily: $0, traits: [], weight: weight, size: size) }
             ?? NSFontManager.shared.font(withFamily: Styles.defaultFamily, traits: [], weight: weight, size: size)
             ?? NSFont.systemFont(ofSize: size, weight: weight >= 9 ? .bold : weight >= 8 ? .semibold : .regular)
         if weight >= 8, !NSFontManager.shared.traits(of: font).contains(.boldFontMask) {

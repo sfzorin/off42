@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Pivot tables in files: .xlsx pivot cache + pivot table parts, .ods `table:data-pilot-tables`.
 /// The result cells are written to the sheet as usual (viewers without pivot support show them);

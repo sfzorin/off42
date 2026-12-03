@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     var styleSheet: StyleSheet { doc?.styles ?? StyleSheet() }

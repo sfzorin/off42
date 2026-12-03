@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Paragraph styles in .odt: named styles in styles.xml (Heading_20_1, Quotations, custom ones), paragraphs
 /// referring to them (through an automatic style with that parent, as LibreOffice writes them).

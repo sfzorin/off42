@@ -23,7 +23,7 @@ fn swift_double_matches_stdlib_algorithm() {
 }
 
 #[test]
-fn design_matches_kit42_style_index() {
+fn design_matches_macos_style_index() {
     // design(form:variant:seed:) of the sample sheet: Sergey Zorin, full name.
     let d = design(SignatureForm::FullName, 0, 31);
     assert_eq!(d >> 16, 31);
@@ -154,10 +154,10 @@ fn picture_copies_vary_and_keep_ink() {
     assert!(warp::copy(&picture, blue(), 1, f64::NAN).is_none());
 }
 
-/// Values printed by the Kit42 Swift sources (SeededRandom, `Double.random(in:using:)`, SigmaLognormal and
+/// Values printed by the Shared Swift sources (SeededRandom, `Double.random(in:using:)`, SigmaLognormal and
 /// `SignatureGenerator.plan`) for the same seeds: the port keeps every random draw in the same order.
 #[test]
-fn matches_kit42_reference_values() {
+fn matches_macos_reference_values() {
     let mut r = SeededRandom::new(7);
     let v: Vec<f64> = (0..3).map(|_| kinematics::swift_double(&mut r, 0.2, 0.3)).collect();
     assert_eq!(v, [0.20167882945281562, 0.29007606806068836, 0.2582930293028078]);

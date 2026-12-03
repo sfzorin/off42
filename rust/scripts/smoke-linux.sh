@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Headless smoke checks for the experimental Linux build.
 # Usage: scripts/smoke-linux.sh BIN_DIR
-# BIN_DIR holds PDF42, DOC42, XLS42, PPT42, IMG42 and SCN42 (any case).
+# BIN_DIR holds PDF42, DOC42, XLS42, PPT42, IMG42, SCN42 and LBL42 (any case).
 set -euo pipefail
 bin_dir=$(cd "$1" && pwd)
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -13,7 +13,7 @@ app() {
 }
 expect() { grep -q -- "$1" || { echo "FAIL: expected '$1' ($2)"; exit 1; }; }
 
-for a in PDF42 DOC42 XLS42 PPT42 IMG42 SCN42; do
+for a in PDF42 DOC42 XLS42 PPT42 IMG42 SCN42 LBL42; do
   app "$a" --version | expect "$a" "$a --version"
   app "$a" --formats > /dev/null
 done
@@ -42,6 +42,15 @@ app PDF42 --export 80 "$pdf" "$work/page.pdf"
 app PDF42 --items "$work/page.pdf" | expect "Page 1" "PDF42 page extraction"
 app PDF42 --export 81 "$pdf" "$work/pages.zip"
 test -s "$work/pages.zip" || { echo "FAIL: PDF42 split ZIP"; exit 1; }
+
+printf 'Name,Code\nAnn,000742\nBob,000743\n' > "$work/l.csv"
+app LBL42 --convert "$work/l.csv" "$work/l.lbl42"
+app LBL42 --text "$work/l.lbl42" | expect "000742" "LBL42 list keeps leading zeros"
+app LBL42 --text "$work/l.lbl42" | expect "2 labels" "LBL42 label count"
+app LBL42 --export 34 "$work/l.lbl42" "$work/l.pdf"
+"$bin_dir/off42" info "$work/l.pdf" | expect "pages: 1" "LBL42 sheet PDF"
+app LBL42 --export 35 "$work/l.lbl42" "$work/l.zpl"
+expect '\^XA' "LBL42 printer file" < "$work/l.zpl"
 
 cli="$bin_dir/off42"
 "$cli" --version | expect "off42" "off42 --version"

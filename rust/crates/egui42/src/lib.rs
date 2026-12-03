@@ -258,6 +258,37 @@ pub fn save_as(app: &mut dyn App, path: &Path) -> Result<(), String> {
     Err(format!("{} cannot save .{ext} files", app.name()))
 }
 
+/// PNG of the app icon shown on windows: the macOS icon (scripts/make_icon.swift), exported by
+/// scripts/export-app-icons.sh to `rust/resources/app-icons`, so every platform shows the same picture.
+pub fn app_icon_png(app: &str) -> Option<&'static [u8]> {
+    macro_rules! png {
+        ($id:literal) => {
+            include_bytes!(concat!("../../../resources/app-icons/", $id, "-128.png")).as_slice()
+        };
+    }
+    Some(match app.to_ascii_uppercase().as_str() {
+        "PDF42" => png!("pdf42"),
+        "DOC42" => png!("doc42"),
+        "XLS42" => png!("xls42"),
+        "PPT42" => png!("ppt42"),
+        "IMG42" => png!("img42"),
+        "SCN42" => png!("scn42"),
+        "LBL42" => png!("lbl42"),
+        _ => return None,
+    })
+}
+
+fn window_icon(app: &str) -> eframe::egui::IconData {
+    app_icon_png(app)
+        .and_then(|png| image::load_from_memory_with_format(png, image::ImageFormat::Png).ok())
+        .map(|image| {
+            let rgba = image.into_rgba8();
+            let (width, height) = rgba.dimensions();
+            eframe::egui::IconData { rgba: rgba.into_raw(), width, height }
+        })
+        .unwrap_or_default()
+}
+
 fn gui(app: Box<dyn App>, file: Option<PathBuf>) -> Result<(), String> {
     let title = app.name().to_string();
     let host = Host::new(app, file);
@@ -266,7 +297,8 @@ fn gui(app: Box<dyn App>, file: Option<PathBuf>) -> Result<(), String> {
             .with_title(title.clone())
             .with_app_id(title.to_ascii_lowercase())
             .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([720.0, 480.0]),
+            .with_min_inner_size([720.0, 480.0])
+            .with_icon(window_icon(&title)),
         ..Default::default()
     };
     eframe::run_native(
@@ -278,4 +310,19 @@ fn gui(app: Box<dyn App>, file: Option<PathBuf>) -> Result<(), String> {
         }),
     )
     .map_err(|e| format!("Cannot open a window ({e}). Use --help for command-line conversion."))
+}
+
+#[cfg(test)]
+mod icon_tests {
+    #[test]
+    fn every_app_has_its_window_icon() {
+        for app in ["PDF42", "DOC42", "XLS42", "PPT42", "IMG42", "SCN42", "LBL42"] {
+            let icon = super::window_icon(app);
+            assert_eq!((icon.width, icon.height), (128, 128), "{app}");
+            // Corners are transparent (the squircle), the centre is opaque.
+            assert_eq!(icon.rgba[3], 0, "{app} corner");
+            assert_eq!(icon.rgba[(64 * 128 + 64) * 4 + 3], 255, "{app} centre");
+        }
+        assert!(super::app_icon_png("off42").is_none());
+    }
 }

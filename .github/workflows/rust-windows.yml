@@ -108,22 +108,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: cargo test --locked --workspace
         if: inputs.quick_ui != true
-      - name: Build six native executables
+      - name: Build seven native executables
         id: build
         shell: pwsh
         env:
           QUICK_UI: ${{ inputs.quick_ui }}
         run: |
           if ($env:QUICK_UI -eq 'true') {
-            cargo build --locked -p img42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p scn42
+            cargo build --locked -p img42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p scn42 -p lbl42
             exit $LASTEXITCODE
           }
           Push-Location scripts
           rc.exe /fo windows-app.res windows-app.rc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
+          # Each app's icon (the same picture as on macOS) is linked by scripts/windows-icon-build.rs.
+          $icons = New-Item -ItemType Directory -Force build/windows-icons
+          foreach ($app in 'img42','doc42','xls42','ppt42','pdf42','scn42','lbl42') {
+            $ico = (Resolve-Path "resources/app-icons/$app.ico").Path
+            Set-Content -Path "$icons/$app-icon.rc" -Value "1 ICON `"$($ico -replace '\\','\\\\')`""
+            rc.exe /fo "$icons/$app-icon.res" "$icons/$app-icon.rc"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $env:OFF42_WINDOWS_RES_DIR = $icons.FullName
           $env:RUSTFLAGS = "-C target-feature=+crt-static -C link-arg=$((Resolve-Path scripts/windows-app.res).Path)"
-          cargo build --locked --release -p img42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p scn42 -p off42-cli
+          cargo build --locked --release -p img42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p scn42 -p lbl42 -p off42-cli
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage PDFium runtime and licenses
@@ -135,7 +144,7 @@ jobs:
           New-Item -ItemType Directory -Force build/off42 | Out-Null
           python scripts/fetch-pdfium.py build/off42
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($app in @('img42','doc42','xls42','ppt42','pdf42','scn42')) {
+          foreach ($app in @('img42','doc42','xls42','ppt42','pdf42','scn42','lbl42')) {
             Copy-Item "target/x86_64-pc-windows-msvc/$profile/$app.exe" "build/off42/$($app.ToUpper()).exe"
           }
           if ($profile -eq 'release') { Copy-Item "target/x86_64-pc-windows-msvc/release/off42.exe" "build/off42/off42.exe" }

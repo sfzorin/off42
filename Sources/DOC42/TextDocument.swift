@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 @objc(TextDocument)
@@ -49,7 +49,7 @@ final class TextDocument: NSDocument {
         if let root = controller.window?.contentView { signatureState.install(in: root) }
     }
 
-    // MARK: Digital signatures (Office/OpenDocument XMLDSig, Kit42)
+    // MARK: Digital signatures (Office/OpenDocument XMLDSig, Shared)
 
     lazy var signatureState = DocumentSignatureState(document: self)
 

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension ScanWindowController {
     @MainActor func auditScanner(folder: URL) async -> Bool {

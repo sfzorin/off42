@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Cached slide pictures; reused while the slide (and the deck's look) are unchanged.
 final class ThumbnailCache {

@@ -1,9 +1,9 @@
 import AppKit
-import Kit42
+import Shared
 
 /// XML line-end and attribute whitespace normalization must not alter stored text.
 func presentationXMLEscape(_ text: String) -> String {
-    Kit42.xmlEscape(text).replacingOccurrences(of: "\r", with: "&#13;")
+    Shared.xmlEscape(text).replacingOccurrences(of: "\r", with: "&#13;")
         .replacingOccurrences(of: "\n", with: "&#10;").replacingOccurrences(of: "\t", with: "&#9;")
 }
 

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Reader for legacy Excel 97–2003 workbooks (.xls, BIFF8 in an OLE2 compound file).
 /// Values, formatting, widths/heights, merges, freeze panes, comments, names and formulas

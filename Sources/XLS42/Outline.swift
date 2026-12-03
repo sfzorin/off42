@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Row/column grouping (outline): levels 1…7, collapsing hides the members of a group.
 extension Sheet {

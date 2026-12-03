@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 enum HeaderFooter {
     static var font: NSFont { NSFont(name: "Helvetica Neue", size: 9) ?? .systemFont(ofSize: 9) }

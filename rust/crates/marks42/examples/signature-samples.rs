@@ -1,4 +1,4 @@
-//! Renders the signature part of Kit42 `MarkSamples.write` into a folder, for comparison with the macOS sheet:
+//! Renders the signature part of Shared `MarkSamples.write` into a folder, for comparison with the macOS sheet:
 //! `cargo run -p marks42 --example signature-samples -- OUT_DIR`.
 
 use marks42::signature::{design, render, Pen, SignatureForm};

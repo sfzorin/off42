@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, NSToolbarItemValidation, NSTextFieldDelegate {
     let grid = GridView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
@@ -19,7 +19,8 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     var lastAlertMessage: String?
     /// Tests: the last hyperlink opened (links aren't opened while alerts are suppressed).
     var lastOpenedLink: String?
-    var lastCreatedLabelSource: LabelSource?
+    /// Tests: the range Create Labels… would hand to LBL42.
+    var lastLabelHandoff: (headers: [String], rows: [[String]], rowNumbers: [Int], source: String)?
     /// Status bar: selection statistics and zoom (View › Status Bar).
     let statusBar = NSVisualEffectView()
     private var statusBarHeight: NSLayoutConstraint?

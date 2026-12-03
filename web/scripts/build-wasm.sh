@@ -29,3 +29,9 @@ rm -rf "$here/src/wasm"
 wasm-bindgen --target web --out-dir "$here/src/wasm" \
   "$rust/target/wasm32-unknown-unknown/$profile/off42_wasm.wasm"
 ls -l "$here/src/wasm"
+
+# Fonts the engine loads on demand (web/src/fonts.ts): copied next to the page, not built into the module.
+rm -rf "$here/public/fonts/lbl42"
+mkdir -p "$here/public/fonts/lbl42"
+cp "$rust/crates/label42/fonts/"*.ttf "$rust/crates/label42/fonts/"*-OFL.txt "$here/public/fonts/lbl42/"
+sh "$here/scripts/fonts.sh"

@@ -1,4 +1,4 @@
-import Kit42
+import Shared
 import Foundation
 
 /// Minimal PDF object model, just enough to append an incremental update (digital signatures)

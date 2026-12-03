@@ -21,6 +21,7 @@ mod tests {
             visible_cache: Default::default(),
             picture_cache: Default::default(),
             selected_picture: None,
+            source: None,
         }
     }
     #[test]

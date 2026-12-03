@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Bookmark (outline) editing. Every change is undoable: the whole tree is snapshotted before it.

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// UI regression for page marks (`K42_DO=auditPageMarks` with `K42_SNAPSHOT`, run by `scripts/audit-ui.py`):

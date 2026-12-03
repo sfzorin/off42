@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 Localization.register(rows: ppt42Strings)
 

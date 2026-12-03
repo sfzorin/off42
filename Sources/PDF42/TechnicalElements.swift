@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// A vector appearance and a portable recipe. PDFKit reopens stamps as PDFAnnotation;
@@ -97,67 +97,5 @@ extension EditorWindowController {
         setTool(.select); pdfView.selectAnnotation(new, on: page)
         undo?.registerUndo(withTarget: self) { $0.replaceTechnicalElement(new, with: old, on: page) }
         undo?.setActionName(L("Edit Symbol or Code"))
-    }
-
-    @objc func createLabelsAction(_ sender: Any?) {
-        guard let window, pdfView.currentPage != nil else { return }
-        let alert = NSAlert()
-        alert.messageText = L("Create Labels")
-        alert.informativeText = L("Use the current page or select a region to repeat on a sheet of labels.")
-        alert.addButton(withTitle: L("Current Page")); alert.addButton(withTitle: L("Select Region")); alert.addButton(withTitle: L("Cancel"))
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self else { return }
-            if response == .alertFirstButtonReturn, let page = self.pdfView.currentPage {
-                // NSAlert calls its completion before the sheet has fully detached. Let it close
-                // before presenting the label editor, which deliberately refuses nested sheets.
-                DispatchQueue.main.async { [weak self, weak page] in
-                    guard let self, let page else { return }
-                    self.presentPageLabels(from: page)
-                }
-            }
-            else if response == .alertSecondButtonReturn { self.selectLabelRegionAction(nil) }
-        }
-    }
-
-    @objc func selectLabelRegionAction(_ sender: Any?) {
-        guard pdfView.currentPage != nil else { return }
-        setTool(.crop)
-        pdfView.labelRegionSelection = true
-        banner.show(.info, L("Drag a region for labels. Press Escape to cancel."))
-    }
-
-    func finishLabelRegion(_ rect: CGRect, on page: PDFPage) {
-        setTool(.select); updateSignatureBanner()
-        presentPageLabels(from: page, region: rect)
-    }
-
-    private func presentPageLabels(from page: PDFPage, region: CGRect? = nil) {
-        guard let window else { return }
-        do { LabelSheetDialog.present(in: window, sources: [try makePageLabelSource(page, region: region)]) }
-        catch { presentError(error) }
-    }
-
-    /// Flatten the saved, redacted snapshot into an independent vector page. Its coordinate system
-    /// is the visible rotated region; neither the source crop box nor its annotations are changed.
-    func makePageLabelSource(_ source: PDFPage, region: CGRect? = nil) throws -> LabelSource {
-        guard let pdf, source.document === pdf else { throw TechnicalElementError(L("The source page is no longer available.")) }
-        let index = pdf.index(for: source)
-        let snapshot = try exportSnapshot()
-        guard let page = snapshot.page(at: index) else { throw TechnicalElementError(L("The source page is no longer available.")) }
-        let crop = page.bounds(for: .cropBox), area = region.map { $0.standardized.intersection(crop) } ?? crop
-        guard !area.isNull, area.width.isFinite, area.height.isFinite, area.width > 1, area.height > 1 else {
-            throw TechnicalElementError(L("Select a region inside the page."))
-        }
-        let (transform, size) = PageOverlay.displayTransform(box: area, rotation: page.rotation)
-        page.rotation = 0
-        let data = NSMutableData(); var output = CGRect(origin: .zero, size: size)
-        guard let consumer = CGDataConsumer(data: data), let context = CGContext(consumer: consumer, mediaBox: &output, nil) else {
-            throw TechnicalElementError(L("Could not create the label source."))
-        }
-        context.beginPDFPage(nil); context.clip(to: output)
-        context.concatenate(transform.inverted())
-        page.draw(with: .mediaBox, to: context)
-        context.endPDFPage(); context.closePDF()
-        return LabelSource(title: region == nil ? L("Page %d", index + 1) : L("Page %d — Region", index + 1), pdfData: data as Data)
     }
 }

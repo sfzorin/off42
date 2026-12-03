@@ -1,7 +1,7 @@
 import AppKit
 import ImageIO
 import PDFKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 extension ScanWindowController {

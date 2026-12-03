@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// GOST signatures through the user's own CryptoPro CSP (never bundled): the `cryptcp`, `certmgr` and `csptest`
 /// command-line tools from /opt/cprocsp. PDF42 performs no GOST cryptography itself.

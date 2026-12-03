@@ -14,12 +14,19 @@ crate-type = ["rlib"]
 suite42-app = { path = "../suite42-app" }
 img42-core = { path = "../img42-core" }
 edit42 = { path = "../edit42" }
+# The web PDF editor (src/pdf.rs) keeps pdf42-core documents open with their Undo history.
+pdf42-core = { path = "../pdf42-core" }
+# The browser loads LBL42 display fonts on demand (web/src/fonts.ts) instead of carrying them in the module.
+label42 = { path = "../label42", default-features = false }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+# Presentations convert pictures browsers cannot show (already linked through suite42-app).
+image = { version = "0.25", default-features = false, features = ["png"] }
+ppt42-core = { path = "../ppt42-core" }
 
 [dev-dependencies]
+lopdf = "0.47"
 marks42 = { path = "../marks42" }
-ppt42-core = { path = "../ppt42-core" }
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Must match the wasm-bindgen-cli version used to generate the JavaScript glue (see web/README.md).

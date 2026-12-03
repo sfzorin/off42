@@ -7,6 +7,6 @@ with tempfile.TemporaryDirectory() as d:
     p = pathlib.Path(d)
     (p / "main.swift").write_text(fixture)
     env = dict(os.environ, CLANG_MODULE_CACHE_PATH=str(p / "clang-cache"))
-    files = [root / "Sources/Kit42" / ("PrinterJob" + name + ".swift") for name in ("Format", "ZPL", "TSPL", "EZPL", "SBPL", "BrotherQL")]
+    files = [root / "Sources/Shared" / ("PrinterJob" + name + ".swift") for name in ("Format", "ZPL", "TSPL", "EZPL", "SBPL", "BrotherQL")]
     subprocess.run(["swiftc", *map(str, files), str(p / "main.swift"), "-o", str(p / "test")], check=True, env=env)
     subprocess.run([str(p / "test")], check=True)

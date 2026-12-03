@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// GOST parsing regressions (no CryptoPro CSP needed): TC 26 reference CMS, certmgr output, МЧД XML.
 extension PDFSelfTest {

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Footnote reference: an attachment that draws its own number (numbers follow the text order,
 /// so inserting or deleting a footnote renumbers the others without touching the text).

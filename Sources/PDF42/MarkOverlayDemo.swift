@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// `PDF42 --mark-overlay DIR`: shows how a stamp and a signature sit on a page of text. Writes `overlay-ink.pdf`

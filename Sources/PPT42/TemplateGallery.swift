@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// File › New from Template…: the six built-in themes (and template files).
 final class TemplateGallery: NSWindowController {

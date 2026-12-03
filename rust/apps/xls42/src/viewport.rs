@@ -113,6 +113,7 @@ mod tests {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         }
     }
     #[test]

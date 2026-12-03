@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 @MainActor enum ScanNativeAudit {
     static func run(_ scenario: String) async {

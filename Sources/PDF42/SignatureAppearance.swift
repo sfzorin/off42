@@ -1,6 +1,6 @@
 import AppKit
 import CryptoKit
-import Kit42
+import Shared
 import Security
 
 // MARK: - Certificate details for appearances and reports

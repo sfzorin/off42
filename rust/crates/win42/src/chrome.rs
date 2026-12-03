@@ -79,6 +79,7 @@ pub(crate) fn accent(app: &str) -> Rgb {
         "PDF42" => [0xd2, 0x3f, 0x31],
         "IMG42" => [0x7b, 0x4f, 0xc4],
         "SCN42" => [0x0b, 0x8a, 0x8a],
+        "LBL42" => [0xf2, 0x60, 0x3a],
         _ => [0x2f, 0x6f, 0xde],
     }
 }
@@ -184,7 +185,7 @@ pub(crate) fn icon_for(title: &str) -> Option<Icon> {
     Some(match title {
         "Undo" => Icon::Undo,
         "Redo" => Icon::Redo,
-        "Print" => Icon::Print,
+        "Print" | "Save Printer File" => Icon::Print,
         "Bold" | "Toggle bold" | "Bold Selection" => Icon::Bold,
         "Italic" | "Italic Selection" => Icon::Italic,
         "Underline" | "Underline Selection" => Icon::Underline,
@@ -199,7 +200,7 @@ pub(crate) fn icon_for(title: &str) -> Option<Icon> {
         "Add sheet" => Icon::Plus,
         "More" => Icon::More,
         "View and Select Text" | "Select Text" => Icon::TextSelect,
-        "Insert Text Box" => Icon::TextBox,
+        "Insert Text Box" | "Add Text" => Icon::TextBox,
         "Insert Shape" => Icon::Shape,
         "Start Slide Show" => Icon::Play,
         "Zoom In" => Icon::ZoomIn,
@@ -207,7 +208,7 @@ pub(crate) fn icon_for(title: &str) -> Option<Icon> {
         "Fit to Window" => Icon::Fit,
         "Rotate Left" => Icon::RotateLeft,
         "Rotate Right" => Icon::RotateRight,
-        "Draw Rectangle" => Icon::Rectangle,
+        "Draw Rectangle" | "Add Frame" => Icon::Rectangle,
         "Highlight Selected Text" => Icon::Highlight,
         "From Scanner" => Icon::Scan,
         "Crop Page" => Icon::Crop,
@@ -994,11 +995,14 @@ mod tests {
         assert_eq!(accent("PPT42"), [0xe0, 0x89, 0x1b]);
         assert_eq!(accent("PDF42"), [0xd2, 0x3f, 0x31]);
         assert_ne!(accent("IMG42"), accent("SCN42"));
+        assert_eq!(accent("LBL42"), [0xf2, 0x60, 0x3a]);
+        assert_ne!(accent("LBL42"), accent("PDF42"));
+        assert_ne!(accent("LBL42"), accent("PPT42"));
     }
 
     #[test]
     fn accent_fills_keep_readable_labels_in_both_appearances() {
-        for app in ["DOC42", "XLS42", "PPT42", "PDF42", "IMG42", "SCN42"] {
+        for app in ["DOC42", "XLS42", "PPT42", "PDF42", "IMG42", "SCN42", "LBL42"] {
             for dark in [false, true] {
                 let a = accent(app);
                 let ratio = contrast(accent_fill(a, dark), accent_ink(a, dark));

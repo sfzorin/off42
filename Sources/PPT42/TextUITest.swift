@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DeckWindowController {
     /// Native text/Find/table commands; invoked by the isolated UI audit runner.

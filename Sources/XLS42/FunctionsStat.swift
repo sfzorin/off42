@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// Probability distributions and special functions (as Excel/LibreOffice compute them).
 enum Distributions {

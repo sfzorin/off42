@@ -2,6 +2,8 @@
 name = "doc42"
 version = "0.1.0"
 edition = "2021"
+build = "../../scripts/windows-icon-build.rs"
+
 [dependencies]
 win42 = { path = "../../crates/win42" }
 suite42-app = { path = "../../crates/suite42-app" }

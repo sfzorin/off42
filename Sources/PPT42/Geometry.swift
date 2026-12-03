@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Preset shapes (OOXML prst names) drawn as paths in a w×h box at the origin.
 enum Shapes {

@@ -1,6 +1,6 @@
 import AppKit
 import AVFoundation
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// A video or audio clip on a slide (the object is a picture showing its poster frame).

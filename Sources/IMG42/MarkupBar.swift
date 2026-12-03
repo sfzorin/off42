@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Markup strip under the toolbar, modelled on Preview's markup bar:
 /// [↖ Selection▾ Instant Alpha Sketch Draw] [Shapes▾ Text Sign Adjust Size] [Style▾ Border Fill Aa▾ Description]

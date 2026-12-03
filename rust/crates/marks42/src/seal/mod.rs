@@ -1,4 +1,4 @@
-//! Stamp and seal impressions (port of Kit42 `SealGenerator` and `SealCatalog`).
+//! Stamp and seal impressions (port of Shared `SealGenerator` and `SealCatalog`).
 //!
 //! A stamp is a catalogue template plus the user's texts and an ink colour ([`SealSpec`]). [`render`] lays it out
 //! in the same units as macOS and presses it on paper: every impression seed gives a different pressing of the same
@@ -98,7 +98,7 @@ fn fill_drawing(pixmap: &mut Pixmap, drawing: &Drawing, ink: Ink, t: Affine) {
     }
 }
 
-/// Draws a stamp as if pressed on paper (Kit42 `SealGenerator.render`). `pixel_scale`: pixels per layout unit
+/// Draws a stamp as if pressed on paper (Shared `SealGenerator.render`). `pixel_scale`: pixels per layout unit
 /// (1: preview size, about 1000 px for a round seal); the impression is the same at every scale. Returns a trimmed,
 /// straight-alpha image, or `None` for an unknown template.
 pub fn render(spec: &SealSpec, impression: u64, pixel_scale: f64) -> Option<image::RgbaImage> {
@@ -134,7 +134,7 @@ pub fn render(spec: &SealSpec, impression: u64, pixel_scale: f64) -> Option<imag
     Some(texture::to_image(&texture::trim(&canvas, (10.0 * scale).round() as u32)))
 }
 
-/// A new impression of an imported stamp picture (Kit42 `SealGenerator.impress`): tilt (round stamps more than
+/// A new impression of an imported stamp picture (Shared `SealGenerator.impress`): tilt (round stamps more than
 /// rectangular), pad pressure, grain, gaps and sometimes a faint double strike. The picture keeps its own colours.
 /// `scale` enlarges the picture (smoothly) before pressing, so grain and bleed are finer than its pixels; below 1 it
 /// is drawn smaller. The result stays under about 4000 px.

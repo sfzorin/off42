@@ -1,4 +1,4 @@
-import Kit42
+import Shared
 import Foundation
 
 /// `XLS42 --selftest`: formula engine and number format checks.

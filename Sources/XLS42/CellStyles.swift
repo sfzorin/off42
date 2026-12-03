@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Format › Cell Styles: the presets, then the front document's own named styles (added when the menu opens).
 final class CellStyleMenu: NSObject, NSMenuDelegate {

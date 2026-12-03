@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// One page of the document being scanned.
 final class ScanPage {

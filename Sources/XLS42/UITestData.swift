@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// UI tests of the Calc-parity features: dynamic arrays in cells, sort/filter/subtotal commands, data tools,
 /// goal seek and solver, sheet commands, hyperlinks, cell styles, Format Cells, split window, status bar and menus.

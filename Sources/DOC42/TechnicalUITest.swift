@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 extension DocWindowController {
@@ -77,20 +77,6 @@ extension DocWindowController {
                   let data = attachment.fileWrapper?.regularFileContents else { return nil }
             return TechnicalElement.fromPNG(data)
         }
-        func hasVisibleInk(_ data: Data) -> Bool {
-            guard let pdf = PDFDocument(data: data), let page = pdf.page(at: 0) else { return false }
-            defer { withExtendedLifetime(pdf) {} }
-            guard
-                  let image = page.thumbnail(of: NSSize(width: 180, height: 180), for: .mediaBox).cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
-            let bitmap = NSBitmapImageRep(cgImage: image)
-            var dark = 0
-            for y in stride(from: 0, to: bitmap.pixelsHigh, by: 3) {
-                for x in stride(from: 0, to: bitmap.pixelsWide, by: 3) {
-                    if let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), c.redComponent < 0.5, c.greenComponent < 0.5, c.blueComponent < 0.5 { dark += 1 }
-                }
-            }
-            return dark > 20
-        }
         do {
             let first = TechnicalElement(value: "SN-0001", widthMM: 24)
             let firstRender = try first.render()
@@ -147,52 +133,6 @@ extension DocWindowController {
                 reopenedUndo.undo()
                 check(recipe(reopened.storage) == second, "reopened edit Undo restores saved value")
             }
-
-            editor.selectImage(0)
-            view.setSelectedRange(NSRange(location: 0, length: 1))
-            let pictureSources = try editor.labelSources()
-            check(pictureSources.count == 1 && pictureSources.first?.pdfData.map(hasVisibleInk) == true, "selected code produces visible PDF label artwork")
-            check(storage.isEqual(to: edited), "label snapshot preserves full live content")
-            let savedPicture = pictureSources.first?.pdfData
-            grouped { editor.applyTechnicalElement(first, render: firstRender, in: view, range: NSRange(location: 0, length: 1), replacing: true) }
-            check(pictureSources.first?.pdfData == savedPicture, "label source remains a frozen snapshot after editing")
-
-            editor.selectImage(nil)
-            let textRange = (storage.string as NSString).range(of: "Before")
-            view.setSelectedRange(textRange)
-            let textSources = try editor.labelSources()
-            check(textSources.contains(where: { $0.text == "Before" }), "selected text is available as literal label text")
-            check(textSources.compactMap(\.pdfData).contains(where: { PDFDocument(data: $0)?.string?.contains("Before") == true }), "selected formatted content renders readable PDF text")
-
-            let title = Fields.reference(DocField(.title), attributes: Styles.normal.attributes)
-            let snapshotTitle = "Controller passport"
-            let titlePDF = try Self.labelContentPDF(title, width: 200, info: DocInfo(title: snapshotTitle))
-            check(PDFDocument(data: titlePDF)?.string?.contains(snapshotTitle) == true, "formatted label snapshot resolves fields with source document metadata")
-
-            let rows = [["Part", "Serial"], ["Module A", "000001"], ["Module B", "000002"]]
-            let model = TableModel(rows: rows.map { row in row.map { TableModel.Cell(content: NSAttributedString(string: $0 + "\n", attributes: Styles.normal.attributes), props: CellProps()) } }, widths: [50, 50])
-            storage.setAttributedString(model.render())
-            editor.paged.layoutAll()
-            editor.selectImage(nil)
-            view.setSelectedRange(NSRange(location: 0, length: 0))
-            undo.removeAllActions()
-            let tableBefore = NSAttributedString(attributedString: storage)
-            let tableSources = try editor.labelSources()
-            check(tableSources.count == 1 && tableSources.first?.rows == rows, "table labels include complete raw rows with leading-zero identifiers")
-            check(tableSources.first?.rowNumbers == [1, 2, 3] && tableSources.first?.firstRowIsHeader == true, "table sources retain row numbers and explicit header choice")
-            check(storage.isEqual(to: tableBefore) && !undo.canUndo, "table extraction does not mutate document or Undo")
-
-            let oversizedTable = NSTextTable()
-            oversizedTable.numberOfColumns = 201
-            let oversizedParagraph = NSMutableParagraphStyle()
-            oversizedParagraph.textBlocks = [NSTextTableBlock(table: oversizedTable, startingRow: 0, rowSpan: 1, startingColumn: 0, columnSpan: 1)]
-            storage.setAttributedString(NSAttributedString(string: "Sparse\n", attributes: [.paragraphStyle: oversizedParagraph]))
-            view.setSelectedRange(NSRange(location: 0, length: 0))
-            var rejected = false
-            do { _ = try editor.labelTableSnapshot() } catch { rejected = true }
-            check(rejected && storage.string == "Sparse\n" && !undo.canUndo, "oversized table source rejected before allocation without mutation")
-            storage.setAttributedString(tableBefore)
-            editor.paged.layoutAll()
 
             let imageBefore = NSAttributedString(attributedString: storage)
             editor.beginHeaderEdit(editor.paged.cards[0], header: true)

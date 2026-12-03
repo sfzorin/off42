@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Where the user is: slide and selected objects (saved with each undo step).
 struct EditState: Equatable {

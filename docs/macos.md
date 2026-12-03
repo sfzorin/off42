@@ -2,7 +2,7 @@
 
 [Back to OFF42](../README.md) · [Build and install](#build-and-install-on-macos) · [Known limitations](#known-limitations) · [Regression checks](#regression-checks)
 
-The following format table and app guides describe the macOS source build. The apps are written in Swift and share Kit42 for menus, toolbars, language selection, signatures and stamps. They use Apple's system frameworks and a bundled bwip-js barcode encoder. Remote signing, trusted timestamps and certificate validation-data retrieval require a connection. Optional GOST signing uses a separately installed CryptoPro CSP.
+The following format table and app guides describe the macOS source build. The apps are written in Swift and share the Shared module (`Sources/Shared`) for menus, toolbars, language selection, signatures and stamps. They use Apple's system frameworks and a bundled bwip-js barcode encoder. Remote signing, trusted timestamps and certificate validation-data retrieval require a connection. Optional GOST signing uses a separately installed CryptoPro CSP.
 
 | App | For | Opens | Saves |
 |---|---|---|---|
@@ -21,7 +21,7 @@ The following format table and app guides describe the macOS source build. The a
   Labels. QR, Data Matrix, Code 128 and Aztec codes retain editable values after saving. Label sheets use selected
   spreadsheet rows, document content/tables or a PDF page/region; printer calibration lives in the native print panel.
   These commands are optional toolbar items.
-- **Twenty languages across all six apps.** Bundled translations, native language names in the welcome-screen
+- **Twenty languages across all seven apps.** Bundled translations, native language names in the welcome-screen
   picker, shared language preference and localized Quick Look previews. Interface language is independent of
   document content, OCR language support and formula syntax.
 - **Your signature, from your samples.** Draw in the signature pad or import a scan or photo, then create new copies
@@ -1027,12 +1027,12 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
 - `scripts/check_strings.py` — checks all 20 languages for missing strings, duplicate/empty catalog entries,
   unsafe format substitutions, changed shortcuts and broken template/formula/command examples.
 - Distribution to other Macs: `DEVELOPER_ID="Developer ID Application: …" VERSION=… ./scripts/sign_and_notarize.sh`
-  signs all six apps with the hardened runtime and a secure timestamp (P11Bridge42 with library validation off, so it
+  signs all seven apps with the hardened runtime and a secure timestamp (P11Bridge42 with library validation off, so it
   can load the card vendor's module; SCN42 with the camera entitlement), builds `build/dist/off42-<VERSION>-arm64.dmg`,
   signs, notarizes and staples it. `STAPLE_APPS=1` also staples each app; `DMG=0` gives one notarized ZIP per app.
   Needs an Apple Developer account and stored notarization credentials (script header). Not yet run: there is no
   Developer ID certificate yet.
-- Mac App Store variant: `scripts/build-app-store.sh` builds sandboxed copies of the six apps into `build/app-store`
+- Mac App Store variant: `scripts/build-app-store.sh` builds sandboxed copies of the seven apps into `build/app-store`
   (Swift condition `APP_STORE`, separate `.build/app-store` folder; `./build.sh` and the DMG are unchanged).
   What changes inside the sandbox, the signing variables and the App Store Connect steps are in
   [appstore/README.md](../appstore/README.md).
@@ -1150,7 +1150,7 @@ python3 scripts/audit-scans-cli.py --binary .build/debug/SCN42
 # Smart cards: needs `brew install softhsm opensc`.
 python3 scripts/audit-document-signatures.py
 python3 scripts/audit-eimza.py
-swiftc -module-cache-path .build/ModuleCache Sources/Kit42/Zip.swift Sources/Kit42/TextDecoding.swift \
+swiftc -module-cache-path .build/ModuleCache Sources/Shared/Zip.swift Sources/Shared/TextDecoding.swift \
   scripts/audit-documents-regressions.swift -o .build/audit-documents-regressions
 .build/audit-documents-regressions
 python3 scripts/check_strings.py

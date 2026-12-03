@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Page › Page Labels…: ranges of logical page numbers (i, ii, iii… 1, 2, 3, "A-1"…).

@@ -407,6 +407,11 @@ fn insert_text(s: &mut State, at: usize, text: &str, style: &TextStyle) -> Resul
     remap_anchors(s, Some(&body), None, at, at, text.len())
 }
 
+/// Accepts or rejects one tracked change inside a transaction (state-level form of `accept_revision`).
+pub fn resolve_revision(s: &mut State, id: u64, accept: bool) -> Result<(), Error> {
+    resolve(s, id, accept)
+}
+
 fn resolve(s: &mut State, id: u64, accept: bool) -> Result<(), Error> {
     let index = s
         .revisions

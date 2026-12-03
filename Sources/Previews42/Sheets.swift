@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Display-only spreadsheet for Quick Look: formatted cell text with a few visible styles.
 public struct PreviewCell {

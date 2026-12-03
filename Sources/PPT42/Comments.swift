@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// A review comment on a slide (optionally attached to an object), with replies.
 struct Comment: Equatable {

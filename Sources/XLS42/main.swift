@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 Localization.register(rows: xls42Strings)
 
@@ -8,7 +8,7 @@ Localization.register(rows: xls42Strings)
 if CommandLine.arguments.contains("--selftest"), !AppStoreEdition.selfCheck() { exit(1) }
 #endif
 
-// --sign-document / --verify-document: Office and OpenDocument digital signatures (Kit42/DocumentSignatureCLI.swift).
+// --sign-document / --verify-document: Office and OpenDocument digital signatures (Shared/DocumentSignatureCLI.swift).
 if let code = DocumentSignatureCLI.run(CommandLine.arguments) { exit(code) }
 
 if CommandLine.arguments.contains("--selftest") { exit(SelfTest.run()) }

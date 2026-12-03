@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// `PDF42 --mark-showcase out.pdf`: a four-page sample of the signature and stamp generator — a short description,
 /// ten signature styles of one name with five copies each, stamps of many countries (three impressions each,

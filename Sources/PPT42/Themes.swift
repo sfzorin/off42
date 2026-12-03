@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Built-in colour/font themes and the standard master with its seven layouts.
 enum Themes {

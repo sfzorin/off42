@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// UI tests of ⌘⇧Return array formulas, the Solver model and split window kept in the document, and document cell styles.
 extension UITest {

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Flipped container so stacked settings start at the top of the scroll view.
 final class FlippedView: NSView {

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// File › New opens a scan window; File › Open imports into the front window; recent files open in their app.
 final class ScanDocumentController: NSDocumentController {

@@ -1,7 +1,7 @@
 import { surfaceAssistant, type EditorAction } from './assistant';
 import { t } from './i18n';
 
-type ToolKind = 'labels' | 'signatures';
+type ToolKind = 'labels';
 type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 export type UtilityField = {
   id: string;
@@ -62,10 +62,12 @@ function setField(field: UtilityField, value: string | undefined) {
 }
 
 /** Bind each tool's actual controls and export functions to its file assistant. */
-export function mountUtilityAssistant(kind: ToolKind, fields: () => UtilityField[], commands: () => UtilityAction[], state: () => unknown) {
-  const root = document.getElementById(kind)!;
+export function mountUtilityAssistant(kind: ToolKind, fields: () => UtilityField[], commands: () => UtilityAction[], state: () => unknown,
+  root = document.getElementById(kind)!) {
   const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role=tab][data-pane]')];
   const show = (pane: string) => {
+    // Tools without tabs (LBL42) name no pane.
+    if (!pane && !tabs.length) return;
     const tab = tabs.find(tab => tab.dataset.pane === pane);
     if (!tab) throw new Error('Choose one of the listed tabs.');
     if (tab.getAttribute('aria-selected') !== 'true') tab.click();
@@ -94,7 +96,7 @@ export function mountUtilityAssistant(kind: ToolKind, fields: () => UtilityField
       details: state(),
     }),
     actions: () => [
-      {id:'select_tab', label:t('bar.menu'), value:tabs.map(tab => tab.dataset.pane).join(' | '), run:value=>show(value ?? '')},
+      ...(tabs.length ? [{id:'select_tab', label:t('bar.menu'), value:tabs.map(tab => tab.dataset.pane).join(' | '), run:(value?: string)=>show(value ?? '')}] : []),
       ...fields().map(fieldAction),
       ...commands().map(({pane, run, ...action}) => ({...action, run:(value?: string) => { show(pane); return run(value); }})),
     ],

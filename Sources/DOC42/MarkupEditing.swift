@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension TextDocument {
     static func markupKind(_ typeName: String) -> MarkupKind? {

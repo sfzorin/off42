@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Local helper for website screenshots (not part of the product).
 /// `PDF42 --site-samples COPY_DIR OUT_DIR` reads `<lang>.json` copy files and writes, per language, a signed services

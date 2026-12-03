@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Right panel: Slide / Shape / Text tabs.
 final class InspectorController: NSViewController {

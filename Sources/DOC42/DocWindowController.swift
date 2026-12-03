@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation, NSToolbarItemValidation {
@@ -63,8 +63,14 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         stylePopup.removeAllItems()
         stylePopup.addItems(withTitles: sorted.map(\.displayName))
     }
-    private lazy var fontPopup = stripPopUp(["Helvetica Neue", "Arial", "Times New Roman", "Georgia", "Palatino", "Avenir Next", "Calibri", "Courier New", "Menlo"],
-                                            width: 128, toolTip: L("Font"), target: self, action: #selector(fontChanged(_:)))
+    private lazy var fontPopup: NSPopUpButton = {
+        let p = stripPopUp([], width: 128, toolTip: L("Font"), target: self, action: #selector(fontChanged(_:)))
+        DispatchQueue.main.async { [weak self] in self?.rebuildFontPopup() }
+        NotificationCenter.default.addObserver(forName: FontLibrary.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuildFontPopup() }
+        }
+        return p
+    }()
     private lazy var sizeStepper: SizeStepper = {
         let s = SizeStepper(toolTip: L("Font size"))
         s.target = self
@@ -420,7 +426,11 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         let attrs = currentAttributes
         if let font = attrs[.font] as? NSFont {
             let family = font.familyName ?? font.fontName
-            if fontPopup.item(withTitle: family) == nil { fontPopup.addItem(withTitle: family) }
+            if fontPopup.item(withTitle: family) == nil {
+                let item = NSMenuItem(title: family, action: nil, keyEquivalent: "")
+                item.representedObject = family
+                fontPopup.menu?.insertItem(item, at: 0)
+            }
             fontPopup.selectItem(withTitle: family)
             sizeStepper.value = font.pointSize
             if popupStyles.isEmpty { rebuildStylePopup() }
@@ -589,8 +599,46 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     }
 
     @objc private func fontChanged(_ sender: NSPopUpButton) {
-        guard let family = sender.titleOfSelectedItem else { return }
+        if sender.selectedItem?.tag == Self.fontPackTag {
+            syncControls()
+            FontLibrary.shared.showPanel(over: window)
+            return
+        }
+        guard let family = sender.selectedItem?.representedObject as? String ?? sender.titleOfSelectedItem else { return }
         applyFont { NSFontManager.shared.convert($0, toFamily: family) }
+    }
+
+    private static let fontPackTag = 4242
+    private static let baseFonts = ["Helvetica Neue", "Arial", "Times New Roman", "Georgia", "Palatino", "Avenir Next", "Calibri", "Courier New", "Menlo"]
+
+    /// The Mac's usual families, then the installed font pack's by category (each drawn in itself), then Font Pack….
+    func rebuildFontPopup() {
+        let menu = NSMenu()
+        let add = { (family: String, shown: String?) in
+            let item = NSMenuItem(title: family, action: nil, keyEquivalent: "")
+            item.representedObject = family
+            if let shown, let font = NSFont(name: shown, size: 13) ?? NSFontManager.shared.font(withFamily: shown, traits: [], weight: 5, size: 13) {
+                item.attributedTitle = NSAttributedString(string: family, attributes: [.font: font])
+            }
+            menu.addItem(item)
+        }
+        for family in Self.baseFonts {
+            if let shown = FontLibrary.shared.available(family) { add(family, shown) }
+        }
+        let library = FontLibrary.shared.families.filter { !Self.baseFonts.contains($0.name) }
+        for category in FontLibrary.categories {
+            let fonts = library.filter { $0.category == category }
+            guard !fonts.isEmpty else { continue }
+            menu.addItem(.separator())
+            menu.addItem(NSMenuItem.sectionHeader(title: L(["sans": "Sans serif", "serif": "Serif", "mono": "Monospace", "display": "Display", "script": "Handwriting"][category] ?? category)))
+            for f in fonts { add(f.name, f.name) }
+        }
+        menu.addItem(.separator())
+        let pack = NSMenuItem(title: L("Font Pack…"), action: nil, keyEquivalent: "")
+        pack.tag = Self.fontPackTag
+        menu.addItem(pack)
+        fontPopup.menu = menu
+        syncControls()
     }
 
     @objc private func sizeChanged(_ sender: SizeStepper) {
@@ -881,7 +929,6 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         let traits = font.map { NSFontManager.shared.traits(of: $0) } ?? []
         switch item.action {
         case #selector(editTechnicalElementAction(_:)): return selectedTechnicalElement != nil
-        case #selector(createLabelsAction(_:)): return hasLabelSource
         case #selector(toggleBold(_:)): item.state = traits.contains(.boldFontMask) ? .on : .off
         case #selector(toggleItalic(_:)): item.state = traits.contains(.italicFontMask) ? .on : .off
         case #selector(toggleUnderline(_:)): item.state = (attrs[.underlineStyle] as? Int ?? 0) != 0 ? .on : .off

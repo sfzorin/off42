@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Format page of the side panel (like the Format inspector in Pages or Word's Paragraph/Layout groups):
 /// paragraph alignment, spacing and indents for the selection, and the page's orientation, margins and columns.

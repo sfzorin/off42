@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Card of one comment in the margin to the right of the pages: author, date, editable text, resolve and delete.
 final class CommentCardView: NSView, NSTextFieldDelegate {

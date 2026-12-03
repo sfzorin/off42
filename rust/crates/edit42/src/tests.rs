@@ -3,6 +3,7 @@ use doc42_core::rich::{Annotation, Block, Position};
 use serde_json::json;
 
 mod objects;
+mod web_documents;
 
 fn apply(session: &mut Session, request: Value) -> Value {
     session.apply_value(request.clone()).unwrap_or_else(|e| panic!("{request}: {e}"))
@@ -250,6 +251,16 @@ fn paragraph_styles_lists_and_text_styles() {
     assert_eq!(block(&d, 0)["runs"][1]["text"], "ort");
     assert_eq!(block(&d, 1)["runs"][0], json!({ "text": "He", "bold": true, "font": "Arial" }));
     assert!(d.apply_value(json!({ "command": "apply_text_style", "ids": [body] })).is_err(), "nothing to apply");
+    // A font family applies to the range as written (Calibri stays Calibri; drawing substitutes Carlito), one Undo step.
+    apply(&mut d, json!({ "command": "apply_text_style", "from": { "id": body, "offset": 0 }, "to": { "id": body, "offset": 2 }, "font": " Calibri " }));
+    assert_eq!(block(&d, 1)["runs"][0], json!({ "text": "He", "bold": true, "font": "Calibri" }));
+    assert_eq!(block(&d, 1)["runs"][1]["font"], "Arial");
+    assert!(d.undo());
+    assert_eq!(block(&d, 1)["runs"][0]["font"], "Arial");
+    for bad in ["", "   ", "a\u{7}b"] {
+        assert!(d.apply_value(json!({ "command": "apply_text_style", "ids": [body], "font": bad })).is_err(), "font {bad:?}");
+    }
+    assert!(d.apply_value(json!({ "command": "apply_text_style", "ids": [body], "font": "x".repeat(65) })).is_err());
 }
 
 #[test]
@@ -346,7 +357,7 @@ fn assistant_commands_outline_read_find_replace_insert_delete() {
     assert!(!d.can_redo() && d.can_undo());
     let found = apply(&mut d, json!({ "command": "find", "text": "o" }));
     assert_eq!(found["matches"].as_array().unwrap().len(), 5);
-    assert_eq!(found["matches"][1], json!({ "id": body, "offset": 4, "context": "Hello brave world" }));
+    assert_eq!(found["matches"][1], json!({ "id": body, "offset": 4, "length": 1, "context": "Hello brave world" }));
     let read = apply(&mut d, json!({ "command": "read_range", "ids": [body] }));
     assert_eq!(read["paragraphs"][0]["text"], "Hello brave world");
     // Reads add no Undo step.

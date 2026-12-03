@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension SelfTest {
     static func technicalFiles() -> Int {

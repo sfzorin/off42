@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// DrawingML charts (c:chartSpace): reading the model from a chart part, writing new chart parts with data caches
 /// and an embedded workbook.

@@ -7,6 +7,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use xls42_core::{CellStyle, GridEdit, Range, SheetId, SortKey, SortOptions, Workbook, MAX_COLS, MAX_ROWS};
 
+mod layout;
+#[cfg(test)]
+mod tests;
+
 pub(crate) fn kind(name: &str) -> Result<String> {
     let kind = name.trim().trim_start_matches('.').to_ascii_lowercase();
     match kind.as_str() {
@@ -39,15 +43,15 @@ pub fn range_ref(text: &str) -> Result<Range> {
     Ok(Range { top: r0.min(r1), left: c0.min(c1), bottom: r0.max(r1), right: c0.max(c1) })
 }
 
-fn column_ref(text: &str) -> Result<usize> {
+pub(crate) fn column_ref(text: &str) -> Result<usize> {
     cell_ref(&format!("{}1", text.trim())).map(|(_, c)| c)
 }
 
-fn a1(row: usize, col: usize) -> String {
+pub(crate) fn a1(row: usize, col: usize) -> String {
     format!("{}{}", column_name(col), row + 1)
 }
 
-fn range_text(r: Range) -> String {
+pub(crate) fn range_text(r: Range) -> String {
     if r.top == r.bottom && r.left == r.right {
         a1(r.top, r.left)
     } else {
@@ -55,8 +59,12 @@ fn range_text(r: Range) -> String {
     }
 }
 
-fn cells(r: Range) -> usize {
+pub(crate) fn cells(r: Range) -> usize {
     (r.bottom - r.top + 1).saturating_mul(r.right - r.left + 1)
+}
+
+fn one() -> usize {
+    1
 }
 
 #[derive(Debug, Deserialize)]
@@ -135,6 +143,173 @@ enum Command {
         descending: bool,
         has_header: bool,
     },
+    /// Font, size, colours ("" removes a colour), alignment ("general", "left", "center", "right"), vertical
+    /// alignment ("bottom", "middle", "top") and wrapping; only the given properties change.
+    SetCellFormat {
+        #[serde(default)]
+        sheet: Option<usize>,
+        range: String,
+        #[serde(default)]
+        font: Option<String>,
+        #[serde(default)]
+        font_size: Option<u16>,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        background: Option<String>,
+        #[serde(default)]
+        align: Option<String>,
+        #[serde(default)]
+        valign: Option<String>,
+        #[serde(default)]
+        wrap: Option<bool>,
+    },
+    /// Thin cell borders: "all", "outline" (outer edges, inner ones cleared), "inside", "none", "top", "bottom",
+    /// "left" or "right" (edges of the range).
+    SetBorders {
+        #[serde(default)]
+        sheet: Option<usize>,
+        range: String,
+        borders: String,
+    },
+    MergeCells {
+        #[serde(default)]
+        sheet: Option<usize>,
+        range: String,
+    },
+    /// Removes every merge that overlaps the range.
+    UnmergeCells {
+        #[serde(default)]
+        sheet: Option<usize>,
+        range: String,
+    },
+    /// Width in pixels of `count` columns from `column`.
+    SetColumnWidth {
+        #[serde(default)]
+        sheet: Option<usize>,
+        column: String,
+        #[serde(default = "one")]
+        count: usize,
+        width: u16,
+    },
+    /// Height in pixels of `count` rows from `row` (1-based).
+    SetRowHeight {
+        #[serde(default)]
+        sheet: Option<usize>,
+        row: usize,
+        #[serde(default = "one")]
+        count: usize,
+        height: u16,
+    },
+    /// Rows above and columns left of the panes that stay in view (0 and 0 unfreeze).
+    SetFreeze {
+        #[serde(default)]
+        sheet: Option<usize>,
+        rows: usize,
+        columns: usize,
+    },
+    HideRows {
+        #[serde(default)]
+        sheet: Option<usize>,
+        row: usize,
+        #[serde(default = "one")]
+        count: usize,
+        hidden: bool,
+    },
+    HideColumns {
+        #[serde(default)]
+        sheet: Option<usize>,
+        column: String,
+        #[serde(default = "one")]
+        count: usize,
+        hidden: bool,
+    },
+    /// Extends `source` over `destination` (which contains it): numbers, dates and "Item 1" continue their series,
+    /// other values and formulas repeat with relative references adjusted, formatting is copied.
+    Autofill {
+        #[serde(default)]
+        sheet: Option<usize>,
+        source: String,
+        destination: String,
+    },
+    /// Replaces text in cell values (or in formulas too) of the sheet or the whole workbook (`scope`: "workbook").
+    ReplaceAll {
+        #[serde(default)]
+        sheet: Option<usize>,
+        find: String,
+        replace: String,
+        #[serde(default)]
+        match_case: bool,
+        #[serde(default)]
+        whole_cell: bool,
+        #[serde(default)]
+        formulas: bool,
+        #[serde(default)]
+        scope: Option<String>,
+    },
+    /// Shows only the rows of `range` (below its header row) whose `column` contains `contains`.
+    SetFilter {
+        #[serde(default)]
+        sheet: Option<usize>,
+        range: String,
+        column: String,
+        contains: String,
+    },
+    ClearFilter {
+        #[serde(default)]
+        sheet: Option<usize>,
+    },
+    /// Highlights cells of `range` when the rule holds: "greater", "less", "equal" (numbers) or "contains" (text).
+    AddConditionalFormat {
+        #[serde(default)]
+        sheet: Option<usize>,
+        range: String,
+        rule: String,
+        value: String,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        background: Option<String>,
+        #[serde(default)]
+        bold: bool,
+    },
+    /// Removes the conditional formats whose ranges overlap `range`.
+    ClearConditionalFormats {
+        #[serde(default)]
+        sheet: Option<usize>,
+        range: String,
+    },
+    /// A chart ("bar", "line", "pie", "scatter") of `range`: a text first column gives the categories, a text
+    /// first row the series names; each further column is a series. Placed at `anchor` (a cell).
+    AddChart {
+        #[serde(default)]
+        sheet: Option<usize>,
+        kind: String,
+        range: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        anchor: Option<String>,
+    },
+    /// Changes a chart's type, title, place or data range.
+    UpdateChart {
+        #[serde(default)]
+        sheet: Option<usize>,
+        id: u64,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        anchor: Option<String>,
+        #[serde(default)]
+        range: Option<String>,
+    },
+    DeleteChart {
+        #[serde(default)]
+        sheet: Option<usize>,
+        id: u64,
+    },
     AddSheet { sheet: Option<usize>, name: String },
     DuplicateSheet { sheet: Option<usize>, name: String },
     RenameSheet { sheet: Option<usize>, name: String },
@@ -163,6 +338,24 @@ impl Command {
             | Self::SetNumberFormat { sheet, .. }
             | Self::AdjustDecimals { sheet, .. }
             | Self::SetTextStyle { sheet, .. }
+            | Self::SetCellFormat { sheet, .. }
+            | Self::SetBorders { sheet, .. }
+            | Self::MergeCells { sheet, .. }
+            | Self::UnmergeCells { sheet, .. }
+            | Self::SetColumnWidth { sheet, .. }
+            | Self::SetRowHeight { sheet, .. }
+            | Self::SetFreeze { sheet, .. }
+            | Self::HideRows { sheet, .. }
+            | Self::HideColumns { sheet, .. }
+            | Self::Autofill { sheet, .. }
+            | Self::ReplaceAll { sheet, .. }
+            | Self::SetFilter { sheet, .. }
+            | Self::ClearFilter { sheet }
+            | Self::AddConditionalFormat { sheet, .. }
+            | Self::ClearConditionalFormats { sheet, .. }
+            | Self::AddChart { sheet, .. }
+            | Self::UpdateChart { sheet, .. }
+            | Self::DeleteChart { sheet, .. }
             | Self::AddSheet { sheet, .. }
             | Self::DuplicateSheet { sheet, .. }
             | Self::RenameSheet { sheet, .. }
@@ -184,7 +377,7 @@ pub struct SpreadsheetSession {
     pub(crate) book: Workbook,
 }
 
-fn failed(e: xls42_core::Error) -> String {
+pub(crate) fn failed(e: xls42_core::Error) -> String {
     e.to_string()
 }
 
@@ -229,6 +422,19 @@ impl SpreadsheetSession {
     }
 
     pub(crate) fn apply(&mut self, commands: Vec<Value>) -> Result<Vec<Value>> {
+        // {"command": "detach_original"} alone: save from the workbook model from now on instead of patching the
+        // opened Office file, which makes structural edits possible; parts the model does not represent are not
+        // written again. A choice of the person editing (not an assistant tool) and not an Undo step.
+        if commands.iter().any(|c| c.get("command").and_then(Value::as_str) == Some("detach_original")) {
+            if commands.len() > 1 || commands[0].as_object().is_some_and(|o| o.len() > 1) {
+                return Err("detach_original is sent on its own".into());
+            }
+            if self.book.is_signed() {
+                return Err("The signed workbook is read-only to preserve its digital signature.".into());
+            }
+            let detached = self.book.detach_external_source().map_err(failed)?;
+            return Ok(vec![json!({ "detached": detached })]);
+        }
         let commands = commands
             .into_iter()
             .map(|c| serde_json::from_value::<Command>(c).map_err(|e| format!("Invalid command: {e}")))
@@ -344,6 +550,36 @@ impl SpreadsheetSession {
                         }
                     }
                 }
+                // Conditional formats and table styles as they show, for the cells they change.
+                let mut rendered = Vec::new();
+                let mut seen = std::collections::BTreeSet::new();
+                for rule in w.conditional_formats() {
+                    let r = rule.range;
+                    for row in r.top..=r.bottom.min(max_rows.saturating_sub(1)) {
+                        for col in r.left..=r.right.min(max_cols.saturating_sub(1)) {
+                            if !seen.insert((row, col)) {
+                                continue;
+                            }
+                            if let (Some(shown), Some(base)) = (w.effective_style(row, col), w.style(row, col)) {
+                                if shown != *base {
+                                    rendered.push(style_json(row, col, &shown));
+                                }
+                            }
+                        }
+                    }
+                }
+                let view = w.sheet_view();
+                let visible: std::collections::BTreeSet<usize> = if w.sheet_filter().is_some() {
+                    w.visible_rows().into_iter().collect()
+                } else {
+                    Default::default()
+                };
+                let filtered: Vec<usize> = match w.sheet_filter() {
+                    Some(f) => (f.range.top + 1..=f.range.bottom)
+                        .filter(|r| !visible.contains(r) && !view.hidden_rows.contains(r))
+                        .collect(),
+                    None => Vec::new(),
+                };
                 json!({
                     "index": index,
                     "name": name,
@@ -353,6 +589,17 @@ impl SpreadsheetSession {
                     "cells": cells,
                     "inputs": inputs,
                     "styles": styles,
+                    "rendered": rendered,
+                    "widths": w.column_width_overrides().collect::<Vec<_>>(),
+                    "heights": w.row_height_overrides().collect::<Vec<_>>(),
+                    "merges": w.merges().iter().map(|m| [m.top, m.left, m.bottom, m.right]).collect::<Vec<_>>(),
+                    "frozen": [view.frozen_rows, view.frozen_columns],
+                    "hiddenRows": view.hidden_rows,
+                    "hiddenCols": view.hidden_columns,
+                    "filter": w.sheet_filter().map(|f| json!({ "range": range_text(f.range), "column": column_name(f.column), "contains": f.contains, "hidden": filtered })),
+                    "conditional": w.conditional_formats().iter().map(layout::rule_json).collect::<Vec<_>>(),
+                    "charts": layout::charts_json(w),
+                    "protected": w.is_protected(),
                 })
             })
             .map_err(failed)?;
@@ -362,6 +609,7 @@ impl SpreadsheetSession {
             "editable": !read_only,
             "reason": if self.book.is_signed() { Some("The signed workbook is read-only to preserve its digital signature.") } else if read_only { Some("XLS workbooks are read-only: export the values as CSV.") } else { None },
             "readOnly": read_only,
+            "external": self.book.has_external_source() && !read_only,
             "sheets": sheets.iter().map(|(_, name)| json!({ "name": name })).collect::<Vec<_>>(),
             "active": active,
             "sheet": sheet,
@@ -377,8 +625,30 @@ fn style_json(row: usize, col: usize, style: &CellStyle) -> Value {
     json!([row, col, cell_style(style)])
 }
 
+const ALIGN: [&str; 4] = ["general", "left", "center", "right"];
+const VALIGN: [&str; 3] = ["bottom", "top", "middle"];
+
 fn cell_style(style: &CellStyle) -> Value {
     let mut result = json!({ "bold":style.bold, "italic":style.italic, "underline":style.underline, "format":style.number_format });
+    // Font, size, borders, alignment and wrapping only when set (defaults are left out).
+    if !style.font.is_empty() {
+        result["font"] = json!(style.font);
+    }
+    if style.font_size > 0 {
+        result["size"] = json!(style.font_size);
+    }
+    if style.borders & 15 != 0 {
+        result["borders"] = json!(style.borders & 15);
+    }
+    if style.align != 0 {
+        result["align"] = json!(ALIGN.get(usize::from(style.align)).copied().unwrap_or("general"));
+    }
+    if style.valign != 0 {
+        result["valign"] = json!(VALIGN.get(usize::from(style.valign)).copied().unwrap_or("bottom"));
+    }
+    if style.wrap {
+        result["wrap"] = json!(true);
+    }
     if let Some(rgb) = style.foreground {
         result["color"] = json!(format!("#{rgb:06X}"));
     }
@@ -399,7 +669,7 @@ fn value_text(value: &Value) -> Result<String> {
 }
 
 /// Runs `edit` with the sheet's allocated area grown to cover `range` when it does not already.
-fn within(w: &mut Workbook, range: Range, edit: impl FnOnce(&mut Workbook) -> Result<Value>) -> Result<Value> {
+pub(crate) fn within(w: &mut Workbook, range: Range, edit: impl FnOnce(&mut Workbook) -> Result<Value>) -> Result<Value> {
     if range.bottom < w.rows() && range.right < w.cols() {
         return edit(w);
     }
@@ -416,7 +686,7 @@ fn within(w: &mut Workbook, range: Range, edit: impl FnOnce(&mut Workbook) -> Re
     }
 }
 
-fn patch_styles(w: &mut Workbook, range: Range, patch: impl Fn(&CellStyle) -> CellStyle) -> Result<Value> {
+pub(crate) fn patch_styles(w: &mut Workbook, range: Range, patch: impl Fn(&CellStyle) -> CellStyle) -> Result<Value> {
     within(w, range, |w| w.update_style(range, &patch).map(|changed| json!({ "changed": changed })).map_err(failed))
 }
 
@@ -602,6 +872,57 @@ fn write(w: &mut Workbook, command: &Command) -> Result<Value> {
             .map(|changed| json!({ "changed": changed, "sheet": index })).map_err(failed),
         Command::DeleteSheet { .. } => w.delete_sheet(w.active_sheet())
             .map(|changed| json!({ "changed": changed, "sheet_count": w.sheets().len() })).map_err(failed),
+        Command::SetCellFormat { range, font, font_size, color, background, align, valign, wrap, .. } => {
+            let r = range_ref(range)?;
+            let patch = layout::FormatPatch::new(font, *font_size, color, background, align, valign, *wrap)?;
+            patch_styles(w, r, |s| patch.apply(s))
+        }
+        Command::SetBorders { range, borders, .. } => layout::set_borders(w, range_ref(range)?, borders),
+        Command::MergeCells { range, .. } => {
+            let r = range_ref(range)?;
+            within(w, r, |w| w.merge(r).map(|changed| json!({ "changed": changed })).map_err(failed))
+        }
+        Command::UnmergeCells { range, .. } => layout::unmerge(w, range_ref(range)?),
+        Command::SetColumnWidth { column, count, width, .. } => layout::set_widths(w, column_ref(column)?, *count, *width),
+        Command::SetRowHeight { row, count, height, .. } => {
+            if *row == 0 {
+                return Err("Rows are numbered from 1".into());
+            }
+            layout::set_heights(w, row - 1, *count, *height)
+        }
+        Command::SetFreeze { rows, columns, .. } => layout::set_freeze(w, *rows, *columns),
+        Command::HideRows { row, count, hidden, .. } => {
+            if *row == 0 {
+                return Err("Rows are numbered from 1".into());
+            }
+            layout::hide(w, true, row - 1, *count, *hidden)
+        }
+        Command::HideColumns { column, count, hidden, .. } => layout::hide(w, false, column_ref(column)?, *count, *hidden),
+        Command::Autofill { source, destination, .. } => layout::autofill(w, range_ref(source)?, range_ref(destination)?),
+        Command::ReplaceAll { find, replace, match_case, whole_cell, formulas, scope, .. } => {
+            let workbook = match scope.as_deref() {
+                None | Some("sheet") => false,
+                Some("workbook") => true,
+                Some(other) => return Err(format!("Unknown scope {other}: use sheet or workbook")),
+            };
+            layout::replace_all(w, find, replace, *match_case, *whole_cell, *formulas, workbook)
+        }
+        Command::SetFilter { range, column, contains, .. } => layout::set_filter(w, range_ref(range)?, column_ref(column)?, contains),
+        Command::ClearFilter { .. } => w.set_filter(None).map(|changed| json!({ "changed": changed })).map_err(failed),
+        Command::AddConditionalFormat { range, rule, value, color, background, bold, .. } => {
+            layout::add_conditional_format(w, range_ref(range)?, rule, value, color.as_deref(), background.as_deref(), *bold)
+        }
+        Command::ClearConditionalFormats { range, .. } => layout::clear_conditional_formats(w, range_ref(range)?),
+        Command::AddChart { kind, range, title, anchor, .. } => {
+            let anchor = anchor.as_deref().map(cell_ref).transpose()?;
+            layout::add_chart(w, kind, range_ref(range)?, title, anchor)
+        }
+        Command::UpdateChart { id, kind, title, anchor, range, .. } => {
+            let anchor = anchor.as_deref().map(cell_ref).transpose()?;
+            let range = range.as_deref().map(range_ref).transpose()?;
+            layout::update_chart(w, *id, kind.as_deref(), title.as_deref(), anchor, range)
+        }
+        Command::DeleteChart { id, .. } => w.delete_chart(*id).map(|changed| json!({ "changed": changed })).map_err(failed),
         Command::AggregateCells { .. } | Command::FindCells { .. } | Command::GetSheetInfo { .. } | Command::ReadCells { .. } => read(w, command),
     }
 }

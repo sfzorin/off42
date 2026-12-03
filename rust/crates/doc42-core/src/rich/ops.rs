@@ -6,6 +6,7 @@
 use super::*;
 pub use super::search::replace_all_in_paragraphs;
 pub use super::table_edit::{edit_table_structure, merge_table_rectangle, split_table_cell};
+pub use super::revisions::resolve_revision;
 
 /// The paragraph's text (all runs).
 pub fn text(p: &Paragraph) -> String {
@@ -269,13 +270,60 @@ fn move_anchors(s: &mut State, from: u64, at: usize, to: u64, shift: impl Fn(usi
     }
 }
 
-/// Splits a body paragraph at `at`: the text after it moves into a new paragraph with the same style, inserted
-/// after it. Returns the new paragraph's id.
+/// Where a paragraph lives: a body block or a paragraph of a table cell (block, row, column, paragraph index).
+#[derive(Clone, Copy)]
+enum Place {
+    Body(usize),
+    Cell(usize, usize, usize, usize),
+}
+
+fn place(s: &State, id: u64) -> Option<Place> {
+    for (b, block) in s.blocks.iter().enumerate() {
+        match block {
+            Block::Paragraph(p) if p.id == id => return Some(Place::Body(b)),
+            Block::Table(t) => {
+                for (r, row) in t.rows.iter().enumerate() {
+                    for (c, cell) in row.iter().enumerate() {
+                        if let Some(k) = cell.paragraphs.iter().position(|p| p.id == id) {
+                            return Some(Place::Cell(b, r, c, k));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn cell_mut(s: &mut State, b: usize, r: usize, c: usize) -> &mut Cell {
+    let Block::Table(t) = &mut s.blocks[b] else { unreachable!() };
+    &mut t.rows[r][c]
+}
+
+/// The two cell paragraphs' indexes when both are in the same table cell (`None` otherwise).
+fn same_cell(s: &State, a: u64, b: u64) -> Option<(usize, usize, usize, usize, usize)> {
+    match (place(s, a)?, place(s, b)?) {
+        (Place::Cell(b1, r1, c1, k1), Place::Cell(b2, r2, c2, k2)) if (b1, r1, c1) == (b2, r2, c2) => {
+            Some((b1, r1, c1, k1, k2))
+        }
+        _ => None,
+    }
+}
+
+/// Splits a paragraph at `at` (body or table cell): the text after it moves into a new paragraph with the same
+/// style, inserted after it (in the same cell for a cell paragraph). Returns the new paragraph's id.
 pub fn split_paragraph(s: &mut State, paragraph: u64, at: usize) -> Result<u64, Error> {
     check_text_editable(s, paragraph)?;
-    let index = body_index(s, paragraph).ok_or_else(|| Error::Invalid("body paragraph not found".into()))?;
+    let where_ = place(s, paragraph).ok_or_else(|| Error::Invalid("paragraph not found".into()))?;
     let new_id = allocate_id(s)?;
-    let Block::Paragraph(p) = &mut s.blocks[index] else { unreachable!() };
+    let p = match where_ {
+        Place::Body(index) => {
+            let Block::Paragraph(p) = &mut s.blocks[index] else { unreachable!() };
+            p
+        }
+        Place::Cell(b, r, c, k) => &mut cell_mut(s, b, r, c).paragraphs[k],
+    };
     let all = text(p);
     checked_range(&all, &(at..at))?;
     let length = all.len();
@@ -308,8 +356,13 @@ pub fn split_paragraph(s: &mut State, paragraph: u64, at: usize) -> Result<u64, 
     p.runs = head;
     normalize_runs(p);
     normalize_runs(&mut next);
-    s.blocks.insert(index + 1, Block::Paragraph(next));
-    shift_sections_for_insert(s, index + 1);
+    match where_ {
+        Place::Body(index) => {
+            s.blocks.insert(index + 1, Block::Paragraph(next));
+            shift_sections_for_insert(s, index + 1);
+        }
+        Place::Cell(b, r, c, k) => cell_mut(s, b, r, c).paragraphs.insert(k + 1, next),
+    }
     move_anchors(s, paragraph, at, new_id, |o| o - at, at >= length);
     Ok(new_id)
 }
@@ -401,6 +454,9 @@ pub fn delete_range(s: &mut State, from: &Position, to: &Position) -> Result<(),
         let style = paragraph(s, from.paragraph).map(|p| style_at(p, from.offset)).unwrap_or_default();
         return replace_text(s, from.paragraph, from.offset..to.offset, "", style);
     }
+    if let Some((b, r, c, first, last)) = same_cell(s, from.paragraph, to.paragraph) {
+        return delete_in_cell(s, from, to, (b, r, c), first, last);
+    }
     let first = body_index(s, from.paragraph).ok_or_else(|| Error::Invalid("body paragraph not found".into()))?;
     let last = body_index(s, to.paragraph).ok_or_else(|| Error::Invalid("body paragraph not found".into()))?;
     if first > last {
@@ -449,6 +505,52 @@ pub fn delete_range(s: &mut State, from: &Position, to: &Position) -> Result<(),
     Ok(())
 }
 
+/// `delete_range` between paragraphs of one table cell: the paragraphs between go and the rest of the last joins
+/// the first. Anchors in removed text move to the join point.
+fn delete_in_cell(
+    s: &mut State,
+    from: &Position,
+    to: &Position,
+    (b, r, c): (usize, usize, usize),
+    first: usize,
+    last: usize,
+) -> Result<(), Error> {
+    if first > last {
+        return Err(Error::Invalid("the range ends before it starts".into()));
+    }
+    let ids: Vec<u64> = cell_mut(s, b, r, c).paragraphs[first..=last].iter().map(|p| p.id).collect();
+    for id in &ids {
+        check_text_editable(s, *id)?;
+    }
+    let first_text = text(paragraph(s, from.paragraph).unwrap());
+    let style = style_at(paragraph(s, from.paragraph).unwrap(), from.offset);
+    replace_text(s, from.paragraph, from.offset..first_text.len(), "", style)?;
+    let last_style = paragraph(s, to.paragraph).map(|p| style_at(p, to.offset)).unwrap_or_default();
+    replace_text(s, to.paragraph, 0..to.offset, "", last_style)?;
+    let join = Position { paragraph: from.paragraph, offset: from.offset };
+    let middle = &ids[1..ids.len() - 1];
+    let tail = *ids.last().unwrap();
+    move_anchors(s, tail, 0, from.paragraph, |o| o + from.offset, false);
+    for p in s
+        .comments
+        .iter_mut()
+        .flat_map(|c| [&mut c.start, &mut c.end])
+        .chain(s.bookmarks.iter_mut().flat_map(|b| [&mut b.start, &mut b.end]))
+        .chain(s.footnotes.iter_mut().map(|n| &mut n.at))
+    {
+        if p.paragraph == tail || middle.contains(&p.paragraph) {
+            *p = join.clone();
+        }
+    }
+    let cell = cell_mut(s, b, r, c);
+    let tail_runs = cell.paragraphs[last].runs.clone();
+    let head = &mut cell.paragraphs[first];
+    head.runs.extend(tail_runs);
+    normalize_runs(head);
+    cell.paragraphs.drain(first + 1..=last);
+    Ok(())
+}
+
 /// The smallest contiguous replacement between two UTF-8 strings, on character boundaries.
 /// Keep runs and anchors outside this range when a platform editor submits a whole paragraph.
 pub fn text_delta<'a>(before: &str, after: &'a str) -> (std::ops::Range<usize>, &'a str) {
@@ -457,4 +559,68 @@ pub fn text_delta<'a>(before: &str, after: &'a str) -> (std::ops::Range<usize>, 
     let tail: usize = before[start..].chars().rev().zip(after[start..].chars().rev())
         .take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum();
     (start..before.len() - tail, &after[start..after.len() - tail])
+}
+
+#[cfg(test)]
+mod cell_and_highlight_tests {
+    use super::*;
+
+    fn run(text: &str) -> Run {
+        Run { text: text.into(), style: TextStyle::default(), link: None }
+    }
+
+    fn table_doc() -> State {
+        let mut s = RichDocument::new().snapshot();
+        let cell = |id: u64, text: &str| Cell {
+            paragraphs: vec![Paragraph { id, style: ParagraphStyle::default(), runs: vec![run(text)] }],
+            row_span: 1,
+            col_span: 1,
+            border: None,
+            fill: None,
+        };
+        s.blocks.push(Block::Table(Table { id: 50, rows: vec![vec![cell(51, "Hello world"), cell(52, "B")]], column_widths_twips: vec![2000, 2000] }));
+        s.next_id = 100;
+        s
+    }
+
+    fn cell_texts(s: &State) -> Vec<String> {
+        let Some(Block::Table(t)) = s.blocks.iter().find(|b| matches!(b, Block::Table(_))) else { panic!() };
+        t.rows[0][0].paragraphs.iter().map(text).collect()
+    }
+
+    #[test]
+    fn cell_paragraphs_split_and_join_within_their_cell() {
+        let mut s = table_doc();
+        let blocks = s.blocks.len();
+        let new = split_paragraph(&mut s, 51, 5).unwrap();
+        assert_eq!(cell_texts(&s), ["Hello", " world"]);
+        assert_eq!(s.blocks.len(), blocks);
+        s.bookmarks.push(Bookmark { id: 90, name: "b".into(), start: Position { paragraph: new, offset: 3 }, end: Position { paragraph: new, offset: 6 } });
+        delete_range(&mut s, &Position { paragraph: 51, offset: 5 }, &Position { paragraph: new, offset: 0 }).unwrap();
+        assert_eq!(cell_texts(&s), ["Hello world"]);
+        assert_eq!(s.bookmarks[0].start, Position { paragraph: 51, offset: 8 }, "anchors follow the joined text");
+        // Paragraphs of different cells are not joined.
+        assert!(delete_range(&mut s, &Position { paragraph: 51, offset: 0 }, &Position { paragraph: 52, offset: 0 }).is_err());
+    }
+
+    #[test]
+    fn docx_keeps_named_highlights_and_shading_colours() {
+        let mut d = RichDocument::new();
+        d.transact(|s| {
+            let Block::Paragraph(p) = &mut s.blocks[0] else { unreachable!() };
+            let yellow = TextStyle { highlight: Some(0xFFFF00), ..TextStyle::default() };
+            let peach = TextStyle { highlight: Some(0xFFD8B0), ..TextStyle::default() };
+            p.runs = vec![
+                Run { text: "named ".into(), style: yellow, link: None },
+                Run { text: "shaded".into(), style: peach, link: None },
+            ];
+            Ok(())
+        })
+        .unwrap();
+        let bytes = d.encode(Format::Docx).unwrap();
+        let again = RichDocument::decode(&bytes, Format::Docx).unwrap();
+        let Block::Paragraph(p) = &again.state().blocks[0] else { panic!() };
+        let colours: Vec<Option<u32>> = p.runs.iter().map(|r| r.style.highlight).collect();
+        assert_eq!(colours, [Some(0xFFFF00), Some(0xFFD8B0)]);
+    }
 }

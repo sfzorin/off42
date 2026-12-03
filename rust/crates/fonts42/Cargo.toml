@@ -1,0 +1,18 @@
+[package]
+name = "fonts42"
+version = "0.1.0"
+edition = "2021"
+description = "The off42 font library: catalogue, Office font substitutes, the desktop font pack and a runtime face registry"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ttf-parser = { version = "0.21", optional = true }
+
+[features]
+# Runtime registry of parsed faces for renderers that draw glyph outlines themselves (label42, PDF/print export).
+faces = ["dep:ttf-parser"]
+
+[dev-dependencies]
+tempfile = "3"

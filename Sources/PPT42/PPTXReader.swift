@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 enum DeckError: LocalizedError {
     case legacyPPT

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension ImageWindowController {
     /// Mouse/key, native field-editor, style-control and rendered-pixel regressions in a disposable window.

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Crash-recovery records: complete editing state round trip, damaged records, and the autosave/clear lifecycle.
 enum ImageRecoverySelfTest {

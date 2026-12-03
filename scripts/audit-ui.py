@@ -81,14 +81,14 @@ def prepare(app):
     metadata = source_contents / 'Info.plist' if packaged else REPO / 'Resources' / app / 'Info.plist'
     with metadata.open('rb') as f:
         info = plistlib.load(f)
-    resource_candidates = (source_binary.parent / 'Suite42_Kit42.bundle',
-                           source_binary.parent.parent / 'Resources/Suite42_Kit42.bundle')
+    resource_candidates = (source_binary.parent / 'Suite42_Shared.bundle',
+                           source_binary.parent.parent / 'Resources/Suite42_Shared.bundle')
     resource_bundle = next((path for path in resource_candidates if path.is_dir()), None)
     source_resource_hashes = resource_manifest(resource_bundle)
     # Legacy EN/RU/TR binaries embed their tables in Swift. Expanded locales require a resource bundle.
     if resource_bundle is None and set(info.get('CFBundleLocalizations', [])) - {'en', 'ru', 'tr'}:
-        raise RuntimeError(f'Missing Kit42 translations for {source_binary}')
-    destination = contents / 'Resources/Suite42_Kit42.bundle'
+        raise RuntimeError(f'Missing Shared translations for {source_binary}')
+    destination = contents / 'Resources/Suite42_Shared.bundle'
     if destination.exists():
         shutil.rmtree(destination)
     if resource_bundle:

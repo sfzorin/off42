@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 extension SelfTest {
     static func deepSheetReferences() -> Int {

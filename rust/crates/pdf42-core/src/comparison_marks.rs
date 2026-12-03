@@ -99,6 +99,7 @@ impl PdfDocument {
                         [1.0, 0.0, 0.0]
                     },
                 )),
+                style: None,
             });
         }
         self.apply_edit(state)?;

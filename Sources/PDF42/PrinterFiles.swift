@@ -1,7 +1,7 @@
 import AppKit
 import CoreGraphics
 import PDFKit
-import Kit42
+import Shared
 
 enum PDFPrinterFiles {
     static func settings(_ name: String, _ stock: String) throws -> (PrinterJobFormat, PrinterJobProfile) {

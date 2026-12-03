@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension ImageWindowController {
     /// Exercises native adjustment controls and document pixel commands, including full Undo/Redo state.

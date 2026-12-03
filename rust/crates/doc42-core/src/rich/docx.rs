@@ -700,9 +700,6 @@ fn write_run(body: &mut String, r: &Run, text: &str) -> Result<(), Error> {
     if text.is_empty() {
         return Ok(());
     }
-    if r.style.highlight.is_some() {
-        return Err(Error::Unsupported("DOCX highlighting".into()));
-    }
     if let Some(link) = &r.link {
         if let Some(anchor) = link.strip_prefix('#') {
             body.push_str(&format!("<w:hyperlink w:anchor=\"{}\">", esc(anchor)));
@@ -744,11 +741,27 @@ fn write_run(body: &mut String, r: &Run, text: &str) -> Result<(), Error> {
     } else {
         String::new()
     };
-    body.push_str(&format!("<w:r><w:rPr>{style_ref}<w:rFonts w:ascii=\"{}\" w:hAnsi=\"{}\"/><w:sz w:val=\"{}\"/><w:b w:val=\"{}\"/><w:i w:val=\"{}\"/><w:u w:val=\"{}\"/><w:strike w:val=\"{}\"/>{color}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",esc(&t.font),esc(&t.font),t.size_half_points,u8::from(t.bold),u8::from(t.italic),if t.underline {"single"} else {"none"},u8::from(t.strike),esc(text)));
+    body.push_str(&format!("<w:r><w:rPr>{style_ref}<w:rFonts w:ascii=\"{}\" w:hAnsi=\"{}\"/><w:sz w:val=\"{}\"/><w:b w:val=\"{}\"/><w:i w:val=\"{}\"/><w:u w:val=\"{}\"/><w:strike w:val=\"{}\"/>{color}{}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",esc(&t.font),esc(&t.font),t.size_half_points,u8::from(t.bold),u8::from(t.italic),if t.underline {"single"} else {"none"},u8::from(t.strike),highlight_xml(t.highlight),esc(text)));
     if r.link.is_some() {
         body.push_str("</w:hyperlink>");
     }
     Ok(())
+}
+/// Word's named highlight colours; other colours are written as run shading.
+pub(super) const HIGHLIGHTS: [(&str, u32); 16] = [
+    ("yellow", 0xFFFF00), ("green", 0x00FF00), ("cyan", 0x00FFFF), ("magenta", 0xFF00FF), ("blue", 0x0000FF),
+    ("red", 0xFF0000), ("darkBlue", 0x000080), ("darkCyan", 0x008080), ("darkGreen", 0x008000),
+    ("darkMagenta", 0x800080), ("darkRed", 0x800000), ("darkYellow", 0x808000), ("darkGray", 0x808080),
+    ("lightGray", 0xC0C0C0), ("black", 0x000000), ("white", 0xFFFFFF),
+];
+fn highlight_xml(highlight: Option<u32>) -> String {
+    match highlight {
+        None => String::new(),
+        Some(c) => match HIGHLIGHTS.iter().find(|(_, v)| *v == c & 0xFF_FFFF) {
+            Some((name, _)) => format!("<w:highlight w:val=\"{name}\"/>"),
+            None => format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{:06X}\"/>", c & 0xFF_FFFF),
+        },
+    }
 }
 fn val<'a>(n: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
     n.attribute((W, name))
@@ -915,6 +928,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
             | "keepNext" | "keepLines" | "pageBreakBefore" | "outlineLvl" | "gridSpan" => &["val"],
             "tab" => &["val", "pos"],
             "shd" => &["val", "color", "fill"],
+            "highlight" => &["val"],
             "top" | "left" | "bottom" | "right" => &["val", "sz", "space", "color"],
             "color" => &["val", "themeColor", "themeTint", "themeShade"],
             "ind" => &["left", "right", "firstLine", "hanging"],
@@ -1645,7 +1659,7 @@ fn read_paragraph(
                 if let Some(properties) = cached.children().find(|n| n.has_tag_name((W, "rPr"))) {
                     allowed(
                         properties,
-                        &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color"],
+                        &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color", "highlight", "shd"],
                     )?;
                 }
             }
@@ -1674,7 +1688,7 @@ fn read_paragraph(
         if let Some(n) = rp {
             allowed(
                 n,
-                &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color"],
+                &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color", "highlight", "shd"],
             )?;
         }
         let reference_only = r

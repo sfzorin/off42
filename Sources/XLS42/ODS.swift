@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// OpenDocument Spreadsheet (.ods, LibreOffice/OpenOffice): reading and writing.
 /// Values, formulas (OpenFormula ↔ Excel syntax), cell styles, number formats, column widths,

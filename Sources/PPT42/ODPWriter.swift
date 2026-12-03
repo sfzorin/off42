@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Writes a Deck as an OpenDocument presentation (.odp). Every property is written explicitly
 /// (colours flattened with the theme, inherited text styles resolved), so LibreOffice shows what we draw.

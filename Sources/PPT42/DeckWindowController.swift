@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 enum ViewMode: Int {
     case normal, outline, sorter, notesPage, master

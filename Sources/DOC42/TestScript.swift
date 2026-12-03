@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     /// Development aid: `K42_SCRIPT="sel 10 5; comment Text; note Text; section; landscape; cols 2; replace a b; undo; save /tmp/x.docx"`

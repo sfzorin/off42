@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension SlideShowController: NSWindowDelegate {
     /// Closing the show window (present in a window) ends the show.

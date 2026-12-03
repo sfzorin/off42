@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Dialogs for digital signatures: choose certificate, import/create, show verification results.
 enum SignDialog {

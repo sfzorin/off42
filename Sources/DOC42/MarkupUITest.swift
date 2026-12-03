@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     /// K42_SCRIPT=auditmarkup: Markdown and HTML files in temporary windows — the Formatted | Markup switch, edits in

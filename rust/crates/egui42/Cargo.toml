@@ -14,6 +14,7 @@ shots = ["kittest", "egui_kittest/wgpu"]
 doc42-core = { path = "../doc42-core" }
 suite42-pdf-raster = { path = "../suite42-pdf-raster" }
 suite42-app = { path = "../suite42-app" }
+fonts42 = { path = "../fonts42" }
 suite42-core = { path = "../suite42-core" }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 # Rasterises the interface icons and concave slide shapes (already used by img42-core and label42).

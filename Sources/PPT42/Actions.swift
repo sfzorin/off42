@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// Pasteboard used by copy/paste (a private one in test runs, so tests never touch the user's clipboard).

@@ -1,7 +1,7 @@
 import AppKit
-import Kit42
+import Shared
 
-/// Crash recovery for a window's unsaved scan, on Kit42's `RecoveryJournal`: every page's geometry-corrected base
+/// Crash recovery for a window's unsaved scan, on Shared's `RecoveryJournal`: every page's geometry-corrected base
 /// (held JPEG-compressed in memory, so it is re-encoded as maximum-quality JPEG: near-lossless, not bit-exact), output pixels (lossless TIFF, 1-bit kept), DPI, processing options,
 /// report and recognised text. Undo history and selection are not kept; restored pages open as one unsaved document.
 enum ScanRecovery {

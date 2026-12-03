@@ -1,9 +1,9 @@
 import AppKit
-import Kit42
+import Shared
 
 Localization.register(rows: doc42Strings)
 
-// --sign-document / --verify-document: Office and OpenDocument digital signatures (Kit42/DocumentSignatureCLI.swift).
+// --sign-document / --verify-document: Office and OpenDocument digital signatures (Shared/DocumentSignatureCLI.swift).
 if let code = DocumentSignatureCLI.run(CommandLine.arguments) { exit(code) }
 
 // DOC42 --flatten in.docx out.docx: write the style-flattened document (for testing).

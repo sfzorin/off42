@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Last resort for pages whose content cannot be rewritten safely (unsupported fonts or images):

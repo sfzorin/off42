@@ -2,7 +2,7 @@
 """Smoke-test localized welcome windows without changing the suite's language.
 
 Requires a built executable and a logged-in macOS desktop. Copies the binary and
-its Kit42 resource bundle into an isolated, ad-hoc-signed app, then launches each
+its Shared resource bundle into an isolated, ad-hoc-signed app, then launches each
 requested language using -Suite42Language. Checks the native picker, menu,
 catalog loading and label fit. Screenshots still need visual review; this does
 not prove translation quality or document editing behavior.
@@ -40,11 +40,11 @@ def prepare(app, binary, output):
     resources.mkdir(exist_ok=True)
     executable = contents / "MacOS" / app
     shutil.copy2(binary, executable)
-    candidates = (binary.parent / "Suite42_Kit42.bundle",
-                  binary.parent.parent / "Resources/Suite42_Kit42.bundle")
+    candidates = (binary.parent / "Suite42_Shared.bundle",
+                  binary.parent.parent / "Resources/Suite42_Shared.bundle")
     source = next((candidate for candidate in candidates if candidate.is_dir()), None)
     if source is None:
-        raise RuntimeError(f"No Suite42_Kit42.bundle beside {binary} or in its app resources")
+        raise RuntimeError(f"No Suite42_Shared.bundle beside {binary} or in its app resources")
     destination = resources / source.name
     if destination.exists():
         shutil.rmtree(destination)

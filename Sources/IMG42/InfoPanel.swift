@@ -1,6 +1,6 @@
 import AppKit
 import ImageIO
-import Kit42
+import Shared
 
 /// Side panel with file, camera and location information plus every metadata field.
 final class InfoPanelController: NSViewController {

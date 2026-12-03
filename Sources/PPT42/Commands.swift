@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Every PPT42 action, defined once for menus, toolbar and format strip.
 enum Cmd {

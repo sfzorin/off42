@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Draws a SheetChart (column, bar, line, area, pie, scatter) from the workbook's values.
 enum ChartRenderer {

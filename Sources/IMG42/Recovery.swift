@@ -1,7 +1,7 @@
 import AppKit
-import Kit42
+import Shared
 
-/// Crash recovery for one window's unsaved edits, on Kit42's `RecoveryJournal`: the working pixels (lossless TIFF),
+/// Crash recovery for one window's unsaved edits, on Shared's `RecoveryJournal`: the working pixels (lossless TIFF),
 /// marks (stamp images as parts), adjustments, description and resolution of the image/page being edited.
 /// Pixel selection and Undo history are not kept; a restored image opens edited, with one Undo back to the file.
 enum ImageRecovery {

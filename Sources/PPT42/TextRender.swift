@@ -1,4 +1,5 @@
 import AppKit
+import Shared
 
 // Text bodies ⇄ attributed strings. The same attributed string is drawn on slides and edited in place
 // (TextKit 1 both ways), so editing is WYSIWYG. Model formatting rides along in boxed attributes.
@@ -71,6 +72,7 @@ enum FontResolver {
         let available = Set(fm.availableFontFamilies)
         var result = fallback
         if available.contains(name) { result = name }
+        else if let s = FontLibrary.shared.substitute(for: name) { result = s }  // the installed font pack (Calibri → Carlito)
         else if let subs = substitutes[name], let s = subs.first(where: { available.contains($0) }) { result = s }
         else if let lower = available.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { result = lower }
         cache[name] = result

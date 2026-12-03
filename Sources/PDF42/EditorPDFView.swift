@@ -1,4 +1,4 @@
-import Kit42
+import Shared
 import AppKit
 import PDFKit
 
@@ -8,8 +8,6 @@ final class EditorPDFView: PDFView {
 
     var tool: Tool = .select {
         didSet {
-            if labelRegionSelection { editor?.updateSignatureBanner() }
-            labelRegionSelection = false
             cancelInteraction()
             commitTextEdit()
             if tool != .select { selectAnnotation(nil) }
@@ -18,8 +16,6 @@ final class EditorPDFView: PDFView {
         }
     }
     var color: NSColor = .systemRed
-    /// Uses only the crop tool's temporary drag preview, never a crop mutation.
-    var labelRegionSelection = false
     /// In-place editor of page text (Edit Text tool), while open.
     var inlineEditor: InlineTextEditor?
     var hasPendingTextEdit: Bool { inlineEditor?.hasPendingChanges == true }
@@ -360,14 +356,7 @@ final class EditorPDFView: PDFView {
             } else if tool == .crop {
                 guard let temp = tempAnnotation, temp.bounds.width > 10, temp.bounds.height > 10 else { return }
                 let rect = temp.bounds
-                let forLabels = labelRegionSelection
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    if forLabels {
-                        guard self.labelRegionSelection else { return }
-                        self.editor?.finishLabelRegion(rect, on: page)
-                    } else { self.editor?.cropDialog(rect: rect, on: page) }
-                }
+                DispatchQueue.main.async { [weak self] in self?.editor?.cropDialog(rect: rect, on: page) }
             } else if tool == .redact {
                 guard let temp = tempAnnotation, temp.bounds.width > 2, temp.bounds.height > 2 else { return }
                 editor?.add(RedactOverlay(bounds: temp.bounds, color: color), to: page, name: L("Redact"))
@@ -390,7 +379,7 @@ final class EditorPDFView: PDFView {
         if selectedAnnotation?.technicalElement != nil { items.append(Cmd.editTechnicalElement) }
         if selectedAnnotation != nil { items.append(Cmd.deleteAnnotation) }
         if let sel = currentSelection, !(sel.string ?? "").isEmpty { items += [Cmd.replaceText, Cmd.highlightSelection] }
-        items += [Cmd.stamps, Cmd.technicalElement, Cmd.labelRegion, Cmd.tool(.text), Cmd.tool(.note)]
+        items += [Cmd.stamps, Cmd.technicalElement, Cmd.tool(.text), Cmd.tool(.note)]
         for (i, c) in items.enumerated() { base.insertItem(c.menuItem(), at: i) }
         base.insertItem(.separator(), at: items.count)
         return base

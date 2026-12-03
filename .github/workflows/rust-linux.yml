@@ -42,8 +42,8 @@ jobs:
           if cargo tree --locked --target x86_64-pc-windows-msvc -p win42 -p doc42 -e normal -i eframe 2>/dev/null | grep -q eframe; then
             echo "eframe is in the Windows dependency tree"; exit 1
           fi
-      - name: Build the off42 CLI and six experimental app windows
-        run: cargo build --locked --release -p off42-cli -p img42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p scn42
+      - name: Build the off42 CLI and seven experimental app windows
+        run: cargo build --locked --release -p off42-cli -p img42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p scn42 -p lbl42
       - name: Stage the Linux bundle
         run: |
           set -euo pipefail
@@ -52,7 +52,7 @@ jobs:
           cp target/debug/deps/libpdfium.so "$out/"
           cp -R target/debug/deps/licenses/pdfium "$out/licenses/"
           install -m 755 target/release/off42 "$out/off42"
-          for app in img42 doc42 xls42 ppt42 pdf42 scn42; do
+          for app in img42 doc42 xls42 ppt42 pdf42 scn42 lbl42; do
             install -m 755 "target/release/$app" "$out/$(echo "$app" | tr a-z A-Z)"
           done
           cargo metadata --locked --format-version 1 --filter-platform x86_64-unknown-linux-gnu > build/metadata.json
@@ -61,6 +61,8 @@ jobs:
           cp crates/doc42-layout-probe/fixtures/OFL.txt "$out/licenses/NotoSans-OFL.txt"
           cp crates/egui42/fonts/Inter-OFL.txt "$out/licenses/Inter-OFL.txt"
           cp scripts/linux/README-LINUX.txt "$out/README-LINUX.txt"
+          mkdir -p "$out/icons"
+          for app in pdf42 doc42 xls42 ppt42 img42 scn42 lbl42; do cp "resources/app-icons/$app-256.png" "$out/icons/$app.png"; done
           cp scripts/linux/install.sh "$out/install.sh"
           chmod 755 "$out/install.sh"
           printf 'Commit: %s\nProfile: release\nWorkflow: %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$out/BUILD-IDENTITY.txt"

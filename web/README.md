@@ -1,10 +1,10 @@
 # off42 web
 
-OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. The round chat button opens the assistant in all seven web editors. It uses the active editor’s commands for document and spreadsheet changes, presentation slides, PDF pages, image adjustments, labels, signatures and stamps. In documents it can search Wikimedia Commons for an illustration and embed the image with attribution. Downloads use the existing export handlers. Actions that need a browser gesture, such as opening a local file, appear as buttons in the chat. The conversation stays in memory while that file is open. After consent, the editor sends each request, recent messages from the same chat and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files offline works once the editor has loaded.
+OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. The round chat button opens the assistant in all six web editors. It uses the active editor’s commands for document and spreadsheet changes, presentation slides, PDF pages, markup, forms, signatures and stamps, image adjustments and labels. In documents it can search Wikimedia Commons for an illustration and embed the image with attribution. Downloads use the existing export handlers. Actions that need a browser gesture, such as opening a local file, appear as buttons in the chat. The conversation stays in memory while that file is open. After consent, the editor sends each request, recent messages from the same chat and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files offline works once the editor has loaded.
 
 ## What it does
 
-Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool names are `documents`, `spreadsheets`, `presentations`, `pdf`, `images`, `labels` and `signatures`. Each page includes the tool description, canonical URL, language alternates and navigation in its initial HTML. The drawer switches tools while preserving open files in the tab.
+Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool names are `documents`, `spreadsheets`, `presentations`, `pdf`, `images` and `lbl42`; the former `labels` and `signatures` paths open LBL42 and PDF. Each page includes the tool description, canonical URL, language alternates and navigation in its initial HTML. The drawer switches tools while preserving open files in the tab.
 
 - **Top bar** (home and tool screens): ☰ opens a slide-in drawer with the seven tools, a link to the site's download
   page, About/Privacy links and the engine version (scrim, Esc, focus kept inside); the app logo and name; a search
@@ -30,10 +30,11 @@ Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool name
 
 | Input | Shown as | Download as |
 | --- | --- | --- |
-| DOCX, ODT, RTF, Markdown, HTML, text, or a blank document | An editable A4 page drawn by the engine: paragraphs with their bold/italic/underline/strike, size, font and colour runs, headings, lists, alignment and indents, links (shown, not followed); tables and pictures are displayed. In an editable document, the assistant can insert tables, edit cell text and resize pictures. Word count in the toolbar, *Document statistics* (words, characters, paragraphs, format, size); zoom; print. Documents with tracked changes open as before, as the core's HTML on a sandboxed page, marked *View only* | DOCX, ODT, RTF, Markdown, HTML, text |
+| DOCX, ODT, RTF, Markdown, HTML, text, or a blank document | An editable A4 page drawn by the engine: paragraphs with their bold/italic/underline/strike, size, font and colour runs, headings, lists, alignment and indents, links (shown, not followed); tables with editable cells and pictures. Word count in the toolbar, *Document statistics* (words, characters, paragraphs, format, size); zoom; print with the document's page size and margins. Tracked changes are shown in the text (insertions underlined, deletions struck through) and listed in the inspector's Review section; the document stays read-only until they are accepted or rejected and Track Changes is off | DOCX, ODT, RTF, Markdown, HTML, text |
 | XLSX, ODS, XLS (read-only), CSV, or a blank workbook | A full-width grid with column letters and row numbers, sticky headers and the selected row/column highlighted; a formula bar with the cell address (or range) and the cell's input (a formula, not its result), editable; click, shift-click, drag and arrow-key selection with the sum and count of numbers in a status chip; sheet tabs at the bottom, a sheet list and a Sheet menu; calculated, formatted values (bold, italic, underline shown); first 1000 rows × 100 columns; print of the current sheet | XLSX, ODS, CSV, displayed values of a sheet as CSV |
-| PPTX, ODP | A slide strip with the selected slide ringed, the slide as a 16:9 card (fit or zoomed) with its text, tables and embedded raster pictures, speaker notes below (can be hidden); arrow keys, Home/End and the Slide menu move between slides; edit titles, body text and notes or append a slide; print of all slides | PPTX, ODP |
-| PDF | Page images rendered by a bundled PDFium worker with previous/next navigation, clockwise page rotation, Undo/Redo and export of the current page as PDF; a side panel (toggle) with document properties, bookmark tree, attachments and form fields | PDF |
+| PPTX, ODP, or a blank deck | Slides drawn by the PPT42 core (backgrounds, theme colours, shapes, lines, tables, pictures, rich text in the document's fonts) in a slide strip with thumbnails (drag to reorder, context menu) and on a zoomable stage. Edit in place: double-click a text box to type, with bold/italic/underline, font, size, colour, alignment and bullets; insert text boxes, shapes (basic, arrows, stars, callouts, flowchart, all presets), lines, pictures, tables (edit cells, add or delete rows/columns), signatures and stamps; move, resize, rotate, align, change stacking, fill and line colour, duplicate and delete objects; new slides with six layouts, duplicate, delete, hide and reorder slides; six themes; speaker notes. Every change is one Undo step (up to 100). Slide show: full screen, keys (arrows, Space, PgUp/PgDn, Home/End, number + Enter, B/W blank screen, Esc), click/right-click, presenter view with the next slide, notes and a timer. Print of every slide | PPTX, ODP, PDF (slide pictures) |
+| PDF (also password-protected) | Every page in one scrolling column rendered by a bundled PDFium worker from the edited file, with zoom (fit width, fit page, steps), go to page, thumbnails (drag to reorder, context menu) and search with highlighted hits; text selection and copy. Markup through the pdf42 core: highlight, underline, strikeout, pen, line, arrow, rectangle, ellipse, text box, note and white-out with colour and width, moved by dragging (annotations added in the session also resize) and restyled in the inspector. **Sign**: a generated handwritten signature or a stamp from the shared marks dialog placed as an image stamp you move and resize; *Sign with certificate…* adds a PAdES signature from a .p12/.pfx file. Forms filled on the page; text edited in place in its own font (or Noto Sans when that font lacks the characters). Pages: rotate, delete, insert blank, insert pages from a PDF, crop, move, page labels, extract a range, combine files; watermark, header/footer and page numbers; bookmarks, attachments and metadata; compress; redact an area (asks first; the page becomes an image); download a password-protected copy. Every edit is one Undo step | PDF |
+| PNG, JPEG, BMP, WebP, GIF (first frame) | The image on a canvas with zoom (fit, steps, Ctrl/⌘+wheel, pinch, double-click), panning (Hand tool, Space-drag, middle button) and a checkerboard behind transparency. Tools: crop frame with handles, aspect presets (free, original, 1:1, 4:3, 3:2, 16:9) and numeric X/Y/W/H; resize dialog (pixels or percent, keep proportions, Lanczos/bicubic/bilinear/nearest); Adjust colour inspector (brightness, contrast, saturation, exposure, gamma, temperature, shadows, highlights, sharpness) with a live preview, Reset and Apply; pen, highlighter, line, arrow, rectangle, ellipse, text and eraser with colour and width; signature or stamp from the shared marks dialog, placed with a movable, resizable, rotatable frame; rotate and flip. Every operation is one Undo step (the history keeps 4–64 steps depending on image size, about 640 MB). Image ▸ Add images… or dropping files opens several pictures in a filmstrip, each with its own history (← / → switch) | PNG, JPEG with a quality choice, BMP, lossless WebP, GIF; Download writes the current picture in its own format |
 
 ### Editing
 
@@ -50,15 +51,42 @@ command runs. Sessions keep 100 steps. The assistant sends edits through the sam
   reads the clipboard through the browser, which may ask; Ctrl/⌘+V always works), Select all. Insert: today's date,
   lists. Format: the styles, bold/italic/underline, the four alignments (justify too), lists. Shortcuts: Ctrl/⌘+Z,
   Ctrl+Y or ⇧⌘Z, Ctrl/⌘+B/I/U.
+  Also: strikethrough; font size (toolbar list, inspector, ⇧⌘. / ⇧⌘,); text colour and highlight (or none);
+  Find and replace (⌘F: next/previous with highlighted matches, match case, replace, replace all); tables (Insert ▸
+  Table with a size dialog; typing, Enter and Backspace inside a cell; row above/below, column left/right, delete
+  row/column, merge the selected cells, split, delete table — Table menu and inspector); pictures (Insert ▸ Picture…,
+  PNG/JPEG kept, other browser-readable formats converted to PNG; click to select, width in the inspector, Delete
+  removes); Insert ▸ Signature… / Stamp… from the shared marks dialog at its real size; Page setup (paper size A3–A5,
+  Letter, Legal or custom, orientation, margins in mm; applied to all sections); Review (show/hide marks, jump to,
+  accept or reject one change or all, stop tracking). Every action is one Undo step and is kept in DOCX downloads.
 - **Spreadsheets**: typing in a selected cell replaces it, F2 or a double click edits its input, Enter/Tab (with
   Shift: back) commit and move, arrows commit when typing started the edit, Escape cancels; the formula bar edits the
   active cell (Enter commits); Delete/Backspace clear the selection; Ctrl/⌘+C/X/V copy, cut and paste displayed values
-  as tab-separated text. Toolbar: Undo, Redo, Print, zoom, currency (the interface language's currency: $, €, ₽, ¥, …),
-  percent, fewer/more decimal places, number formats (automatic, number, currency, percent), bold, italic, insert row
-  above, delete rows, insert column left, delete columns, sort A→Z and Z→A by the active column (a single cell sorts
-  the table around it, keeping a text header row). Edit, Insert (rows above/below, columns left/right), Format and Data
-  menus carry the same commands. Shortcuts: Ctrl/⌘+Z, Ctrl+Y or ⇧⌘Z, Ctrl/⌘+B/I. Inserted or deleted rows and columns
-  shift formula references (the core's structural edit). Commands act on the sheet shown.
+  as tab-separated text. Toolbar: Undo, Redo, Print, zoom, font (families on the sheet, then the font library) and size,
+  bold, italic, underline, text and fill colour, left/centre/right alignment, wrap, merge, a borders menu (all, outside,
+  inside, one edge, none), currency (the interface language's currency: $, €, ₽, ¥, …), percent, fewer/more decimal
+  places, number formats (automatic, number, currency, percent, scientific, date, long date, time, date and time, text,
+  custom code), insert/delete rows and columns, sort A→Z and Z→A by the active column (a single cell sorts the table
+  around it, keeping a text header row), filter, Insert function and Insert chart. The inspector shows the same cell
+  formatting (font, size, colours, horizontal and vertical alignment, wrap, merge, borders, number format, column width
+  and row height in pixels, the conditional-format rules of the selection) or, for a selected chart, its type, title and
+  data range. Column and row header edges resize by dragging (all selected columns/rows at once) and fit their content
+  on a double click; header context menus insert, delete, hide, show and size them. The fill handle at the corner of the
+  selection AutoFills down, up, left or right: numbers, dates and "Item 1" continue their step, other values and
+  formulas repeat with adjusted references. While typing a formula a hint shows the function's arguments with the
+  current one highlighted, and clicking or dragging over cells inserts their reference. Insert ▸ Function (⇧F3, the fx
+  button) lists 383 functions of the engine with search, category, signature and description (in the interface language
+  where the macOS catalogue has a translation), one field per argument and the result computed on a private copy before
+  inserting. Edit ▸ Find and replace (Ctrl/⌘+F) finds next/previous in values or formulas, with case and whole-cell
+  options, replaces one or all, on the sheet or on all sheets. View: freeze at the active cell, top row or first
+  column, unfreeze. Data: filter (rows whose cell in one column contains a text), clear filter. Format ▸ Conditional
+  formatting: greater than, less than, equal to or text contains, with a red, yellow or green fill or bold red text.
+  Charts (column, line, pie, scatter) are drawn on the sheet from the core's computed series; they are selected, dragged
+  to another cell, edited in the inspector and deleted with Delete. Sheet tabs: + adds a sheet, double click renames in
+  place, drag reorders, the context menu duplicates, moves and deletes; a protected sheet shows a lock and a note.
+  Every command is one edit-session request and one Undo step. Shortcuts: Ctrl/⌘+Z, Ctrl+Y or ⇧⌘Z, Ctrl/⌘+B/I/U,
+  Ctrl/⌘+F, F2, ⇧F3. Inserted or deleted rows and columns shift formula references (the core's structural edit).
+  Commands act on the sheet shown.
 
 Print uses the browser's print dialog: the printable content (document, current sheet, slides) is placed in
 `#print-root` and print CSS hides the rest of the app.
@@ -69,15 +97,29 @@ formatted document). Word and OpenDocument files keep opaque package parts (sett
 same-format save can preserve; converting them to another format asks first and then drops only those parts.
 doc42-core refuses digitally signed DOCX files rather than silently dropping the signature.
 
-**Labels & codes** — QR, Data Matrix, Code 128 and Aztec with a live preview as you type and a width control, as
-PNG (300 dpi) or SVG; A4 label sheets as PDF from the built-in stock catalogue or a custom size, with a schematic
-preview of the first sheet drawn from the stock geometry; the product mark catalogue (CE, UKCA, recycling,
-handling, …) with search and category filters, as SVG or PNG (600 dpi).
+**Labels (LBL42)** — an editor in the same frame as the other apps (home with Blank/Open tiles and recent files,
+menu bar, capsule toolbar, data pane on the left, inspector on the right). The home shows 15 templates on two shelves
+(home, warehouse and production), each with a sample drawn by the label42 core and the sheet to buy (labels per sheet,
+size, pack and packs with the same die-cut) or the label printer for roll labels. *Already have a sheet?* searches the
+catalogue by pack number, size (`70x37`) or labels per sheet and shows every template laid out for that sticker
+(the core picks a layout variant by the sticker's proportions). The editor shows the real A4 sheet: filled places,
+problems outlined in red, places marked as already peeled off (*Used*); the status bar counts labels, sheets, skipped
+and free places and lists problems. The data pane fills labels as all the same, from a list (paste from Excel, open
+CSV/TSV/XLSX/ODS — cells stay as written, `000742` stays `000742`; copies from a column) or numbered (prefix, start,
+step, digits). The inspector edits the selected element: text (fonts loaded on demand, size, bold, alignment, letter
+spacing, line height, caps, text on an arc, column chips like `{SKU}`), codes in the core's formats (QR, Data Matrix, Code 128 and others) with an optional caption, product
+marks, icons from the library, pictures and shapes (line, rectangle, ellipse, polygon, star, seal, scallop, tag) with
+fill (colour, linear or radial gradient, pattern), outline (colour, width, dashes, dots, double), opacity and blend,
+position and size; with nothing selected it offers the template's layout variants for this sticker, palettes and
+the label size and shape. Elements are moved and resized on the label canvas (arrow keys nudge), grouped, ordered,
+duplicated and deleted; every change is one Undo step and typing in one field within a second is one step.
+*Print…* saves a test sheet, keeps a per-browser shift (across/down in 0.5 mm steps) and saves the sheet PDF; for the
+label printer it saves a printer command file (ZPL, EZPL, TSPL, SBPL or Brother raster) and a roll PDF. Download saves the
+`.lbl42` file with the list, used places and shift. Physical printing was not tested.
 
-**Signatures & stamps** — six generated handwritten signature variants at a time (form, pen, ink; a new impression
-per variant, new variants on request) and a stamp editor with a live preview, all as transparent PNG. Randomness
-comes from Web Crypto; the date in date stamps comes from the browser. The first stamp template depends on the
-interface language.
+**Signatures & stamps** live in the editors (PDF ▸ Sign, and Insert in documents, slides and images): six generated
+handwritten signature variants at a time (form, pen, ink; new variants on request) and a stamp editor with a live
+preview, kept in *My marks*. Randomness comes from Web Crypto; the date in date stamps comes from the browser.
 
 **Loading** — the engine runs in a Web Worker (`src/engine.worker.ts`), so opening or converting a large file does
 not freeze the page. The worker streams the wasm download and compiles it while it arrives; the loading screen
@@ -86,20 +128,36 @@ English text appears before another language.
 
 ### Limitations
 
-- New and imported presentations support slide titles, body text, speaker notes, adding slides and PPTX/ODP downloads. Imported layouts use outline cards with embedded raster pictures. PDFs support page rotation and single-page extraction. Older XLS workbooks open for viewing.
-- The image editor opens and exports PNG, JPEG, BMP, still WebP and single-frame GIF. It rotates in either direction and flips on either axis using IMG42, with Undo and Redo. Animated images require the native app.
-- Documents: no editing of tables, pictures, headers/footers, fonts, sizes or colours (they are shown and kept); no
-  tracked changes — documents that have them are view-only. Headings are saved as outline levels (Word's navigation
+- Presentations: no transitions, animations, media, comments, object groups, chart editing, slide masters, outline or sorter views, copy/paste of objects, Find/Replace or notes pages. Rows and columns of tables imported from a file cannot be added or deleted (their cells can be edited); text boxes whose formatting the file cannot keep after an edit open read-only. The PDF download contains one JPEG picture per visible slide drawn by the browser: its text is not selectable, and Safari may refuse to draw slides with text for it. Text in the PDF uses the browser's own fonts rather than the font library. Older XLS workbooks open for viewing.
+- PDF: certificate signing reads a .p12/.pfx file in the browser (RSA or ECDSA keys) and writes an `adbe.pkcs7.detached`
+  signature without a trusted timestamp or long-term validation data; smart cards, the operating system's certificate
+  store and timestamp servers (no CORS) are out of reach of a web page. A signed PDF opens read-only so its signatures
+  stay valid. Annotations already in the file can be moved, restyled and deleted but not resized; an arrow is saved as an
+  ink line. In-place text editing changes one text object at a time and refuses text inside form XObjects. Redaction turns
+  the page into an image. Any save that adds annotation appearances embeds the core's Noto Sans font in full (about
+  2 MB), the same as the desktop PDF42.
+- The image editor opens and exports PNG, JPEG, BMP, still WebP and single-frame GIF; animated images, TIFF/HEIC/RAW, metadata panels, Live Text, selections (lasso, Instant Alpha) and editable markup objects require the native app. Markup, text and signatures are drawn into the pixels when a gesture or placement is finished (one Undo step each), not kept as movable objects until saving as IMG42 does. Text uses the browser's system font. WebP is written lossless, so the quality choice applies to JPEG only.
+- Documents: one continuous page — no page breaks, headers/footers or footnotes are drawn (they are kept). Pictures,
+  signatures and stamps are blocks between paragraphs, not inline or floating, and are not moved by dragging. Review
+  is accept/reject only: there are no comments, and edits are not recorded as tracked changes (a document with
+  Track Changes on is read-only until it is turned off). There is no cell shading, borders or column widths. Headings are saved as outline levels (Word's navigation
   pane and tables of contents see them; a new DOCX has no heading styles, so Word may show them in the body style while
   ODT, RTF, HTML and Markdown show them as headings). Markdown cannot hold alignment and refuses it with the core's
   message. Rich clipboard content is pasted as plain text.
-- Spreadsheets: no fonts, colours, borders, merges, row/column sizes or sheet commands yet. XLSX and ODS files written
-  by other programs keep their original package in the core, which refuses sorting and filling there (and number
-  formats in ODS); files saved by off42 reopen fully editable. Currency formats use a symbol before or after the
+- Spreadsheets: borders are thin lines only; the filter is one "contains" condition on one column (no value
+  checklist); conditional formats are value and text rules (no colour scales, data bars or duplicate rules); no hidden
+  sheets, solver, pivot tables or chart styling. Protection is shown, not edited. ODS export refuses workbooks with
+  charts, conditional formats, validation or date/scientific number formats in use (the engine reports this instead of
+  dropping them). XLSX and ODS files written by other programs keep their original package in the core, which cannot
+  take structural edits (fill, charts, filters, conditional formats, sorting); the editor then asks to convert the file
+  for full editing, after which it saves from the workbook model and parts the model does not represent (macros,
+  pictures, unsupported formatting) are not written again. Files saved by off42 reopen fully editable. PDF goes through
+  the browser's print dialog (*PDF (via Print)*). Function descriptions come from the macOS catalogue (English, plus
+  translations where they exist); LAMBDA is not listed because it works only through defined names. Currency formats use a symbol before or after the
   number (`"€"#,##0.00`, `#,##0.00 "₽"`); bracketed locale codes (`[$€-407]`) are shown unformatted.
-- No page rendering or PDF output for documents, spreadsheets or presentations: the cores have no PDF writer for
-  them (the desktop apps print through the operating system), while the PDF viewer uses a separate bundled PDFium module.
-- Presentations use an outline layout with text, tables and previews of embedded raster pictures.
+- No page rendering or direct PDF output for documents or spreadsheets: the cores have no PDF writer for
+  them (the desktop apps print through the operating system); spreadsheets offer the browser's print dialog instead,
+  while the PDF viewer uses a separate bundled PDFium module.
 - Stamps use only the bundled Noto Sans font (Latin, Cyrillic, Greek); stamp templates for Chinese, Japanese,
   Korean, Arabic or Hebrew text need fonts that a browser does not expose to WebAssembly.
 - Large spreadsheets show their first 1000 rows and 100 columns (conversions include everything).
@@ -144,13 +202,24 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   and widening the formula, Tab, Undo/Redo, F2, Delete, the formula bar editing a cell, bold, currency format, the
   XLSX download reopened and checked for values, formula, format and bold, values CSV); documents (original download, *Download as* DOCX, ODT,
   RTF, Markdown and HTML with their bytes, statistics, rename, print content and print CSS, zoom, menu keyboard
-  navigation, DOCX → ODT package-parts confirmation), recent files (search, reopening from memory, re-prompt after
+  navigation, DOCX → ODT package-parts confirmation; `test/documents-ui.mjs` on `test/fixtures/review.docx`: review
+  list, accept/reject one and all with Undo/Redo, find and replace, size/colour/highlight/strike, cell typing and table
+  structure, a new table, a picture and a signature, page setup, then the DOCX download reopened and checked), recent files (search, reopening from memory, re-prompt after
   a reload, removal), spreadsheets (formula bar, header highlight, range sum, XLSX/ODS/CSV, values CSV, a two-sheet
-  workbook `test/fixtures/sheets.xlsx` with tabs, sheet list and Sheet menu, print), routing of a file to its app,
-  presentations (creation, edits and speaker notes after reopening, embedded pictures, slide navigation, PPTX/ODP,
-  print of every slide) and the PDF fixture `test/fixtures/sample.pdf` (rendered pages, navigation, rotation,
-  undo, single-page export and the information panel); one
-  snackbar replacing the previous message; codes, label sheets, marks, signature variants and the stamp editor;
+  workbook `test/fixtures/sheets.xlsx` with tabs, sheet list and Sheet menu, print; AutoFill by the fill handle with
+  Undo/Redo, Insert function with its live result, the formula hint and point-to-reference, text/fill colour, centring,
+  borders, merge and wrap with Undo/Redo, scientific and date formats, column width by value, row height by dragging,
+  frozen top row, find and replace all, filter and clear, a conditional rule, a column chart and its title, adding and
+  renaming a sheet with Undo/Redo, then XLSX and ODS downloads reopened and checked for all of it), routing of a file to its app,
+  presentations (rendered slide text with fonts and pixels, slide strip and keys, slide show and presenter view,
+  in-place typing, Format ▸ Bold, inserted text boxes, notes, seven Undo and Redo steps, a layout slide typed into its
+  prompt, the PDF with one picture per slide and its pixels checked, PPTX/ODP downloads reopened with text, notes and
+  picture, print of every slide) and PDF (`test/fixtures/sample.pdf` and the five-page `multi-page.pdf`: page column, thumbnails, go to
+  page, zoom, search hits, inspector; highlight, rectangle and pen with Undo/Redo; PDF ▸ Sign and Stamp with the
+  signature moved; a form value; download and reopen with every annotation and the value; thumbnail menu rotation
+  with Undo/Redo, drag reorder, Insert pages from PDF, watermark and page numbers; redaction cancelled and then
+  confirmed, with the text gone after reopening; Protect with password, a wrong and the right password); one
+  snackbar replacing the previous message; codes, label sheets, marks, signature variants and the stamp editor (through PDF ▸ Sign);
   languages (language path with the catalog held back to show that no English appears, language menu, browser default,
   RTL drawer, bar and menus, localized names from the cores), the dark theme and the phone layout (bar sizes, ⋮
   menu with the same commands, bottom toolbar, 44 px targets, no horizontal scrolling); the snackbar never overlaps

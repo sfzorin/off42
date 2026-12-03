@@ -8,7 +8,7 @@ OFF42 has six editor families (PDF42, DOC42, XLS42, PPT42, IMG42, SCN42). Their 
 
 | Part | Technology | Size | Notes |
 | --- | --- | --- | --- |
-| macOS apps | Swift/AppKit, shared library `Kit42` (`Sources/`) | ~114k lines | Shipping product; preview DMG on the site |
+| macOS apps | Swift/AppKit, shared module `Shared` (`Sources/Shared`) | ~114k lines | Shipping product; preview DMG on the site |
 | Windows apps | Rust workspace (`rust/`) | ~140k lines | Preview 4 ZIP on the site |
 | — format and document cores | `rust/crates/*-core`, `label42`, `marks42`, `suite42-*` | ~89k lines | No Windows dependencies, except `suite42-core` (file locking) and `suite42-pdf-raster` (WinRT PDF rendering) behind `cfg(windows)` |
 | — portable app services | `rust/crates/suite42-app` | ~12k lines | Phase 1: the `App` host contract and its data types, recovery, recents, preferences, localization, labels, generators, grid and page geometry; PDF comparison/text export/merge/Bates/OCR pipeline/signature binding, Goal Seek/Solver/sorting/charts/sheet print pages, scan naming and history, slide outline and show overlays, image batch and background removal. Builds for `wasm32` |
@@ -114,7 +114,7 @@ wrapper. Published on Google Play.
 ### D11. iPad and iPhone app — **Agreed** (2026-11-26)
 
 A native SwiftUI app for iPadOS and iOS over the same Rust core through the same `off42-mobile` UniFFI crate,
-published on the App Store. The Mac's Swift/Kit42 code is not ported to iOS (D1/D2); this app is also the first
+published on the App Store. The Mac Swift code (apps and the Shared module) is not ported to iOS (D1/D2); this app is also the first
 Apple client of the shared core, ahead of phase 4.
 
 ### D12. Mac App Store — **Agreed** (2026-11-26)
@@ -188,7 +188,7 @@ The format crates own the document model, edits, calculation, import and seriali
 | `edit42` | Document and workbook edit sessions, addressed commands, history and snapshots. |
 | `suite42-app::office` | Operations that take file bytes and return values or file bytes. Paragraph, cell and slide edits, package-aware presentation open/save, raster operations and format conversion live here. Stateful desktop clients can also work directly with the same models. |
 | Platform adapters | Win32 and egui own UI and file dialogs. The CLI owns paths, stdin and stdout. The web binding owns browser handles. Android and iPadOS call the portable operations directly through the UniFFI binding. |
-| Existing Mac apps | Swift/AppKit and Kit42 still read and write independently under D1. A staged migration keeps the current UI. The same exchange tests exercise their current readers and writers. |
+| Existing Mac apps | Swift/AppKit and the Shared module still read and write independently under D1. A staged migration keeps the current UI. The same exchange tests exercise their current readers and writers. |
 
 ### Compatibility checks and next migration steps
 
@@ -251,8 +251,13 @@ list), alignment, bold/italic/underline over a range, by paragraph or by found t
 `replace_text`, `insert_paragraphs`, `delete_paragraphs`, `get_outline`, `read_range`, `find`. Spreadsheets:
 `set_cells` (values and formulas, fill of one value over a range), `clear`, insert/delete rows and columns,
 `set_number_format` (Excel codes, including currency literals that xls42 now shows and writes to XLSX and ODS),
-`adjust_decimals`, `set_text_style` (bold/italic/underline), `sort_range`, `get_sheet_info`, `read_cells`; every
-command can name a sheet. Cores: `SnapshotHistory::set_limit`/`amend`, `RichDocument::transact_amend` and
+`adjust_decimals`, `set_text_style` (bold/italic/underline), `sort_range`, `get_sheet_info`, `read_cells`, and (added
+3 December 2026 for the web editor) `set_cell_format` (font, size, colours, horizontal/vertical alignment, wrap),
+`set_borders`, `merge_cells`/`unmerge_cells`, `set_column_width`/`set_row_height` (pixels), `set_freeze`,
+`hide_rows`/`hide_columns`, `autofill`, `replace_all`, `set_filter`/`clear_filter`, `add_conditional_format`/
+`clear_conditional_formats`, `add_chart`/`update_chart`/`delete_chart`; every command can name a sheet. A request
+`{"command":"detach_original"}` sent alone (not an assistant tool, not an Undo step) makes an opened external
+XLSX/ODS save from the workbook model so that structural edits become possible. Cores: `SnapshotHistory::set_limit`/`amend`, `RichDocument::transact_amend` and
 `set_history_limit`, `doc42_core::rich::ops` (State-level text, style, split/join, insert/remove block with anchors
 moved), `Workbook::batch`, `update_style`, `with_sheet`, `set_history_limit`, `mark_saved`; sessions keep 100 Undo
 steps. `off42-wasm` exposes sessions as `editNew/editOpen/editApply/editUndo/editRedo/editSnapshot/editSave/

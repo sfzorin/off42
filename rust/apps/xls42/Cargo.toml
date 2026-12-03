@@ -2,6 +2,8 @@
 name = "xls42"
 version = "0.1.0"
 edition = "2021"
+build = "../../scripts/windows-icon-build.rs"
+
 [dependencies]
 label42 = { path = "../../crates/label42" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

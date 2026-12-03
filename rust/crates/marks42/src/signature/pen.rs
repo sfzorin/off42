@@ -1,4 +1,4 @@
-//! Draws timed pen trajectories as ink on paper (port of Kit42 `PenRenderer`). Every effect comes from the pen's
+//! Draws timed pen trajectories as ink on paper (port of Shared `PenRenderer`). Every effect comes from the pen's
 //! real speed and direction:
 //! - ballpoint: near-constant width, more ink on downstrokes (more pressure), blobs where the pen is slow, skips
 //!   where it is fast, fine striations left by the ball along the stroke;
@@ -14,7 +14,7 @@ use crate::Ink;
 use serde::{Deserialize, Serialize};
 use tiny_skia::{FillRule, LineCap, Mask, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
-/// Writing instruments for signatures (Kit42 `PenType`, same raw values).
+/// Writing instruments for signatures (Shared `PenType`, same raw values).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Pen {
     #[default]
@@ -36,7 +36,7 @@ impl Pen {
         }
     }
 
-    /// Kit42 `PenType.rawValue`.
+    /// Shared `PenType.rawValue`.
     pub fn raw_value(self) -> u8 {
         self as u8
     }

@@ -4,6 +4,12 @@ pub mod bindings;
 pub use suite42_app::office::*;
 use serde_json::json;
 pub mod media;
+// One module per web app (see each module's header).
+pub mod document;
+pub mod image;
+pub mod pdf;
+pub mod presentation;
+pub mod spreadsheet;
 
 // MARK: - Edit sessions (edit42)
 //
@@ -111,3 +117,10 @@ pub fn edit_close(id: u32) {
 
 #[cfg(test)]
 mod tests;
+
+// MARK: - LBL42 labels
+
+/// One LBL42 request (`label42::api`): `name` and JSON in, JSON out. Files travel as base64 inside the JSON.
+pub fn label_call(name: &str, request: &str) -> Result<String> {
+    label42::api::call(name, request)
+}

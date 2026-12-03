@@ -58,6 +58,9 @@ pub enum Icon {
     SelectRange,
     NumberFormat,
     Chart,
+    Barcode,
+    Stamp,
+    Printer,
     Command,
 }
 
@@ -117,6 +120,9 @@ fn svg(icon: Icon) -> &'static str {
         SelectRange => r#"<path d="M4 8V5a1 1 0 0 1 1-1h3M12 4h2M18 4h1a1 1 0 0 1 1 1v3M4 12v2M4 18v1a1 1 0 0 0 1 1h3"/><path d="m13 13 7 2.6-3 1.4-1.4 3z"/>"#,
         NumberFormat => r#"<path d="M10 4 8 20M16 4l-2 16M5 9h15M4 15h15"/>"#,
         Chart => r#"<path d="M4 4v16h16"/><path d="M8 16v-5M12 16V7M16 16v-8"/>"#,
+        Barcode => r#"<path d="M4 6v12M7 6v12M10 6v12M14 6v12M16 6v12M20 6v12"/>"#,
+        Stamp => r#"<circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.5 2.5 4.5-5"/>"#,
+        Printer => r#"<path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2"/><path d="M7 14h10v6H7z"/>"#,
         Command => r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 9 3 3-3 3M13 15h3"/>"#,
     }
 }
@@ -194,6 +200,8 @@ pub enum Logo {
     Pdf,
     Image,
     Scan,
+    /// LBL42: a white tag with its string hole on the coral sheet.
+    Label,
 }
 
 pub fn paint_logo(painter: &egui::Painter, rect: Rect, logo: Logo, accent: Color32) {
@@ -244,6 +252,16 @@ pub fn paint_logo(painter: &egui::Painter, rect: Rect, logo: Logo, accent: Color
             painter.line_segment([p(6.0, 20.0), p(22.0, 20.0)], Stroke::new(2.4 * s, Color32::WHITE));
             painter.line_segment([p(8.0, 25.0), p(16.0, 25.0)], white);
         }
+        Logo::Label => {
+            painter.add(Shape::convex_polygon(
+                vec![p(6.5, 14.0), p(17.0, 14.0), p(22.0, 19.5), p(17.0, 25.0), p(6.5, 25.0)],
+                Color32::WHITE,
+                Stroke::NONE,
+            ));
+            painter.circle_filled(p(16.8, 19.5), 1.5 * s, accent);
+            painter.line_segment([p(9.0, 18.0), p(13.5, 18.0)], Stroke::new(1.4 * s, accent));
+            painter.line_segment([p(9.0, 21.0), p(12.5, 21.0)], Stroke::new(1.4 * s, accent));
+        }
     }
     if logo == Logo::Pdf {
         // The PDF mark keeps the text lines; a darker band marks it apart from documents.
@@ -288,7 +306,15 @@ pub fn for_command(title: &str) -> Option<Icon> {
         "merge selection" => Icon::Merge,
         "insert or edit link" => Icon::Link,
         _ if t.starts_with("rotate") => Icon::Rotate,
-        "delete page" | "delete slide" | "delete pages" | "delete" => Icon::Trash,
+        "delete page" | "delete slide" | "delete pages" | "delete" | "delete element" => Icon::Trash,
+        "add text" => Icon::Text,
+        "add qr or barcode" => Icon::Barcode,
+        "add picture" => Icon::Image,
+        "add mark" => Icon::Stamp,
+        "add frame" => Icon::Shape,
+        "test sheet" => Icon::Page,
+        "save pdf" => Icon::Download,
+        "save printer file" => Icon::Printer,
         _ => return None,
     })
 }

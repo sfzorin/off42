@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// `SCN42 --uitest`: real controller and sheets with an in-memory scanner; no device discovery.
 @MainActor enum UITest {

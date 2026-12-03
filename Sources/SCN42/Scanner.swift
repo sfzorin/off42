@@ -1,6 +1,6 @@
 import AppKit
 import ImageCaptureCore
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// What a scanner is doing, in words a person understands.

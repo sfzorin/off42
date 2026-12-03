@@ -1,6 +1,6 @@
 import AppKit
 import CoreText
-import Kit42
+import Shared
 import PDFKit
 
 /// Invisible overlay marking a strip outside the crop box: when the document is saved, the content

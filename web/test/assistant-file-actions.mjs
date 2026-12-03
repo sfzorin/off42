@@ -76,13 +76,9 @@ export async function checkImageChat(page, {app,ready,driver}) {
   assert.deepEqual([...saved.bytes.subarray(0,8)],[137,80,78,71,13,10,26,10]);
   await open('images','transformed.png',saved.bytes);
   await opened('images','transformed.png');
-  const result = await page.locator('#images .image-stage img').evaluate(async image=>{
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width=image.naturalWidth; canvas.height=image.naturalHeight;
-    const ctx=canvas.getContext('2d');
-    ctx.drawImage(image,0,0);
-    const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+  await page.waitForSelector('#images .image-dimensions:text-is("2 × 3")');
+  const result = await page.locator('#images canvas.image-canvas').evaluate(canvas=>{
+    const rgba=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
     return {width:canvas.width,height:canvas.height,red:[...rgba.filter((_,i)=>i%4===0)]};
   });
   assert.deepEqual(result,{width:2,height:3,red:[10,100,40,130,70,160]});
@@ -97,18 +93,16 @@ export async function checkPdfChat(page, {app,ready,driver,fixtures}) {
   await opened('pdf','page-export.pdf');
   const saved = await chatDownload(page,'pdf','Rotate only page two clockwise and download the PDF',
     list=>[action('go_to_page','4'),action('go_to_page','2'),
-      action(list.find(a=>a.label.endsWith('Rotate clockwise'))?.id ?? 'missing rotation'),action('download')],
+      action(list.find(a=>a.id==='rotate_page')?.id ?? 'missing rotation','2'),action('download')],
     downloadBytes,{0:/existing page from 1 to 3/});
   assert.equal(saved.bytes.subarray(0,4).toString(),'%PDF');
   await open('pdf','rotated.pdf',saved.bytes);
   await opened('pdf','rotated.pdf');
-  const canvas = page.locator('#pdf .pdf-canvas[aria-busy="false"] canvas:visible');
-  for (const n of [1,2,3]) {
-    if (n>1) await page.locator('#pdf .pdf-position + button').click();
-    await canvas.waitFor();
-    assert.equal(await page.locator('#pdf .pdf-position').textContent(),n+' / 3');
-    assert.equal(await canvas.evaluate(c=>c.width>c.height),n===2,'only the target page rotates');
-  }
+  // All pages are shown in one column; only the target page is landscape.
+  await page.waitForFunction(() => document.querySelectorAll('#pdf .pdf-page').length === 3
+    && document.querySelectorAll('#pdf .pdf-page.ready').length > 0);
+  const shapes = await page.locator('#pdf .pdf-page').evaluateAll(ps => ps.map(p => p.offsetWidth > p.offsetHeight));
+  assert.deepEqual(shapes,[false,true,false],'only the target page rotates');
 }
 
 export async function checkSlideChat(page, {app,ready,driver}) {
@@ -142,11 +136,11 @@ export async function checkSlideChat(page, {app,ready,driver}) {
       const stage=page.locator('#presentations .slide-stage');
       await stage.getByRole('heading',{name:expected.title,exact:true}).waitFor();
       await stage.getByText(expected.body,{exact:true}).waitFor();
-      assert.equal(await page.locator('#presentations .notes-text').textContent(),expected.notes);
+      assert.equal(await page.locator('#presentations .notes-text').inputValue(),expected.notes);
     }
     if (imported) {
       await thumbs.first().click();
-      await page.locator('#presentations .slide-stage img').waitFor();
+      await page.waitForFunction(()=>document.querySelector('#presentations .slide-stage image')?.getAttribute('href')?.startsWith('blob:'));
     }
   }
 }

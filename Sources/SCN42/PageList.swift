@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// Thumbnails of the document's pages in the sidebar: select, drag to reorder, drop images/PDFs to import,

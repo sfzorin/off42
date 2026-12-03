@@ -1,8 +1,8 @@
 # off42 — design system
 
 off42 has native macOS and Windows implementations of PDF42, DOC42, XLS42, IMG42, PPT42 and SCN42.
-The Swift/macOS apps share **Kit42** (`Sources/Kit42`); the Rust/Windows apps share native Windows infrastructure.
-The Kit42, AppKit and Swift contracts below describe macOS; the Windows workspace has its own implementation
+The Swift/macOS apps share the **Shared** module (`Sources/Shared`); the Rust/Windows apps share native Windows infrastructure.
+The Shared module, AppKit and Swift contracts below describe macOS; the Windows workspace has its own implementation
 and feature scope. Shared product names do not imply identical capabilities.
 This describes the source as of 2026-11-07. [README.md](README.md#regression-checks) documents verification commands
 and scope; detailed build logs, executable identities and installation history are retained with each local audit.
@@ -27,14 +27,14 @@ and scope; detailed build logs, executable identities and installation history a
   `it`, `pl`, `ms`, `hu`. Labels use native language names. Explicit Chinese script tags take precedence over regions;
   `zh-TW/HK/MO` map to Traditional, `zh-CN/SG` to Simplified, and `tl` maps to Filipino.
   Every string in code is English inside `L("…")`. Existing `[en, ru, tr]` tables remain in
-  `Kit42/Strings.swift` and `<App>/Strings.swift`, registered in `main.swift`; the other 17 languages use shared
-  English-keyed JSON catalogs in `Kit42/Resources/Translations`. Registering legacy rows merges translations
+  `Shared/Strings.swift` and `<App>/Strings.swift`, registered in `main.swift`; the other 17 languages use shared
+  English-keyed JSON catalogs in `Shared/Resources/Translations`. Registering legacy rows merges translations
   without discarding other languages. Missing or empty translations fall back to the English key.
-  The language is picked on the welcome screen and is shared by all six apps (`com.sfzorin.suite42` › `language`);
+  The language is picked on the welcome screen and is shared by all seven apps (`com.sfzorin.suite42` › `language`);
   switching restarts the app. `-Suite42Language <code>` overrides only the current process for audits.
   `AppleLanguages` is set in the volatile argument domain before AppKit loads its strings. Arabic labels use native
   Unicode text rendering; document geometry is not globally mirrored. An ellipsis "…" marks commands that open a dialog.
-  `Suite42_Kit42.bundle` is copied into each app and Quick Look extension's `Contents/Resources` before signing;
+  `Suite42_Shared.bundle` is copied into each app and Quick Look extension's `Contents/Resources` before signing;
   runtime lookup checks that location before SwiftPM's development bundle. `check_strings.py` checks all catalog
   keys, nonempty values and printf argument identity/type/width/precision, including positional reordering;
   document template fields, shortcut symbols and executable command/formula syntax must also remain intact.
@@ -146,7 +146,7 @@ editing commands. See [the assistant architecture](ARCHITECTURE.md#d13-ai-assist
   (muted). Download returns the file as opened until it is edited, then saves the edited content in its format.
   Closing, replacing or leaving a file with changes that were not downloaded asks first ("Close without saving").
 - **Document toolbar**, in this order, only working controls: Undo, Redo, Print | zoom | paragraph style (150 px
-  dropdown: Normal text, Heading 1–3) | Bold, Italic, Underline | align left, centre, right | bulleted, numbered list
+  dropdown: Normal text, Heading 1–3), font (140 px dropdown, below) | Bold, Italic, Underline | align left, centre, right | bulleted, numbered list
   | word count (opens Document statistics). Toggles show `aria-pressed` with the pressed tint and do not take focus
   from the page; Undo/Redo are disabled when there is nothing to undo or redo.
 - **Spreadsheet toolbar**: Undo, Redo, Print | zoom | currency symbol of the interface language, %, .0, .00, 123 ▾
@@ -162,15 +162,80 @@ editing commands. See [the assistant architecture](ARCHITECTURE.md#d13-ai-assist
   headings 20/16/13 pt bold; it stays white in the dark theme. Tables, pictures and section breaks are drawn but not
   editable (`contenteditable=false`); links are shown underlined and never followed.
 
+## Web kit and app layout (`web/src/shell`, `web/src/apps`, `web/src/shared`) — added 2026-12-03
+
+The web apps share one frame and one set of controls, modelled on the macOS apps so the browser and the Mac look and work
+alike. Apps compose these pieces; they do not style their own controls.
+
+- **Code layout**: `shell/util.ts` (names, MIME, downloads), `shell/ui.ts` (snackbar, buttons, dialogs, menus, menu
+  bar), `shell/app.ts` (app list, routing, top bar, recent files, home screen, editor frame, zoom, edit sessions),
+  `shell/kit.ts` (controls below), `apps/<app>.ts` (one module per app), `shared/marks.ts` (signatures and stamps).
+  Engine calls specific to one app live in `rust/crates/off42-wasm/src/<app>.rs` with a `js` submodule for exports.
+- **Editor frame** (`openEditor`, the `Editor` contract): title row, menu bar, tool strip, then a workspace with an
+  optional left `sidebar` (thumbnails, 180 px) and right `inspector` (272 px). The shell adds their show/hide toggles
+  at the strip's ends and remembers them per app; below 760 px they open over the canvas. The three grid columns are
+  fixed (sidebar, canvas, inspector), so an editor with only an inspector (Spreadsheets) keeps its canvas in the middle;
+  a hidden panel has no border and adds nothing to the page width.
+- **Tool strip** (as in the macOS apps): `toolbar` entries separated by `'sep'` become capsule groups — 4.5 % text
+  fill, 8 % hairline, radius 8, 3/4 px padding, 8 px between groups and 2 px between controls; buttons 30 × 26 with
+  17 px symbols, hover 7 %, "on" (`aria-pressed`/`aria-checked`) = app accent 18 % with an accent icon.
+- **Inspector**: `section(title, rows)` (collapsible, 12 px semibold header), `row(label, control)` (84 px label
+  column), `pair()`, `numberField` (unit, arrows step, Shift ×10, Enter commits), `stepper` ("− 12 +"), `slider`,
+  `segmented`, `colorWell`.
+- **Colours**: never large wells in the strip — `colorButton` is an icon over a colour bar; a click opens the shared
+  `PALETTE` (4 rows × 7: greys, app hues, tints, shades) with "No colour" and "More colours…".
+- **Thumbnail rail** (`thumbRail`): pages or slides on white with their number below; the selected one has a 3 px
+  accent outline; drag or Alt+↑/↓ reorders; thumbnails render lazily as they scroll into view.
+- **Object layer** (`ObjectLayer`): selection boxes over content the app draws; content units with a scale. Click
+  selects (Shift adds), drag moves, 8 handles resize (Shift or `keepRatio` keeps proportions), the top knob rotates
+  (Shift snaps 15°), arrows nudge (Shift ×10), Delete removes. Edges and centres snap to other items and the canvas
+  with pink guides. Apps receive `preview` changes while dragging and one `commit` per gesture (one Undo step).
+  An app may call `setItems` during a drag (an async re-render); the commit reports the current items' geometry.
+- **Signatures and stamps** (`chooseMark`): one dialog with the user's saved marks (IndexedDB, this browser only),
+  the handwritten-signature generator (name, form, pen, ink, six designs) and the stamp templates. Saved marks are
+  recipes, so every insertion is a fresh impression; the result is a PNG with a suggested size (signatures 20 mm tall,
+  stamps at the engine scale). Apps place it — PDF as an image stamp, documents and images as pictures.
+- **App accents** follow the icons (`make_icon.swift`, darker end of each gradient): DOC `#1659D6`, XLS `#0E8A4A`,
+  PPT `#E5671A`, PDF `#D81E35`, IMG `#6A2BD9`, LBL `#E2522C`; lighter variants in the dark theme.
+- **App icons** come from `scripts/make_icon.swift` everywhere: `scripts/export-app-icons.sh` writes the PNGs and
+  `.ico` files used by the web app, the website, Windows executables and windows, and Linux desktop entries.
+
+## Font library (`crates/fonts42`) — added 2026-12-03
+
+One catalogue (`rust/crates/fonts42/catalogue.json`) serves every platform; see its README for the families.
+
+- **Names stay, drawing substitutes.** A document keeps the font name it was written with. Only when the computer
+  lacks that font is it drawn with the library font the catalogue names for it: metric matches first (Calibri →
+  Carlito, Cambria → Caladea, Arial → Liberation Sans, Times New Roman → Liberation Serif, Courier New → Liberation
+  Mono), then look-alikes (Segoe UI → Noto Sans). The same normalisation everywhere: case, spaces and punctuation
+  ignored; a trailing weight word (Light, Semibold, Bold…) is tried without it. Rust `fonts42::resolve`, Swift
+  `FontLibrary.substitute`, TypeScript `resolveFont` implement the same rules.
+- **Font menu** (web DOC42, macOS DOC42, egui Font dialog): the document's own fonts first, then the library grouped
+  as Sans serif, Serif, Monospace, Display, Handwriting, each name drawn in its own font. The web menu draws names from
+  `previews.json` outlines, so opening it downloads no font; metric substitutes show "≈ Calibri" as a hint. macOS ends
+  the menu with Font Pack…; egui has Help ▸ Font Pack….
+- **Web**: faces load on demand into `document.fonts` under the family `off42 <Name>` (never shadowing an installed
+  font of that name); the CSS stack is the document's name, the library family, then the editor defaults. Latin is
+  always loaded, Cyrillic and Greek files only when the text has those letters. Files stay in Cache Storage
+  (`off42-fonts-v1`, keyed with the file's SHA-256 prefix). A font that fails to load leaves the fallback.
+- **Desktop font pack**: optional, about 20 MB, in `<off42 data folder>/fonts` (`~/Library/Application
+  Support/off42/fonts`, the App Group container's equivalent in the App Store edition, `%LOCALAPPDATA%\off42\fonts`,
+  `$XDG_DATA_HOME/off42/fonts`). Installing checks every file's size and SHA-256 against the manifest and replaces
+  the old pack only when all files check out. Registered for the process only (Core Text `.process`, egui font
+  families), never system-wide.
+- **macOS DOCX**: runs whose font is missing are imported with the substitute and marked with the original name
+  (`NSAttributedString.Key.documentFontFamily`); the DOCX writer saves the original name while the text still uses
+  that substitute.
+
 ## Linux window (`crates/egui42`)
 
 The egui host follows the web app's approved layout so the web, Windows and Linux apps look alike. One host draws all
-six apps from the `App` contract; app models are unchanged.
+seven apps from the `App` contract; app models are unchanged.
 
 - **Home** (no file argument): top bar with the app-drawer button, app mark and name, a search field that filters the
   recent list, language and About buttons and the `off42*` wordmark; a grey band with the Blank document tile (apps
   with `supports_new`) and the Open tile; the Recent list (name, modified, size) from `suite42_app::recents`. The
-  drawer lists the six Linux apps and starts the sibling executable; the language popover saves
+  drawer lists the seven Linux apps and starts the sibling executable; the language popover saves
   `localization::save` and applies after restart.
 - **Document window**, top to bottom: title row (app mark = Home, file name, format badge, the human save state —
   "Saved on this computer", "Edited" or "Not saved yet", never `App::status` fields —, primary **Save** pill in the
@@ -419,7 +484,7 @@ README and the audit artifacts; passing model tests do not replace native action
 - Output commits visible edits and checks adjustment/markup rendering. Failed rendering cannot save original pixels
   without the requested effects. Per-file destination replacement is atomic after successful encoding; a batch is not
   one atomic transaction. Do not mark the document clean or switch its file identity before a write succeeds.
-- Crash recovery (Kit42 `RecoveryJournal`) records the dirty editing state of the shown image/page: lossless TIFF
+- Crash recovery (Shared `RecoveryJournal`) records the dirty editing state of the shown image/page: lossless TIFF
   working pixels (bit depth, alpha and colour space kept), marks with archived colours and stamp images, adjustments,
   description and resolution. Every Undo registration, load, Save/Revert and showing another image re-evaluates the
   record; a clean state removes it, closing a window or a confirmed Quit discards it. A restored state is applied only
@@ -470,7 +535,7 @@ These are source contracts; each audit records the exact tested binary, exercise
   page geometry is unchanged; pending results from the previous pixel revision are discarded. The mutation is one
   complete Undo step. Preserve grayscale/1-bit page
   kinds. Saved output contains the resulting page pixels, including PDF; no independent PDF annotation is created.
-- Crash recovery (Kit42 `RecoveryJournal`) records all pages of a dirty, non-empty document: output pixels as lossless
+- Crash recovery (Shared `RecoveryJournal`) records all pages of a dirty, non-empty document: output pixels as lossless
   TIFF (1-bit pages repacked to 1 bit), the JPEG-held geometry base as a maximum-quality JPEG, DPI, processing options,
   report and OCR text. Every document change, including OCR and Save completion, re-evaluates the record; a clean
   document removes it, closing with Don't Save or a confirmed Quit discards it. Restored pages get fresh identities,
@@ -485,7 +550,7 @@ These are source contracts; each audit records the exact tested binary, exercise
 Same skeleton and order in every app; empty Insert and Format menus are omitted. Applications can adapt or disable
 standard commands to match their document model:
 
-| Menu | Kit42 provides | App adds |
+| Menu | Shared provides | App adds |
 |---|---|---|
 | **App** | About, Settings (optional), Services, Hide, Quit | — |
 | **Файл** | New, Open, Open Recent, Close, Save, Save As, Duplicate, Revert, Page Setup, Print | `fileExtras`: export, password, … |
@@ -552,7 +617,7 @@ documented by the app: PPT42 uses ⇧⌘P for Play from Current Slide and remove
   key. They normalize ink presentation and retain measured answers separately from generated fixtures. Correct/inverted
   fixture answers validate scoring mechanics only; a human comparison requires real reference images and independent judgments.
 
-## Kit42 components
+## Shared components
 
 | Type | Purpose |
 |---|---|
@@ -595,7 +660,7 @@ documented by the app: PPT42 uses ⇧⌘P for Play from Current Slide and remove
   nib over text lines, XLS — panel with bars and a trend line, IMG — two photos and a sparkle, PPT — screen on a tripod,
   SCN — page coming out of a dark scanner over a glowing beam. Glyphs are drawn on a 100-unit grid (`path()` accepts a
   small SVG subset) and shadows scale with the output size. ≤ 32 px use a silhouette-only drawing.
-- Dark mode: only semantic colours (`labelColor`, `separatorColor`, `controlAccentColor` …) in Kit42 drawing; layer
+- Dark mode: only semantic colours (`labelColor`, `separatorColor`, `controlAccentColor` …) in Shared drawing; layer
   colours (`cgColor`) are resolved again in `viewDidChangeEffectiveAppearance`. Paper-like things (stamp tiles,
   document pages) stay white on purpose.
 - Ink marks in PDF42 (signatures, stamps, page marks) are stamp annotations that draw with multiply blending:
@@ -632,7 +697,7 @@ documented by the app: PPT42 uses ⇧⌘P for Play from Current Slide and remove
 
 ## Adding a macOS app
 
-1. Add `Sources/<App>/`, an executable product/target depending on Kit42 in `Package.swift`, and `Resources/<App>/Info.plist`.
+1. Add `Sources/<App>/`, an executable product/target depending on Shared in `Package.swift`, and `Resources/<App>/Info.plist`.
 2. `Commands.swift`: every `Command` plus `menuBar: MenuBarSpec` and `toolbar: [ToolbarElement]`.
 3. Window controller: actions `@objc func …(_ sender: Any?)`, validation via `validateMenuItem` / `validateToolbarItem`.
 4. Add the app to `Theme42.App`, `scripts/make_icon.swift` and `build.sh`'s `ALL` list; register its translations in `main.swift`.
@@ -689,14 +754,14 @@ These complement the behavioral suites and must not be reported as editing or co
   `QLSupportedContentTypes` (`QL_TYPES` in build.sh), bundle id `<app id>.preview|thumbnail`.
 - Extensions are sandboxed (`Resources/QuickLook/Extension.entitlements`) and signed before the app; the app is
   signed without `--deep`, which would strip their entitlements.
-- Extension strings use `PL("…")` (legacy rows in `Previews42/Strings.swift`, additional languages in the Kit42
+- Extension strings use `PL("…")` (legacy rows in `Previews42/Strings.swift`, additional languages in the Shared
   catalogs) and follow the first supported system language: the sandbox cannot read the suite's language choice.
 
 ## OFF42 website contracts
 
 The public product website lives in the standalone `off42-site` repository, independently of the macOS and Windows app builds.
 A dependency-free Node generator renders 14 route types for the same 20 language
-codes as `Kit42.Language`. Routes use `/<locale>/`; Arabic sets `dir=rtl`. Shared
+codes as `Shared.Language`. Routes use `/<locale>/`; Arabic sets `dir=rtl`. Shared
 header, footer, feature illustrations, download cards and language navigation use
 one renderer and stylesheet. Language changes preserve the current route. Navigation
 and page content work without JavaScript; the small script closes menus on Escape/outside click.
@@ -724,7 +789,7 @@ platform require explicit content updates.
 
 ## Technical elements and label output (macOS)
 
-`Kit42.TechnicalElement` is the shared editable recipe. The offline encoder produces integral-module PNG
+`Shared.TechnicalElement` is the shared editable recipe. The offline encoder produces integral-module PNG
 and vector PDF with quiet zones. PNG Description metadata stores the bounded versioned JSON recipe;
 PDF42 annotations store the same recipe in an annotation key and draw a normal-blend vector appearance.
 DOCX/XLSX/ODS preserve original technical PNG bytes, including metadata. Code values and physical sizes
@@ -740,24 +805,26 @@ are insertable; the notice informs, it does not block. Mark names follow the int
 copy (11 languages), otherwise English. Raster marks (OSHA GHS PNGs, a WebKit render of the ETL file that
 NSImage cannot draw) are loaded like SVGs by file extension.
 
-Apps adapt their selected content into immutable `LabelSource` snapshots. Table rows retain original row
-identities and visibility, with the header row still present for a reversible header toggle. PDF regions
-come from `exportSnapshot()` so pending edits and redactions are included. DOC rich selections become
-one-page PDF snapshots. `LabelSheetRenderer` owns bounded copy expansion, physical stock layout,
-pagination, vector placement and fit errors. The shared transient sheet owns mapping, templates and
-preview; changing inputs invalidates output immediately, and generation tokens reject stale results.
-Saved templates rebind table fields by unique names, not by silently reusing column indexes.
+Label sheets are made in LBL42 only. XLS42 → Create Labels… sends the selected range (first row as column
+names when the range has more than one row, hidden rows skipped, at most 5,000 rows) through `LabelHandoff` to
+LBL42, which opens it as a list of labels; DOC42 and PDF42 no longer have label commands. The LBL42 layout,
+checks and outputs live in the `label42` Rust core: a template is a style plus layouts per proportion class
+(strip, rectangle, square, round, tall); `variants` returns only the layouts that pass every check on a given
+stock, dropping decoration by priority on small labels. The LBL42 editor (macOS inspector and the egui forms) edits
+fill (solid, linear, radial, pattern), outline (colour, width, dash, round, double), opacity, blending, text
+type (font, tracking, capitals, line height, arc) and shapes/icons; stacking order, groups and palettes go
+through the core calls `arrange`, `group`, `ungroup`, `withGroups` and `applyPalette`, so every editor applies
+the same rules. Each edit is one undo step.
 
 `ProductionPrint` keeps calibration in NSPrintInfo, keyed by printer and paper for saved profiles.
 It transforms each complete printed page, including DOC subviews and XLS images, with positive Y
 meaning down on paper. Export renderers never read calibration. PDF and mixed-size DOC print paths
 use a shared vector print view; the existing XLS print options remain available in their accessory.
-There are no permanent sidebars or new default toolbar buttons. These Kit42 technical-element, label and
+There are no permanent sidebars or new default toolbar buttons. These shared macOS technical-element and
 calibration contracts apply to macOS; the Windows apps have their own barcode and label-sheet tools, described in
 [rust/README.md](rust/README.md#labels-barcodes-and-signatures).
 
-`production42audit` verifies actual code decoding, vector/PNG output, table/copy/visibility rules,
-label pagination and print-to-file geometry. App native technical scenarios additionally cover
+`production42audit` verifies actual code decoding, vector/PNG output and print-to-file geometry. App native technical scenarios additionally cover
 commands, controls, complete Undo/Redo and disk save/reopen. The shared UI test is opt-in with `--ui`;
 coordinate it with other desktop audits. These checks do not certify physical printer alignment.
 
@@ -891,7 +958,7 @@ SQRTPI. Calculation never substitutes NaN/Inf for a visible formula error.
 
 The Windows host keeps one document session per process. File → New opens a blank sibling process for apps that
 create documents, matching the macOS document model; it does not replace the current session, ask to discard it
-or cancel its asynchronous open. File → New Window (Ctrl+Shift+N) is available in all six apps, including viewers.
+or cancel its asynchronous open. File → New Window (Ctrl+Shift+N) is available in all seven apps, including viewers.
 Both blank windows and additional dropped/opened documents use the same spawn helper, forwarding the current
 language override and a `--` path separator. Save paths, histories and native handles remain process-local. Shared
 library/preferences/recents retain their established local-file behavior.
@@ -1321,7 +1388,7 @@ guarded. Unchanged style definitions and unknown ZIP parts survive value-only ex
 
 ## macOS format adapters
 
-The document and presentation importers preserve the source when converting reflowable EPUB or editable Keynote content. The spreadsheet XML adapter reads and writes the Excel 2003 XML format. IMG42 uses the OpenRaster merged preview and writes flattened images. PDF42 converts supported raster printer jobs to and from pages through Kit42 codecs.
+The document and presentation importers preserve the source when converting reflowable EPUB or editable Keynote content. The spreadsheet XML adapter reads and writes the Excel 2003 XML format. IMG42 uses the OpenRaster merged preview and writes flattened images. PDF42 converts supported raster printer jobs to and from pages through Shared codecs.
 
 ## Browser tool entry pages
 

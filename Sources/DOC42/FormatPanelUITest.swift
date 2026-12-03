@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     /// K42_SCRIPT=auditformatpanel: drives the Format side panel's own controls (segments, popups, fields, steppers)

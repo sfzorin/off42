@@ -6,7 +6,7 @@ variant of the same Swift sources. The DMG stays, signed with Developer ID and n
 | What | Where |
 | --- | --- |
 | Sandboxed variant | Swift compile condition `APP_STORE`, built by `scripts/build-app-store.sh` into `build/app-store` (Swift build folder `.build/app-store`) |
-| Variant-only code | `Sources/Kit42/AppStoreEdition.swift` (whole file under `#if APP_STORE`) and small `#if APP_STORE` blocks at the call sites |
+| Variant-only code | `Sources/Shared/AppStoreEdition.swift` (whole file under `#if APP_STORE`) and small `#if APP_STORE` blocks at the call sites |
 | Entitlements | `Resources/<App>/AppStore.entitlements`, `Resources/QuickLook/AppStore.entitlements` |
 | Privacy manifests | `Resources/<App>/PrivacyInfo.xcprivacy` (copied into `Contents/Resources` of the App Store bundles only) |
 | DMG signing, notarization | `scripts/sign_and_notarize.sh`, `Resources/DeveloperID/*.entitlements` |

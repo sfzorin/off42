@@ -1,0 +1,900 @@
+import AppKit
+import PDFKit
+import UniformTypeIdentifiers
+import Shared
+
+/// One label document: the data on the left, the real sheet (or the label printer's roll) in the middle, the label
+/// drawn large with its settings on the right, and a summary of what will print along the bottom.
+final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, NSToolbarItemValidation {
+    let file: LabelFile
+    private(set) var report: Report?
+    private(set) var selectedElement: String?
+    /// Other selected elements (shift-click, or the rest of the selected element's group); they move together.
+    private(set) var extraSelection: [String] = []
+    var selection: [String] { (selectedElement.map { [$0] } ?? []) + extraSelection }
+    private var selectedLabel = 0
+    private var page = 0
+    private var markingUsed = false
+
+    let banner = BannerView()
+    private let sheet = SheetView()
+    private let roll = PDFView()
+    private let canvas = LabelCanvas()
+    private lazy var dataPane = DataPane(owner: self)
+    lazy var inspector = Inspector(owner: self)
+    private let summary = NSTextField(labelWithString: "")
+    private let problemsButton = NSButton(title: "", target: nil, action: nil)
+    private let pageLabel = NSTextField(labelWithString: "")
+    private let previousPage = NSButton(image: Theme42.symbol("chevron.left") ?? NSImage(), target: nil, action: nil)
+    private let nextPage = NSButton(image: Theme42.symbol("chevron.right") ?? NSImage(), target: nil, action: nil)
+    private let centre = NSView()
+    private var toolbarController: ToolbarController!
+
+    // Toolbar controls
+    private let stockButton = NSButton(title: "", target: nil, action: nil)
+    private let modeControl = NSSegmentedControl(labels: [L("All the Same"), L("Each Its Own"), L("Numbered")], trackingMode: .selectOne, target: nil, action: nil)
+    private let targetControl = NSSegmentedControl(labels: [L("A4 Sheet"), L("Label Printer")], trackingMode: .selectOne, target: nil, action: nil)
+    private let usedButton = NSButton(title: L("Used Stickers"), target: nil, action: nil)
+
+    private var pendingRender: DispatchWorkItem?
+    private var generation = 0
+    private var lastRollData: Data?
+    private static let renderQueue = DispatchQueue(label: "lbl42.render", qos: .userInitiated)
+    /// Set while a pane applies its own edit, so the pane is not rebuilt under the person's caret.
+    private var editingFromPane = false
+
+    init(file: LabelFile) {
+        self.file = file
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.minSize = NSSize(width: 980, height: 600)
+        window.setFrameAutosaveName("LBL42Document")
+        window.tabbingMode = .preferred
+        super.init(window: window)
+        window.delegate = self
+        buildToolbar()
+        buildLayout()
+        file.onChange = { [weak self] in self?.modelChanged() }
+        refreshControls()
+        dataPane.rebuild()
+        inspector.rebuild()
+        scheduleRender(delay: 0)
+        if markingUsedHint { banner.show(.info, L("Started a sheet before? Click “Used Stickers” and tap the ones already peeled off.")) }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var markingUsedHint: Bool { file.fileURL == nil && file.model.output.target == "sheet" && file.model.output.used.isEmpty }
+
+    // MARK: - Layout
+
+    private func buildToolbar() {
+        stockButton.bezelStyle = .texturedRounded
+        stockButton.image = Theme42.symbol("square.grid.3x3")
+        stockButton.imagePosition = .imageLeading
+        stockButton.target = self
+        stockButton.action = #selector(chooseSheetAction(_:))
+        stockButton.toolTip = L("Choose the label sheet you bought")
+        modeControl.target = self
+        modeControl.action = #selector(modeChanged(_:))
+        modeControl.setToolTip(L("Every label the same text"), forSegment: 0)
+        modeControl.setToolTip(L("One label per table row"), forSegment: 1)
+        modeControl.setToolTip(L("Running numbers"), forSegment: 2)
+        targetControl.target = self
+        targetControl.action = #selector(targetChanged(_:))
+        targetControl.setToolTip(L("Sheets of stickers in an ordinary printer"), forSegment: 0)
+        targetControl.setToolTip(L("Zebra, TSC, Godex, Brother, SATO or Citizen label printer"), forSegment: 1)
+        usedButton.setButtonType(.pushOnPushOff)
+        usedButton.bezelStyle = .texturedRounded
+        usedButton.image = Theme42.symbol("hand.tap")
+        usedButton.imagePosition = .imageLeading
+        usedButton.target = self
+        usedButton.action = #selector(toggleUsedAction(_:))
+        usedButton.toolTip = L("Mark stickers already used on a started sheet; they are skipped")
+        toolbarController = ToolbarController(identifier: "LBL42Toolbar", elements: [
+            .view(id: "lbl.stock", label: L("Sheet"), stockButton),
+            .view(id: "lbl.target", label: L("Print On"), targetControl),
+            .flexibleSpace,
+            .view(id: "lbl.mode", label: L("Fill"), modeControl),
+            .flexibleSpace,
+            .view(id: "lbl.used", label: L("Used Stickers"), usedButton),
+            .command(Cmd.testSheet),
+            .command(Cmd.print),
+        ], optional: [.command(Cmd.exportPDF), .command(Cmd.importData), .command(Cmd.calibrate)])
+        window?.toolbar = toolbarController.toolbar
+        window?.toolbarStyle = .unified
+        toolbarController.toolbar.displayMode = .iconOnly
+    }
+
+    private func buildLayout() {
+        guard let window else { return }
+        sheet.onSelectLabel = { [weak self] label in self?.selectLabel(label) }
+        sheet.onToggleUsed = { [weak self] slots, used in self?.setUsed(slots, used) }
+        roll.autoScales = true
+        roll.displayMode = .singlePageContinuous
+        roll.backgroundColor = .underPageBackgroundColor
+        canvas.onSelect = { [weak self] id in self?.select(element: id, fromCanvas: true) }
+        canvas.onFrame = { [weak self] id, r, done in
+            guard let self, let old = self.file.model.element(id) else { return }
+            let moving = abs(old.width - r.width) < 1e-9 && abs(old.height - r.height) < 1e-9
+            let dx = r.minX - old.x, dy = r.minY - old.y
+            let others = moving ? self.extraSelection.filter { self.file.model.element($0)?.locked == false } : []
+            self.edit(moving ? L("Move") : L("Resize"), coalesce: "frame-\(id)") { m in
+                m.update(id) { e in
+                    e.x = r.minX; e.y = r.minY; e.width = r.width; e.height = r.height
+                    // A tag's corner cut cannot be larger than half its smaller side.
+                    if case let .tag(notch, hole) = e.kind { e.kind = .tag(notch: min(notch, min(e.width, e.height) / 2), hole: min(hole, e.height)) }
+                }
+                for other in others { m.update(other) { e in e.x += dx; e.y += dy } }
+            }
+            if done { self.file.breakCoalescing(); self.inspector.rebuild() }
+        }
+        canvas.onExtend = { [weak self] id in self?.extendSelection(id) }
+        canvas.onPromote = { [weak self] id in self?.promote(id) }
+        canvas.onDelete = { [weak self] in self?.deleteElementAction(nil) }
+
+        for b in [previousPage, nextPage] { b.bezelStyle = .texturedRounded; b.target = self }
+        previousPage.action = #selector(previousPageAction(_:))
+        nextPage.action = #selector(nextPageAction(_:))
+        previousPage.setAccessibilityLabel(L("Previous Sheet"))
+        nextPage.setAccessibilityLabel(L("Next Sheet"))
+        let pager = NSStackView(views: [previousPage, pageLabel, nextPage])
+        pager.spacing = 8
+        for v in [sheet, roll, pager] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; centre.addSubview(v) }
+        NSLayoutConstraint.activate([
+            sheet.topAnchor.constraint(equalTo: centre.topAnchor), sheet.leadingAnchor.constraint(equalTo: centre.leadingAnchor),
+            sheet.trailingAnchor.constraint(equalTo: centre.trailingAnchor), sheet.bottomAnchor.constraint(equalTo: pager.topAnchor, constant: -6),
+            roll.topAnchor.constraint(equalTo: centre.topAnchor), roll.leadingAnchor.constraint(equalTo: centre.leadingAnchor),
+            roll.trailingAnchor.constraint(equalTo: centre.trailingAnchor), roll.bottomAnchor.constraint(equalTo: centre.bottomAnchor),
+            pager.centerXAnchor.constraint(equalTo: centre.centerXAnchor), pager.bottomAnchor.constraint(equalTo: centre.bottomAnchor, constant: -8),
+        ])
+
+        let right = NSSplitView()
+        right.isVertical = false
+        right.dividerStyle = .thin
+        right.addArrangedSubview(canvas)
+        right.addArrangedSubview(inspector)
+        canvas.heightAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+        inspector.heightAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+        right.setHoldingPriority(.defaultLow, forSubviewAt: 1)
+        right.autosaveName = "LBL42Right"
+
+        let split = NSSplitView()
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.addArrangedSubview(dataPane)
+        split.addArrangedSubview(centre)
+        split.addArrangedSubview(right)
+        dataPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 250).isActive = true
+        centre.widthAnchor.constraint(greaterThanOrEqualToConstant: 320).isActive = true
+        right.widthAnchor.constraint(greaterThanOrEqualToConstant: 330).isActive = true
+        split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
+        split.setHoldingPriority(.defaultLow, forSubviewAt: 1)
+        split.setHoldingPriority(.defaultHigh, forSubviewAt: 2)
+        split.autosaveName = "LBL42Split"
+
+        summary.font = .systemFont(ofSize: 12)
+        summary.lineBreakMode = .byTruncatingTail
+        problemsButton.bezelStyle = .recessed
+        problemsButton.image = Theme42.symbol("exclamationmark.triangle.fill")?.tinted(.systemRed)
+        problemsButton.imagePosition = .imageLeading
+        problemsButton.target = self
+        problemsButton.action = #selector(showProblemsAction(_:))
+        let bar = NSStackView(views: [summary, NSView(), problemsButton])
+        bar.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 10)
+        bar.heightAnchor.constraint(equalToConstant: 30).isActive = true
+
+        let stack = NSStackView(views: [banner, split, bar])
+        stack.orientation = .vertical
+        stack.spacing = 0
+        stack.alignment = .width
+        // Fill: the split takes all height the banner and the summary bar leave (the default gravity areas would keep
+        // it at its minimum size in the top of the window).
+        stack.distribution = .fill
+        split.setContentHuggingPriority(.defaultLow, for: .vertical)
+        split.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        banner.isHidden = true
+        // Pinned to the window below the toolbar (the content view runs under it with a full-size content view).
+        let root = NSView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(stack)
+        window.contentView = root
+        let guide = window.contentLayoutGuide as? NSLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: guide?.topAnchor ?? root.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor), stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        // `.width` alignment only makes the rows equally wide; tie them to the stack so they span the window.
+        for row in [banner, split, bar] { row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        window.center()
+        DispatchQueue.main.async {
+            if split.subviews[0].frame.width < 250 || split.subviews[0].frame.width > 600 {
+                split.setPosition(290, ofDividerAt: 0)
+                split.setPosition(split.bounds.width - 400, ofDividerAt: 1)
+            }
+            if right.subviews[0].frame.height < 160 { right.setPosition(right.bounds.height * 0.42, ofDividerAt: 0) }
+        }
+    }
+
+    // MARK: - Model changes
+
+    /// Every edit from panes, canvas and commands.
+    func edit(_ name: String, coalesce: String? = nil, _ change: (inout LabelModel) -> Void) {
+        editingFromPane = true
+        file.change(name, coalesce: coalesce, change)
+        editingFromPane = false
+    }
+
+    private func modelChanged() {
+        if let id = selectedElement, file.model.element(id) == nil { selectedElement = nil }
+        extraSelection.removeAll { file.model.element($0) == nil || selectedElement == nil }
+        canvas.selected = selectedElement
+        canvas.also = Set(extraSelection)
+        refreshControls()
+        if !editingFromPane {
+            window?.makeFirstResponder(nil)
+            dataPane.rebuild()
+            inspector.rebuild()
+        } else if !dataPane.form.isEditing {
+            dataPane.refreshTable()
+        }
+        scheduleRender(delay: 0.08)
+    }
+
+    private func refreshControls() {
+        let m = file.model
+        modeControl.selectedSegment = ["same", "list", "numbered"].firstIndex(of: m.batch.mode) ?? 0
+        targetControl.selectedSegment = m.output.target == "roll" ? 1 : 0
+        let isSheet = m.output.target != "roll"
+        stockButton.isEnabled = isSheet
+        usedButton.isEnabled = isSheet
+        if !isSheet, markingUsed { markingUsed = false; sheet.markingUsed = false }
+        usedButton.state = markingUsed ? .on : .off
+        sheet.isHidden = !isSheet
+        roll.isHidden = isSheet
+        pageLabel.superview?.isHidden = !isSheet
+        canvas.label = m.label
+        canvas.elements = m.elements
+        canvas.selected = selectedElement
+        sheet.used = Set(m.output.used)
+        window?.title = file.displayName
+    }
+
+    // MARK: - Rendering (in the background, newest request wins)
+
+    func scheduleRender(delay: TimeInterval) {
+        pendingRender?.cancel()
+        generation += 1
+        let token = generation
+        let item = DispatchWorkItem { [weak self] in self?.render(token) }
+        pendingRender = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func render(_ token: Int) {
+        let model = file.model
+        let page = self.page, label = selectedLabel
+        let scale = window?.backingScaleFactor ?? 2
+        let sheetWidth = Int(min(2600, max(600, sheet.pageRect.width * scale)))
+        let labelDpi = min(1200, max(150, Double(canvas.scale * scale) * 25.4))
+        let wantRoll = model.output.target == "roll"
+        Self.renderQueue.async { [weak self] in
+            var report: Report?
+            var preview: SheetPreview?
+            var sheetImage: NSImage?
+            var rollData: Data?
+            var labelImage: NSImage?
+            var failure: String?
+            do {
+                report = try LabelCore.check(model)
+                let lastPage = max(0, (report?.pages ?? 1) - 1)
+                let shownPage = min(page, lastPage)
+                if wantRoll {
+                    rollData = try? LabelCore.bytes("rollPdf", document: model)
+                } else {
+                    preview = try LabelCore.preview(model, page: shownPage)
+                    sheetImage = (try? LabelCore.bytes("sheetPng", document: model, ["index": shownPage, "width": sheetWidth])).flatMap(NSImage.init(data:))
+                }
+                let index = min(label, max(0, (report?.labels ?? 1) - 1))
+                labelImage = (try? LabelCore.bytes("labelPng", document: model, ["index": index, "dpi": labelDpi])).flatMap(NSImage.init(data:))
+            } catch {
+                failure = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                guard let self, token == self.generation else { return }
+                self.apply(report: report, preview: preview, sheetImage: sheetImage, rollData: rollData, labelImage: labelImage, failure: failure)
+            }
+        }
+    }
+
+    private func apply(report: Report?, preview: SheetPreview?, sheetImage: NSImage?, rollData: Data?, labelImage: NSImage?, failure: String?) {
+        if let failure {
+            banner.show(.error, failure)
+            return
+        }
+        if banner.currentStyle == .error { banner.hide() }
+        let stockChanged = report?.stock != self.report?.stock
+        self.report = report
+        if let report {
+            page = min(page, max(0, report.pages - 1))
+            if selectedLabel >= report.labels { selectedLabel = max(0, report.labels - 1) }
+            updateSummary(report)
+            if stockChanged, selectedElement == nil, !inspector.form.isEditing { inspector.rebuild() }
+        }
+        if let preview {
+            sheet.preview = preview
+            sheet.page = page
+            sheet.image = sheetImage
+            sheet.selectedLabel = selectedLabel
+        }
+        if let rollData, rollData != lastRollData {
+            lastRollData = rollData
+            roll.document = PDFDocument(data: rollData)
+        }
+        canvas.image = labelImage
+        canvas.problemElements = Set(report?.problems.filter { $0.label == selectedLabel || $0.labels > 1 && $0.label <= selectedLabel }.map(\.element) ?? [])
+    }
+
+    private func updateSummary(_ r: Report) {
+        let m = file.model
+        var parts: [String] = []
+        if m.output.target == "roll" {
+            parts.append(L("%d labels on the roll", r.labels))
+        } else {
+            parts.append(r.pages == 1 ? L("%d labels on 1 sheet", r.labels) : L("%d labels on %d sheets", r.labels, r.pages))
+            if r.skipped > 0 { parts.append(L("%d used stickers skipped", r.skipped)) }
+            if r.free > 0 { parts.append(L("%d left free on the last sheet", r.free)) }
+        }
+        summary.stringValue = parts.joined(separator: "  ·  ")
+        let count = r.problems.count + r.moreProblems
+        problemsButton.isHidden = count == 0
+        problemsButton.title = count == 1 ? L("1 problem") : L("%d problems", count)
+        stockButton.title = r.stock.id == "custom" ? L("Own Sheet · %d", r.stock.perSheet) : "\(r.stock.name.components(separatedBy: " — ").first ?? r.stock.name) · \(r.stock.perSheet)"
+        pageLabel.stringValue = L("Sheet %d of %d", page + 1, max(1, r.pages))
+        previousPage.isEnabled = page > 0
+        nextPage.isEnabled = page + 1 < r.pages
+        if m.batch.mode == "numbered", !m.elements.contains(where: { $0.content?.contains("{serial}") == true }) {
+            banner.show(.warning, L("The running number is not on the label yet."), action: L("Put It on the Label")) { [weak self] in self?.insertField("{serial}") }
+        } else if banner.currentStyle == .warning {
+            banner.hide()
+        }
+    }
+
+    // MARK: - Selection
+
+    func select(element id: String?, fromCanvas: Bool = false) {
+        selectedElement = id
+        extraSelection = id.flatMap { try? LabelCore.withGroups([$0], in: file.model) }?.filter { $0 != id } ?? []
+        canvas.selected = id
+        canvas.also = Set(extraSelection)
+        if !fromCanvas { window?.makeFirstResponder(canvas) }
+        inspector.rebuild()
+    }
+
+    /// Shift-click: adds an element (with its group) to the selection or takes it out.
+    func extendSelection(_ id: String) {
+        guard let primary = selectedElement else { return select(element: id, fromCanvas: true) }
+        let members = (try? LabelCore.withGroups([id], in: file.model)) ?? [id]
+        if members.contains(primary) {
+            // Taking out the primary element: the next selected one leads.
+            let rest = selection.filter { !members.contains($0) }
+            selectedElement = rest.first
+            extraSelection = Array(rest.dropFirst())
+        } else if extraSelection.contains(id) {
+            extraSelection.removeAll { members.contains($0) }
+        } else {
+            extraSelection += members.filter { $0 != primary && !extraSelection.contains($0) }
+        }
+        canvas.selected = selectedElement
+        canvas.also = Set(extraSelection)
+        inspector.rebuild()
+    }
+
+    func promote(_ id: String) {
+        let all = selection
+        guard all.contains(id) else { return select(element: id, fromCanvas: true) }
+        selectedElement = id
+        extraSelection = all.filter { $0 != id }
+        canvas.selected = id
+        canvas.also = Set(extraSelection)
+        inspector.rebuild()
+    }
+
+    func selectLabel(_ label: Int) {
+        selectedLabel = label
+        sheet.selectedLabel = label
+        scheduleRender(delay: 0)
+    }
+
+    /// The first label printed from a table row.
+    func selectLabel(forRow row: Int) {
+        let m = file.model
+        if m.batch.mode != "list" { return }
+        // Labels are in row order; with copies, each row has `copies` labels (a copies column is resolved by the core).
+        let copies = m.batch.copiesColumn == nil ? max(1, m.batch.copies) : 1
+        selectLabel(row * copies)
+    }
+
+    // MARK: - Toolbar actions
+
+    @objc func modeChanged(_ sender: NSSegmentedControl) {
+        let mode = ["same", "list", "numbered"][max(0, sender.selectedSegment)]
+        edit(L("Fill Mode")) { $0.batch.mode = mode }
+        dataPane.rebuild()
+    }
+
+    @objc func targetChanged(_ sender: NSSegmentedControl) {
+        let roll = sender.selectedSegment == 1
+        edit(roll ? L("Print on a Label Printer") : L("Print on A4 Sheets")) { m in
+            m.output.target = roll ? "roll" : "sheet"
+            if !roll, m.output.stock != "custom", let stock = try? LabelCore.stocks(m.output.stock).first(where: { $0.id == m.output.stock }),
+               abs(stock.width - m.label.width) > 0.5 || abs(stock.height - m.label.height) > 0.5 {
+                m.output.stock = "custom"
+            }
+        }
+        dataPane.rebuild()
+        inspector.rebuild()
+    }
+
+    @objc func toggleUsedAction(_ sender: Any?) {
+        markingUsed.toggle()
+        sheet.markingUsed = markingUsed
+        usedButton.state = markingUsed ? .on : .off
+        if markingUsed {
+            page = 0
+            scheduleRender(delay: 0)
+            banner.show(.info, L("Click or drag across the stickers that are already gone. They stay remembered in this file."), action: L("Done")) { [weak self] in
+                self?.toggleUsedAction(nil)
+            }
+        } else if banner.currentStyle == .info {
+            banner.hide()
+        }
+    }
+
+    private func setUsed(_ slots: Set<Int>, _ used: Bool) {
+        edit(used ? L("Mark Used Stickers") : L("Unmark Used Stickers"), coalesce: "used") { m in
+            var set = Set(m.output.used)
+            if used { set.formUnion(slots) } else { set.subtract(slots) }
+            m.output.used = set.sorted()
+        }
+    }
+
+    @objc func clearUsedAction(_ sender: Any?) {
+        edit(L("Clear Used Stickers")) { $0.output.used = [] }
+    }
+
+    @objc func previousPageAction(_ sender: Any?) { if page > 0 { page -= 1; scheduleRender(delay: 0) } }
+    @objc func nextPageAction(_ sender: Any?) { if page + 1 < (report?.pages ?? 1) { page += 1; scheduleRender(delay: 0) } }
+
+    @objc func chooseSheetAction(_ sender: Any?) {
+        let picker = StockPicker(current: file.model.output.stock) { [weak self] stock in self?.useStock(stock) }
+        let popover = NSPopover()
+        popover.contentViewController = picker
+        popover.behavior = .transient
+        picker.popover = popover
+        popover.show(relativeTo: stockButton.bounds, of: stockButton, preferredEdge: .maxY)
+    }
+
+    /// Changes the sheet; the design is scaled to the new label size.
+    func useStock(_ stock: StockInfo) {
+        edit(L("Change Sheet")) { m in
+            let sx = stock.width / m.label.width, sy = stock.height / m.label.height
+            if abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001 {
+                for i in m.elements.indices {
+                    m.elements[i].x = (m.elements[i].x * sx * 100).rounded() / 100
+                    m.elements[i].width = (m.elements[i].width * sx * 100).rounded() / 100
+                    m.elements[i].y = (m.elements[i].y * sy * 100).rounded() / 100
+                    m.elements[i].height = (m.elements[i].height * sy * 100).rounded() / 100
+                }
+            }
+            m.label.width = stock.width
+            m.label.height = stock.height
+            m.label.shape = stock.shape ?? "rectangle"
+            m.output.stock = stock.id
+            m.output.target = "sheet"
+            m.output.used = m.output.used.filter { $0 < stock.perSheet }
+        }
+    }
+
+    func setLabelSize(width: Double?, height: Double?) {
+        edit(L("Label Size"), coalesce: "labelsize") { m in
+            if let width { m.label.width = max(5, min(300, width)) }
+            if let height { m.label.height = max(5, min(600, height)) }
+            if m.output.target == "sheet" { m.output.stock = "custom" }
+        }
+    }
+
+    @objc func showProblemsAction(_ sender: Any?) {
+        guard let report, !report.problems.isEmpty else { return }
+        let list = ProblemList(problems: report.problems, more: report.moreProblems, elements: file.model.elements) { [weak self] problem in
+            self?.selectLabel(problem.label)
+            self?.select(element: problem.element.isEmpty ? nil : problem.element)
+        }
+        let popover = NSPopover()
+        popover.contentViewController = list
+        popover.behavior = .transient
+        popover.show(relativeTo: problemsButton.bounds, of: problemsButton, preferredEdge: .minY)
+    }
+
+    // MARK: - Elements
+
+    private func addElement(_ kind: Element.Kind, name: String, width: Double? = nil, height: Double? = nil) {
+        let m = file.model
+        let w = min(width ?? m.label.width * 0.6, m.label.width - 2)
+        let h = min(height ?? m.label.height * 0.25, m.label.height - 2)
+        let id = m.nextElementID()
+        edit(L("Add %@", name)) { model in
+            model.elements.append(Element(id: id, x: ((m.label.width - w) / 2 * 100).rounded() / 100, y: ((m.label.height - h) / 2 * 100).rounded() / 100,
+                                          width: (w * 100).rounded() / 100, height: (h * 100).rounded() / 100, kind: kind))
+        }
+        select(element: id)
+    }
+
+    @objc func addTextAction(_ sender: Any?) {
+        addElement(.text(.init(content: L("Text"), size: 10, minSize: 6, bold: false, align: "center", valign: "middle", wrap: true)), name: L("Text"))
+    }
+
+    @objc func addCodeAction(_ sender: Any?) {
+        let side = min(file.model.label.width, file.model.label.height) * 0.6
+        addElement(.code(format: "qr", content: "https://example.com", caption: false), name: L("Code"), width: side, height: side)
+    }
+
+    @objc func addMarkAction(_ sender: Any?) {
+        let side = min(file.model.label.width, file.model.label.height) * 0.35
+        let first = (try? LabelCore.symbols(lang: LabelFile.coreLanguage))?.first?.id ?? "fragile"
+        addElement(.mark(symbol: first), name: L("Mark"), width: side, height: side)
+    }
+
+    @objc func addFrameAction(_ sender: Any?) {
+        let m = file.model
+        addElement(.rect(stroke: 0.4, fill: false, radius: 1.5), name: L("Frame"), width: m.label.width - 4, height: m.label.height - 4)
+    }
+
+    @objc func addLineAction(_ sender: Any?) {
+        addElement(.line(stroke: 0.3), name: L("Line"), width: file.model.label.width * 0.8, height: 0)
+    }
+
+    @objc func addPictureAction(_ sender: Any?) {
+        guard let window, let (mime, data, size) = choosePicture(in: window) else { return }
+        let m = file.model
+        let fit = min(m.label.width * 0.8 / size.width, m.label.height * 0.8 / size.height)
+        addElement(.image(mime: mime, data: data), name: L("Picture"), width: size.width * fit, height: size.height * fit)
+    }
+
+    func replacePicture(_ id: String) {
+        guard let window, let (mime, data, _) = choosePicture(in: window) else { return }
+        edit(L("Replace Picture")) { m in m.update(id) { $0.kind = .image(mime: mime, data: data) } }
+    }
+
+    private func choosePicture(in window: NSWindow) -> (String, String, CGSize)? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .svg]
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return nil }
+        guard data.count <= 8 << 20 else {
+            let alert = NSAlert()
+            alert.messageText = L("This picture is too large.")
+            alert.informativeText = L("Use a picture under 8 MB.")
+            alert.beginSheetModal(for: window)
+            return nil
+        }
+        let type = UTType(filenameExtension: url.pathExtension.lowercased())
+        let mime = type?.conforms(to: .svg) == true ? "image/svg+xml" : type?.conforms(to: .jpeg) == true ? "image/jpeg" : "image/png"
+        let size = NSImage(data: data)?.size ?? CGSize(width: 1, height: 1)
+        return (mime, data.base64EncodedString(), CGSize(width: max(size.width, 1), height: max(size.height, 1)))
+    }
+
+    @objc func deleteElementAction(_ sender: Any?) {
+        let ids = selection
+        guard !ids.isEmpty else { return }
+        edit(ids.count > 1 ? L("Delete Elements") : L("Delete Element")) { $0.elements.removeAll { ids.contains($0.id) } }
+        select(element: nil)
+    }
+
+    // MARK: - Graphics
+
+    private func addShape(_ kind: Element.Kind, name: String, fill: String?, square: Bool = true) {
+        let m = file.model
+        let side = min(m.label.width, m.label.height) * 0.5
+        let w = square ? side : min(m.label.width * 0.6, m.label.width - 2), h = square ? side : min(m.label.height * 0.5, m.label.height - 2)
+        addElement(kind, name: name, width: w, height: h)
+        guard let id = selectedElement, let fill else { return }
+        edit(L("Add %@", name), coalesce: "add-\(id)") { m in m.update(id) { $0.style.fill = .solid(fill) } }
+        file.breakCoalescing()
+        inspector.rebuild()
+    }
+
+    @objc func addEllipseAction(_ sender: Any?) { addShape(.ellipse(stroke: 0, fill: false), name: L("Ellipse"), fill: "#2f6bff") }
+    @objc func addPolygonAction(_ sender: Any?) { addShape(.polygon(sides: 6), name: L("Polygon"), fill: "#6b8f71") }
+    @objc func addStarAction(_ sender: Any?) { addShape(.star(points: 5, inner: 0.5), name: L("Star"), fill: "#ffc93c") }
+    @objc func addBurstAction(_ sender: Any?) { addShape(.star(points: 24, inner: 0.82), name: L("Seal"), fill: "#c8553d") }
+    @objc func addScallopAction(_ sender: Any?) { addShape(.scallop(bumps: 18, depth: 0.08), name: L("Wavy shape"), fill: "#ff5c8a") }
+    @objc func addTagAction(_ sender: Any?) {
+        let m = file.model
+        let h = min(m.label.height * 0.5, m.label.height - 2)
+        addShape(.tag(notch: (h / 3 * 10).rounded() / 10, hole: (h / 5 * 10).rounded() / 10), name: L("Tag"), fill: "#f1e2c4", square: false)
+    }
+
+    @objc func addIconAction(_ sender: Any?) {
+        let anchor = (sender as? NSView) ?? canvas
+        IconPicker.show(relativeTo: anchor) { [weak self] id in
+            guard let self else { return }
+            let m = self.file.model
+            self.insertIcon(id, side: min(m.label.width, m.label.height) * 0.4)
+        }
+    }
+
+    func insertIcon(_ id: String, side: Double) {
+        addElement(.icon(id: id, weight: 2), name: L("Icon"), width: side, height: side)
+    }
+
+    /// The canvas moved an element (the rest of the selection follows).
+    func canvasMoved(_ id: String, to rect: NSRect) { canvas.onFrame?(id, rect, true) }
+
+    /// Moves the selection up or down the stack ("front", "forward", "backward", "back").
+    func arrange(_ order: String, name: String) {
+        let ids = selection
+        guard !ids.isEmpty, let result = try? LabelCore.arrange("arrange", ids, in: file.model, order: order) else { return }
+        guard result.changed else { NSSound.beep(); return }
+        edit(name) { $0 = result.document }
+    }
+
+    @objc func bringToFrontAction(_ sender: Any?) { arrange("front", name: L("Bring to Front")) }
+    @objc func bringForwardAction(_ sender: Any?) { arrange("forward", name: L("Bring Forward")) }
+    @objc func sendBackwardAction(_ sender: Any?) { arrange("backward", name: L("Send Backward")) }
+    @objc func sendToBackAction(_ sender: Any?) { arrange("back", name: L("Send to Back")) }
+
+    @objc func groupAction(_ sender: Any?) {
+        guard selection.count > 1, let result = try? LabelCore.arrange("group", selection, in: file.model), result.changed else { NSSound.beep(); return }
+        edit(L("Group")) { $0 = result.document }
+        select(element: selectedElement, fromCanvas: true)
+    }
+
+    @objc func ungroupAction(_ sender: Any?) {
+        guard !selection.isEmpty, let result = try? LabelCore.arrange("ungroup", selection, in: file.model), result.changed else { NSSound.beep(); return }
+        edit(L("Ungroup")) { $0 = result.document }
+        select(element: selectedElement, fromCanvas: true)
+    }
+
+    func applyPalette(_ id: String, fonts: Bool) {
+        do {
+            let recoloured = try LabelCore.applyPalette(id, to: file.model, fonts: fonts)
+            edit(L("Apply Palette")) { $0 = recoloured }
+            inspector.rebuild()
+        } catch {
+            banner.show(.warning, error.localizedDescription)
+        }
+    }
+
+    @objc func duplicateElementAction(_ sender: Any?) {
+        guard let id = selectedElement, var e = file.model.element(id) else { return }
+        let newID = file.model.nextElementID()
+        e.id = newID
+        e.name = ""
+        e.x = min(e.x + 2, max(0, file.model.label.width - e.width))
+        e.y = min(e.y + 2, max(0, file.model.label.height - e.height))
+        let copy = e
+        edit(L("Duplicate Element")) { $0.elements.append(copy) }
+        select(element: newID)
+    }
+
+    /// Puts `{Column}` (or `{serial}`) into the selected text or code, or into a new text when none is selected.
+    func insertField(_ token: String) {
+        if let id = selectedElement, let e = file.model.element(id), let content = e.content {
+            let joined = content.isEmpty ? token : (content.hasSuffix("\n") || content.hasSuffix(" ") ? content + token : content + " " + token)
+            edit(L("Insert Column")) { m in m.update(id) { $0.content = joined } }
+            inspector.rebuild()
+            dataPane.rebuild()
+        } else {
+            let m = file.model
+            let id = m.nextElementID()
+            let h = min(m.label.height - 2, 8)
+            edit(L("Insert Column")) { model in
+                model.elements.append(Element(id: id, x: 2, y: max(1, m.label.height - h - 2), width: m.label.width - 4, height: h,
+                                              kind: .text(.init(content: token, size: 10, minSize: 6, bold: false, align: "left", valign: "middle", wrap: true))))
+            }
+            select(element: id)
+            dataPane.rebuild()
+        }
+    }
+
+    // MARK: - Data
+
+    @objc func importDataAction(_ sender: Any?) {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = ["xlsx", "xls", "ods", "csv", "tsv", "txt"].compactMap { UTType(filenameExtension: $0) }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                var table = try LabelCore.importTable(name: url.lastPathComponent, data: Data(contentsOf: url))
+                if table.source.isEmpty { table.source = url.lastPathComponent }
+                self?.useTable(table)
+            } catch {
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
+        }
+    }
+
+    @objc func pasteTableAction(_ sender: Any?) {
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+            banner.show(.info, L("Copy cells in XLS42, Excel or Numbers first, then paste them here."))
+            return
+        }
+        do {
+            var table = try LabelCore.importText(text)
+            table.source = L("Pasted cells")
+            useTable(table)
+        } catch {
+            banner.show(.error, error.localizedDescription)
+        }
+    }
+
+    private func useTable(_ table: DataTable) {
+        let hadData = !(file.model.data?.headers.isEmpty ?? true)
+        edit(L("Import Data")) { m in
+            m.data = table
+            m.batch.mode = "list"
+            if !hadData, !m.elements.contains(where: { $0.content?.contains("{") == true }) { m.layOut(table) }
+        }
+        dataPane.rebuild()
+        inspector.rebuild()
+    }
+
+    @objc func startTableAction(_ sender: Any?) {
+        edit(L("New Table")) { m in
+            m.data = DataTable(headers: [L("Name"), L("Note")], rows: [["", ""], ["", ""], ["", ""]])
+            m.batch.mode = "list"
+        }
+        dataPane.rebuild()
+    }
+
+    @objc func addRowAction(_ sender: Any?) {
+        edit(L("Add Row")) { m in
+            guard var d = m.data else { return }
+            d.rows.append(Array(repeating: "", count: d.headers.count))
+            if !d.rowNumbers.isEmpty { d.rowNumbers.append((d.rowNumbers.last ?? 0) + 1) }
+            m.data = d
+        }
+        dataPane.rebuild()
+    }
+
+    func deleteRows(_ rows: [Int]) {
+        guard !rows.isEmpty else { return }
+        let set = Set(rows)
+        edit(L("Delete Rows")) { m in
+            guard var d = m.data else { return }
+            d.rows = d.rows.enumerated().filter { !set.contains($0.offset) }.map(\.element)
+            if !d.rowNumbers.isEmpty { d.rowNumbers = d.rowNumbers.enumerated().filter { !set.contains($0.offset) }.map(\.element) }
+            m.data = d
+        }
+        dataPane.rebuild()
+    }
+
+    @objc func addColumnAction(_ sender: Any?) {
+        edit(L("Add Column")) { m in
+            guard var d = m.data else { return }
+            var n = d.headers.count + 1
+            while d.headers.contains(L("Column %d", n)) { n += 1 }
+            d.headers.append(L("Column %d", n))
+            d.rows = d.rows.map { $0 + [""] }
+            m.data = d
+        }
+        dataPane.rebuild()
+    }
+
+    /// Renames a column and the `{Column}` fields that use it.
+    func renameColumn(_ index: Int, to name: String) {
+        guard let old = file.model.data?.headers[index], old != name, !(file.model.data?.headers.contains(name) ?? false) else { return }
+        edit(L("Rename Column")) { m in
+            m.data?.headers[index] = name
+            for i in m.elements.indices {
+                if let c = m.elements[i].content { m.elements[i].content = c.replacingOccurrences(of: "{\(old)}", with: "{\(name)}") }
+            }
+            if m.batch.copiesColumn == old { m.batch.copiesColumn = name }
+        }
+        dataPane.rebuild()
+    }
+
+    // MARK: - Output
+
+    @objc func testSheetAction(_ sender: Any?) {
+        guard let window else { return }
+        let sheet = CalibrationSheet(owner: self)
+        window.beginSheet(sheet.window!) { _ in _ = sheet }
+    }
+
+    func runTestPrint() {
+        do {
+            try file.printOperation(test: true).runModal(for: window!, delegate: nil, didRun: nil, contextInfo: nil)
+        } catch {
+            NSAlert(error: error).beginSheetModal(for: window!)
+        }
+    }
+
+    func setCalibration(_ change: (inout Calibration) -> Void) {
+        edit(L("Printer Adjustment"), coalesce: "calibration") { change(&$0.output.calibration) }
+    }
+
+    @objc func exportPDFAction(_ sender: Any?) {
+        guard let window else { return }
+        let roll = file.model.output.target == "roll"
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = file.displayName.replacingOccurrences(of: ".lbl42", with: "") + ".pdf"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            do {
+                let data = roll ? try LabelCore.bytes("rollPdf", document: self.file.model) : try LabelCore.bytes("sheetPdf", document: self.file.model)
+                try data.write(to: url, options: .atomic)
+            } catch {
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
+        }
+    }
+
+    @objc func exportPrinterFileAction(_ sender: Any?) {
+        guard let window else { return }
+        do {
+            let response = try LabelCore.call("printerFile", document: file.model) as? [String: Any]
+            guard let base64 = response?["data"] as? String, let data = Data(base64Encoded: base64), let ext = response?["extension"] as? String else {
+                throw LabelCore.Failure(message: L("The label core returned no data."))
+            }
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = file.displayName.replacingOccurrences(of: ".lbl42", with: "") + "." + ext
+            panel.allowsOtherFileTypes = true
+            panel.beginSheetModal(for: window) { r in
+                guard r == .OK, let url = panel.url else { return }
+                do { try data.write(to: url, options: .atomic) } catch { NSAlert(error: error).beginSheetModal(for: window) }
+            }
+        } catch {
+            NSAlert(error: error).beginSheetModal(for: window)
+        }
+    }
+
+    @objc func exportLabelPNGAction(_ sender: Any?) {
+        guard let window else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = file.displayName.replacingOccurrences(of: ".lbl42", with: "") + ".png"
+        let model = file.model, index = selectedLabel
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do { try LabelCore.bytes("labelPng", document: model, ["index": index, "dpi": 600]).write(to: url, options: .atomic) }
+            catch { NSAlert(error: error).beginSheetModal(for: window) }
+        }
+    }
+
+    // MARK: - Validation
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(deleteElementAction(_:)), #selector(duplicateElementAction(_:)),
+             #selector(bringToFrontAction(_:)), #selector(bringForwardAction(_:)), #selector(sendBackwardAction(_:)), #selector(sendToBackAction(_:)):
+            return selectedElement != nil
+        case #selector(groupAction(_:)): return selection.count > 1
+        case #selector(ungroupAction(_:)): return selection.contains { file.model.element($0)?.group.isEmpty == false }
+        case #selector(toggleUsedAction(_:)):
+            item.state = markingUsed ? .on : .off
+            return file.model.output.target == "sheet"
+        case #selector(clearUsedAction(_:)): return !file.model.output.used.isEmpty
+        case #selector(exportPrinterFileAction(_:)): return file.model.output.target == "roll"
+        case #selector(previousPageAction(_:)): return page > 0
+        case #selector(nextPageAction(_:)): return page + 1 < (report?.pages ?? 1)
+        case #selector(testSheetAction(_:)): return file.model.output.target == "sheet"
+        default: return true
+        }
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        if item.action == #selector(testSheetAction(_:)) { return file.model.output.target == "sheet" }
+        return true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        pendingRender?.cancel()
+        if NSDocumentController.shared.documents.count <= 1 {
+            DispatchQueue.main.async { if NSDocumentController.shared.documents.isEmpty { AppDelegate.shared?.showGallery() } }
+        }
+    }
+}

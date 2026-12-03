@@ -1,6 +1,6 @@
 //! XLSX export and conservative re-opening of unchanged XLS42-produced packages.
 use super::*;
-use rust_xlsxwriter::{Color, Format, FormatBorder, FormatUnderline, Formula, Workbook as Xlsx};
+use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, FormatUnderline, Formula, Workbook as Xlsx};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read, Write};
 const EXTRA: &str = "xls42/project.json";
@@ -64,7 +64,91 @@ fn format(s: &CellStyle) -> Format {
     if s.borders & 8 != 0 {
         f = f.set_border_left(FormatBorder::Thin)
     }
+    match s.align {
+        1 => f = f.set_align(FormatAlign::Left),
+        2 => f = f.set_align(FormatAlign::Center),
+        3 => f = f.set_align(FormatAlign::Right),
+        _ => {}
+    }
+    match s.valign {
+        1 => f = f.set_align(FormatAlign::Top),
+        2 => f = f.set_align(FormatAlign::VerticalCenter),
+        _ => {}
+    }
+    if s.wrap {
+        f = f.set_text_wrap()
+    }
     f
+}
+/// XLSX `<alignment>` attribute values for a style (horizontal, vertical, wrapText).
+pub(crate) fn xlsx_alignment(s: &CellStyle) -> (Option<&'static str>, Option<&'static str>, bool) {
+    let horizontal = match s.align {
+        1 => Some("left"),
+        2 => Some("center"),
+        3 => Some("right"),
+        _ => None,
+    };
+    let vertical = match s.valign {
+        1 => Some("top"),
+        2 => Some("center"),
+        _ => None,
+    };
+    (horizontal, vertical, s.wrap)
+}
+/// Reads alignment from an XLSX `<alignment>` element.
+fn read_xlsx_alignment(node: Option<roxmltree::Node>, style: &mut CellStyle) {
+    let Some(node) = node else { return };
+    style.align = match node.attribute("horizontal") {
+        Some("left") => 1,
+        Some("center" | "centerContinuous") => 2,
+        Some("right") => 3,
+        _ => 0,
+    };
+    style.valign = match node.attribute("vertical") {
+        Some("top") => 1,
+        Some("center") => 2,
+        _ => 0,
+    };
+    style.wrap = matches!(node.attribute("wrapText"), Some("1" | "true"));
+}
+/// ODS paragraph `fo:text-align` and cell `style:vertical-align` / `fo:wrap-option` for a style.
+fn ods_alignment(s: &CellStyle) -> (Option<&'static str>, Option<&'static str>, bool) {
+    let horizontal = match s.align {
+        1 => Some("start"),
+        2 => Some("center"),
+        3 => Some("end"),
+        _ => None,
+    };
+    let vertical = match s.valign {
+        1 => Some("top"),
+        2 => Some("middle"),
+        _ => None,
+    };
+    (horizontal, vertical, s.wrap)
+}
+fn set_ods_alignment(st: &mut spreadsheet_ods::CellStyle, s: &CellStyle) {
+    let (horizontal, vertical, wrap) = ods_alignment(s);
+    match horizontal {
+        Some(value) => {
+            st.cellstyle_mut().set_attr("style:text-align-source", "fix");
+            st.paragraphstyle_mut().set_attr("fo:text-align", value);
+        }
+        None => {
+            st.cellstyle_mut().clear_attr("style:text-align-source");
+            st.paragraphstyle_mut().clear_attr("fo:text-align");
+        }
+    }
+    match vertical {
+        Some(value) => st.cellstyle_mut().set_attr("style:vertical-align", value),
+        None => {
+            st.cellstyle_mut().clear_attr("style:vertical-align");
+        }
+    }
+    if wrap {
+        st.cellstyle_mut().set_attr("fo:wrap-option", "wrap")
+    } else {
+        st.cellstyle_mut().clear_attr("fo:wrap-option");
+    }
 }
 fn digest(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<[u8; 32], Error> {
     let mut hash = Sha256::new();
@@ -1378,10 +1462,18 @@ impl Workbook {
                 "ODS export of validation and conditional formatting is not yet supported",
             ));
         }
+        // Only styles that cells use count: the style table keeps entries that Undo or later edits left unused.
+        let used: std::collections::BTreeSet<usize> =
+            state.sheets.iter().flat_map(|s| s.cells.values().map(|c| c.style)).collect();
+        let export_styles: Vec<CellStyle> = state
+            .styles
+            .iter()
+            .enumerate()
+            .map(|(i, s)| if used.contains(&i) { s.clone() } else { CellStyle::default() })
+            .collect();
         if state.sheets.iter().any(|s| {
             s.protected
-        }) || state
-            .styles
+        }) || export_styles
             .iter()
             .any(|s| s.borders & !15 != 0 || !ods_formats::supported(&s.number_format))
         {
@@ -1425,6 +1517,9 @@ impl Workbook {
             }
             if let Some(c) = s.background {
                 st.set_background_color(Rgb::new((c >> 16) as u8, (c >> 8) as u8, c as u8))
+            }
+            if s.align != 0 || s.valign != 0 || s.wrap {
+                set_ods_alignment(&mut st, s);
             }
             styles.push(book.add_cellstyle(st));
         }
@@ -1559,7 +1654,7 @@ impl Workbook {
         }
         let bytes = spreadsheet_ods::write_ods_buf(&mut book, Vec::new())
             .map_err(|_| Error::Invalid("cannot encode ODS"))?;
-        let bytes=ods_formats::patch_native(&bytes,&state.styles)?;
+        let bytes=ods_formats::patch_native(&bytes,&export_styles)?;
         let errors=state.sheets.iter().map(|s|s.cells.iter().filter_map(|(&p,c)|matches!(c.text,CellContent::Error(_)).then_some((p,Some(c.clone())))).collect()).collect::<Vec<_>>();
         let bytes=if errors.iter().any(|s:&Vec<_>|!s.is_empty()){dynamic_arrays::patch_ods_inputs(&bytes,&errors,state)?}else{bytes};
         let bytes=if state.sheets.iter().any(|s|s.filter.is_some()){add_ods_database_ranges(&bytes,state)?}else{bytes};
@@ -1931,8 +2026,27 @@ fn import_ods_layout(bytes: &[u8], state: &mut State) -> Result<(), Error> {
                                 _ => {}
                             }
                         }
+                        for (key, value) in style.paragraphstyle().iter() {
+                            if key.as_ref() == "fo:text-align" {
+                                out.align = match value.as_ref() {
+                                    "start" | "left" => 1,
+                                    "center" => 2,
+                                    "end" | "right" => 3,
+                                    _ => 0,
+                                }
+                            }
+                        }
                         for (key, value) in style.cellstyle().iter() {
                             match key.as_ref() {
+                                "style:vertical-align" => {
+                                    out.valign = match value.as_ref() {
+                                        "top" => 1,
+                                        "middle" => 2,
+                                        _ => 0,
+                                    }
+                                }
+                                "fo:wrap-option" => out.wrap = value == "wrap",
+                                "style:text-align-source" if value == "value-type" => out.align = 0,
                                 "fo:background-color" => out.background = parse_rgb(value),
                                 "fo:border-top" => {
                                     if value != "none" {
@@ -2359,6 +2473,7 @@ fn import_xlsx_layout(bytes: &[u8], state: &mut State) -> Result<(), Error> {
                     style.background =
                         xlsx_color(child(*fill, "patternFill").and_then(|n| child(n, "fgColor")))
                 }
+                read_xlsx_alignment(child(xf, "alignment"), &mut style);
                 if let Some(border) = borders.get(index("borderId")) {
                     for (side, bit) in [("top", 1), ("right", 2), ("bottom", 4), ("left", 8)] {
                         if child(*border, side)
@@ -5744,6 +5859,9 @@ fn update_ods_style(out: &mut spreadsheet_ods::CellStyle, old: &CellStyle, new: 
         } else {
             out.cellstyle_mut().clear_attr("fo:background-color");
         }
+    }
+    if old.align != new.align || old.valign != new.valign || old.wrap != new.wrap {
+        set_ods_alignment(out, new);
     }
     if old.borders != new.borders {
         for key in [

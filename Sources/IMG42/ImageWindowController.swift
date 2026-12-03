@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// One viewer window: an image set (folder or chosen files) with next/previous navigation.

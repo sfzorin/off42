@@ -1,0 +1,651 @@
+# The LBL42 icon library: which Lucide icons appear in which real-life set, with English and Russian names and
+# search words. `build-icons.py` turns this and the Lucide package into resources/icons.json.
+# Sections: "# id | English | Русский"; rows: "icon | English | Русский | search words". An icon may appear in
+# several sets; the first row gives its names. Icons marked "lbl42:" are drawn for LBL42 (own-icons.json).
+# Home sets come first; warehouse, electronics and safety form the professional shelf.
+
+# pantry | Pantry and preserves | Кладовая и заготовки
+lbl42:jar | Jar | Банка | варенье, джем, заготовка, соленья, консервация, мёд, jam, preserve, honey, pickle
+wheat | Wheat | Пшеница | мука, крупа, зерно, хлеб, выпечка, flour, grain, bread, gluten
+bean | Beans | Фасоль | бобовые, горох, чечевица, нут, legumes, lentils, peas
+nut | Nut | Орех | орехи, фундук, миндаль, арахис, nuts, almond, peanut
+cherry | Cherry | Вишня | ягоды, черешня, компот, berries
+apple | Apple | Яблоко | фрукты, сухофрукты, сок, fruit, juice
+grape | Grapes | Виноград | изюм, вино, сок, raisins
+citrus | Citrus | Цитрус | лимон, апельсин, лайм, цукаты, lemon, orange, lime
+carrot | Carrot | Морковь | овощи, корнеплоды, vegetables
+leaf | Leaf | Лист | чай, травы, специи, лавровый, tea, herbs, spice, eco
+sprout | Sprout | Росток | семена, микрозелень, проращивание, seeds
+flame | Flame | Огонь | острое, перец, специи, чили, жгучее, spicy, hot, chili
+cookie | Cookie | Печенье | сладости, выпечка, крекер, biscuit, sweets
+candy | Candy | Конфета | сладости, леденцы, sweets
+croissant | Croissant | Круассан | выпечка, хлеб, завтрак, pastry, breakfast
+cake-slice | Cake slice | Кусок торта | десерт, сладкое, dessert
+coffee | Coffee | Кофе | чай, напиток, капучино, tea, drink
+milk | Milk | Молоко | молочное, сливки, кефир, dairy, cream
+wine | Wine | Вино | наливка, настойка, бокал, стекло, liqueur, glass
+cup-soda | Drink | Напиток | газировка, лимонад, сок, soda, lemonade
+egg | Egg | Яйцо | яйца, пасха, eggs
+salad | Greens | Зелень | салат, овощи, укроп, petrushka, greens
+shell | Shell | Ракушка | морепродукты, соль, seafood, salt
+hourglass | Hourglass | Песочные часы | срок, выдержка, хранить до, best before, aging
+calendar-days | Date | Дата | дата, месяц, год, урожай, срок годности, date, harvest
+scale | Scale | Весы | вес, граммы, килограммы, weight
+amphora | Jug | Кувшин | масло, вино, глиняный, oil, pottery
+cylinder | Canister | Банка для круп | крупа, контейнер, хранение, canister
+hop | Hops | Хмель | пиво, травы, beer, herbs
+ham | Ham | Окорок | мясо, копчёное, колбаса, smoked
+donut | Doughnut | Пончик | выпечка, сладкое, donut
+dessert | Dessert | Десерт | пирожное, сладкое, sweet
+lollipop | Lollipop | Леденец | конфета, сладости, candy
+popsicle | Ice lolly | Эскимо | мороженое, лето, ice cream
+ice-cream-bowl | Sundae | Пломбир | мороженое, десерт, ice cream
+
+# kitchen | Kitchen and fridge | Кухня и холодильник
+refrigerator | Fridge | Холодильник | хранить в холодильнике, холод, fridge, keep cold
+snowflake | Snowflake | Снежинка | заморозка, морозилка, лёд, холод, freeze, frozen, freezer, cold
+thermometer-snowflake | Keep frozen | Хранить замороженным | заморозка, температура, морозилка, frozen
+cooking-pot | Pot | Кастрюля | суп, варить, готовое блюдо, cook, stew
+soup | Soup | Суп | бульон, борщ, обед, broth
+sandwich | Sandwich | Бутерброд | перекус, обед, ланчбокс, lunch, snack
+pizza | Pizza | Пицца | тесто, ужин, dough
+beef | Meat | Мясо | говядина, фарш, стейк, beef, steak
+drumstick | Chicken | Курица | птица, ножка, poultry
+fish | Fish | Рыба | морепродукты, рыбное, seafood
+egg-fried | Fried egg | Яичница | завтрак, омлет, breakfast
+ice-cream-cone | Ice cream | Мороженое | десерт, пломбир, dessert
+popcorn | Popcorn | Попкорн | кукуруза, кино, снеки, corn, snack
+banana | Banana | Банан | фрукты, fruit
+utensils | Cutlery | Приборы | вилка, нож, посуда, еда, fork, knife, food
+chef-hat | Chef | Повар | готовка, рецепт, кухня, cooking, recipe
+microwave | Microwave | Микроволновка | разогреть, СВЧ, reheat
+timer | Timer | Таймер | время, минуты, готовка, minutes
+glass-water | Glass | Стакан | вода, стекло, хрупкое, water, glass
+beer | Beer | Пиво | кружка, напиток, mug
+martini | Cocktail | Коктейль | бар, напиток, bar, drink
+vegan | Vegan | Веган | растительное, без мяса, vegetarian, plant based
+milk-off | No milk | Без молока | без лактозы, аллергия, lactose free, allergy
+wheat-off | Gluten free | Без глютена | без пшеницы, аллергия, gluten free, allergy
+nut-off | No nuts | Без орехов | аллергия, nut free, allergy
+egg-off | No eggs | Без яиц | аллергия, egg free, allergy
+calendar-clock | Use by | Употребить до | срок годности, дата, best before, expiry
+
+# moving | Moving and storage | Переезд и хранение
+box | Box | Коробка | переезд, хранение, посылка, moving, storage, parcel
+package | Package | Посылка | коробка, упаковка, отправка, parcel, shipping
+package-open | Open box | Открытая коробка | распаковать, разобрать, unpack
+archive | Archive box | Архив | хранение, сезонное, документы, storage
+boxes | Boxes | Коробки | переезд, склад, много, moving
+truck | Truck | Грузовик | переезд, доставка, перевозка, moving, delivery
+house | House | Дом | комната, адрес, дом, home, room
+bed | Bed | Кровать | спальня, постельное, bedroom
+bed-double | Double bed | Двуспальная кровать | спальня, родители, bedroom
+sofa | Sofa | Диван | гостиная, living room
+armchair | Armchair | Кресло | гостиная, мебель, furniture
+lamp | Lamp | Лампа | освещение, светильник, light
+lamp-desk | Desk lamp | Настольная лампа | кабинет, стол, study
+bath | Bath | Ванна | ванная комната, bathroom
+shower-head | Shower | Душ | ванная, bathroom
+door-open | Door | Дверь | прихожая, вход, hallway, entrance
+key-round | Key | Ключ | ключи, замок, keys
+tv | TV | Телевизор | техника, гостиная, television
+shirt | Clothes | Одежда | рубашка, вещи, гардероб, clothes, wardrobe
+footprints | Shoes | Обувь | ботинки, туфли, прихожая, shoes
+book-open | Books | Книги | книга, чтение, библиотека, reading
+library | Bookshelf | Книжная полка | книги, полка, shelf
+utensils-crossed | Kitchenware | Кухонная утварь | посуда, кухня, dishes
+weight | Heavy | Тяжёлое | тяжело, вес, груз, heavy, weight
+container | Container | Контейнер | хранение, ящик, storage
+briefcase | Briefcase | Портфель | документы, работа, work
+arrow-up
+wine
+glass-water
+monitor
+lamp
+baby
+gamepad-2
+umbrella-off
+bed-single | Single bed | Детская кровать | спальня, детская, bedroom
+door-closed | Closed door | Закрытая дверь | комната, кладовка, closet
+blinds | Blinds | Жалюзи | шторы, окно, curtains, window
+rocking-chair | Rocking chair | Кресло-качалка | мебель, бабушка, furniture
+washing-machine | Washing machine | Стиральная машина | стирка, бытовая техника, laundry
+fan | Fan | Вентилятор | техника, лето, cooling
+heater | Heater | Обогреватель | тепло, техника, heating
+toilet | Toilet | Туалет | санузел, ванная, WC
+mailbox | Mailbox | Почтовый ящик | почта, адрес, письма, post
+mailbox
+
+# kids | Kids and school | Дети и школа
+baby | Baby | Малыш | ребёнок, детское, бутылочка, baby
+cat | Cat | Кот | кошка, котик, животные, kitty
+dog | Dog | Собака | пёс, щенок, животные, puppy
+rabbit | Rabbit | Зайчик | кролик, пасха, bunny, easter
+bird | Bird | Птица | птичка, воробей, sparrow
+turtle | Turtle | Черепаха | животные, медленно, slow
+squirrel | Squirrel | Белка | лес, орехи, forest
+snail | Snail | Улитка | сад, медленно, slow
+bug | Ladybird | Жучок | божья коровка, насекомое, insect, ladybug
+rocket | Rocket | Ракета | космос, полёт, space
+car | Car | Машинка | машина, игрушка, toy car
+bike | Bike | Велосипед | велик, спорт, bicycle
+train-front | Train | Поезд | паровоз, игрушка, train
+ship | Ship | Кораблик | корабль, море, boat
+plane | Plane | Самолёт | путешествие, полёт, flight
+star | Star | Звезда | звёздочка, лучшее, избранное, favourite, best
+heart | Heart | Сердце | любовь, люблю, подарок, love, gift
+smile | Smile | Улыбка | смайл, радость, happy
+sun | Sun | Солнце | лето, тепло, солнышко, summer
+moon | Moon | Луна | ночь, сон, спокойной ночи, night, sleep
+cloud | Cloud | Облако | облачко, небо, sky
+rainbow | Rainbow | Радуга | цвета, радость, colors
+umbrella | Umbrella | Зонт | дождь, rain
+palette | Paints | Краски | рисование, творчество, painting, art
+pencil | Pencil | Карандаш | школа, рисование, pen
+book | Book | Книга | школа, учебник, тетрадь, school, textbook
+backpack | Backpack | Рюкзак | школа, портфель, school bag
+puzzle | Puzzle | Пазл | игра, головоломка, game
+toy-brick | Toy brick | Кубик конструктора | лего, конструктор, игрушки, lego, toys
+blocks | Blocks | Кубики | игрушки, конструктор, toys
+gamepad-2 | Games | Игры | приставка, джойстик, console
+music | Music | Музыка | песни, ноты, songs
+ghost | Ghost | Привидение | хэллоуин, страшилка, halloween
+crown | Crown | Корона | принцесса, король, princess, king
+party-popper | Party | Праздник | день рождения, хлопушка, birthday
+candy
+cake
+ice-cream-cone
+flower
+graduation-cap | Graduation | Выпускной | школа, учёба, университет, graduation
+school | School | Школа | учёба, класс, school
+origami | Origami | Оригами | бумага, поделки, crafts
+ferris-wheel | Ferris wheel | Колесо обозрения | парк, аттракцион, fair
+roller-coaster | Roller coaster | Американские горки | парк, аттракцион, fun
+wand-sparkles | Magic wand | Волшебная палочка | магия, волшебство, magic
+telescope | Telescope | Телескоп | звёзды, космос, astronomy
+microscope | Microscope | Микроскоп | наука, биология, science
+atom | Atom | Атом | наука, физика, science
+earth | Earth | Земля | планета, мир, planet
+joystick | Joystick | Джойстик | игры, приставка, games
+popsicle
+lollipop
+donut
+
+# health | First aid and care | Аптечка и уход
+pill | Pill | Таблетка | лекарство, витамины, medicine, vitamin
+pill-bottle | Pill bottle | Баночка с таблетками | лекарства, аптека, medicine
+tablets | Tablets | Таблетки | лекарства, витамины, приём, medicine
+syringe | Syringe | Шприц | укол, прививка, injection, vaccine
+thermometer | Thermometer | Градусник | температура, жар, temperature, fever
+bandage | Plaster | Пластырь | бинт, рана, аптечка, bandage, first aid
+stethoscope | Stethoscope | Стетоскоп | врач, доктор, doctor
+heart-pulse | Heart rate | Пульс | сердце, давление, кардио, pulse, blood pressure
+cross | Cross | Крест | аптечка, медицина, first aid
+hospital | Hospital | Больница | клиника, врач, clinic
+glasses | Glasses | Очки | зрение, линзы, vision, lenses
+droplet | Drop | Капля | капли, жидкость, вода, liquid, drops
+droplets | Drops | Капли | влага, сыворотка, serum
+spray-can | Spray | Спрей | аэрозоль, баллончик, aerosol
+hand | Hand | Рука | крем для рук, руки, hand cream
+sparkles | Sparkles | Блеск | косметика, чистота, уход, beauty, clean
+scissors | Scissors | Ножницы | стрижка, ногти, вырезать, cut
+eye | Eye | Глаз | глаза, капли для глаз, eye drops
+ear | Ear | Ухо | уши, капли для ушей, ear drops
+flask-conical | Flask | Колба | химия, лаборатория, chemistry, lab
+test-tube | Test tube | Пробирка | анализ, лаборатория, lab test
+alarm-clock | Alarm clock | Будильник | время приёма, утро, reminder, morning
+sun-medium | Sunscreen | Солнцезащитное | загар, SPF, лето, sunscreen
+baby
+clock
+calendar-days
+ambulance | Ambulance | Скорая | срочно, помощь, emergency
+accessibility | Accessibility | Доступная среда | инвалидность, коляска, wheelchair
+brain | Brain | Мозг | память, витамины, memory
+biceps-flexed | Strength | Сила | спорт, протеин, protein
+person-standing | Person | Человек | рост, фигура, body
+fingerprint | Fingerprint | Отпечаток | личное, идентификация, identity
+
+# cables | Cables and gadgets | Провода и техника
+cable | Cable | Кабель | провод, шнур, wire
+plug | Plug | Вилка | розетка, зарядка, адаптер, socket, adapter
+plug-zap | Charger | Зарядка | зарядное устройство, адаптер, charger
+unplug | Unplug | Отключить | вынуть из розетки, unplug
+usb | USB | USB | флешка, провод, flash drive
+battery | Battery | Батарейка | аккумулятор, AA, AAA, battery
+battery-charging | Charging | Заряжается | зарядка, аккумулятор, charging
+battery-full | Charged | Заряжено | полная батарея, charged
+battery-low | Low battery | Разряжено | заменить батарейку, low battery
+power | Power | Питание | включить, выключить, on off
+zap | Electricity | Электричество | ток, напряжение, молния, voltage, lightning
+smartphone | Phone | Телефон | смартфон, мобильный, mobile
+tablet | Tablet | Планшет | айпад, ipad
+laptop | Laptop | Ноутбук | компьютер, ноут, computer
+monitor | Monitor | Монитор | экран, компьютер, screen
+headphones | Headphones | Наушники | звук, музыка, audio
+mouse | Mouse | Мышь | компьютер, мышка
+keyboard | Keyboard | Клавиатура | компьютер, клавиши
+speaker | Speaker | Колонка | звук, акустика, audio
+camera | Camera | Фотоаппарат | камера, фото, photo
+printer | Printer | Принтер | печать, print
+router | Router | Роутер | интернет, сеть, wifi, network
+wifi | Wi-Fi | Wi-Fi | интернет, пароль, сеть, password, internet
+bluetooth | Bluetooth | Bluetooth | блютуз, беспроводной, wireless
+hard-drive | Hard drive | Жёсткий диск | диск, бэкап, хранение, backup
+watch | Watch | Часы | умные часы, smartwatch
+lightbulb | Light bulb | Лампочка | свет, освещение, идея, light, idea
+ethernet-port | Ethernet | Сетевой порт | LAN, сеть, кабель, network
+hdmi-port | HDMI | HDMI | видео, телевизор, кабель, video
+memory-stick | Memory | Память | флешка, оперативная память, RAM
+lamp
+computer | Computer | Компьютер | ПК, системный блок, PC
+headset | Headset | Гарнитура | наушники с микрофоном, звонки, calls
+disc | Disc | Диск | CD, DVD, музыка, music
+cassette-tape | Cassette | Кассета | музыка, ретро, retro
+boom-box | Boombox | Магнитофон | музыка, ретро, retro
+nfc | NFC | NFC | бесконтактно, метка, tag
+cctv | Camera | Камера наблюдения | видеонаблюдение, безопасность, security
+save | Floppy disk | Дискета | сохранить, бэкап, backup
+
+# garden | Garden and plants | Сад и растения
+flower | Flower | Цветок | цветы, клумба, flowers
+flower-2 | Tulip | Тюльпан | цветы, луковицы, bulbs
+tree-deciduous | Tree | Дерево | сад, яблоня, garden, orchard
+tree-pine | Pine | Ель | хвойное, ёлка, conifer
+trees | Trees | Деревья | лес, саженцы, forest, seedlings
+shrub | Shrub | Куст | кустарник, смородина, ягоды, bush
+clover | Clover | Клевер | удача, трава, luck
+leafy-green | Leafy greens | Зелень | салат, капуста, шпинат, lettuce, spinach
+cloud-rain | Rain | Дождь | полив, вода, watering
+shovel | Shovel | Лопата | копать, посадка, dig
+fence | Fence | Забор | грядка, участок, plot
+tractor | Tractor | Трактор | дача, ферма, farm
+thermometer-sun | Heat | Жара | тепло, солнце, warm
+sun-snow | All seasons | Всесезонное | зима, лето, климат, seasons
+sprout
+leaf
+cherry
+apple
+carrot
+salad
+droplet
+droplets
+sun
+bug
+bird
+snail
+rabbit
+wheat
+bean
+calendar-days
+worm | Worm | Червяк | компост, земля, compost
+waves | Water | Вода | пруд, бассейн, волны, pond
+wind | Wind | Ветер | погода, воздух, weather
+sunrise | Sunrise | Рассвет | утро, восход, morning
+sunset | Sunset | Закат | вечер, evening
+cloudy | Cloudy | Облачно | погода, полутень, shade
+land-plot | Plot | Участок | грядка, дача, garden bed
+signpost | Signpost | Указатель | направление, табличка, sign
+
+# garage | Garage and tools | Гараж и инструменты
+wrench | Wrench | Ключ гаечный | инструмент, ремонт, гайки, tool, repair
+hammer | Hammer | Молоток | инструмент, гвозди, tool, nails
+drill | Drill | Дрель | сверло, шуруповёрт, инструмент, power tool
+ruler | Ruler | Линейка | размер, измерить, мм, measure
+paint-roller | Paint roller | Валик | краска, ремонт, painting
+paint-bucket | Paint | Краска | ведро, цвет, ремонт, paint can
+paintbrush | Brush | Кисть | краска, рисование, paint
+pickaxe | Pickaxe | Кирка | инструмент, tool
+axe | Axe | Топор | дрова, дача, firewood
+pipette | Pipette | Пипетка | капли, жидкость, dropper
+bolt | Bolt | Болт | гайка, крепёж, винты, screws, fasteners
+cog | Gear | Шестерёнка | механизм, детали, запчасти, parts
+car-front | Car | Автомобиль | машина, гараж, auto
+fuel | Fuel | Топливо | бензин, канистра, petrol, gasoline
+flashlight | Torch | Фонарик | свет, фонарь, flashlight
+hard-hat | Hard hat | Каска | стройка, безопасность, construction
+traffic-cone | Cone | Конус | дорога, внимание, road
+magnet | Magnet | Магнит | магнитный, magnetic
+anvil | Anvil | Наковальня | кузница, металл, forge
+car
+bike
+battery
+plug
+lightbulb
+construction
+scissors
+spray-can
+box
+pocket-knife | Pocket knife | Складной нож | мультитул, поход, multitool
+caravan | Caravan | Дом на колёсах | кемпер, прицеп, camper
+cone | Cone | Конус | форма, воронка, funnel
+
+# gifts | Gifts and holidays | Подарки и праздники
+gift | Gift | Подарок | подарки, сюрприз, презент, present, surprise
+cake | Cake | Торт | день рождения, праздник, birthday
+candy-cane | Candy cane | Леденец-трость | новый год, рождество, christmas
+ribbon | Ribbon | Лента | бант, украшение, bow
+gem | Gem | Драгоценность | украшение, кристалл, jewellery, crystal
+heart-handshake | With love | С любовью | спасибо, забота, благодарность, thanks, care
+hand-heart | From the heart | От сердца | подарок, забота, care
+sticker | Sticker | Наклейка | этикетка, sticker
+tag | Tag | Бирка | ценник, этикетка, label, price
+badge | Badge | Значок | знак, награда, badge
+medal | Medal | Медаль | награда, победа, award
+trophy | Trophy | Кубок | победа, приз, winner
+bell | Bell | Колокольчик | звон, праздник, рождество, christmas
+calendar-heart | Special day | Особенный день | дата, годовщина, свадьба, anniversary, wedding
+mail | Letter | Письмо | открытка, конверт, почта, card, envelope
+star
+sparkles
+heart
+crown
+party-popper
+tree-pine
+snowflake
+rabbit
+egg
+ghost
+flower
+wine
+music
+candy
+handshake | Handshake | Рукопожатие | спасибо, договор, partnership
+sparkle | Sparkle | Искра | блеск, праздник, magic
+award | Award | Награда | диплом, лучший, best
+venetian-mask | Mask | Маска | маскарад, карнавал, carnival
+drama | Theatre | Театр | спектакль, маски, theatre
+
+# office | Documents and office | Документы и офис
+file-text | Document | Документ | файл, бумаги, договор, file, contract
+files | Files | Файлы | документы, копии, documents
+folder | Folder | Папка | документы, архив, folder
+folder-open | Open folder | Открытая папка | документы, folder
+clipboard | Clipboard | Планшет для бумаг | список, протокол, list
+clipboard-list | Checklist | Список | задачи, чек-лист, to do
+notebook | Notebook | Блокнот | тетрадь, записи, notes
+notebook-pen | Notes | Записи | дневник, блокнот, journal
+pen | Pen | Ручка | писать, подпись, write
+highlighter | Marker | Маркер | выделить, текстовыделитель, highlight
+paperclip | Paper clip | Скрепка | скрепки, канцелярия, stationery
+pin | Pin | Кнопка | булавка, закрепить, pinned
+calendar | Calendar | Календарь | дата, расписание, schedule
+clock | Clock | Часы | время, часы работы, time, hours
+receipt | Receipt | Чек | покупки, расходы, гарантия, warranty, expenses
+wallet | Wallet | Кошелёк | деньги, бюджет, money, budget
+credit-card | Card | Карта | банковская карта, оплата, payment
+banknote | Money | Деньги | купюры, наличные, бюджет, cash
+phone | Phone | Телефон | звонок, контакт, call, contact
+stamp | Stamp | Печать | штамп, подтверждено, approved
+signature | Signature | Подпись | подписать, договор, sign
+badge-check | Verified | Проверено | подтверждено, качество, verified, approved
+lock | Lock | Замок | закрыто, конфиденциально, private, locked
+key | Key | Ключ | пароль, доступ, password, access
+inbox | Inbox | Входящие | почта, входящие, mail
+landmark | Institution | Учреждение | банк, налоги, суд, bank, taxes
+user | Person | Человек | имя, владелец, owner, name
+users | People | Люди | семья, команда, family, team
+building-2 | Office | Офис | здание, компания, company
+at-sign | Email | Электронная почта | почта, адрес, e-mail, email
+printer
+scissors
+ruler
+archive
+calendar-days
+hourglass
+scale
+box
+calculator | Calculator | Калькулятор | счёт, бухгалтерия, accounting
+id-card | ID card | Удостоверение | пропуск, бейдж, паспорт, badge, passport
+contact | Contact | Контакт | визитка, адрес, card
+newspaper | Newspaper | Газета | новости, журнал, news
+scroll | Scroll | Свиток | грамота, диплом, certificate
+gavel | Gavel | Молоток судьи | суд, закон, юрист, law
+university | University | Университет | учёба, институт, college
+megaphone | Megaphone | Громкоговоритель | объявление, реклама, announcement
+mails | Letters | Письма | почта, корреспонденция, mail
+folders | Folders | Папки | архив, документы, archive
+store | Shop | Магазин | торговля, лавка, shop
+thumbs-up | Thumbs up | Отлично | одобрено, нравится, like
+handshake
+school
+
+# pets | Pets | Питомцы
+paw-print | Paw | Лапка | питомец, животные, корм, pet, food
+bone | Bone | Косточка | собака, лакомство, корм, dog treat
+rat | Rodent | Грызун | хомяк, крыса, мышь, hamster
+feather | Feather | Перо | птица, попугай, parrot
+fish-symbol | Fish food | Корм для рыбок | аквариум, рыбки, aquarium
+cat
+dog
+bird
+fish
+rabbit
+turtle
+squirrel
+heart
+house
+pill
+syringe
+scissors
+carrot
+
+# hobby | Hobbies and sport | Хобби и спорт
+brush | Art brush | Кисточка | рисование, творчество, art
+guitar | Guitar | Гитара | музыка, струны, strings
+piano | Piano | Пианино | музыка, ноты, keys
+drum | Drum | Барабан | музыка, ритм, rhythm
+mic | Microphone | Микрофон | караоке, запись, recording
+dumbbell | Dumbbell | Гантель | спорт, фитнес, gym
+volleyball | Ball | Мяч | спорт, волейбол, sport
+tent | Tent | Палатка | поход, кемпинг, camping
+mountain | Mountain | Гора | поход, туризм, hiking
+mountain-snow | Snowy peak | Снежная вершина | лыжи, горы, ski
+dices | Dice | Кубики | настольные игры, board games
+film | Film | Плёнка | кино, фото, movie
+clapperboard | Clapperboard | Хлопушка | кино, видео, movie
+palette
+camera
+music
+book-open
+puzzle
+bike
+trophy
+medal
+fish
+scissors
+gamepad-2
+flower
+binoculars | Binoculars | Бинокль | наблюдение, птицы, birdwatching
+spade | Spades | Пики | карты, игра, cards
+club | Clubs | Трефы | карты, игра, cards
+swords | Swords | Мечи | фехтование, игра, fencing
+waves-ladder | Pool | Бассейн | плавание, swimming
+theater | Cinema | Кинотеатр | кино, зал, movies
+origami
+telescope
+
+# travel | Travel | Путешествия
+luggage | Suitcase | Чемодан | багаж, поездка, baggage
+map | Map | Карта | маршрут, путешествие, route
+map-pin | Location | Место | адрес, точка, location
+compass | Compass | Компас | направление, поход, direction
+globe | Globe | Глобус | мир, страны, world
+ticket | Ticket | Билет | вход, концерт, поездка, admission
+hotel | Hotel | Отель | гостиница, ночлег, stay
+bus | Bus | Автобус | транспорт, transport
+sailboat | Sailboat | Парусник | яхта, море, sailing
+anchor | Anchor | Якорь | море, морской, sea
+tree-palm | Palm tree | Пальма | пляж, отпуск, тропики, beach, holiday
+plane
+car
+train-front
+ship
+bed
+camera
+sun
+umbrella
+tent
+mountain
+key-round
+briefcase
+backpack
+fuel
+shell
+baggage-claim | Baggage claim | Выдача багажа | аэропорт, чемодан, airport
+tickets-plane | Plane tickets | Авиабилеты | полёт, отпуск, flight
+tram-front | Tram | Трамвай | транспорт, город, transport
+caravan
+earth
+signpost
+ferris-wheel
+binoculars
+sunset
+
+# signs | Signs and handling | Знаки и обращение
+arrow-up | This way up | Верх | стрелка, вверх, не переворачивать, this side up
+arrow-down | Down | Вниз | стрелка, низ, down
+arrow-right | Right | Вправо | стрелка, туда, next
+arrow-left | Left | Влево | стрелка, назад, back
+check | Check | Галочка | готово, проверено, ок, done, ok
+x | Cross mark | Крестик | нет, нельзя, no
+circle-check | Approved | Одобрено | готово, годен, passed
+circle-x | Rejected | Отклонено | брак, не годен, failed
+circle-alert | Attention | Внимание | важно, notice
+triangle-alert | Warning | Осторожно | опасно, внимание, warning, caution
+info | Information | Информация | инфо, справка, info
+ban | Forbidden | Запрещено | нельзя, стоп, forbidden
+eye-off | Hidden | Скрыто | не смотреть, приватно, hidden
+recycle | Recycle | Переработка | вторсырьё, эко, раздельный сбор, recycling
+trash-2 | Bin | Мусор | выбросить, утилизация, trash
+bookmark | Bookmark | Закладка | отметить, важное, saved
+flag | Flag | Флажок | отметка, приоритет, priority
+badge-percent | Discount | Скидка | акция, распродажа, sale
+percent | Percent | Процент | скидка, доля, sale
+qr-code | QR code | QR-код | ссылка, сканировать, scan, link
+barcode | Barcode | Штрихкод | код, артикул, EAN, barcode
+umbrella-off | Keep dry | Беречь от влаги | влага, не мочить, сухо, dry
+droplet-off | No liquids | Без жидкостей | не мочить, влага, waterproof
+snowflake
+flame
+sun
+thermometer
+glass-water
+wine
+lock
+hand
+eye
+star
+heart
+thumbs-down | Thumbs down | Плохо | не нравится, брак, dislike
+infinity | Infinity | Бесконечность | навсегда, без срока, forever
+shield | Shield | Щит | защита, гарантия, guarantee
+copyright | Copyright | Авторское право | ©, правообладатель, copyright
+
+# warehouse | Warehouse | Склад
+warehouse | Warehouse | Склад | хранение, логистика, storage, logistics
+forklift | Forklift | Погрузчик | склад, паллета, pallet
+package-check | Packed | Упаковано | готово к отправке, проверено, ready
+package-plus | Incoming | Приход | поступление, приёмка, receiving
+package-x | Damaged | Повреждено | брак, возврат, return, damaged
+scan-barcode | Scan | Сканировать | штрихкод, сканер, scanner
+scan-line | Scan area | Зона сканирования | сканер, код, scanner
+clipboard-check | Inspected | Проверено | приёмка, контроль, inspection
+list-checks | Picking list | Лист сборки | комплектация, заказ, picking
+hash | Number | Номер | артикул, позиция, SKU, id
+layers | Layers | Ярусы | стеллаж, уровень, shelf level
+route | Route | Маршрут | доставка, логистика, delivery
+tags | Tags | Ценники | бирки, маркировка, prices
+calendar-check | Delivery date | Дата поставки | дата, приёмка, delivery
+factory | Factory | Завод | производство, цех, production
+truck
+package
+boxes
+container
+barcode
+qr-code
+scale
+weight
+ruler
+map-pin
+calendar-days
+cuboid | Crate | Ящик | груз, габарит, объём, volume
+history | History | История | учёт, движение, журнал, log
+timer-reset | Shelf life | Срок хранения | время, сброс, ротация, rotation
+
+# electronics | Electronics and production | Электроника и производство
+cpu | Processor | Процессор | чип, микросхема, chip, CPU
+microchip | Microchip | Микросхема | чип, компонент, IC
+circuit-board | Circuit board | Плата | печатная плата, PCB, electronics
+server | Server | Сервер | стойка, дата-центр, rack, datacenter
+database | Database | База данных | хранилище, данные, data
+network | Network | Сеть | коммутатор, подключение, switch
+radio | Radio | Радио | эфир, передатчик, transmitter
+antenna | Antenna | Антенна | сигнал, приём, signal
+satellite-dish | Satellite dish | Спутниковая антенна | тарелка, спутник, satellite
+gauge | Gauge | Манометр | давление, датчик, pressure, sensor
+activity | Signal | Сигнал | осциллограф, измерение, measurement
+settings | Settings | Настройки | параметры, конфигурация, config
+cable
+plug
+zap
+battery
+usb
+ethernet-port
+hdmi-port
+memory-stick
+hard-drive
+router
+wifi
+bluetooth
+monitor
+printer
+cog
+wrench
+bolt
+thermometer
+lightbulb
+radar | Radar | Радар | датчик, сканирование, sensor
+bot | Robot | Робот | автоматика, робототехника, automation
+brain-circuit | AI | ИИ | нейросеть, компьютер, AI
+component | Component | Компонент | модуль, деталь, module
+utility-pole | Utility pole | Опора ЛЭП | электросеть, кабель, power line
+computer
+headset
+fan
+nfc
+cctv
+
+# safety | Safety | Безопасность
+shield-check | Protected | Защищено | безопасно, проверено, safe
+shield-alert | Hazard | Угроза | опасность, внимание, danger
+siren | Siren | Сирена | тревога, авария, alarm
+biohazard | Biohazard | Биологическая опасность | биоопасно, инфекция, biological
+radiation | Radiation | Радиация | излучение, радиоактивно, radioactive
+skull | Toxic | Ядовито | яд, опасно, poison, toxic
+ear-off | Hearing protection | Защита слуха | шум, беруши, noise
+fire-extinguisher | Fire extinguisher | Огнетушитель | пожар, тушение, fire
+life-buoy | Lifebuoy | Спасательный круг | спасение, помощь, rescue
+octagon-alert | Stop | Стоп | остановка, опасно, stop
+construction | Works | Ремонтные работы | стройка, ограждение, under construction
+triangle-alert
+flame
+zap
+hard-hat
+flask-conical
+glasses
+hand
+ban
+cross
+heart-pulse
+traffic-cone
+lock
+key-round
+eye
+magnet
+thermometer
+alarm-smoke | Smoke alarm | Датчик дыма | пожар, сигнализация, fire alarm
+bomb | Explosive | Взрывоопасно | взрыв, опасно, explosive
+ambulance
+fingerprint
+cctv
+accessibility

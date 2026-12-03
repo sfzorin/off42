@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const toolNames = { documents: 'nav.documents', spreadsheets: 'nav.spreadsheets', presentations: 'nav.presentations',
-  pdf: null, images: 'nav.images', labels: 'tab.labels', signatures: 'tab.marks' };
+  pdf: null, images: 'nav.images', lbl42: 'nav.labels' };
+/** Former tool paths: the same page under the old name, with the new page as canonical URL (old links keep working). */
+export const toolAliases = { labels: 'lbl42', signatures: 'pdf' };
 export const toolPath = (lang, tool) => '/app/' + lang + '/' + tool + '/';
 const escape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -28,9 +30,11 @@ export function buildToolPages(dir) {
       const html = template.replace('<html lang="en">','<html lang="'+lang+'" dir="'+(lang==='ar'?'rtl':'ltr')+'">')
         .replaceAll('href="/en/','href="/'+lang+'/')
         .replace(/<title>[^<]*<\/title>/,head).replace('<body>','<body>'+entry);
-      const dest = join(dir,lang,id);
-      mkdirSync(dest,{recursive:true});
-      writeFileSync(join(dest,'index.html'),html);
+      for (const path of [id, ...Object.keys(toolAliases).filter(alias => toolAliases[alias] === id)]) {
+        const dest = join(dir,lang,path);
+        mkdirSync(dest,{recursive:true});
+        writeFileSync(join(dest,'index.html'),html);
+      }
     }
   }
   writeFileSync(join(dir, 'tools.json'), JSON.stringify(catalog) + '\n');

@@ -1,6 +1,6 @@
 off42 — Linux preview (experimental)
 
-Contents: off42 (command line) and PDF42, DOC42, XLS42, PPT42, IMG42, SCN42 (experimental windows). Unsigned.
+Contents: off42 (command line) and PDF42, DOC42, XLS42, PPT42, IMG42, SCN42, LBL42 (experimental windows). Unsigned.
 Needs glibc; the windows also need OpenGL and an X11 or Wayland session.
 
   ./off42 --help                          all commands
@@ -18,6 +18,9 @@ a bundled PDFium viewer, a Commands menu, Export (file actions) and Save As (the
 
 PDF42 shows PDF pages offline and exports selected pages to a ZIP of PNG or JPEG images. Keep libpdfium.so next to the executables.
 DOC42 displays styled paragraphs, headings, tables and pictures. Click editable text in a paragraph or table cell to change it.
+LBL42 makes labels: pick a finished label or the sheet you have, fill it once, from a list (CSV/XLSX) or with
+numbers, then save an A4 PDF or a file for a label printer. In XLS42, Production → Create Labels… opens the
+selected range in LBL42 (keep both executables in the same folder).
 For scanner capture in SCN42, install scanimage (sane-utils on Debian/Ubuntu) and the SANE backend for your device.
 Choose Source and select your scanner's flatbed or feeder. From Scanner adds the acquired pages to the project.
 You can also open a scanned image and use Recognize Text with an installed Tesseract executable and language pack.
