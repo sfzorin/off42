@@ -365,6 +365,7 @@ def finish_prompt(process, title, values):
         assert control
         set_text(control, value)
     click(dialog, 1)
+    return dialog
 
 
 def audit_generators(process, main, binary, output, results, local_app_data):
@@ -378,36 +379,41 @@ def audit_generators(process, main, binary, output, results, local_app_data):
         assert width > 80 and height > 40 and ink >= minimum, (path.name, width, height, ink)
         return width, height, ink
 
-    def pick_variant(belongs):
-        # The app replaces the previous variants file by file: wait for exactly six of the new set, each fully written.
-        def ready():
-            paths = sorted(scratch.glob("*.png"))
-            if len(paths) != 6 or not all(belongs(path.name) for path in paths):
-                return None
-            try:
-                for path in paths:
-                    png_pixels(path)
-            except Exception:
-                return None
-            return paths
-        variants = wait_for(ready, "six generated variants", process)
+    def pick_variant(title, belongs, timeout=25):
+        # The shell picker opens after the last PNG is closed. Read its system
+        # caption without sending messages to the busy generator thread.
+        def find_picker():
+            caption = c.create_unicode_buffer(len(title) + 2)
+            for dialog in windows(process.pid):
+                if classname(dialog) == "#32770" and u.IsWindowEnabled(dialog):
+                    if u.GetWindowTextW(dialog, caption, len(caption)) and caption.value == title:
+                        return dialog
+            return None
+        started = time.monotonic()
+        picker = wait_for(find_picker, title, process, timeout=timeout)
+        elapsed = time.monotonic() - started
+        print(f"{title}: picker ready in {elapsed:.2f}s", flush=True)
+        variants = sorted(scratch.glob("*.png"))
+        assert len(variants) == 6 and all(belongs(path.name) for path in variants), (title, variants)
+        assert len({hashlib.sha256(path.read_bytes()).digest() for path in variants}) == 6, (title, "duplicate images")
         sizes = {inked(path, 300) for path in variants}
         assert len(sizes) > 1, "variants differ"
-        choose_file(process, variants[1])
+        assert choose_file(process, variants[1]) == picker
         click(modal(process, native_class="#32770"), 1)
         return variants[1]
 
     command(main, 65498)
     finish_prompt(process, "Create Signature", ["Sergey Zorin", "Full name", "Gel pen", "Violet ink"])
-    chosen = pick_variant(lambda name: name.startswith("Sergey Zorin "))
+    chosen = pick_variant("Choose a Signature", lambda name: name.startswith("Sergey Zorin "))
     signature = wait_for(lambda: next(iter(library.glob("Signature - Sergey Zorin*.png")), None), "signature kept in the library", process)
     assert signature.read_bytes() == chosen.read_bytes()
     inked(signature, 300)
 
     command(main, 65497)
-    finish_prompt(process, "Create Stamp", ["ru.ooo", "Red ink"])
+    settings = finish_prompt(process, "Create Stamp", ["ru.ooo", "Red ink"])
+    wait_for(lambda: not u.IsWindow(settings), "stamp settings replaced by its text fields", process)
     finish_prompt(process, "Create Stamp", [])
-    pick_variant(lambda name: not name.startswith("Sergey Zorin "))
+    pick_variant("Choose a Stamp", lambda name: not name.startswith("Sergey Zorin "), timeout=120)
     stamp = wait_for(lambda: next(iter(library.glob("Stamp - *.png")), None), "stamp kept in the library", process)
     _, _, ink = inked(stamp, 2000)
     width, height, pixels = png_pixels(stamp)
@@ -430,7 +436,7 @@ def audit_generators(process, main, binary, output, results, local_app_data):
     command(main, 65499)
     choose_file(process, " ".join(f'"{path}"' for path in samples))
     finish_prompt(process, "Learn Signature", ["Gel pen", "Violet ink"])
-    learned_choice = pick_variant(lambda name: name.startswith("My Signature "))
+    learned_choice = pick_variant("Choose a Signature", lambda name: name.startswith("My Signature "))
     learned = wait_for(lambda: next(iter(library.glob("Signature - My Signature*.png")), None), "learned signature kept in the library", process)
     assert learned.read_bytes() == learned_choice.read_bytes()
     _, _, ink = inked(learned, 300)
@@ -3770,7 +3776,14 @@ def audit_scan_history(process, main, output, results, lossless, targets):
     child = OwnedChildProcess(pid)
     try:
         window = modal(child, native_class="Suite42Native")
-        wait_for(lambda: any("1 pages | PDF pages imported" in text(h) for h in windows(child.pid, window)),
+        def imported_single_page():
+            for handle in windows(child.pid, window):
+                fields = text(handle).split(" | ")
+                if fields[0] == "1 pages" and "PDF pages imported" in fields:
+                    return True
+            return False
+
+        wait_for(imported_single_page,
                  "single page reopened from scan history", child)
         assert text(main) == original_caption and u.IsWindowEnabled(main)
     finally:
@@ -4295,7 +4308,7 @@ def audit(binary, output, extended, pictures=False, technical=False, labels=Fals
     environment = os.environ.copy()
     environment["OFF42_UI_TRACE_FILE"] = str(output / (binary.stem + "-commands.log"))
     environment["OFF42_AUDIT_OUTPUT"]=str(output)
-    if binary.stem.lower() == "scn42" and ocr:
+    if binary.stem.lower() == "scn42" and (ocr or ocr_only):
         environment["LOCALAPPDATA"] = str(output / "scan-audit-settings")
     process = subprocess.Popen([str(binary)] + ([str(startup)] if startup else []), env=environment)
     results = {"app": binary.name, "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(), "checks": []}

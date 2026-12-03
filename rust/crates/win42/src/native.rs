@@ -799,7 +799,7 @@ unsafe fn refresh() {
             s.app.can_redo(),
             s.app.list_visible(),
             s.app.text_readonly(),
-            s.app.image().is_some() || s.app.canvas_scene().is_some(),
+            s.app.has_image() || s.app.canvas_scene().is_some(),
             if s.app.uses_custom_grid(){None}else{s.app.table()},
             if s.app.uses_custom_grid(){s.app.sparse_table().or_else(||s.app.table().and_then(crate::SparseTable::from_dense))}else{None},
         )
@@ -1140,7 +1140,7 @@ unsafe fn layout(hwnd: HWND) {
             s.ruler_vertical,
             s.panels.rulers && s.app.rich_ruler().is_some()
                 && s.app.canvas_scene().is_none()
-                && s.app.image().is_none(),
+                && !s.app.has_image(),
             s.panels,
         )
     });

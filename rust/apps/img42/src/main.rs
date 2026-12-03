@@ -718,6 +718,9 @@ impl suite42_app::App for Img {
     fn text_readonly(&self) -> bool {
         true
     }
+    fn has_image(&self) -> bool {
+        self.doc.is_some()
+    }
     fn image(&self) -> Option<(u32, u32, Vec<u8>)> {
         let d = self.doc.as_ref()?;
         let mut pixels = d.pixels().to_vec();

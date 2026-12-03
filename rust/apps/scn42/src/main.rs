@@ -1030,6 +1030,9 @@ impl suite42_app::App for Scn {
     fn text_readonly(&self) -> bool {
         true
     }
+    fn has_image(&self) -> bool {
+        self.doc.pages().get(self.index).is_some()
+    }
     fn image(&self) -> Option<(u32, u32, Vec<u8>)> {
         self.doc
             .pages()
