@@ -3519,5 +3519,10 @@
   "Indent": "Indent",
   "Paragraph and page format": "Format ng talata at pahina",
   "Spacing": "Espasyo",
-  "Animations": "Mga Animation"
+  "Animations": "Mga Animation",
+  "Markup View": "View ng Markup",
+  "Formatted": "Naka-format",
+  "Formatted document": "Naka-format na dokumento",
+  "Markdown or HTML text of the file": "Markdown o HTML na teksto ng file",
+  "Edit Markup": "I-edit ang Markup"
 }

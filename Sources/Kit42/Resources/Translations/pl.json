@@ -3519,5 +3519,10 @@
   "Indent": "Wcięcie",
   "Paragraph and page format": "Format akapitu i strony",
   "Spacing": "Odstępy",
-  "Animations": "Animacje"
+  "Animations": "Animacje",
+  "Markup View": "Widok znaczników",
+  "Formatted": "Sformatowany",
+  "Formatted document": "Sformatowany dokument",
+  "Markdown or HTML text of the file": "Tekst Markdown lub HTML pliku",
+  "Edit Markup": "Edycja znaczników"
 }

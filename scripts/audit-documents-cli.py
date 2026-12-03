@@ -104,6 +104,55 @@ with tempfile.TemporaryDirectory(prefix="suite42-document-cli-") as directory:
     assert subprocess.run([str(binary), "--export", str(malformed), str(root / "bad.txt")], capture_output=True, timeout=30).returncode != 0
     print("PASS malformed, oversized, traversal, encrypted, fixed-layout and script EPUB rejection")
 
+    # Markup files keep their own text: unedited blocks byte for byte, edited words only, container tags on deletion.
+    markdown = (
+        "---\ntitle: Front matter\n---\n\n"
+        "Intro with _underscore emphasis_, a [reference][r] and snake_case.\n\n"
+        "* star bullet one\n* star bullet two with **bold**\n    * nested item\n\n"
+        "Setext Heading\n==============\n\n1) first\n2) second\n\n"
+        "| A | B |\n|:--|--:|\n| x | y |\n\n<!-- keep me -->\n\n"
+        "```swift\nlet value = 1\n```\n\n"
+        "Last &amp; more   \nwith hard break.\n\n[r]: https://example.com \"Title\"\n"
+    )
+    html = (
+        "<!DOCTYPE html>\n<html lang=\"ru\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Page</title>\n"
+        "  <style>.note { color: #c00; }</style>\n</head>\n<body>\n"
+        "  <header class=\"top\"><h1 id=\"t\">Main  Title</h1></header>\n  <!-- comment -->\n"
+        "  <p class=\"note\">First paragraph with <b>bold</b> &amp; <a href=\"https://e.com\">link</a>.</p>\n"
+        "  <div class=\"wrap\">\n    <p>Inside a div,\n       wrapped over lines.</p>\n"
+        "    <ul class=\"list\">\n      <li>One</li>\n      <li data-x=\"1\">Two &mdash; more</li>\n    </ul>\n  </div>\n"
+        "  <table border=\"1\"><tr><td>a1</td><td>b1</td></tr><tr><td>a2</td><td>b2</td></tr></table>\n"
+        "  <script>var x = \"<p>not text</p>\";</script>\n  <p>Last</p>\n</body>\n</html>\n"
+    )
+    def edited(name, data, *replace):
+        original = root / name
+        original.write_bytes(data)
+        result = root / ("edited-" + name)
+        run("--replace", original, result, *replace)
+        return result.read_bytes()
+    for name, data in [("page.md", markdown.encode()), ("page.html", html.encode()),
+                       ("bom-crlf.md", b"\xef\xbb\xbf# \xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82\r\n\r\nText.\r\n"),
+                       ("cp1251.md", "# Привет\n\nТекст.\n".encode("cp1251"))]:
+        assert edited(name, data, "nothing-matches", "x") == data, name
+    expectations = [
+        ("page.md", markdown, ["bullet two", "bullet 2"], "* star bullet two with", "* star bullet 2 with"),
+        ("page.md", markdown, ["Intro", "Opening"], "Intro with _underscore", "Opening with _underscore"),
+        ("page.md", markdown, ["x", "z", "--case", "--words"], "| x | y |", "| z | y |"),
+        ("page.md", markdown, ["value", "total"], "let value = 1", "let total = 1"),
+        ("page.md", markdown, ["snake_case", "a*b"], "and snake_case.", "and a\\*b."),
+        ("page.md", markdown, ["Setext Heading\n", "", "--regex"], "Setext Heading\n==============\n\n", ""),
+        ("page.html", html, ["First", "Opening"], ">First paragraph", ">Opening paragraph"),
+        ("page.html", html, ["bold", "heavy"], "<b>bold</b>", "<b>heavy</b>"),
+        ("page.html", html, ["more", "less"], "Two &mdash; more", "Two &mdash; less"),
+        ("page.html", html, ["b2", "B2"], "<td>b2</td>", "<td>B2</td>"),
+        ("page.html", html, ["wrapped", "folded"], "       wrapped over", "       folded over"),
+        ("page.html", html, ["\t•\tOne\n", "", "--regex"], "      <li>One</li>\n", ""),
+    ]
+    for name, data, replace, before, after in expectations:
+        result = edited(name, data.encode(), *replace).decode()
+        assert result == data.replace(before, after, 1), (name, replace, result)
+    print(f"PASS Markdown/HTML keep unedited source byte for byte; {len(expectations)} edits change only their own text")
+
     for command in ["--pdf", "--export"]:
         pdf = root / (command[2:] + ".pdf")
         run(command, demo, pdf)
@@ -113,4 +162,4 @@ with tempfile.TemporaryDirectory(prefix="suite42-document-cli-") as directory:
         assert pages == information["pages"], (command, pages, information)
         assert all(heading in extracted for heading in ["Feature Test", "Introduction", "Conclusion"])
         print(f"PASS {command} produces {pages} PDF pages containing document text")
-print("6/6 passed")
+print("7/7 passed")

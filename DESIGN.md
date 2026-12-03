@@ -254,6 +254,12 @@ Typical PDF42 layout; other apps add their own formula bar, notes, inspectors or
   status bar; the two never repeat each other.
 - Status bar: only where the document has counts or a view-layout/zoom control that the toolbar does not carry
   (DOC42, XLS42; SCN42 shows device state). PDF42, PPT42 and IMG42 have none by design.
+- Files with meaningful markup (DOC42 Markdown/HTML) get a Formatted | Markup segmented control at the left of the
+  status bar's right group and a checked View menu item (DOC42 "Markup View", ⌥⌘U). The markup view replaces the
+  page area (rulers included); the side panel and format bar step aside and come back with the formatted view.
+  Commands that edit the formatted text are disabled while the markup is shown; find and search act on it. In the
+  formatted view only commands the file's markup can express stay enabled (text, Bold/Italic/Strikethrough, HTML
+  Underline, paragraph styles, lists, find/replace, view and zoom).
 - Apps can show `WelcomeWindowController` (icon, actions, recent files) when no document is open;
   SCN42 opens a new scan window by default.
 - `Panels.toggleAll` saves the current visibility per window and restores it. App-specific panels must do the same;

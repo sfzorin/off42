@@ -515,4 +515,11 @@ let doc42Strings: [[String]] = [
     ["Indent", "Отступ", "Girinti"],
     ["Paragraph and page format", "Формат абзаца и страницы", "Paragraf ve sayfa biçimi"],
     ["Spacing", "Интервал", "Aralık"],
+    ["Markup View", "Режим разметки", "İşaretleme Görünümü"],
+    ["Markup", "Разметка", "İşaretleme"],
+    ["Formatted", "Итоговый вид", "Biçimli"],
+    ["Formatted document", "Документ в итоговом виде", "Biçimli belge"],
+    ["Markdown or HTML text of the file", "Текст файла с разметкой Markdown или HTML", "Dosyanın Markdown veya HTML metni"],
+    ["Edit Markup", "Правка разметки", "İşaretlemeyi Düzenle"],
+    ["Typing", "Ввод", "Yazma"],
 ]

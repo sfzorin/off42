@@ -140,7 +140,7 @@ enum MarkdownReader {
         return out
     }
 
-    private static func loadImage(_ url: URL, baseURL: URL?) -> NSAttributedString? {
+    static func loadImage(_ url: URL, baseURL: URL?) -> NSAttributedString? {
         var data: Data?
         if url.scheme == "data", let comma = url.absoluteString.firstIndex(of: ",") {
             data = Data(base64Encoded: String(url.absoluteString[url.absoluteString.index(after: comma)...]).removingPercentEncoding ?? "")
@@ -341,7 +341,7 @@ enum MarkdownWriter {
         return (png, attachment.bounds.size)
     }
 
-    private static func escape(_ s: String) -> String {
+    static func escape(_ s: String) -> String {
         var out = ""
         for ch in s {
             if "\\`*_[]<>|~".contains(ch) { out.append("\\") }
