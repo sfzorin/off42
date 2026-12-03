@@ -1,0 +1,216 @@
+import AppKit
+import Kit42
+
+extension DocWindowController {
+    /// K42_SCRIPT=auditmarkup: Markdown and HTML files in temporary windows — the Formatted | Markup switch, edits in
+    /// both views through the shared core (keyboard, Enter, formatting, styles, lists, replace all), Undo/Redo, and
+    /// saving that keeps the file's own text everywhere it was not edited.
+    func auditMarkup() -> Bool {
+        var checked = 0, failed = 0
+        func check(_ condition: Bool, _ name: String) {
+            checked += 1
+            if !condition { failed += 1 }
+            print("\(condition ? "PASS" : "FAIL") DOC markup: \(name)")
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("doc42-markup-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let savedSidebar = UserDefaults.standard.object(forKey: "doc.sidebar")
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            if let savedSidebar { UserDefaults.standard.set(savedSidebar, forKey: "doc.sidebar") } else {
+                UserDefaults.standard.removeObject(forKey: "doc.sidebar")
+            }
+            self.window?.makeKeyAndOrderFront(nil)
+        }
+
+        let markdown = "# Title\n\nFirst paragraph with _emphasis_ and snake_case.\n\n* one\n* two\n\n<!-- note -->\n\nLast   line.\n"
+        let html = "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><style>p.x { color: red; }</style></head>\n<body>\n"
+            + "  <p class=\"x\">Alpha <b>beta</b> gamma.</p>\n  <ul>\n    <li>One</li>\n    <li>Two</li>\n  </ul>\n</body>\n</html>\n"
+
+        func open(_ name: String, _ text: String, type: String) -> (TextDocument, DocWindowController, NSWindow, UndoManager)? {
+            let url = folder.appendingPathComponent(name)
+            do {
+                try Data(text.utf8).write(to: url)
+                let doc = TextDocument()
+                try doc.read(from: url, ofType: type)
+                doc.fileURL = url
+                doc.fileType = type
+                doc.undoManager?.groupsByEvent = false
+                doc.makeWindowControllers()
+                guard let editor = doc.editor, let window = editor.window, let undo = doc.undoManager else { return nil }
+                editor.showWindow(nil)
+                window.makeKeyAndOrderFront(nil)
+                editor.setComments(shown: false)
+                editor.setSidebar(.styles)
+                editor.updateStatusBar()
+                return (doc, editor, window, undo)
+            } catch {
+                print("FAIL DOC markup: open \(name): \(error)")
+                return nil
+            }
+        }
+        func settle(_ window: NSWindow) {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+        func saved(_ doc: TextDocument) -> String {
+            String(decoding: (try? doc.data(ofType: doc.fileType ?? "")) ?? Data(), as: UTF8.self)
+        }
+        func validated(_ editor: DocWindowController, _ action: Selector) -> (Bool, NSControl.StateValue) {
+            let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+            let enabled = editor.validateMenuItem(item)
+            return (enabled, item.state)
+        }
+        /// One user action. Markup edits open their own undo group, as an event's automatic group would; a manual
+        /// group here would leave an empty undo step when the action registers nothing (a typing run that continues).
+        func gesture(_ undo: UndoManager, _ body: () -> Void) {
+            body()
+            check(undo.groupingLevel == 0, "undo groups are closed after an action")
+        }
+        /// Types over the first match of `word` in a text view, as the keyboard would.
+        func type(_ text: String, over word: String, in view: NSTextView) -> Bool {
+            let r = (view.string as NSString).range(of: word)
+            guard r.location != NSNotFound else { return false }
+            view.window?.makeFirstResponder(view)
+            view.setSelectedRange(r)
+            view.insertText(text, replacementRange: r)
+            view.breakUndoCoalescing()
+            return true
+        }
+
+        // Markdown: the switch, the markup text, panels covered while it is shown.
+        guard let (doc, editor, window, undo) = open("note.md", markdown, type: "net.daringfireball.markdown") else { return false }
+        defer { undo.removeAllActions(); doc.updateChangeCount(.changeCleared); editor.close(); doc.close() }
+        settle(window)
+        let switcher = editor.statusBar.markup
+        check(MarkupSession.available && doc.markup != nil, "Markdown opens through the shared markup core")
+        check(!switcher.isHidden && switcher.selectedSegment == 0, "Markdown file shows the Formatted | Markup switch")
+        check(!validated(editor, #selector(DocWindowController.insertTableAction(_:))).0 && validated(editor, #selector(DocWindowController.toggleBold(_:))).0,
+              "formatted Markdown offers only commands the source can express")
+        check(validated(editor, #selector(DocWindowController.toggleMarkupSourceAction(_:))) == (true, .off), "View › Markup View is available, unchecked")
+        check(saved(doc) == markdown, "an unedited Markdown file saves byte for byte")
+        switcher.selectedSegment = 1
+        _ = switcher.sendAction(switcher.action, to: switcher.target)
+        settle(window)
+        guard let pane = editor.markupSource else {
+            check(false, "Markup segment shows the markup")
+            return false
+        }
+        check(pane.textView.string == markdown && window.firstResponder === pane.textView, "Markup segment shows the file text and focuses it")
+        check(pane.scroll.frame.width > 200 && pane.scroll.frame.height > 200 && !pane.scroll.isHiddenOrHasHiddenAncestor, "markup view covers the page area")
+        check(editor.sidebar.isHidden && !editor.formatStripShown, "side panel and format bar step aside for the markup")
+        check(validated(editor, #selector(DocWindowController.toggleMarkupSourceAction(_:))) == (true, .on), "View › Markup View is checked")
+        check(!validated(editor, #selector(DocWindowController.toggleBold(_:))).0 && !validated(editor, #selector(DocWindowController.insertTableAction(_:))).0,
+              "formatting and insert commands are off while the markup is shown")
+        let headingColor = pane.textView.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        check(headingColor == .systemBlue, "markup is highlighted (heading marker)")
+
+        // Typing in the markup: pending until the formatted view comes back, then one undo step.
+        check(type("Opening", over: "First", in: pane.textView), "type in the markup")
+        check(doc.isDocumentEdited && pane.hasChanges, "a markup edit marks the document edited")
+        let pendingSave = saved(doc)
+        check(pendingSave == markdown.replacingOccurrences(of: "First", with: "Opening"), "saving applies pending markup edits verbatim")
+        gesture(undo) { editor.setMarkupSource(shown: false) }
+        settle(window)
+        check(editor.markupSource == nil && switcher.selectedSegment == 0 && !editor.sidebar.isHidden && editor.formatStripShown,
+              "Formatted segment returns with the side panel and format bar")
+        check(doc.storage.string.contains("Opening paragraph") && !doc.storage.string.contains("First"), "formatted text shows the markup edit")
+        check(saved(doc) == markdown.replacingOccurrences(of: "First", with: "Opening"), "the markup edit saves as typed")
+        undo.undo(); settle(window)
+        check(doc.storage.string.contains("First paragraph") && saved(doc) == markdown, "Undo restores the text and the original file bytes")
+        undo.redo(); settle(window)
+        check(doc.storage.string.contains("Opening paragraph") && saved(doc) == pendingSave, "Redo reapplies the markup edit")
+        undo.undo(); settle(window)
+
+        // Editing a few words in the formatted view changes only those words in the file.
+        gesture(undo) { _ = type("Final", over: "Last", in: editor.textView) }
+        check(saved(doc) == markdown.replacingOccurrences(of: "Last", with: "Final"), "formatted word edit changes only that word in the file")
+        gesture(undo) { _ = type("three", over: "two", in: editor.textView) }
+        check(saved(doc) == markdown.replacingOccurrences(of: "Last", with: "Final").replacingOccurrences(of: "* two", with: "* three"),
+              "an edit in one list item leaves the others and the comment alone")
+        // Bold adds its delimiters and nothing else.
+        let word = (editor.textView.string as NSString).range(of: "paragraph")
+        editor.textView.setSelectedRange(word)
+        gesture(undo) { editor.toggleBold(nil) }
+        let bold = saved(doc)
+        check(bold == markdown.replacingOccurrences(of: "Last", with: "Final").replacingOccurrences(of: "* two", with: "* three")
+                .replacingOccurrences(of: "First paragraph", with: "First **paragraph**"), "bold adds only its delimiters")
+        check(doc.storage.string == doc.markup?.text, "formatted text matches the core's view after bold")
+        undo.undo(); undo.undo(); undo.undo(); settle(window)
+        check(saved(doc) == markdown && !undo.canUndo, "undoing the formatted edits restores the original file")
+        undo.redo(); settle(window)
+        check(saved(doc) == markdown.replacingOccurrences(of: "Last", with: "Final"), "Redo reapplies a formatted edit")
+        undo.undo(); settle(window)
+
+        // Keyboard: characters typed in a row are one undo step; Markdown characters are escaped where needed.
+        let end = (editor.textView.string as NSString).range(of: "snake_case").location + 10
+        editor.window?.makeFirstResponder(editor.textView)
+        editor.textView.setSelectedRange(NSRange(location: end, length: 0))
+        gesture(undo) { editor.textView.insertText(" a", replacementRange: editor.textView.selectedRange()) }
+        gesture(undo) { editor.textView.insertText("*b", replacementRange: editor.textView.selectedRange()) }
+        check(saved(doc) == markdown.replacingOccurrences(of: "snake_case.", with: "snake_case a\\*b."), "typed * is escaped, nothing else changes")
+        check(editor.textView.selectedRange().location == end + 4, "caret follows the typed text")
+        undo.undo(); settle(window)
+        check(saved(doc) == markdown, "Undo removes a run of typing in one step")
+        // Enter makes a new paragraph in the source.
+        let split = (editor.textView.string as NSString).range(of: " with").location
+        editor.textView.setSelectedRange(NSRange(location: split, length: 1))
+        gesture(undo) { editor.textView.insertText("\n", replacementRange: editor.textView.selectedRange()) }
+        check(saved(doc) == markdown.replacingOccurrences(of: "paragraph with", with: "paragraph\n\nwith"), "Enter splits the paragraph in the source")
+        undo.undo(); settle(window)
+        // Heading style and list commands.
+        editor.textView.setSelectedRange(NSRange(location: (editor.textView.string as NSString).range(of: "Last").location, length: 0))
+        gesture(undo) { editor.applyParagraphStyle("Heading2") }
+        check(saved(doc) == markdown.replacingOccurrences(of: "Last   line.", with: "## Last   line."), "Heading 2 writes its marker only")
+        undo.undo(); settle(window)
+        editor.textView.setSelectedRange(NSRange(location: (editor.textView.string as NSString).range(of: "Last").location, length: 0))
+        gesture(undo) { editor.numberedListAction(nil) }
+        check(saved(doc) == markdown.replacingOccurrences(of: "Last   line.", with: "1. Last   line."), "numbered list writes its marker only")
+        undo.undo(); settle(window)
+        check(saved(doc) == markdown && doc.storage.string == doc.markup?.text, "undo returns to the original file and view")
+        // Markup view after formatted edits shows what would be saved.
+        gesture(undo) { _ = type("Final", over: "Last", in: editor.textView) }
+        editor.setMarkupSource(shown: true)
+        check(editor.markupSource?.textView.string == markdown.replacingOccurrences(of: "Last", with: "Final"), "markup view shows formatted edits as file text")
+        editor.setMarkupSource(shown: false)
+        check(undo.undoActionName != L("Edit Markup"), "an unchanged markup view adds no undo step")
+
+        // Revert/reread while the markup is shown drops the pane without applying it.
+        editor.setMarkupSource(shown: true)
+        if let p = editor.markupSource { _ = type("Gone", over: "Title", in: p.textView) }
+        try? doc.read(from: Data(markdown.utf8), ofType: "net.daringfireball.markdown")
+        check(editor.markupSource == nil && saved(doc) == markdown, "rereading the file closes the markup view without applying it")
+
+        // HTML: whole page kept, find works in the markup, Save As to another format hides the switch.
+        guard let (hdoc, heditor, hwindow, hundo) = open("page.html", html, type: "public.html") else { return false }
+        defer { hundo.removeAllActions(); hdoc.updateChangeCount(.changeCleared); heditor.close(); hdoc.close() }
+        settle(hwindow)
+        check(!heditor.statusBar.markup.isHidden && saved(hdoc) == html, "HTML page shows the switch and saves byte for byte")
+        gesture(hundo) { _ = type("delta", over: "gamma", in: heditor.textView) }
+        check(saved(hdoc) == html.replacingOccurrences(of: "gamma", with: "delta"), "HTML word edit keeps tags, classes and styles")
+        heditor.textView.setSelectedRange((heditor.textView.string as NSString).range(of: "Alpha"))
+        gesture(hundo) { heditor.toggleUnderline(nil) }
+        check(saved(hdoc) == html.replacingOccurrences(of: "gamma", with: "delta").replacingOccurrences(of: "Alpha", with: "<u>Alpha</u>"),
+              "HTML underline adds <u> around the selection only")
+        hundo.undo(); settle(hwindow)
+        heditor.setMarkupSource(shown: true)
+        settle(hwindow)
+        if let p = heditor.markupSource {
+            check(p.textView.string.contains("<p class=\"x\">Alpha <b>beta</b> delta.</p>"), "HTML markup view shows the page source")
+            heditor.findAction(nil)
+            settle(hwindow)
+            check(p.scroll.isFindBarVisible, "Find opens the find bar of the markup view")
+            check(type("Uno", over: "One", in: p.textView), "type in the HTML markup")
+        }
+        gesture(hundo) { heditor.setMarkupSource(shown: false) }
+        check(hdoc.storage.string.contains("Uno") && saved(hdoc) == html.replacingOccurrences(of: "gamma", with: "delta").replacingOccurrences(of: "One", with: "Uno"),
+              "HTML markup edit applies and saves as typed")
+        hdoc.fileType = "org.openxmlformats.wordprocessingml.document"
+        heditor.updateStatusBar()
+        check(heditor.statusBar.markup.isHidden && !validated(heditor, #selector(DocWindowController.toggleMarkupSourceAction(_:))).0,
+              "another file type has no markup view")
+
+        print("DOC markup UI regressions: \(checked - failed)/\(checked) passed")
+        return failed == 0
+    }
+}

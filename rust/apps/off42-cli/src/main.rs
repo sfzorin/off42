@@ -4,6 +4,7 @@
 //!
 //! PDF text comes from `suite42_app::pdf::lopdf_text` on every platform, so the CLI behaves the same everywhere;
 //! the Windows apps use PDFium for the same services.
+use doc42_core::markup;
 use doc42_core::rich::{Format as DocFormat, RichDocument};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -38,6 +39,11 @@ Usage:
                                     DOCX/ODT result IDs address OUT; refresh older IDs after structural edits.
                                     An object removed later in the same batch has a null output ID.
   off42 text IN                     print text (documents, sheets, slides, PDF)
+  off42 markup IN                   Markdown/HTML formatted view as JSON blocks, each character mapped to
+                                    its exact source range (UTF-16 positions)
+  off42 markup edit IN OUT          apply formatted-view commands (JSON object or array on stdin), e.g.
+                                    {\"op\":\"replaceAll\",\"find\":\"a\",\"with\":\"b\"}; only the edited
+                                    text changes in the file, its encoding is kept
   off42 info IN                     summary: kind, pages/sheets/slides, size
   off42 pdf merge OUT IN...         merge PDF files
   off42 pdf extract IN PAGES OUT [--split]   copy pages, e.g. \"1,3-5\" (reverse: \"5-3\");
@@ -91,6 +97,8 @@ fn run(args: &[String]) -> Result<()> {
         }
         ["new" | "field" | "edit", ..] => editor::run(&a),
         ["convert", input, output] => convert(Path::new(input), Path::new(output)),
+        ["markup", "edit", input, output] => markup_edit(Path::new(input), Path::new(output)),
+        ["markup", input] => markup_blocks(Path::new(input)),
         ["text", input] => {
             out!("{}", text(&mut load(Path::new(input))?)?);
             Ok(())
@@ -163,6 +171,45 @@ const FAMILIES: [(&str, &[&str]); 5] = [
 
 fn extension(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()
+}
+
+fn markup_session(path: &Path) -> Result<(markup::Session, markup::TextEncoding)> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let kind = markup::Kind::from_extension(ext).ok_or_else(|| format!("{}: not a Markdown or HTML file", path.display()))?;
+    let (text, encoding) = markup::decode(&read(path)?);
+    Ok((markup::Session::new(kind, &text), encoding))
+}
+
+fn markup_blocks(path: &Path) -> Result<()> {
+    let (session, _) = markup_session(path)?;
+    out!("{}", serde_json::to_string_pretty(session.blocks()).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn markup_edit(input: &Path, output: &Path) -> Result<()> {
+    let mut json = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut json).map_err(|e| e.to_string())?;
+    markup_apply(input, output, &json)
+}
+
+fn markup_apply(input: &Path, output: &Path, json: &str) -> Result<()> {
+    let (mut session, encoding) = markup_session(input)?;
+    let value: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("commands: {e}"))?;
+    let list = match value {
+        serde_json::Value::Array(items) => items,
+        one => vec![one],
+    };
+    let mut replaced = 0;
+    for (n, item) in list.into_iter().enumerate() {
+        let command: markup::Command = serde_json::from_value(item).map_err(|e| format!("command {}: {e}", n + 1))?;
+        let change = session.apply(&command).map_err(|e| format!("command {}: {e}", n + 1))?;
+        replaced += change.count.unwrap_or(0);
+    }
+    write(output, &markup::encode(session.source(), encoding))?;
+    if replaced > 0 {
+        out!("replaced: {replaced}");
+    }
+    Ok(())
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -553,6 +600,24 @@ mod tests {
         run_ok(&["pdf", "merge", &p("m.pdf"), &p("a.pdf"), &p("a.pdf")]);
         run_ok(&["pdf", "extract", &p("m.pdf"), "2", &p("e.pdf")]);
         assert!(info(&load(Path::new(&p("e.pdf"))).unwrap()).unwrap().contains("pages: 1"));
+    }
+
+    #[test]
+    fn markup_edits_change_only_edited_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |n: &str| dir.path().join(n);
+        let md = "---\ntitle: x\n---\n# Title\n\nFirst   para_graph.\n\n* one\n* two\n\n<!-- c -->\n[r]: http://x\n";
+        std::fs::write(p("a.md"), md).unwrap();
+        markup_apply(&p("a.md"), &p("b.md"), r#"[{"op":"replaceAll","find":"two","with":"2 * 3"},{"op":"replaceAll","find":"First","with":"Opening"}]"#).unwrap();
+        assert_eq!(std::fs::read_to_string(p("b.md")).unwrap(), md.replace("* two", "* 2 \\* 3").replace("First", "Opening"));
+        // Windows-1251 HTML keeps its encoding.
+        let html = markup::encode("<p>Привет, мир</p>\n", markup::TextEncoding::Windows1251);
+        assert!(std::str::from_utf8(&html).is_err());
+        std::fs::write(p("a.htm"), &html).unwrap();
+        markup_apply(&p("a.htm"), &p("b.htm"), r#"{"op":"replaceAll","find":"мир","with":"всем"}"#).unwrap();
+        let written = std::fs::read(p("b.htm")).unwrap();
+        assert_eq!(written, markup::encode("<p>Привет, всем</p>\n", markup::TextEncoding::Windows1251));
+        assert!(markup_apply(&p("a.md"), &p("c.md"), r#"{"op":"bogus"}"#).is_err());
     }
 
     #[test]

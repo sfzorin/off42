@@ -3519,5 +3519,10 @@
   "Indent": "縮排",
   "Paragraph and page format": "段落和頁面格式",
   "Spacing": "間距",
-  "Animations": "動畫"
+  "Animations": "動畫",
+  "Markup View": "標記視圖",
+  "Formatted": "排版效果",
+  "Formatted document": "排版後的文件",
+  "Markdown or HTML text of the file": "檔案的 Markdown 或 HTML 文字",
+  "Edit Markup": "編輯標記"
 }

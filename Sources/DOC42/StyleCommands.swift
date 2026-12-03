@@ -7,6 +7,7 @@ extension DocWindowController {
     // MARK: Applying
 
     func applyParagraphStyle(_ id: String) {
+        if markupParagraphStyle(id) { return }
         let textView = activeTextView
         guard let storage = textView.textStorage, let sheet = doc?.styles, sheet[id] != nil else { return }
         let ranges = paragraphRanges.filter { $0.length > 0 }

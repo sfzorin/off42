@@ -9,10 +9,13 @@ final class DocStatusBar: NSView {
     let words = NSTextField(labelWithString: "")
     let language = NSTextField(labelWithString: "")
     let layout = NSSegmentedControl()
+    /// Formatted | Markup, for Markdown and HTML files.
+    let markup = NSSegmentedControl(labels: [L("Formatted"), L("Markup")], trackingMode: .selectOne, target: nil, action: nil)
     let zoom = NSSlider(value: 100, minValue: 25, maxValue: 300, target: nil, action: nil)
     let zoomLabel = NSTextField(labelWithString: "100%")
     var onZoom: ((CGFloat) -> Void)?
     var onLayout: ((PagedView.ViewMode) -> Void)?
+    var onMarkup: ((Bool) -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -37,6 +40,16 @@ final class DocStatusBar: NSView {
         layout.segmentStyle = .texturedRounded
         layout.target = self
         layout.action = #selector(layoutChanged(_:))
+        markup.selectedSegment = 0
+        markup.controlSize = .mini
+        markup.segmentStyle = .texturedRounded
+        markup.font = .systemFont(ofSize: 10)
+        markup.setToolTip(L("Formatted document"), forSegment: 0)
+        markup.setToolTip(L("Markdown or HTML text of the file"), forSegment: 1)
+        markup.identifier = NSUserInterfaceItemIdentifier("DOC42.markupSwitch")
+        markup.target = self
+        markup.action = #selector(markupChanged(_:))
+        markup.isHidden = true
         zoom.controlSize = .mini
         zoom.target = self
         zoom.action = #selector(zoomChanged(_:))
@@ -44,7 +57,7 @@ final class DocStatusBar: NSView {
         zoomLabel.alignment = .right
         let left = NSStackView(views: [words, language])
         left.spacing = 18
-        let right = NSStackView(views: [layout, zoom, zoomLabel])
+        let right = NSStackView(views: [markup, layout, zoom, zoomLabel])
         right.spacing = 8
         for v in [left, right] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -84,6 +97,10 @@ final class DocStatusBar: NSView {
         onZoom?(z)
     }
 
+    @objc private func markupChanged(_ sender: NSSegmentedControl) {
+        onMarkup?(sender.selectedSegment == 1)
+    }
+
     @objc private func layoutChanged(_ sender: NSSegmentedControl) {
         onLayout?(PagedView.ViewMode(rawValue: sender.selectedSegment) ?? .single)
     }
@@ -115,6 +132,7 @@ extension DocWindowController {
         }
         statusBar.setZoom(scroller.magnification)
         statusBar.layout.selectedSegment = paged.viewMode.rawValue
+        syncMarkupControls()
     }
 
     @objc func toggleStatusBarAction(_ sender: Any?) {

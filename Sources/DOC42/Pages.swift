@@ -981,6 +981,20 @@ final class PageCard: NSView {
 /// the format painter applies on mouse up.
 final class PageTextView: NSTextView {
     private var editor: DocWindowController? { window?.windowController as? DocWindowController }
+    /// An input method is composing (marked text may not exist yet when its first change is checked).
+    var composing = false
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        composing = true
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if !hasMarkedText() { composing = false; editor?.markupReconcile() }
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        composing = false
+        editor?.markupReconcile()
+    }
 
     override func performTextFinderAction(_ sender: Any?) {
         if let editor { editor.performFinderAction(sender) } else { super.performTextFinderAction(sender) }

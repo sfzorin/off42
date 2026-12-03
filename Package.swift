@@ -1,11 +1,18 @@
 // swift-tools-version:5.9
 import PackageDescription
+import Foundation
 
 // App extensions start in NSExtensionMain instead of main.
 let extensionEntry = ["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"]
 
 // Distribution builds use scripts/build-mac.sh to link the shared Rust image codec.
 let imageLibrary = Context.environment["OFF42_MAC_IMAGE_LIBRARY"]
+
+// DOC42 edits Markdown and HTML through the shared Rust document core (scripts/build-mac.sh builds it). Without the
+// library DOC42 still builds, and converts Markdown/HTML on opening instead of editing their source.
+let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
+let markupLibrary = Context.environment["OFF42_MAC_MARKUP_LIBRARY"]
+    ?? ["\(packageRoot)/rust/target/mobile-release/libdoc42_core.a"].first { FileManager.default.fileExists(atPath: $0) }
 
 // Suite42: PDF42, DOC42, XLS42, IMG42, PPT42, SCN42. Every app shares Kit42 (menus, toolbar, look, localization).
 let package = Package(
@@ -32,7 +39,10 @@ let package = Package(
         .executableTarget(name: "production42audit", dependencies: ["Kit42"], path: "Tests/ProductionTests"),
         .executableTarget(name: "PDF42", dependencies: ["Kit42"], path: "Sources/PDF42"),
         .executableTarget(name: "XLS42", dependencies: ["Kit42"], path: "Sources/XLS42"),
-        .executableTarget(name: "DOC42", dependencies: ["Kit42"], path: "Sources/DOC42"),
+        .systemLibrary(name: "COff42Markup", path: "Sources/COff42Markup"),
+        .executableTarget(name: "DOC42", dependencies: markupLibrary == nil ? ["Kit42"] : ["Kit42", "COff42Markup"], path: "Sources/DOC42",
+                          swiftSettings: markupLibrary == nil ? [] : [.define("OFF42_MAC_MARKUP_CORE")],
+                          linkerSettings: markupLibrary.map { [.unsafeFlags([$0])] } ?? []),
         .systemLibrary(name: "COff42Image", path: "Sources/COff42Image"),
         .executableTarget(name: "IMG42", dependencies: imageLibrary == nil ? ["Kit42"] : ["Kit42", "COff42Image"],
                           path: "Sources/IMG42", swiftSettings: imageLibrary == nil ? [] : [.define("OFF42_MAC_IMAGE_CORE")],

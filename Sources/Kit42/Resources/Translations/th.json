@@ -3519,5 +3519,10 @@
   "Indent": "การเยื้อง",
   "Paragraph and page format": "รูปแบบย่อหน้าและหน้า",
   "Spacing": "ระยะห่าง",
-  "Animations": "ภาพเคลื่อนไหว"
+  "Animations": "ภาพเคลื่อนไหว",
+  "Markup View": "มุมมองมาร์กอัป",
+  "Formatted": "จัดรูปแบบแล้ว",
+  "Formatted document": "เอกสารที่จัดรูปแบบแล้ว",
+  "Markdown or HTML text of the file": "ข้อความ Markdown หรือ HTML ของไฟล์",
+  "Edit Markup": "แก้ไขมาร์กอัป"
 }

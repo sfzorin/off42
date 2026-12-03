@@ -3519,5 +3519,10 @@
   "Indent": "Sangría",
   "Paragraph and page format": "Formato de párrafo y página",
   "Spacing": "Espaciado",
-  "Animations": "Animaciones"
+  "Animations": "Animaciones",
+  "Markup View": "Vista de marcado",
+  "Formatted": "Con formato",
+  "Formatted document": "Documento con formato",
+  "Markdown or HTML text of the file": "Texto Markdown o HTML del archivo",
+  "Edit Markup": "Editar marcado"
 }

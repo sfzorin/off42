@@ -27,6 +27,13 @@ enum CLI {
 
     static func save(_ doc: TextDocument, _ path: String) throws {
         let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        // A Markdown/HTML file saved as its own format writes its source: only edited text differs from the input.
+        if let session = doc.markup, TextDocument.markupKind(ext == "htm" ? "html" : ext) == session.kind {
+            let data = doc.encode(session.source)
+            try data.write(to: URL(fileURLWithPath: path))
+            print("\(ext): \(data.count) bytes")
+            return
+        }
         let data = ext == "epub" ? try doc.epubData() : ext == "pdf" ? doc.pdfData() : ext == "md" ? doc.markdownData() : try doc.exportData(TextDocument.documentType(for: ext == "doc" ? "com.microsoft.word.doc" : ext))
         try data.write(to: URL(fileURLWithPath: path))
         print("\(ext): \(data.count) bytes")
@@ -64,7 +71,20 @@ enum CLI {
         if let a = arg("--replace", 4) {
             let doc = try open(a[0])
             let o = FindOptions(matchCase: args.contains("--case"), wholeWords: args.contains("--words"), regex: args.contains("--regex"))
-            let n = TextSearch.replaceAll(doc.storage, find: a[2], with: a[3], o)
+            var n = 0
+            if let session = doc.markup {
+                // Markdown/HTML: matches in the formatted text, replaced in the source by the core.
+                guard let re = TextSearch.expression(a[2], o) else { throw CocoaError(.formatting) }
+                let text = session.text
+                let matches = re.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).filter { $0.range.length > 0 }
+                for m in matches.reversed() {
+                    let with = TextSearch.replacement(m, in: text, template: a[3], re, o)
+                    _ = try session.apply(["op": "replace", "from": m.range.location, "to": NSMaxRange(m.range), "text": with])
+                }
+                n = matches.count
+            } else {
+                n = TextSearch.replaceAll(doc.storage, find: a[2], with: a[3], o)
+            }
             print("replaced \(n)")
             try save(doc, a[1])
             return true

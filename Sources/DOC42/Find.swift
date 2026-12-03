@@ -23,7 +23,8 @@ final class PagedFinderClient: NSObject, NSTextFinderClient {
     func scrollRangeToVisible(_ range: NSRange) { editor.paged.textView(at: range.location)?.scrollRangeToVisible(range) }
 
     func shouldReplaceCharacters(inRanges ranges: [NSValue], with strings: [String]) -> Bool {
-        tv.shouldChangeText(inRanges: ranges, replacementStrings: strings)
+        if let handled = editor.markupShouldChange(tv, ranges: ranges, strings: strings) { return handled }
+        return tv.shouldChangeText(inRanges: ranges, replacementStrings: strings)
     }
 
     func replaceCharacters(in range: NSRange, with string: String) { tv.textStorage?.replaceCharacters(in: range, with: string) }
@@ -94,6 +95,10 @@ enum TextSearch {
         let matches = re.matches(in: s, range: scope ?? NSRange(location: 0, length: storage.length)).filter { $0.range.length > 0 }
         guard !matches.isEmpty else { return 0 }
         let strings = matches.map { replacement($0, in: s, template: template, re, o) }
+        if let textView, let editor = textView.window?.windowController as? DocWindowController,
+           editor.markupShouldChange(textView, ranges: matches.map { NSValue(range: $0.range) }, strings: strings) != nil {
+            return matches.count   // a Markdown/HTML document: replaced in its source
+        }
         if let textView, !textView.shouldChangeText(inRanges: matches.map { NSValue(range: $0.range) }, replacementStrings: strings) { return 0 }
         storage.beginEditing()
         for (m, r) in zip(matches, strings).reversed() { storage.replaceCharacters(in: m.range, with: r) }
@@ -236,10 +241,18 @@ extension DocWindowController {
         return finder.validateAction(action)
     }
 
-    @objc func findReplaceAction(_ sender: Any?) { FindReplacePanel.shared.show(for: self) }
+    @objc func findReplaceAction(_ sender: Any?) {
+        if let pane = markupSource { pane.find(.showReplaceInterface); return }
+        FindReplacePanel.shared.show(for: self)
+    }
 
-    @objc func findNextAction(_ sender: Any?) { finder.performAction(.nextMatch) }
-    @objc func findPreviousAction(_ sender: Any?) { finder.performAction(.previousMatch) }
-    @objc func useSelectionForFindAction(_ sender: Any?) { finder.performAction(.setSearchString) }
-    @objc func showReplaceBarAction(_ sender: Any?) { finder.performAction(.showReplaceInterface) }
+    @objc func findNextAction(_ sender: Any?) { findCommand(.nextMatch) }
+    @objc func findPreviousAction(_ sender: Any?) { findCommand(.previousMatch) }
+    @objc func useSelectionForFindAction(_ sender: Any?) { findCommand(.setSearchString) }
+    @objc func showReplaceBarAction(_ sender: Any?) { findCommand(.showReplaceInterface) }
+
+    /// Find commands search the markup text while it is shown.
+    private func findCommand(_ action: NSTextFinder.Action) {
+        if let pane = markupSource { pane.find(action) } else { finder.performAction(action) }
+    }
 }

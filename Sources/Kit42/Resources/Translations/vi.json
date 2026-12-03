@@ -3519,5 +3519,10 @@
   "Indent": "Thụt lề",
   "Paragraph and page format": "Định dạng đoạn và trang",
   "Spacing": "Khoảng cách",
-  "Animations": "Hiệu ứng động"
+  "Animations": "Hiệu ứng động",
+  "Markup View": "Chế độ xem mã đánh dấu",
+  "Formatted": "Đã định dạng",
+  "Formatted document": "Tài liệu đã định dạng",
+  "Markdown or HTML text of the file": "Văn bản Markdown hoặc HTML của tệp",
+  "Edit Markup": "Sửa mã đánh dấu"
 }
