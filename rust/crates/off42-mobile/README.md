@@ -5,9 +5,7 @@ iPadOS/iOS (phase 6). See [ARCHITECTURE.md](../../../ARCHITECTURE.md), decisions
 
 ## API
 
-The capability set is the web version's. Every exported function calls the plain Rust API of
-[`off42-wasm`](../off42-wasm) (on native targets that crate is an ordinary library; its wasm-bindgen exports exist only
-for wasm32) and returns typed records instead of JSON. Bytes in, bytes out; no paths, network or threads.
+Android and iPadOS use `suite42_app::office` through UniFFI. The browser uses the same Rust services through its WebAssembly binding. Mobile calls accept in-memory bytes and return typed records or output bytes. Each host owns file access, presentation and scheduling.
 
 | Area | Functions |
 | --- | --- |
@@ -24,9 +22,7 @@ Errors are `Off42Error` (Kotlin `Off42Exception`, Swift `Off42Error`): `Unsuppor
 message. Calls are synchronous; clients run them off the UI thread. Seeds are `u64` supplied by the client from a
 secure random source.
 
-Nothing is duplicated: the web, Android and iOS clients run the same off42-wasm functions. Moving that shared layer
-into a crate of its own (for example `off42-api`) would change the source hash that `web/scripts/site-build.mjs`
-checks for the published web app, so it is left for a change that also republishes `website/public/app`.
+The native editing UI creates a blank Office file with `office_blank`, reads a paragraph, spreadsheet cell or slide with `office_read`, and writes it with `office_write`. File contents, formula input, speaker notes and source package handling come from the portable editor.
 
 ## Building
 

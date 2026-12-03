@@ -46,12 +46,10 @@ impl Options {
         };
 
         let size = app
-            .pptx_source
-            .as_ref()
+            .pptx_source()
             .map(|source| source.size_points())
             .or_else(|| {
-                app.odp_source
-                    .as_ref()
+                app.odp_source()
                     .and_then(|source| source.size_points())
             })
             .unwrap_or((720.0, 405.0));

@@ -2,6 +2,7 @@ package cc.off42.office.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -61,7 +62,7 @@ fun SpreadsheetViewer(viewModel: Off42ViewModel, file: OpenedFile, workbook: Wor
                 Text(stringResource(R.string.sheet_values_csv))
             }
         }) { viewModel.saveAs(file, it) }
-        if (workbook.readOnly) Note(stringResource(R.string.sheet_read_only))
+        if (workbook.readOnly) Note(stringResource(if (file.extension == "xls") R.string.sheet_read_only else R.string.sheet_signed_read_only))
         if (sheet.truncated) Note(stringResource(R.string.sheet_truncated, MAX_ROWS, MAX_COLS))
         if (workbook.sheets.size > 1) {
             PrimaryScrollableTabRow(selectedTabIndex = current, edgePadding = 8.dp) {
@@ -71,8 +72,8 @@ fun SpreadsheetViewer(viewModel: Off42ViewModel, file: OpenedFile, workbook: Wor
                 }
             }
         }
-        val grid = remember(file.id, current) { sheetGrid(sheet) }
-        SheetGrid(grid, Modifier.weight(1f))
+        val grid = remember(file.bytes, current) { sheetGrid(sheet) }
+        SheetGrid(grid, Modifier.weight(1f), if (workbook.readOnly) null else { row, col -> viewModel.edit(file.id, current, columnName(col) + (row + 1)) })
     }
 }
 
@@ -88,7 +89,7 @@ private fun Note(text: String) {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SheetGrid(grid: List<Array<String>>, modifier: Modifier) {
+private fun SheetGrid(grid: List<Array<String>>, modifier: Modifier, select: ((Int, Int) -> Unit)?) {
     val horizontal = rememberScrollState()
     val columns = grid.firstOrNull()?.size ?: 0
     val headerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -108,7 +109,7 @@ private fun SheetGrid(grid: List<Array<String>>, modifier: Modifier) {
                 Row(Modifier.horizontalScroll(horizontal)) {
                     row.forEachIndexed { c, text ->
                         GridCell(text, CellWidth, header = false, line = line, end = looksNumeric(text),
-                            modifier = Modifier.testTag("cell-$r-$c"))
+                            modifier = Modifier.testTag("cell-$r-$c").then(if (select == null) Modifier else Modifier.clickable { select(r, c) }))
                     }
                 }
             }

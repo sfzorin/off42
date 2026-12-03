@@ -40,6 +40,12 @@ enum CLI {
                 let deck = try load(rest[0])
                 try save(deck, rest[1])
                 print("converted: \(rest[1]) (\(deck.slides.count) slides)")
+            case "--set-notes":
+                guard rest.count == 4, let slide = Int(rest[2]), slide > 0 else { usage(); return true }
+                var deck = try load(rest[0])
+                guard slide <= deck.slides.count else { throw DeckError.invalid("Slide index out of range") }
+                deck.slides[slide - 1].notes = rest[3]
+                try save(deck, rest[1])
             case "--export":
                 guard rest.count >= 2 else { usage(); return true }
                 let deck = try load(rest[0])
@@ -81,6 +87,7 @@ enum CLI {
         PPT42 --info file.pptx|odp …
         PPT42 --export in.pptx out.pdf [--notes] [--hidden] | out-dir [--jpeg] [--width 1920] | out.rtf | out.md | out.mp4 [--seconds 5] [--width 1920]
         PPT42 --convert in.pptx out.odp (and back)
+        PPT42 --set-notes input output slide-number text
         PPT42 --demo out.pptx|odp
         """)
         status = 2
@@ -137,12 +144,29 @@ enum DeckIO {
         let e = ext.lowercased()
         if e == "ppt" || e == "pps" || e == "pot" || data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) { throw DeckError.legacyPPT }
         var deck: Deck
-        if e == "odp" || e == "otp" || isODF(data) { deck = try ODPReader.read(data) } else { deck = try PPTXReader.read(data) }
+        let package = try ZipArchive(data: data)
+        let format: String
+        let mime = package.string("mimetype")
+        if mime?.contains("opendocument.presentation") == true ||
+            (mime == nil && package["[Content_Types].xml"] == nil && ["odp", "otp"].contains(e)) {
+            format = (mime?.contains("template") ?? (e == "otp")) ? "otp" : "odp"
+            deck = try ODPReader.read(data)
+        } else {
+            format = package.string("[Content_Types].xml")?.contains("presentationml.template.main+xml") == true ? "potx" : "pptx"
+            deck = try PPTXReader.read(data)
+        }
         deck.normalizeIDs()
+        deck.packageSource = try OfficePackageSource(original: data, format: format, projection: project(deck, ext: format))
         return deck
     }
 
     static func write(_ deck: Deck, ext: String) throws -> Data {
+        let format = ext.lowercased()
+        let bytes = try project(deck, ext: format)
+        return try deck.packageSource?.saving(bytes, as: format) ?? bytes
+    }
+
+    private static func project(_ deck: Deck, ext: String) throws -> Data {
         var d = deck
         d.pruneMedia()
         switch ext.lowercased() {

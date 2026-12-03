@@ -13,11 +13,11 @@ impl Default for Settings {
     }
 }
 fn path() -> Option<std::path::PathBuf> {
-    std::env::var_os("APPDATA").map(|p| {
-        std::path::PathBuf::from(p)
-            .join("SCN42")
-            .join("ocr-settings.txt")
-    })
+    #[cfg(windows)]
+    let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?);
+    #[cfg(not(windows))]
+    let dir = suite42_app::storage::local_data()?;
+    Some(dir.join("SCN42").join("ocr-settings.txt"))
 }
 pub fn load() -> Settings {
     path().and_then(|p| read(&p).ok()).unwrap_or_default()

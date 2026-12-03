@@ -46,6 +46,10 @@
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
                 <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/png" />
+                <data android:mimeType="image/jpeg" />
+                <data android:mimeType="image/bmp" />
+                <data android:mimeType="image/webp" />
             </intent-filter>
             <!-- Files shared to OFF42 from other apps. -->
             <intent-filter>
@@ -66,6 +70,10 @@
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
                 <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/png" />
+                <data android:mimeType="image/jpeg" />
+                <data android:mimeType="image/bmp" />
+                <data android:mimeType="image/webp" />
             </intent-filter>
         </activity>
 

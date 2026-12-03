@@ -106,7 +106,18 @@ final class TextDocument: NSDocument {
         signatureState.load(url)
     }
 
+    private var packageSource: OfficePackageSource?
+
     override func read(from data: Data, ofType typeName: String) throws {
+        try readContents(data, ofType: typeName)
+        let type = Self.documentType(for: typeName)
+        packageSource = nil
+        if type == .openDocument || type == .officeOpenXML {
+            packageSource = try OfficePackageSource(original: data, format: type.rawValue, projection: renderData(type))
+        }
+    }
+
+    private func readContents(_ data: Data, ofType typeName: String) throws {
         if Self.isEPUB(typeName) {
             let text = try EPUBFormat.read(data)
             applyImportedSettings(DocxStyles.Extras())
@@ -228,6 +239,11 @@ final class TextDocument: NSDocument {
 
     func exportData(_ type: NSAttributedString.DocumentType) throws -> Data {
         commitPendingEdits()
+        let bytes = try renderData(type)
+        return try packageSource?.saving(bytes, as: type.rawValue) ?? bytes
+    }
+
+    private func renderData(_ type: NSAttributedString.DocumentType) throws -> Data {
         if type == .plain { return encode(Notes.flatten(Fields.flatten(Revisions.accepted(storage), info: fieldInfo)).string) }
         if type == .officeOpenXML {
             var o = DocxWriter.Options()

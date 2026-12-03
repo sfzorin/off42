@@ -1,5 +1,5 @@
 // A static server that mimics how off42.cc serves the web app: the build is mounted at /app/ and every response
-// carries the headers that website/public/_headers assigns to its path (Cloudflare semantics: all matching rules
+// carries the headers that the supplied hosting configuration assigns to its path (Cloudflare semantics: all matching rules
 // apply in file order, a repeated header is joined with ", ", "! Name" removes what earlier rules added). The
 // site's Content-Security-Policy header is therefore enforced together with the policy in the page's own <meta>.
 import { createServer } from 'node:http';
@@ -7,7 +7,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join, normalize, extname } from 'node:path';
 
 const TYPES = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm',
+  '.ico': 'image/x-icon', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm',
   '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
 };
 
@@ -43,11 +43,6 @@ export async function serveApp(dir, headersFile) {
   const headersFor = parseHeaders(await readFile(headersFile, 'utf8'));
   const server = createServer(async (request, response) => {
     const path = decodeURIComponent(new URL(request.url, 'http://x').pathname);
-    if (path === '/favicon.ico' || path === '/assets/favicon.svg') {
-      const icon = new URL('../../website/public' + path, import.meta.url);
-      response.writeHead(200, {'content-type':path.endsWith('.svg')?'image/svg+xml':'image/x-icon'});
-      return response.end(await readFile(icon));
-    }
     if (!path.startsWith('/app/')) {
       response.writeHead(path === '/app' ? 307 : 404, path === '/app' ? { Location: '/app/' } : {});
       return response.end();

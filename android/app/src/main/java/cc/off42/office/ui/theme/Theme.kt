@@ -7,7 +7,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// The off42 brand (website/public/assets/favicon.svg): deep green, cream paper and a warm orange accent.
+// The off42 brand (web/public/favicon.svg): deep green, cream paper and a warm orange accent.
 private val Green = Color(0xFF173B30)
 private val GreenLight = Color(0xFF2F6B57)
 private val Cream = Color(0xFFFFF9EF)

@@ -1,12 +1,12 @@
 // Headless browser test of the production build: serves it at /app/ with the headers off42.cc sends
-// (website/public/_headers, including the site's Content-Security-Policy), drives the page in headless Chromium
+// (the hosting headers, including Content-Security-Policy), drives the page in headless Chromium
 // (Playwright) and checks the loading screen, the app shell (drawer, language menu, help, home screens with recent
 // files), every editor through its menus and toolbar (documents, spreadsheets, presentations, PDF), conversions and
 // downloads, printing, creating and editing documents and spreadsheets (typing, styles, formulas, rows, Undo/Redo,
 // Edited/Saved, downloads checked by reopening them through the engine), the tool screens (labels & codes, signatures & stamps), languages and right-to-left layout,
 // the dark theme and the phone layout, and that the page makes no request outside its own origin.
-// Run after `npm run build`; pass `--dir ../website/public/app` to test the copy published on the site,
-// `--url <app URL>` to test an app served elsewhere (for example `npx wrangler dev` in website/), and
+// Run after `npm run build`; pass `--dir release/app` to test the copy published on the site,
+// `--url <app URL>` to test an app served elsewhere (for example `npx wrangler dev` in the site checkout), and
 // `--screenshots <dir>` to save screenshots of the main screens.
 // CHROMIUM_PATH may point at an existing headless Chromium; otherwise Playwright's own build is used
 // (`npx playwright install chromium`).
@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { serveApp } from './serve.mjs';
 import { chromium } from 'playwright';
+import { checkChatButton, checkDocumentChat } from './assistant-chat.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = join(root, 'test', 'fixtures');
@@ -24,7 +25,7 @@ const dir = resolve(arg('--dir') ?? join(root, 'dist'));
 const shots = arg('--screenshots') ? resolve(arg('--screenshots')) : undefined;
 if (shots) mkdirSync(shots, { recursive: true });
 const server = arg('--url') ? { origin: new URL(arg('--url')).origin, close: async () => {} }
-  : await serveApp(dir, join(root, '..', 'website', 'public', '_headers'));
+  : await serveApp(dir, arg('--headers') ?? join(root, 'test/fixtures/hosting-headers'));
 const origin = server.origin;
 const app = arg('--url') ?? `${origin}/app/`;
 console.log(`testing ${app}${arg('--url') ? '' : ` (serving ${dir})`}`);
@@ -640,15 +641,52 @@ try {
     await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   });
 
-  await step('PDF: a summary page instead of a placeholder, a one-line note and a toggleable side panel', async () => {
+  await step('edit imported slides, preserve embedded artwork, undo, add a slide and reopen the saved deck', async () => {
+    await open('presentations', 'slide-picture.pptx');
+    await opened('presentations', 'slide-picture.pptx');
+    const image = page.locator('#presentations .slide-stage img').first();
+    await image.waitFor();
+    await page.waitForFunction(() => document.querySelector('#presentations .slide-stage img')?.naturalWidth > 0);
+    const src = await image.getAttribute('src');
+    const edit = () => page.click('#presentations .toolbar button[aria-label="Edit"]');
+    const dialog = page.locator('dialog.slide-edit-dialog');
+    await edit();
+    await dialog.locator('input').fill('Снимок на слайде');
+    await dialog.locator('textarea').last().fill('Проверка иллюстрации');
+    await dialog.locator('[type="submit"]').click();
+    await dialog.waitFor({state:'detached'});
+    assert.equal(await image.getAttribute('src'), src);
+    await menu('presentations', ['Edit', 'Undo']);
+    await page.waitForFunction(() => !document.querySelector('#presentations .notes-text')?.textContent.includes('Проверка иллюстрации'));
+    await menu('presentations', ['Edit', 'Redo']);
+    await page.waitForSelector('#presentations .notes-text:text-is("Проверка иллюстрации")');
+    await shoot(page, 'presentation-picture');
+    const count = await page.locator('#presentations .thumb').count();
+    await page.click('#presentations .toolbar button[aria-label="Add slide"]');
+    await dialog.locator('input').fill('Последний слайд');
+    await dialog.locator('[type="submit"]').click();
+    await dialog.waitFor({state:'detached'});
+    const pptx = await downloadAs('presentations','Microsoft PowerPoint');
+    await open('presentations', 'edited-artwork.pptx', pptx.bytes);
+    await opened('presentations', 'edited-artwork.pptx');
+    assert.equal(await page.locator('#presentations .thumb').count(), count + 1);
+    assert.equal(await image.getAttribute('src'), src);
+    await page.locator('#presentations .thumb').last().click();
+    await page.waitForSelector('#presentations .slide-stage h2:text-is("Последний слайд")');
+  });
+
+  await step('PDF: real page pixels, navigation and a toggleable side panel', async () => {
     await go('pdf');
     await open('pdf', 'sample.pdf');
     await opened('pdf', 'sample.pdf');
-    await page.waitForSelector('#pdf .summary-page h1:text-is("Quarterly report")');
-    assert.equal(await page.textContent('#pdf .summary-page .facts dd'), '2');
-    assert.equal(await page.textContent('#pdf .summary-page .tree > li > ul > li'), 'Revenue', 'nested bookmark');
-    assert.equal(await page.locator('#pdf .canvas-note').count(), 1);
-    assert.equal(await page.locator('text=Coming soon').count(), 0);
+    await page.waitForSelector('#pdf .pdf-canvas[aria-busy="false"] canvas:visible');
+    const pixels = () => page.locator('#pdf .pdf-paper').evaluate(canvas => canvas.toDataURL());
+    const first = await pixels();
+    assert.equal(await page.textContent('#pdf .pdf-position'), '1 / 2');
+    await page.locator('#pdf .pdf-position + button').click();
+    await page.waitForSelector('#pdf .pdf-canvas[aria-busy="false"] canvas:visible');
+    assert.equal(await page.textContent('#pdf .pdf-position'), '2 / 2');
+    assert.notEqual(await pixels(), first, 'second page renders different pixels');
     await page.waitForSelector('#pdf .pdf-panel .facts dd:text-is("OFF42 test")');
     await shoot(page, '09-pdf');
     await page.click('#pdf .panel-tab[data-section="bookmarks"]');
@@ -663,12 +701,33 @@ try {
     await menu('pdf', ['View', 'Document details']);
     await page.waitForSelector('#pdf .pdf-panel');
     await page.click('#pdf .menubar-item:text-is("File")');
-    assert.equal(await page.locator('.menu .menu-item:has-text("Download as")').isDisabled(), true, 'no conversions for PDF');
-    assert.equal(await page.locator('.menu .menu-item:has-text("Print")').count(), 0, 'no print without page rendering');
+    assert.equal(await page.locator('.menu .menu-item:has-text("Download as")').isEnabled(), true);
+    assert.equal(await page.locator('.menu .menu-item:has-text("Print")').count(), 0, 'native PDF printing is separate from canvas preview');
     await page.keyboard.press('Escape');
     const pdf = await downloadBytes(() => page.click('#pdf .download-pill'));
     assert.equal(pdf.name, 'sample.pdf');
     assert.equal(pdf.bytes.subarray(0, 4).toString(), '%PDF');
+    const source = readFileSync(join(root,'../rust/apps/pdf42/fixtures/page-export.pdf'));
+    await open('pdf','export-pages.pdf',source);
+    await opened('pdf','export-pages.pdf');
+    const paper = page.locator('#pdf canvas.pdf-paper');
+    await page.waitForSelector('#pdf .pdf-canvas[aria-busy="false"] canvas:visible');
+    const initial = await paper.evaluate(c => [c.width,c.height]);
+    await page.click('#pdf .toolbar button[aria-label="Rotate clockwise"]');
+    await page.waitForFunction(() => { const c=document.querySelector('#pdf canvas'); return !c.hidden && c.width > c.height; });
+    await menu('pdf',['Edit','Undo']);
+    await page.waitForFunction(() => { const c=document.querySelector('#pdf canvas'); return !c.hidden && c.width < c.height; });
+    await menu('pdf',['Edit','Redo']);
+    await page.waitForFunction(() => { const c=document.querySelector('#pdf canvas'); return !c.hidden && c.width > c.height; });
+    const rotated = await downloadBytes(() => page.click('#pdf .download-pill'));
+    assert.ok(!rotated.bytes.equals(source));
+    const single = await downloadAs('pdf','Save current page as PDF');
+    await open('pdf',single.name,single.bytes);
+    await opened('pdf',single.name);
+    await page.waitForSelector('#pdf .pdf-canvas[aria-busy="false"] canvas:visible');
+    assert.equal(await page.textContent('#pdf .pdf-position'), '1 / 1');
+    const result = await paper.evaluate(c => [c.width,c.height]);
+    assert.ok(initial[1] > initial[0] && result[0] > result[1]);
     await menu('pdf', ['File', 'Close']);
     await page.waitForSelector('#pdf .recent-row:has-text("sample.pdf")');
   });
@@ -748,6 +807,12 @@ try {
     assert.equal(png.bytes.subarray(1, 4).toString(), 'PNG');
   });
 
+  await step('document chat writes a poem, remembers a follow-up, and clears history for a new file or withdrawn consent', async () => {
+    const doc = await newPage();
+    try { await checkDocumentChat(doc, { app, ready, shoot }); }
+    finally { await doc.context().close(); }
+  });
+
   await step('assistant consent, local tools, formula export and one Undo for a multi-turn edit', async () => {
     await page.goto(app+'en/spreadsheets/');
     await ready(page);
@@ -772,6 +837,7 @@ try {
     });
     await page.route('**/app/challenge/?*',route=>route.fulfill({contentType:'text/html',body:'<script>parent.postMessage({off42Challenge:"fixture-token"},location.origin)</script>'}));
     await page.click('#spreadsheets .blank-tile');
+    await checkChatButton(page, 'spreadsheets');
     await page.getByRole('button',{name:'File assistant',exact:true}).click();
     assert.equal(apiCalls,0,'no assistant requests before consent');
     await page.getByRole('button',{name:'Agree and continue'}).click();
@@ -852,7 +918,7 @@ try {
   await step('image editor: rotate a landscape image, undo and reopen the exported JPEG', async () => {
     await page.goto(app+'ru/images/');
     await ready(page);
-    await open('images','landscape.jpg',readFileSync(join(root,'../website/public/assets/og-image.jpg')));
+    await open('images','landscape.jpg',readFileSync(join(root,'test/fixtures/landscape.jpg')));
     await page.waitForSelector('#images .image-stage img');
     assert.equal(await page.textContent('#images .slide-position'),'1200 × 630');
     await page.getByRole('button',{name:'Повернуть по часовой стрелке'}).click();
@@ -860,6 +926,11 @@ try {
     await page.getByRole('button',{name:'Отменить',exact:true}).click();
     await page.waitForSelector('#images .slide-position:text-is("1200 × 630")');
     await page.getByRole('button',{name:'Повторить',exact:true}).click();
+    await page.waitForSelector('#images .slide-position:text-is("630 × 1200")');
+    await page.getByRole('button',{name:'Повернуть влево',exact:true}).click();
+    await page.waitForSelector('#images .slide-position:text-is("1200 × 630")');
+    await page.getByRole('button',{name:'Отразить по вертикали',exact:true}).click();
+    await page.getByRole('button',{name:'Повернуть по часовой стрелке',exact:true}).click();
     await page.waitForSelector('#images .slide-position:text-is("630 × 1200")');
     await shoot(page,'image-editor-ru');
     const jpg=await downloadBytes(()=>page.click('#images .download-pill'));
@@ -976,6 +1047,13 @@ try {
     assert.ok(more.width >= 44 && more.height >= 44);
     const toolbar = await phone.locator('#documents .toolbar').boundingBox();
     assert.ok(toolbar.y + toolbar.height >= 843 && toolbar.height >= 56, `toolbar at the bottom ${JSON.stringify(toolbar)}`);
+    const chatButton = await checkChatButton(phone, 'documents');
+    await clearOf(phone, '#documents .assistant-launcher', '#documents .toolbar');
+    await chatButton.tap();
+    await phone.getByRole('dialog', {name:'File assistant'}).waitFor();
+    const panel = await phone.locator('#documents .assistant-dialog').boundingBox();
+    assert.ok(panel.x >= 0 && panel.y >= 0 && panel.x + panel.width <= 391 && panel.y + panel.height <= toolbar.y + 1);
+    await phone.getByRole('button', {name:'Close assistant'}).tap();
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
     await shoot(phone, '18-phone-document');
     await phone.click('#documents .overflow-button');

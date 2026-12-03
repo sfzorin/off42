@@ -4,15 +4,17 @@
 //! item list, plain text, table cells, RGBA image, canvas scenes, commands, input forms and
 //! Save As formats. The window follows the suite's shared web design (home screen, title row
 //! with menu bar, one toolbar strip, paper canvas, sheet tabs, slide strip, snackbar). Rich
-//! text pages, printing, scanners and Windows-only dialogs are not available here.
+//! text pages, printing and Windows-only dialogs are not available here.
 use suite42_app::{App, FileFormat};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use suite42_core::session::{publish_bundle, FileIdentity};
 
+mod document_body;
 mod files;
 mod icons;
 mod scene;
+mod pdf_page;
 mod theme;
 mod ui;
 pub use ui::Host;

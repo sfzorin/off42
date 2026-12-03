@@ -2,49 +2,13 @@ name: Web
 on:
   push:
     branches: ['main']
-    paths: ['web/**', 'rust/**', 'website/**', 'assistant/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'rust/**', 'assistant/**', 'scripts/check-office-interop.mjs', 'scripts/tests/office-package.py', '.github/workflows/web.yml']
   pull_request:
-    paths: ['web/**', 'rust/**', 'website/**', 'assistant/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'rust/**', 'assistant/**', 'scripts/check-office-interop.mjs', 'scripts/tests/office-package.py', '.github/workflows/web.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  # off42.cc serves a committed build of the app (website/public/app): Cloudflare's build cannot compile Rust.
-  # Fails when web/ or the off42-wasm crate changed without republishing (sh web/scripts/publish-to-site.sh).
-  site-app:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: website/public/app is up to date with web/ and off42-wasm
-        run: node web/scripts/site-build.mjs check website/public/app
-      - name: Exercise the published browser tools
-        working-directory: web
-        run: |
-          npm ci
-          npx playwright install --with-deps --only-shell chromium
-          npm run test:ui -- --dir ../website/public/app --screenshots ../build/web-screenshots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: web-screenshots
-          path: build/web-screenshots
-          retention-days: 14
-  website:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: website
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: npm run build && npm run check
-      - run: npm run test:assistant
   wasm:
     runs-on: ubuntu-latest
     env:
@@ -87,21 +51,31 @@ jobs:
       - name: Build the wasm package
         working-directory: web
         run: npm run build:wasm
-      - name: Build the web app
-        working-directory: web
-        run: npm run build
-      - name: Smoke test (Node loads the wasm and converts fixtures; build is self-contained)
-        working-directory: web
+      - name: Exchange six editable formats between the web engine and the CLI
         run: |
-          npm test
-          node ../website/test/large-assistant.mjs
-      - name: Headless browser test
+          cargo build --locked --manifest-path rust/Cargo.toml -p off42-cli
+          node scripts/check-office-interop.mjs rust/target/debug/off42 --wasm
+      - name: Package the browser editor for the website
+        working-directory: web
+        env:
+          SKIP_WASM: '1'
+        run: npm run package
+      - name: Check large assistant fixtures offline
+        run: node web/test/large-assistant.mjs
+      - name: Exercise the packaged browser editor
         working-directory: web
         run: |
           npx playwright install --with-deps --only-shell chromium
-          npm run test:ui
+          npm run test:ui -- --dir release/app --screenshots ../build/web-screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-screenshots
+          path: build/web-screenshots
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: off42-web
-          path: web/dist
+          path: web/release/
+          if-no-files-found: error
           retention-days: 14

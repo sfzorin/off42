@@ -12,9 +12,11 @@ export function buildToolPages(dir) {
   const locales = fileURLToPath(new URL('../src/locales/', import.meta.url));
   const languages = readdirSync(locales).filter(f => f.endsWith('.json')).map(f => f.slice(0,-5));
   const template = readFileSync(join(dir,'index.html'),'utf8');
+  const catalog = {};
   for (const lang of languages) {
     const strings = JSON.parse(readFileSync(join(locales,lang+'.json'),'utf8'));
     const name = id => toolNames[id] ? strings[toolNames[id]] : 'PDF';
+    catalog[lang] = Object.fromEntries(Object.keys(toolNames).map(id => [id, name(id)]));
     const nav = Object.keys(toolNames).map(id => '<a href="'+toolPath(lang,id)+'">'+escape(name(id))+'</a>').join(' ');
     for (const id of Object.keys(toolNames)) {
       const description = escape(strings['landing.'+id]);
@@ -31,5 +33,6 @@ export function buildToolPages(dir) {
       writeFileSync(join(dest,'index.html'),html);
     }
   }
+  writeFileSync(join(dir, 'tools.json'), JSON.stringify(catalog) + '\n');
 }
 if (process.argv[2] && import.meta.url === new URL('file://' + process.argv[1]).href) buildToolPages(process.argv[2]);

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The six sections of the app, as on Android and the web.
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case documents, spreadsheets, presentations, pdf, labels, signatures
+    case documents, spreadsheets, presentations, pdf, images, labels, signatures
 
     var id: String { rawValue }
 
@@ -11,6 +11,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .documents: return tr("section_documents")
         case .spreadsheets: return tr("section_spreadsheets")
         case .presentations: return tr("section_presentations")
+        case .images: return tr("section_images")
         case .pdf: return "PDF"
         case .labels: return tr("section_labels")
         case .signatures: return tr("section_marks")
@@ -22,6 +23,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .documents: return "doc.text"
         case .spreadsheets: return "tablecells"
         case .presentations: return "rectangle.on.rectangle"
+        case .images: return "photo"
         case .pdf: return "doc.richtext"
         case .labels: return "qrcode"
         case .signatures: return "signature"
@@ -34,9 +36,19 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .documents: return Color(rgb: 0x2F6FDE)
         case .spreadsheets: return Color(rgb: 0x1E8E4F)
         case .presentations: return Color(rgb: 0xE0891B)
+        case .images: return Color(rgb: 0xB94C82)
         case .pdf: return Color(rgb: 0xD23F31)
         case .labels: return Color(rgb: 0x0B8A8A)
         case .signatures: return Color(rgb: 0x7B4FC4)
+        }
+    }
+
+    var creation: (label: String, name: String, ext: String)? {
+        switch self {
+        case .documents: return ("new_doc","blank_doc_name","docx")
+        case .spreadsheets: return ("new_book","blank_book_name","xlsx")
+        case .presentations: return ("new_deck","blank_deck_name","pptx")
+        default: return nil
         }
     }
 
@@ -46,6 +58,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .spreadsheets: return .spreadsheet
         case .presentations: return .presentation
         case .pdf: return .pdf
+        case .images: return .image
         case .labels, .signatures: return nil
         }
     }
@@ -64,6 +77,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .documents: return "DOCX, ODT, RTF, Markdown, HTML, TXT"
         case .spreadsheets: return "XLSX, ODS, XLS, CSV"
         case .presentations: return "PPTX, ODP"
+        case .images: return "PNG, JPEG, BMP, WebP"
         default: return "PDF"
         }
     }
@@ -72,6 +86,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         switch kind {
         case .document: return .documents
         case .spreadsheet: return .spreadsheets
+        case .image: return .images
         case .presentation: return .presentations
         case .pdf: return .pdf
         }

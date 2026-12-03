@@ -68,6 +68,10 @@ struct RootView: View {
         } message: { question in
             Text(tr("doc_convert_anyway", question.message, question.format.uppercased()))
         }
+        .alert(tr("close_file"), isPresented: Binding(get: { model.closing != nil }, set: { if !$0 { model.closing = nil } }), presenting: model.closing) { file in
+            Button(tr("discard_button"), role: .destructive) { model.close(file) }
+            Button(tr("cancel"), role: .cancel) {}
+        } message: { file in Text(tr("discard_edits", file.name)) }
         .onAppear { applySizeClass(sizeClass) }
         .onChange(of: sizeClass) { _, new in applySizeClass(new) }
     }
@@ -132,6 +136,11 @@ private struct FileListView: View {
         let files = model.files(of: section)
         List(selection: Binding(get: { model.selectedFile[section] }, set: { model.selectedFile[section] = $0 })) {
             Section {
+                if let creation = section.creation {
+                    Button { Task { await model.create(section) } } label: {
+                        Label(tr(creation.label), systemImage: "plus")
+                    }.accessibilityIdentifier("new-file")
+                }
                 Button {
                     model.importing = section
                 } label: {
@@ -155,12 +164,12 @@ private struct FileListView: View {
                         }
                         .accessibilityIdentifier("file-\(file.name)")
                         .swipeActions {
-                            Button(role: .destructive) { model.close(file) } label: {
+                            Button(role: .destructive) { model.requestClose(file) } label: {
                                 Label(tr("close_file"), systemImage: "xmark")
                             }
                         }
                         .contextMenu {
-                            Button(role: .destructive) { model.close(file) } label: {
+                            Button(role: .destructive) { model.requestClose(file) } label: {
                                 Label(tr("close_file"), systemImage: "xmark")
                             }
                         }
@@ -176,7 +185,7 @@ private struct FileListView: View {
                 Button {
                     model.importing = section
                 } label: {
-                    Label(tr("open_file"), systemImage: "plus")
+                    Label(tr("open_file"), systemImage: "folder")
                 }
             }
         }

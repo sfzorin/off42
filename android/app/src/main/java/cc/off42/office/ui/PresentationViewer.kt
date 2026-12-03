@@ -1,5 +1,8 @@
 package cc.off42.office.ui
 
+import android.util.Base64
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -68,6 +71,10 @@ private fun SlideCard(index: Int, slide: Slide) {
                 if (i == titleIndex) return@forEachIndexed
                 when {
                     obj.cells.isNotEmpty() -> MiniTable(obj.cells)
+                    obj.image != null -> {
+                        val bytes = remember(obj.image) { Base64.decode(obj.image!!.substringAfter(','), Base64.DEFAULT) }
+                        PngImage(bytes, stringResource(R.string.slides_picture), Modifier.fillMaxWidth().height(200.dp))
+                    }
                     obj.kind == "Picture" -> Text(stringResource(R.string.slides_picture), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     obj.text.isNotEmpty() -> if (obj.role == "body") Bullets(obj.text)

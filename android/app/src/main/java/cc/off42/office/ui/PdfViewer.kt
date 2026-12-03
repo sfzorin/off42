@@ -115,7 +115,7 @@ class PdfPages private constructor(private val file: File, private val renderer:
 @Composable
 fun rememberPdfPages(key: Any, bytes: ByteArray): Result<PdfPages>? {
     val context = LocalContext.current
-    val pages by produceState<Result<PdfPages>?>(null, key) { value = PdfPages.open(context, bytes) }
+    val pages by produceState<Result<PdfPages>?>(null, key, bytes) { value = null; value = PdfPages.open(context, bytes) }
     // Capture this value: the effect of a previous value must close that renderer, not the current one.
     val current = pages
     DisposableEffect(current) { onDispose { current?.getOrNull()?.close() } }
@@ -123,7 +123,7 @@ fun rememberPdfPages(key: Any, bytes: ByteArray): Result<PdfPages>? {
 }
 
 @Composable
-fun PdfViewer(viewModel: Off42ViewModel, file: OpenedFile, info: PdfInfo) {
+fun PdfViewer(viewModel: Off42ViewModel, file: OpenedFile, info: PdfInfo, busy: Boolean) {
     val share = rememberShare()
     if (info.encrypted) {
         Text(stringResource(R.string.pdf_encrypted), Modifier.padding(16.dp).testTag("pdf-encrypted"))
@@ -138,14 +138,30 @@ fun PdfViewer(viewModel: Off42ViewModel, file: OpenedFile, info: PdfInfo) {
                     androidx.compose.material3.OutlinedButton(onClick = { share(file.name, "application/pdf", file.bytes) }) {
                         Text(stringResource(R.string.share))
                     }
-                }) { viewModel.output(file.name, file.bytes) }
+                }) { viewModel.output(file.name, file.bytes, file) }
                 PdfInfoTable(info)
             }
         }
         when (val result = pages) {
             null -> item { CircularProgressIndicator(Modifier.padding(24.dp)) }
             else -> result.fold(
-                onSuccess = { renderer -> items((0 until renderer.count).toList(), key = { it }) { PdfPage(renderer, it) } },
+                onSuccess = { renderer ->
+                    items(renderer.count, key = { it }) { index ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            PdfPage(renderer, index)
+                            if (info.editable) {
+                                Row {
+                                    androidx.compose.material3.TextButton(modifier = Modifier.testTag("pdf-rotate-$index"), enabled = !busy, onClick = { viewModel.editPdfPage(file, index, false) }) {
+                                        Text(stringResource(R.string.image_rotate))
+                                    }
+                                    androidx.compose.material3.TextButton(modifier = Modifier.testTag("pdf-extract-$index"), enabled = !busy, onClick = { viewModel.editPdfPage(file, index, true) }) {
+                                        Text(stringResource(R.string.pdf_extract_page))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 onFailure = { e -> item { ErrorText(e.message ?: e.toString(), Modifier.padding(16.dp)) } },
             )
         }

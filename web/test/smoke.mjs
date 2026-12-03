@@ -83,9 +83,16 @@ check('CSV → ODS → table JSON', () => {
   const book = JSON.parse(off42.spreadsheetJson(ods, 'ods', 1000, 100));
   assert.equal(book.sheets[0].cells.find(([r, c]) => r === 4 && c === 2)?.[2], '12');
 });
-check('LibreOffice XLSX → table JSON', () => {
-  const book = JSON.parse(off42.spreadsheetJson(repoFile('scripts/office-signatures/fixtures/libreoffice-25.2-signed.xlsx'), 'xlsx', 1000, 100));
+check('signed LibreOffice XLSX opens read-only and the saved copy retains the original signature', () => {
+  const bytes = repoFile('scripts/office-signatures/fixtures/libreoffice-25.2-signed.xlsx');
+  const book = JSON.parse(off42.spreadsheetJson(bytes, 'xlsx', 1000, 100));
   assert.ok(book.sheets.length >= 1);
+  assert.equal(book.readOnly, true);
+  const session = off42.editOpen(bytes, 'xlsx');
+  assert.equal(JSON.parse(off42.editSnapshot(session, '{}')).editable, false);
+  assert.throws(() => off42.editApply(session, JSON.stringify({ command: 'set_cells', range: 'A1', values: [['changed']] })), /signed workbook/i);
+  assert.deepEqual(off42.editSave(session, 'xlsx', false), bytes);
+  off42.editClose(session);
 });
 
 // Presentations (sample.pptx was written by ppt42-core)
@@ -196,9 +203,22 @@ check('new two-slide deck saves title, text and notes in PPTX and ODP', () => {
   }
 });
 check('IMG42 rotates pixels and Undo restores their original dimensions', () => {
-  const id=off42.imageOpen(repoFile('website/public/assets/og-image.jpg'));
+  const id=off42.imageOpen(fixture('landscape.jpg'));
   const info=action=>JSON.parse(off42.imageEdit(id,action));
   assert.equal(info('info').width,1200);
+  const original=off42.imageSave(id,'png',false);
+  info('rotate_left'); info('rotate');
+  assert.deepEqual(off42.imageSave(id,'png',false),original);
+  info('flip_vertical');
+  assert.notDeepEqual(off42.imageSave(id,'png',false),original);
+  info('flip_vertical');
+  assert.deepEqual(off42.imageSave(id,'png',false),original);
+  assert.deepEqual(off42.imageSaveFormats(),['png','jpeg','bmp','webp','gif']);
+  for (const format of off42.imageSaveFormats()) {
+    const again=off42.imageOpen(off42.imageSave(id,format,false));
+    assert.equal(JSON.parse(off42.imageEdit(again,'info')).width,1200);
+    off42.imageClose(again);
+  }
   assert.equal(info('rotate').height,1200);
   const png=off42.imageSave(id,'png',false);
   const reopened=off42.imageOpen(png);

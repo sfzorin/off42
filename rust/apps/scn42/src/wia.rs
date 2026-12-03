@@ -1,23 +1,37 @@
-//! WIA 2 acquisition in an isolated STA. The system dialog owns cancellation.
+//! The system WIA dialog and explicit Windows scanning sources run off the UI thread.
+#[cfg(windows)]
+use super::acquisition::Input;
+#[cfg(windows)]
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
+#[cfg(windows)]
+mod sources;
+#[cfg(windows)]
+pub use sources::inputs;
 pub type Pages = Vec<(u32, u32, Vec<u8>, u32, u32)>;
 pub type ResultMessage = (u64, Result<Pages, String>);
 
+#[cfg(windows)]
 pub fn start(
     id: u64,
     parent: usize,
     byte_budget: usize,
     page_budget: usize,
+    input: Option<Input>,
+    cancel: Arc<AtomicBool>,
 ) -> std::sync::mpsc::Receiver<ResultMessage> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send((id, acquire_sta(parent, byte_budget, page_budget)));
+        let result = match input {
+            Some(input) => sources::scan(&input, &cancel, byte_budget, page_budget),
+            None => acquire_sta(parent, byte_budget, page_budget),
+        };
+        let _ = tx.send((id, result));
     });
     rx
-}
-
-#[cfg(not(windows))]
-fn acquire_sta(_: usize, _: usize, _: usize) -> Result<Pages, String> {
-    Err("WIA scanner acquisition is available only on Windows".into())
 }
 
 #[cfg(windows)]
@@ -60,7 +74,8 @@ fn acquire_sta(parent: usize, byte_budget: usize, page_budget: usize) -> Result<
                     let mut mode=Vec::new();std::fs::File::open(release).map_err(|error|error.to_string())?.take(32).read_to_end(&mut mode).map_err(|error|error.to_string())?;
                     if mode.starts_with(b"cancel"){return Ok(Vec::new());}
                 }
-                return decode_frames(path.to_str().ok_or("Invalid virtual scanner fixture path")?,byte_budget,page_budget);
+                let path = path.to_str().ok_or("Invalid virtual scanner fixture path")?;
+                return decode_frames(path, byte_budget, page_budget, &AtomicBool::new(false));
             }
         }
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -92,28 +107,36 @@ fn acquire_sta(parent: usize, byte_budget: usize, page_budget: usize) -> Result<
             CoTaskMemFree(Some(paths.cast()));
         }
         result.map_err(|e| format!("WIA acquisition failed or was cancelled: {e}"))?;
-        if names.is_empty() {
+        decode_files(&names, byte_budget, page_budget, &AtomicBool::new(false))
+    }
+}
+
+#[cfg(windows)]
+fn decode_files(
+    paths: &[String],
+    byte_budget: usize,
+    page_budget: usize,
+    cancel: &AtomicBool,
+) -> Result<Pages, String> {
+    let mut pages = Vec::new();
+    let mut remaining_bytes = byte_budget;
+    for path in paths {
+        if cancel.load(Ordering::Acquire) {
             return Ok(Vec::new());
         }
-        let mut pages = Vec::new();
-        let mut total = 0usize;
-        for name in names {
-            let remaining_bytes = byte_budget
-                .checked_sub(total)
-                .ok_or("Acquired images exceed memory limit")?;
-            let remaining_pages = page_budget
-                .checked_sub(pages.len())
-                .ok_or("Acquired images exceed page limit")?;
-            let batch = decode_frames(&name, remaining_bytes, remaining_pages)?;
-            for page in batch {
-                total = total
-                    .checked_add(page.2.len())
-                    .ok_or("Acquired images exceed memory limit")?;
-                pages.push(page);
-            }
+        let remaining_pages = page_budget - pages.len();
+        let batch = unsafe { decode_frames(path, remaining_bytes, remaining_pages, cancel)? };
+        if cancel.load(Ordering::Acquire) {
+            return Ok(Vec::new());
         }
-        Ok(pages)
+        for page in batch {
+            remaining_bytes = remaining_bytes
+                .checked_sub(page.2.len())
+                .ok_or("Acquired images exceed memory limit")?;
+            pages.push(page);
+        }
     }
+    Ok(pages)
 }
 
 #[cfg(windows)]
@@ -121,6 +144,7 @@ unsafe fn decode_frames(
     path: &str,
     byte_budget: usize,
     page_budget: usize,
+    cancel: &AtomicBool,
 ) -> Result<Pages, String> {
     use windows::{
         core::PCWSTR,
@@ -153,6 +177,9 @@ unsafe fn decode_frames(
     let mut pages = Vec::new();
     let mut total = 0usize;
     for i in 0..count {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
         let frame = decoder.GetFrame(i).map_err(|e| e.to_string())?;
         let converter = factory.CreateFormatConverter().map_err(|e| e.to_string())?;
         converter

@@ -1,20 +1,19 @@
 //! UniFFI bindings over the off42 cores for the Android app (Kotlin) and the iPad/iPhone app (Swift),
 //! ARCHITECTURE.md D10/D11.
 //!
-//! The capability set and the core calls are those of the web version: every function here calls the plain Rust
-//! API of `off42-wasm` (which on native targets is an ordinary library; its JavaScript exports exist only for
-//! wasm32) and turns its JSON results into typed records. Bytes in, bytes out: no file paths, no network, no
-//! threads. Calls are synchronous and some take seconds on large files, so clients run them off the UI thread.
-//!
+//! Converts shared application results into UniFFI records for Kotlin and Swift.
 //! Errors are [`Off42Error`], a Kotlin/Swift exception with a variant per kind of failure the UI handles
 //! differently; the message is the core's (English).
 
 use std::collections::HashMap;
 
-use off42_wasm as api;
+use suite42_app::office as api;
 use serde::Deserialize;
 
 uniffi::setup_scaffolding!();
+
+mod editing;
+pub use editing::*;
 
 // MARK: - Errors
 
@@ -91,6 +90,7 @@ pub enum FileKind {
     Spreadsheet,
     Presentation,
     Pdf,
+    Image,
 }
 
 fn extension_of(name: &str) -> String {
@@ -118,6 +118,7 @@ pub fn file_kind(name: String) -> Option<FileKind> {
         "xlsx" | "ods" | "xls" | "csv" => FileKind::Spreadsheet,
         "pptx" | "odp" => FileKind::Presentation,
         "pdf" => FileKind::Pdf,
+        "png" | "jpg" | "jpeg" | "bmp" | "webp" | "gif" => FileKind::Image,
         _ => return None,
     })
 }
@@ -130,6 +131,7 @@ pub fn save_formats(kind: FileKind) -> Vec<String> {
         FileKind::Spreadsheet => &["xlsx", "ods", "csv"],
         FileKind::Presentation => &["pptx", "odp"],
         FileKind::Pdf => &[],
+        FileKind::Image => api::RASTER_SAVE_FORMATS,
     };
     list.iter().map(|s| s.to_string()).collect()
 }
@@ -152,6 +154,10 @@ pub fn mime_type(extension: String) -> String {
         "odp" => "application/vnd.oasis.opendocument.presentation",
         "pdf" => "application/pdf",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "bmp" => "image/bmp",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     }
@@ -162,6 +168,12 @@ pub fn mime_type(extension: String) -> String {
 #[uniffi::export]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").into()
+}
+
+/// Decode a still image, optionally transform it, and export a snapshot on this call's worker thread.
+#[uniffi::export]
+pub fn image_output(bytes: Vec<u8>, action: String, format: String) -> Result<Vec<u8>> {
+    core(api::image_output(&bytes, &action, &format))
 }
 
 // MARK: - Documents
@@ -276,6 +288,7 @@ pub struct SlideObject {
     pub kind: String,
     /// "title", "body", "footer" or none (placeholder role of imported slides).
     pub role: Option<String>,
+    pub image: Option<String>,
     pub text: String,
     pub cells: Vec<Vec<String>>,
 }
@@ -339,6 +352,7 @@ pub struct FormField {
 pub struct PdfInfo {
     /// Password-protected: nothing else is read.
     pub encrypted: bool,
+    pub editable: bool,
     pub pages: u32,
     /// Title, Author, Subject, Keywords, Creator, Producer when present.
     pub metadata: Vec<MetadataEntry>,
@@ -352,6 +366,8 @@ pub struct PdfInfo {
 struct PdfInfoJson {
     encrypted: bool,
     #[serde(default)]
+    editable: bool,
+    #[serde(default)]
     pages: u32,
     #[serde(default)]
     metadata: serde_json::Map<String, serde_json::Value>,
@@ -361,6 +377,12 @@ struct PdfInfoJson {
     attachments: Vec<String>,
     #[serde(default)]
     form_fields: Vec<FormField>,
+}
+
+/// Rotate a page clockwise or extract it as a standalone PDF, using the shared page editor.
+#[uniffi::export]
+pub fn pdf_page_output(bytes: Vec<u8>, index: u32, extract: bool) -> Result<Vec<u8>> {
+    core(api::pdf_page_output(&bytes, index as usize, extract))
 }
 
 /// What pdf42 reads from a PDF: pages, metadata, bookmarks, attachments, form fields.
@@ -376,6 +398,7 @@ pub fn pdf_info(bytes: Vec<u8>) -> Result<PdfInfo> {
         .collect();
     Ok(PdfInfo {
         encrypted: info.encrypted,
+        editable: info.editable,
         pages: info.pages,
         metadata,
         bookmarks: info.bookmarks,

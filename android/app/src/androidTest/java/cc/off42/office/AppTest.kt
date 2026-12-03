@@ -128,6 +128,30 @@ class AppTest {
         return file.readBytes()
     }
 
+    private fun section(name: String) {
+        val tag = "nav-$name"
+        if (compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty()) node("nav-more").performClick()
+        node(tag).performClick()
+    }
+
+    @Test
+    fun newPresentationSavesTheTitleAndNotes() {
+        section("PRESENTATIONS")
+        node("new-file").performScrollTo().performClick()
+        waitFor("editor-title")
+        node("editor-title").performTextReplacement("Quarterly results")
+        node("editor-notes").performScrollTo().performTextReplacement("Discuss totals")
+        closeSoftKeyboard()
+        node("apply-edit").performScrollTo().performClick()
+        waitForText("Quarterly results")
+        val destination = stubSaveDialog("edited.pptx")
+        node("save-pptx").performClick()
+        val bytes = awaitWritten(destination)
+        val field = cc.off42.mobile.officeRead(bytes, "pptx", 0u, "")
+        assertEquals("Quarterly results", field.title)
+        assertEquals("Discuss totals", field.notes)
+    }
+
     @Test
     fun documentsOpenInEveryFormat() {
         for (name in listOf("sample.docx", "sample.odt", "sample.rtf", "sample.md", "sample.html", "sample.txt")) {
@@ -163,6 +187,11 @@ class AppTest {
         waitFor("pdf-info")
         waitFor("pdf-page-0")
         screenshot("4-pdf")
+        node("pdf-rotate-0").performScrollTo().performClick()
+        val extracted = stubSaveDialog("extracted.pdf")
+        compose.waitUntil(30_000) { runCatching { node("pdf-extract-0").assertIsEnabled() }.isSuccess }
+        node("pdf-extract-0").performScrollTo().performClick()
+        assertEquals(1u, cc.off42.mobile.pdfInfo(awaitWritten(extracted)).pages)
     }
 
     @Test
@@ -208,7 +237,7 @@ class AppTest {
 
     @Test
     fun codesAndLabelSheetsGenerate() {
-        node("nav-LABELS").performClick()
+        section("LABELS")
         waitFor("code-preview")
         node("code-value").performTextReplacement("OFF42-0001")
         closeSoftKeyboard()
@@ -231,7 +260,7 @@ class AppTest {
 
     @Test
     fun signaturesAndStampsDraw() {
-        node("nav-MARKS").performClick()
+        section("MARKS")
         waitFor("sig-name")
         node("sig-name").performTextReplacement("Anna Smith")
         closeSoftKeyboard()

@@ -706,7 +706,15 @@ impl Reader {
                 self.para.after_twips = u32::try_from(arg.ok_or_else(|| fail("spacing"))?)
                     .map_err(|_| fail("spacing"))?
             }
-            "sl" => self.para.line_twips = arg.ok_or_else(|| fail("spacing"))?,
+            "sl" => {
+                self.para.line_twips = arg.ok_or_else(|| fail("spacing"))?;
+                self.para.line_multiple_240 = 0;
+            }
+            "slmult" if arg == Some(1) => {
+                self.para.line_multiple_240 = self.para.line_twips.unsigned_abs();
+                self.para.line_twips = 0;
+            }
+            "slmult" if arg == Some(0) => {}
             "paperw" | "paperh" | "margl" | "margr" | "margt" | "margb" | "headery" | "footery" => {
                 let n = u32::try_from(arg.ok_or_else(|| fail("page geometry"))?)
                     .map_err(|_| fail("page geometry"))?;

@@ -380,4 +380,4 @@ OpenRouter reported **$0.00300773 for the 18 final executions** across 67 model 
 
 At the initial caret or A1, the file-specific payload was 1,041 UTF-8 bytes for DOCX and 466 bytes for XLSX. The previous published client sent 45,475 and 7,562 bytes respectively on the same inputs. Its document payload ended inside a JSON record. The figures exclude instructions, tool schemas, user messages and subsequent reads.
 
-Run `node website/test/large-assistant.mjs` for the offline fixture and Undo checks after building the WASM package. Add `--live` to measure real OpenRouter charges using `OPENROUTER_API_KEY` or the local OFF42 key and the installed website dependencies.
+Run `node web/test/large-assistant.mjs` for the offline fixture and Undo checks after building the WASM package. Set `OFF42_SITE_DIR` to the site checkout and add `--live` to measure real OpenRouter charges using `OPENROUTER_API_KEY` or the local OFF42 key and the installed website dependencies.

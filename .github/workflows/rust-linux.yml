@@ -9,6 +9,9 @@ on:
   workflow_dispatch:
 jobs:
   linux:
+    env:
+      OFF42_REQUIRE_PDFIUM: '1'
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/rust/scripts/test-with-pdfium.py
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -20,7 +23,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxcursor-dev libxrandr-dev \
-            libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev
+            libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev sane-utils
       - uses: actions/cache@v4
         with:
           path: |
@@ -28,8 +31,12 @@ jobs:
             rust/target
           key: linux-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
           restore-keys: linux-${{ hashFiles('rust/Cargo.lock') }}-
+      - name: Provide pinned Linux PDFium for the UI tests
+        run: python3 scripts/fetch-pdfium.py --linux target/debug/deps
       - name: Test portable crates and apps
         run: cargo test --locked --workspace
+      - name: Scan from a virtual SANE feeder and flatbed through SCN42
+        run: cargo test --locked -p scn42 sane_integration::source_picker_scans_feeder_then_flatbed -- --ignored --exact
       - name: Check that the Win32 host does not pull in the egui host
         run: |
           if cargo tree --locked --target x86_64-pc-windows-msvc -p win42 -p doc42 -e normal -i eframe 2>/dev/null | grep -q eframe; then
@@ -42,6 +49,8 @@ jobs:
           set -euo pipefail
           out=build/off42-linux
           mkdir -p "$out/licenses"
+          cp target/debug/deps/libpdfium.so "$out/"
+          cp -R target/debug/deps/licenses/pdfium "$out/licenses/"
           install -m 755 target/release/off42 "$out/off42"
           for app in img42 doc42 xls42 ppt42 pdf42 scn42; do
             install -m 755 "target/release/$app" "$out/$(echo "$app" | tr a-z A-Z)"
@@ -67,6 +76,9 @@ jobs:
           path: rust/build/off42-linux-x86_64.tar.gz
 
   linux-ui-shots:
+    env:
+      OFF42_REQUIRE_PDFIUM: '1'
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/rust/scripts/test-with-pdfium.py
     # Renders each app window state offscreen (egui_kittest + wgpu on Mesa's software Vulkan driver)
     # and uploads the PNGs; the same tests assert the window structure without rendering.
     runs-on: ubuntu-latest
@@ -81,7 +93,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxcursor-dev libxrandr-dev \
             libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers \
-            fonts-noto-cjk fonts-noto-core
+            fonts-noto-cjk fonts-noto-core tesseract-ocr tesseract-ocr-eng poppler-utils
       - uses: actions/cache@v4
         with:
           path: |
@@ -89,6 +101,10 @@ jobs:
             rust/target
           key: linux-shots-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
           restore-keys: linux-shots-${{ hashFiles('rust/Cargo.lock') }}-
+      - name: Provide pinned Linux PDFium for the UI tests
+        run: python3 scripts/fetch-pdfium.py --linux target/debug/deps
+      - name: Recognize an invoice and read its searchable PDF through the Linux app
+        run: cargo test --locked -p scn42 recognize_scan_and_export_searchable_pdf_from_menus -- --ignored
       - name: Render the Linux app windows
         env:
           OFF42_SHOTS_DIR: ${{ github.workspace }}/rust/build/linux-ui-shots
@@ -151,9 +167,11 @@ jobs:
           XLSX/ODS/CSV and PPTX/ODP, export them to plain-layout PDF, print text, merge and extract PDF pages, make
           QR/Data Matrix/Code 128/Aztec barcodes and A4 label sheets, render 97 product and conformity marks, and
           generate handwritten signatures and stamps (\`off42 --help\`).
-          PDF42, DOC42, XLS42, PPT42, IMG42 and SCN42 are also included as rough experimental windows (X11 or Wayland):
-          item list, text or cell table, image preview, commands and Save As. Page canvases, rich-text editing,
-          printing, scanning, OCR, PDF rendering and signing are Windows/macOS only for now.
+          PDF42, DOC42, XLS42, PPT42, IMG42 and SCN42 include desktop windows for X11 and Wayland.
+          PDF42 renders pages with PDFium and extracts individual pages. DOC42 displays styled text, tables and images.
+          SCN42 can recognize imported pages with an installed Tesseract language pack and export a searchable PDF.
+          SCN42 acquires pages from flatbeds and document feeders through an installed SANE backend and scanimage.
+          The Linux interface still lacks system printing.
 
           Extract the archive and run an app, or run \`./install.sh\` to add desktop entries for the current user.
           The executables are unsigned and need glibc, OpenGL and X11 or Wayland.

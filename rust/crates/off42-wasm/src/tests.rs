@@ -1,4 +1,7 @@
 use super::*;
+use marks42::signature::SignatureForm;
+use serde_json::Value;
+use ppt42_core::{pptx, Presentation};
 
 const MARKDOWN: &[u8] = b"# Report\n\nHello **world** from off42.\n\n- one\n- two\n";
 

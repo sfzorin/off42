@@ -48,6 +48,7 @@ let scn42Strings: [[String]] = [
     ["Looking for scanners…", "Поиск сканеров…", "Tarayıcılar aranıyor…"],
     ["%d scan areas", "Областей сканирования: %d", "%d tarama alanı"],
     ["Ready", "Готов", "Hazır"],
+    ["Retry", "Повторить", "Yeniden Dene"],
     ["Connecting to the scanner…", "Подключение к сканеру…", "Tarayıcıya bağlanılıyor…"],
     ["The scanner is warming up…", "Сканер прогревается…", "Tarayıcı ısınıyor…"],
     ["The scanner is busy", "Сканер занят", "Tarayıcı meşgul"],

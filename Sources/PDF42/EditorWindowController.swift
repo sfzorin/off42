@@ -1291,6 +1291,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         guard let pdf else { return false }
         guard !pdf.isLocked else { return action == #selector(propertiesAction(_:)) || action == #selector(verifySignaturesAction(_:)) }
         switch action {
+        case #selector(makeScannedCopyAction(_:)):
+            return pdfDoc.map(Self.canMakeScannedCopy) ?? false
         case #selector(editTechnicalElementAction(_:)):
             return pdfView.selectedAnnotation?.technicalElement != nil
         case #selector(insertTechnicalElementAction(_:)), #selector(createLabelsAction(_:)), #selector(selectLabelRegionAction(_:)):

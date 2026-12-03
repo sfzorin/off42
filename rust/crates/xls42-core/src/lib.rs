@@ -271,13 +271,24 @@ impl State {
             .sum::<usize>() + self.sheets.iter().filter_map(|s|s.solver.as_ref()).map(solver::model_bytes).sum::<usize>()
     }
 }
+#[derive(Clone)]
+struct ExternalFormat {
+    name: String,
+    signed: bool,
+}
+
+impl std::ops::Deref for ExternalFormat {
+    type Target = str;
+    fn deref(&self) -> &str { &self.name }
+}
+
 pub struct Workbook {
     history: SnapshotHistory<State>,
     snapshots: BTreeMap<u64, State>,
     next_revision: u64,
     external_source: Option<Vec<u8>>,
     external_baseline: Option<State>,
-    external_format: Option<String>,
+    external_format: Option<ExternalFormat>,
     external_cache: BTreeMap<(SheetId, usize, usize), String>,
 }
 impl Workbook {
@@ -403,10 +414,15 @@ impl Workbook {
         for ((row,col),value)in self.display_cells_with(calculation){grid[row][col]=value;}grid
     }
     pub fn is_read_only(&self) -> bool {
-        self.external_source.is_some() && self.external_format.as_deref() == Some("xls")
+        self.is_signed() || (self.external_source.is_some() && self.external_format.as_deref() == Some("xls"))
+    }
+    pub fn is_signed(&self) -> bool {
+        self.external_format.as_ref().is_some_and(|format| format.signed)
     }
     fn require_editable(&self) -> Result<(), Error> {
-        if self.is_read_only() {
+        if self.is_signed() {
+            Err(Error::Invalid("Signed workbook is read-only to preserve its digital signature"))
+        } else if self.is_read_only() {
             Err(Error::Invalid(
                 "External workbook is read-only: unsupported content cannot yet be preserved",
             ))

@@ -11,6 +11,7 @@ use suite42_app::pdf::{comparison, lopdf_text::LOPDF, merge, page_export, text_e
 use suite42_app::platform::PdfText;
 use suite42_app::{generator, production, LabelSource};
 use xls42_core::Workbook;
+use suite42_app::office::{self, DeckSource};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -22,11 +23,18 @@ macro_rules! out {
     }};
 }
 
+mod editor;
+
 const USAGE: &str = "off42 — documents, spreadsheets, presentations, PDF, images, labels and marks
 
 Usage:
   off42 convert IN OUT              convert within a family, documents/sheets/slides to .pdf (plain-text
                                     layout), or PDF to .txt/.rtf/.html/.docx (text only)
+  off42 new OUT                     create a blank document, spreadsheet or presentation
+  off42 field get IN INDEX [CELL]   read a paragraph, sheet cell or slide as JSON (zero-based INDEX)
+  off42 field set IN OUT INDEX [CELL]   patch the field from a JSON object on stdin; e.g. {\"text\":\"New\"}
+  off42 edit IN OUT                 apply one edit42 document or sheet command or a batch (JSON on stdin)
+                                    new/set/edit create a new output file; set/edit keep the input format
   off42 text IN                     print text (documents, sheets, slides, PDF)
   off42 info IN                     summary: kind, pages/sheets/slides, size
   off42 pdf merge OUT IN...         merge PDF files
@@ -79,6 +87,7 @@ fn run(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
+        ["new" | "field" | "edit", ..] => editor::run(&a),
         ["convert", input, output] => convert(Path::new(input), Path::new(output)),
         ["text", input] => {
             out!("{}", text(&mut load(Path::new(input))?)?);
@@ -209,43 +218,28 @@ fn compare(old: &Path, new: &Path) -> Result<()> {
     Ok(())
 }
 
-fn doc_format(ext: &str) -> Option<DocFormat> {
-    Some(match ext {
-        "doc42" => DocFormat::Project,
-        "docx" => DocFormat::Docx,
-        "rtf" => DocFormat::Rtf,
-        "odt" => DocFormat::Odt,
-        "html" | "htm" => DocFormat::Html,
-        "md" | "markdown" => DocFormat::Markdown,
-        "txt" => DocFormat::Text,
-        _ => return None,
-    })
-}
-
 /// A file opened by the core that owns its format.
 enum Loaded {
     Document(RichDocument),
     Sheet(Workbook),
-    Slides(ppt42_core::Presentation, Option<ppt42_core::pptx::Source>),
+    Slides(ppt42_core::Presentation, Option<DeckSource>),
     Image(img42_core::ImageDocument),
     Pdf(Vec<u8>),
 }
 
 fn load(path: &Path) -> Result<Loaded> {
     let ext = extension(path);
-    if let Some(format) = doc_format(&ext) {
+    if let Ok(format) = edit42::document_format(&ext) {
         return RichDocument::decode(&read(path)?, format).map(Loaded::Document).map_err(|e| e.to_string());
     }
     let sheet = |r: std::result::Result<Workbook, xls42_core::Error>| r.map(Loaded::Sheet).map_err(|e| e.to_string());
     match ext.as_str() {
-        "csv" => sheet(Workbook::from_csv_bytes(&read(path)?)),
-        "xlsx" | "xls" | "ods" => sheet(Workbook::from_office_bytes(&read(path)?, &ext)),
+        "csv" | "xlsx" | "xls" | "ods" => Ok(Loaded::Sheet(office::spreadsheet_open(&read(path)?, &ext)?)),
         "xls42" => sheet(Workbook::open_project(path)),
-        "pptx" => {
-            let (deck, source) = ppt42_core::pptx::import(&read(path)?)?;
+        "pptx" | "odp" => {
+            let (deck, source) = office::presentation_open(&read(path)?, &ext)?;
             Ok(Loaded::Slides(deck, Some(source)))
         }
-        "odp" => Ok(Loaded::Slides(ppt42_core::odp::import(&read(path)?)?, None)),
         "json" => Ok(Loaded::Slides(ppt42_core::Presentation::open(path)?, None)),
         "png" | "jpg" | "jpeg" | "tif" | "tiff" | "gif" | "webp" | "bmp" => {
             img42_core::ImageDocument::open(path).map(Loaded::Image).map_err(|e| e.to_string())
@@ -286,11 +280,14 @@ fn text(loaded: &mut Loaded) -> Result<String> {
     Ok(match loaded {
         Loaded::Document(doc) => doc.editor_text().map_err(|e| e.to_string())?,
         Loaded::Sheet(book) => sheet_text(book)?,
-        Loaded::Slides(deck, _) => deck
+        Loaded::Slides(deck, source) => deck
             .slides()
             .iter()
             .enumerate()
-            .map(|(i, s)| format!("--- Slide {}: {}\n{}\n", i + 1, s.title, s.body))
+            .map(|(i, slide)| {
+                let fields = office::slide_fields(slide, source.as_ref());
+                format!("--- Slide {}: {}\n{}\n", i + 1, fields.title, fields.body)
+            })
             .collect(),
         Loaded::Image(_) => return Err("images have no text (OCR is not part of the CLI)".into()),
         Loaded::Pdf(bytes) => pdf_text(bytes)?,
@@ -327,37 +324,20 @@ fn convert(input: &Path, output: &Path) -> Result<()> {
         (Loaded::Pdf(bytes), "pdf") => bytes.clone(),
         (Loaded::Image(_), "pdf") => return Err("image to PDF is not available in the CLI yet".into()),
         (Loaded::Document(doc), _) => {
-            let format = doc_format(&ext).ok_or_else(|| format!("documents cannot be saved as .{ext}"))?;
-            let mut state = doc.state().clone();
+            let format = edit42::document_format(&ext)?;
+            let state = doc.state();
             // Unknown parts of the source package (themes, custom XML...) only survive in their own format.
             let keep_docx = matches!(format, DocFormat::Project | DocFormat::Docx);
             let keep_odt = matches!(format, DocFormat::Project | DocFormat::Odt);
             if (!keep_docx && !state.docx_parts.is_empty()) || (!keep_odt && !state.odt_parts.is_empty()) {
                 eprintln!("note: package parts that .{ext} cannot hold were left out");
-                if !keep_docx {
-                    state.docx_parts.clear();
-                }
-                if !keep_odt {
-                    state.odt_parts.clear();
-                }
             }
-            RichDocument::encode_snapshot(state, format).map_err(|e| e.to_string())?
+            edit42::encode_document(doc, format, true)?
         }
-        (Loaded::Sheet(book), _) => match ext.as_str() {
-            "xlsx" => book.xlsx_bytes(),
-            "ods" => book.ods_bytes(),
-            "csv" => book.csv_bytes(),
-            "xls42" => book.project_bytes(),
-            _ => return Err(format!("sheets cannot be saved as .{ext}")),
-        }
-        .map_err(|e| e.to_string())?,
-        (Loaded::Slides(deck, source), _) => match (ext.as_str(), source) {
-            ("pptx", Some(source)) => ppt42_core::pptx::export(deck, source)?,
-            ("pptx", None) => ppt42_core::pptx::export_new(deck)?,
-            ("odp", _) => ppt42_core::odp::export(deck)?,
-            ("json", _) => deck.save_snapshot()?.0,
-            _ => return Err(format!("slides cannot be saved as .{ext}")),
-        },
+        (Loaded::Sheet(book), "xls42") => book.project_bytes().map_err(|e| e.to_string())?,
+        (Loaded::Sheet(book), _) => edit42::encode_workbook(book, &ext)?,
+        (Loaded::Slides(deck, _), "json") => deck.save_snapshot()?.0,
+        (Loaded::Slides(deck, source), _) => office::presentation_encode(deck, source.as_ref(), &ext)?,
         (Loaded::Image(image), _) => {
             let format = match ext.as_str() {
                 "jpg" | "jpeg" => "jpeg",

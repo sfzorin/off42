@@ -432,6 +432,7 @@ struct SheetChart {
 }
 
 struct Workbook {
+    var packageSource: OfficePackageSource?
     var sheets: [Sheet] = [Sheet(name: "Лист1")]
     /// Defined names: name → reference or formula text without "=" (e.g. "Лист1!$A$1:$A$10").
     var names: [String: String] = [:]

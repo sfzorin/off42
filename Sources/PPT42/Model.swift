@@ -1,4 +1,5 @@
 import AppKit
+import Kit42
 
 // Presentation model. Value types throughout: a whole Deck is the undo snapshot.
 // Geometry is in points (1 pt = 12 700 EMU), origin at the slide's top-left corner, y down.
@@ -680,6 +681,7 @@ struct Master: Equatable {
 // MARK: - Deck
 
 struct Deck: Equatable {
+    var packageSource: OfficePackageSource?
     var size = CGSize(width: 960, height: 540)
     var theme = Themes.all[0].theme
     var master = Master()

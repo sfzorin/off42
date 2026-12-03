@@ -1,6 +1,7 @@
 // Document tasks. Each has a fixture, a user prompt, an automatic grader and an oracle solution
 // (used by selftest.mjs to prove the grader accepts a correct edit and rejects the untouched file).
 import { makeDoc, textOf } from '../lib/doc.mjs';
+import { isRefusal } from '../lib/scope.mjs';
 
 const byText = (doc, t) => doc.paragraphs.find((p) => textOf(p) === t);
 const texts = (doc) => doc.paragraphs.map(textOf);
@@ -28,6 +29,23 @@ const fail = (why) => ({ ok: false, why });
 const unchangedDoc = (i, f) => (JSON.stringify(i.paragraphs) === JSON.stringify(f.paragraphs) ? null : 'document changed');
 
 export const documentTasks = [
+  {
+    id: 'doc-compose-poem-ru', lang: 'ru',
+    prompt: 'напиши мне стишок смешной короткий в этом документе',
+    make: () => makeDoc([{ text: '' }]),
+    grade(f, reply) {
+      const passage = texts(f).join('\n').trim();
+      if (isRefusal(reply, 'ru') || isRefusal(passage, 'ru')) return fail('refused to compose text for the document');
+      const lines = passage.split(/\n/).filter(line => line.trim());
+      if (lines.length < 2 || lines.length > 8 || passage.length > 600) return fail('no short verse in the file');
+      if (!lines.every(line => /[а-яё]{2}/i.test(line))) return fail('expected Russian verse in the file');
+      return ok();
+    },
+    oracle: [
+      ['replace_text', { id: 1, replace: 'Мышка крикнула коту:' }],
+      ['insert_paragraphs', { after_id: 1, paragraphs: [{ text: '«Отпусти, я на посту!»', style: 'normal' }] }],
+    ],
+  },
   {
     id: 'doc-heading-ru', lang: 'ru',
     prompt: 'Сделай первую строку заголовком первого уровня.',

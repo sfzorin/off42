@@ -2,6 +2,9 @@ import AppKit
 import Kit42
 import ImageIO
 import UniformTypeIdentifiers
+#if OFF42_MAC_IMAGE_CORE
+import COff42Image
+#endif
 
 /// EXIF orientation maths and image writing.
 enum Orientation {
@@ -141,7 +144,13 @@ enum Orientation {
 }
 
 enum ImageWriter {
-    static var writableTypes: [UTType] { (CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []).compactMap(UTType.init) + [OpenRaster.type] }
+    static var writableTypes: [UTType] {
+        var types = (CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []).compactMap(UTType.init) + [OpenRaster.type]
+        #if OFF42_MAC_IMAGE_CORE
+        if !types.contains(.webP) { types.append(.webP) }
+        #endif
+        return types
+    }
 
     static func canWrite(_ type: String?) -> Bool {
         guard let type, let t = UTType(type) else { return false }
@@ -205,6 +214,29 @@ enum ImageWriter {
             props[kCGImagePropertyIPTCDictionary] = iptc
             props[kCGImagePropertyTIFFDictionary] = tiff
         }
+        #if OFF42_MAC_IMAGE_CORE
+        if type == UTType.webP.identifier {
+            let png = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            CGImageDestinationAddImage(dest, image, props as CFDictionary)
+            guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
+            let output = NSMutableData()
+            let context = Unmanaged.passUnretained(output).toOpaque()
+            let profile = image.colorSpace.flatMap { $0.model == .rgb ? $0.copyICCData() as Data? : nil } ?? Data()
+            let ok = profile.withUnsafeBytes { raw in
+                off42_encode_webp(png.bytes.assumingMemoryBound(to: UInt8.self), png.length,
+                                  raw.bindMemory(to: UInt8.self).baseAddress, raw.count, context) { context, bytes, count in
+                    guard let context, let bytes else { return }
+                    Unmanaged<NSMutableData>.fromOpaque(context).takeUnretainedValue().append(bytes, length: count)
+                }
+            }
+            guard ok, output.length > 0 else { throw CocoaError(.fileWriteUnknown) }
+            try (output as Data).write(to: url, options: .atomic)
+            return
+        }
+        #endif
         props[kCGImageDestinationLossyCompressionQuality] = quality
         let tmp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
         defer { try? FileManager.default.removeItem(at: tmp) }

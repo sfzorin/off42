@@ -14,8 +14,8 @@ use serde_json::Value;
 
 mod document;
 mod spreadsheet;
-pub use document::DocumentSession;
-pub use spreadsheet::SpreadsheetSession;
+pub use document::{encode_document, format as document_format, DocumentSession};
+pub use spreadsheet::{cell_ref, encode_workbook, open_workbook, SpreadsheetSession};
 
 pub type Result<T> = std::result::Result<T, String>;
 

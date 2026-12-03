@@ -192,6 +192,15 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
     if let Some(ext) = ext {
         expect_text(&h, &format!(".{ext}"), "format badge");
     }
+    if h.state().app.name() == "PDF42" && std::env::var_os("OFF42_REQUIRE_PDFIUM").is_some() {
+        let start = std::time::Instant::now();
+        while !h.state().pdf_page.as_ref().is_some_and(|page| page.ready().expect("PDF page failed to render"))
+            || !h.state().pdf_thumbnails.values().all(|p| p.ready().expect("PDF thumbnail failed to render")) {
+            assert!(start.elapsed().as_secs() < 15, "PDF page did not render");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            h.run_steps(1);
+        }
+    }
     check_title_row(&h, "document");
     check_toolbar(&mut h, "document");
     shot(&mut h, &format!("{prefix}-04-document"));

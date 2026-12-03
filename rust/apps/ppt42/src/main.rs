@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use ppt42_core::Presentation;
+use suite42_app::office::{presentation_encode, presentation_open, DeckSource};
 use std::path::Path;
 use suite42_app::slides::{chart_ui, outline, rich, show_markup, show_overview, show_settings};
 mod slide_images;
@@ -127,8 +128,7 @@ struct Ppt {
     pending: Option<(u64, ppt42_core::SaveState)>,
     next_save: u64,
     deck: Presentation,
-    pptx_source: Option<ppt42_core::pptx::Source>,
-    odp_source: Option<ppt42_core::odp::Source>,
+    source: Option<DeckSource>,
     selected_object: Option<u64>,
     selected_objects: Vec<u64>,
     drag: Option<Drag>,
@@ -341,11 +341,13 @@ impl Ppt {
         .map_err(|e| e.to_string())?;
         self.save_rich_document(&doc)
     }
+    fn pptx_source(&self) -> Option<&ppt42_core::pptx::Source> { self.source.as_ref()?.pptx() }
+    fn odp_source(&self) -> Option<&ppt42_core::odp::Source> { self.source.as_ref()?.odp() }
+
     fn new(deck: Presentation) -> Self {
         Self {
             deck,
-            pptx_source: None,
-            odp_source: None,
+            source: None,
             pending: None,
             next_save: 0,
             selected_object: None,
@@ -688,10 +690,10 @@ impl Ppt {
         }
     }
     fn slide_size_points(&self) -> Option<(f64, f64)> {
-        if let Some(source) = &self.odp_source {
+        if let Some(source) = self.odp_source() {
             source.size_points()
         } else {
-            Some(self.pptx_source.as_ref().map(|source| source.size_points()).unwrap_or((720.0, 405.0)))
+            Some(self.pptx_source().map(|source| source.size_points()).unwrap_or((720.0, 405.0)))
         }
     }
     fn scene_for(&self, index: usize, show_selection: bool) -> Option<suite42_app::CanvasScene> {
@@ -722,14 +724,13 @@ impl Ppt {
         let theme = self.deck.theme();
         let background = theme
             .map(|t| t.background())
-            .or_else(|| self.pptx_source.as_ref().and_then(|s| s.background(slide.source_identity())))
-            .or_else(|| self.odp_source.as_ref().and_then(|s| s.background()))
+            .or_else(|| self.pptx_source().and_then(|s| s.background(slide.source_identity())))
+            .or_else(|| self.odp_source().and_then(|s| s.background()))
             .unwrap_or([255, 255, 255]);
         let text_color = theme.map_or([0, 0, 0], |t| t.text());
         let (title_font, body_font) = theme.map_or(("Arial", "Arial"), |t| (t.major_font.as_str(), t.minor_font.as_str()));
         let decorations = self
-            .pptx_source
-            .as_ref()
+            .pptx_source()
             .map(|s| s.decorations(slide.source_identity()))
             .unwrap_or(&[]);
         let mut items = vec![
@@ -1281,7 +1282,7 @@ impl suite42_app::App for Ppt {
         if id != 57 {
             return Err("Unknown clipboard command".into());
         }
-        if (self.pptx_source.is_some() || self.odp_source.is_some())
+        if (self.pptx_source().is_some() || self.odp_source().is_some())
             && Presentation::clipboard_has_groups(&bytes)?
         {
             return Err(
@@ -1619,7 +1620,7 @@ impl suite42_app::App for Ppt {
             return Err("The outline filename does not match its format".into());
         }
         self.finish_rich(true)?;
-        let bytes = format.encode(&self.deck, self.pptx_source.as_ref(), self.odp_source.as_ref())?;
+        let bytes = format.encode(&self.deck, self.pptx_source(), self.odp_source())?;
         suite42_core::write_new(path, &bytes).map_err(|error| error.to_string())
     }
     fn file_action(&mut self, id: u16, path: &Path) -> Result<(), String> {
@@ -1981,19 +1982,17 @@ impl suite42_app::App for Ppt {
                     .trim()
                     .parse()
                     .map_err(|_| "Invalid transition duration")?;
-                if self.odp_source.is_some() && ![250, 500, 1000].contains(&duration_ms) {
+                if self.odp_source().is_some() && ![250, 500, 1000].contains(&duration_ms) {
                     return Err(
                         "ODP transition duration must be 250, 500, or 1000 milliseconds".into(),
                     );
                 }
                 let slide = self.deck.slides()[self.deck.current()].source_identity();
                 if self
-                    .pptx_source
-                    .as_ref()
+                    .pptx_source()
                     .is_some_and(|s| !s.can_edit_timing(slide))
                     || self
-                        .odp_source
-                        .as_ref()
+                        .odp_source()
                         .is_some_and(|s| !s.can_edit_timing(slide))
                 {
                     return Err("This slide transition cannot be safely edited".into());
@@ -2012,8 +2011,7 @@ impl suite42_app::App for Ppt {
                 let ids = self.selection();
                 let slide_id = self.deck.slides()[self.deck.current()].source_identity();
                 if self
-                    .pptx_source
-                    .as_ref()
+                    .pptx_source()
                     .is_some_and(|s| ids.iter().any(|id| !s.can_rotate(slide_id, *id)))
                 {
                     return Err("This source geometry cannot be rotated safely".into());
@@ -2114,7 +2112,7 @@ impl suite42_app::App for Ppt {
                     .checked_sub(1)
                     .ok_or("Invalid column")?;
                 let id = self.selected_object.ok_or("Select a table")?;
-                if let Some(source) = &self.pptx_source {
+                if let Some(source) = self.pptx_source() {
                     if values[2].contains('\n')
                         || !source.can_edit_cell(
                             self.deck.slides()[self.deck.current()].source_identity(),
@@ -2126,7 +2124,7 @@ impl suite42_app::App for Ppt {
                         return Err("This PPTX cell cannot be edited without changing unsupported text structure".into());
                     }
                 }
-                if let Some(source) = &self.odp_source {
+                if let Some(source) = self.odp_source() {
                     if values[2].contains('\n')
                         || !source.can_edit_cell(
                             self.deck.slides()[self.deck.current()].source_identity(),
@@ -2153,7 +2151,7 @@ impl suite42_app::App for Ppt {
             }
             24 if values.len() == 2 => self.deck.edit(values[0].clone(), values[1].clone()),
             25 if values.len() == 1 => {
-                if (self.pptx_source.is_some() || self.odp_source.is_some())
+                if (self.pptx_source().is_some() || self.odp_source().is_some())
                     && values[0].contains('\n')
                 {
                     return Err("Multiline PPTX text edits are not supported yet".into());
@@ -2182,7 +2180,7 @@ impl suite42_app::App for Ppt {
                     .map(|v| v.parse::<f64>().map_err(|_| "Invalid geometry".to_string()))
                     .collect::<Result<Vec<_>, _>>()?;
                 if parsed[4].rem_euclid(360.0) != object.rotation_degrees.rem_euclid(360.0)
-                    && self.pptx_source.as_ref().is_some_and(|s| {
+                    && self.pptx_source().is_some_and(|s| {
                         !s.can_rotate(
                             self.deck.slides()[self.deck.current()].source_identity(),
                             id,
@@ -2395,19 +2393,22 @@ impl suite42_app::App for Ppt {
     fn recovery_snapshot(&self)->Result<Option<suite42_app::recovery::Snapshot>,String>{
         let mut copy=self.deck.snapshot_copy();
         if let Some(draft)=&self.rich_draft{copy.update_object(draft.clone())?;}
-        let(extension,bytes)=if let Some(source)=&self.pptx_source{("pptx",ppt42_core::pptx::export(&copy,source)?)}
-        else if let Some(source)=&self.odp_source{("odp",ppt42_core::odp::export_overlay(&copy,source)?)}else{("json",copy.save_snapshot()?.0)};
+        let (extension, bytes) = if let Some(source) = &self.source {
+            (source.format(), presentation_encode(&copy, Some(source), source.format())?)
+        } else {
+            ("json", copy.save_snapshot()?.0)
+        };
         Ok(Some(suite42_app::recovery::Snapshot::new(extension,bytes)))
     }
     fn save_formats(&self) -> Vec<suite42_app::FileFormat> {
-        if self.odp_source.is_some() {
+        if self.odp_source().is_some() {
             return vec![suite42_app::FileFormat {
                 id: "odp",
                 title: "OpenDocument presentation",
                 extensions: &["odp"],
             }];
         }
-        if self.pptx_source.is_some() {
+        if self.pptx_source().is_some() {
             return vec![suite42_app::FileFormat {
                 id: "pptx",
                 title: "PowerPoint presentation",
@@ -2437,18 +2438,11 @@ impl suite42_app::App for Ppt {
             self.finish_rich(true)?;
         }
         let (native_bytes, state) = (&self.deck).save_snapshot().map_err(|e| e.to_string())?;
-        let bytes = match (format, self.pptx_source.as_ref()) {
-            ("json", None) if self.odp_source.is_none() => native_bytes,
-            ("pptx", Some(source)) => ppt42_core::pptx::export(&self.deck, source)?,
-            ("pptx", None) if self.odp_source.is_none() => {
-                ppt42_core::pptx::export_new(&self.deck)?
-            }
-            ("odp", None) if self.odp_source.is_some() => {
-                ppt42_core::odp::export_overlay(&self.deck, self.odp_source.as_ref().unwrap())?
-            }
-            ("odp", None) => ppt42_core::odp::export(&self.deck)?,
-            _ => return Err("Unsupported save format".into()),
-        };
+        if self.source.as_ref().is_some_and(|source| source.format() != format) {
+            return Err("Unsupported save format".into());
+        }
+        let bytes = if format == "json" { native_bytes }
+            else { presentation_encode(&self.deck, self.source.as_ref(), format)? };
         self.next_save = self.next_save.wrapping_add(1);
         let revision = self.next_save;
         self.pending = Some((revision, state));
@@ -2469,18 +2463,18 @@ impl suite42_app::App for Ppt {
         "PPT42"
     }
     fn extension(&self) -> &'static str {
-        if self.odp_source.is_some() {
+        if self.odp_source().is_some() {
             "odp"
-        } else if self.pptx_source.is_some() {
+        } else if self.pptx_source().is_some() {
             "pptx"
         } else {
             "json"
         }
     }
     fn format_name(&self) -> &'static str {
-        if self.odp_source.is_some() {
+        if self.odp_source().is_some() {
             "OpenDocument presentation"
-        } else if self.pptx_source.is_some() {
+        } else if self.pptx_source().is_some() {
             "PowerPoint presentation"
         } else {
             "OFF42 slides JSON"
@@ -2584,10 +2578,10 @@ impl suite42_app::App for Ppt {
         if self.rich_edit_object.is_some() {
             return "Editing text in place | Select text for formatting | click outside or Done to commit; Esc cancels".into();
         }
-        if self.odp_source.is_some() {
+        if self.odp_source().is_some() {
             return format!("Slide {} of {} | ODP: supported objects editable; other content preserved but may not be displayed",self.deck.current()+1,self.deck.slides().len());
         }
-        if self.pptx_source.is_some() {
+        if self.pptx_source().is_some() {
             return format!("Slide {} of {} | PPTX: supported shapes editable; other content preserved but may not be displayed", self.deck.current()+1,self.deck.slides().len());
         }
         format!(
@@ -2628,24 +2622,12 @@ impl suite42_app::App for Ppt {
         }
     }
     fn open(&mut self, p: &Path) -> Result<(), String> {
-        if p.extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("odp"))
-        {
+        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+        if matches!(ext.as_str(), "odp" | "pptx") {
             let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
-            let (deck, source) = ppt42_core::odp::import_with_source(&bytes)?;
+            let (deck, source) = presentation_open(&bytes, &ext)?;
             *self = Ppt::new(deck);
-            self.odp_source = Some(source);
-            return Ok(());
-        }
-        if p.extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("pptx"))
-        {
-            let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
-            let (deck, source) = ppt42_core::pptx::import(&bytes)?;
-            *self = Ppt::new(deck);
-            self.pptx_source = Some(source);
+            self.source = Some(source);
             return Ok(());
         }
         let presentation = Presentation::open(p)?;
@@ -2663,27 +2645,9 @@ impl suite42_app::App for Ppt {
         if self.rich_edit_object.is_some() {
             self.finish_rich(true)?;
         }
-        if let Some(source) = &self.odp_source {
-            use std::io::Write;
-            let bytes = ppt42_core::odp::export_overlay(&self.deck, source)?;
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(p)
-                .and_then(|mut f| f.write_all(&bytes))
-                .map_err(|e| e.to_string())?;
-            return Ok(());
-        }
-        if let Some(source) = &self.pptx_source {
-            use std::io::Write;
-            let bytes = ppt42_core::pptx::export(&self.deck, source)?;
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(p)
-                .and_then(|mut f| f.write_all(&bytes))
-                .map_err(|e| e.to_string())?;
-            return Ok(());
+        if let Some(source) = &self.source {
+            let bytes = presentation_encode(&self.deck, Some(source), source.format())?;
+            return suite42_core::write_new(p, &bytes).map_err(|e| e.to_string());
         }
         self.deck.save_as(p)
     }
@@ -2707,20 +2671,20 @@ impl suite42_app::App for Ppt {
         if self.rich_edit_object.is_some() && id >= 10 && !matches!(id,40..=45|58..=62|67|71) {
             return false;
         }
-        if self.pptx_source.is_some() && matches!(id, 24 | 28 | 29) {
+        if self.pptx_source().is_some() && matches!(id, 24 | 28 | 29) {
             return false;
         }
-        if id == 10 && self.pptx_source.as_ref().is_some_and(|s| !s.can_add()) {
+        if id == 10 && self.pptx_source().is_some_and(|s| !s.can_add()) {
             return false;
         }
         if id == 14
-            && self.pptx_source.as_ref().is_some_and(|s| {
+            && self.pptx_source().is_some_and(|s| {
                 !s.can_duplicate(self.deck.slides()[self.deck.current()].source_identity())
             })
         {
             return false;
         }
-        if id == 11 && self.pptx_source.is_some() {
+        if id == 11 && self.pptx_source().is_some() {
             let current = self.deck.slides()[self.deck.current()].id;
             if self
                 .deck
@@ -2731,10 +2695,10 @@ impl suite42_app::App for Ppt {
                 return false;
             }
         }
-        if self.pptx_source.is_some()
+        if self.pptx_source().is_some()
             && matches!(id, 27 | 30 | 31)
             && self.selection().iter().any(|object| {
-                self.pptx_source.as_ref().unwrap().is_original_object(
+                self.pptx_source().unwrap().is_original_object(
                     self.deck.slides()[self.deck.current()].source_identity(),
                     *object,
                 )
@@ -2742,13 +2706,13 @@ impl suite42_app::App for Ppt {
         {
             return false;
         }
-        if self.odp_source.is_some() && matches!(id, 24 | 28 | 29) {
+        if self.odp_source().is_some() && matches!(id, 24 | 28 | 29) {
             return false;
         }
-        if self.odp_source.is_some()
+        if self.odp_source().is_some()
             && matches!(id, 27 | 30 | 31)
             && self.selection().iter().any(|object| {
-                self.odp_source.as_ref().unwrap().is_original_object(
+                self.odp_source().unwrap().is_original_object(
                     self.deck.slides()[self.deck.current()].source_identity(),
                     *object,
                 )
@@ -2757,20 +2721,20 @@ impl suite42_app::App for Ppt {
             return false;
         }
         if id == 11
-            && self.odp_source.as_ref().is_some_and(|s| {
+            && self.odp_source().is_some_and(|s| {
                 !s.can_delete_slide(self.deck.slides()[self.deck.current()].source_identity())
             })
         {
             return false;
         }
-        if id == 11 && self.pptx_source.as_ref().is_some_and(|s| !s.can_delete()) {
+        if id == 11 && self.pptx_source().is_some_and(|s| !s.can_delete()) {
             return false;
         }
         let i = self.deck.current();
         let n = self.deck.slides().len();
         if self.rich_edit_object.is_none()
             && matches!(id, 25 | 42..=45)
-            && (self.pptx_source.is_some() || self.odp_source.is_some())
+            && (self.pptx_source().is_some() || self.odp_source().is_some())
             && self.selected_object.is_some_and(|id| {
                 self.deck.slides()[i]
                     .objects
@@ -2792,12 +2756,10 @@ impl suite42_app::App for Ppt {
                 })
             }),
             66 => {
-                self.pptx_source
-                    .as_ref()
+                self.pptx_source()
                     .is_none_or(|s| s.can_edit_timing(self.deck.slides()[i].source_identity()))
                     && self
-                        .odp_source
-                        .as_ref()
+                        .odp_source()
                         .is_none_or(|s| s.can_edit_timing(self.deck.slides()[i].source_identity()))
             }
             58 => {
@@ -2811,9 +2773,9 @@ impl suite42_app::App for Ppt {
                                 )
                                 && o.rotation_degrees.rem_euclid(360.0) == 0.0
                                 && rich::document(o).is_ok_and(|d| d.rich_edit_projection().is_ok())
-                        }) && self.pptx_source.as_ref().is_none_or(|s| {
+                        }) && self.pptx_source().is_none_or(|s| {
                             s.can_edit_rich(self.deck.slides()[i].source_identity(), id)
-                        }) && self.odp_source.as_ref().is_none_or(|s| {
+                        }) && self.odp_source().is_none_or(|s| {
                             s.can_edit_rich(self.deck.slides()[i].source_identity(), id)
                         })
                     })
@@ -2821,7 +2783,7 @@ impl suite42_app::App for Ppt {
             59..=62 => self.rich_edit_object.is_some(),
             65 => {
                 !self.selection().is_empty()
-                    && self.pptx_source.as_ref().is_none_or(|s| {
+                    && self.pptx_source().is_none_or(|s| {
                         self.selection()
                             .iter()
                             .all(|id| s.can_rotate(self.deck.slides()[i].source_identity(), *id))
@@ -2832,15 +2794,15 @@ impl suite42_app::App for Ppt {
             53 | 54 => self.selection().len() >= 3,
             55 => {
                 !self.selection().is_empty()
-                    && ((self.pptx_source.is_none() && self.odp_source.is_none())
+                    && ((self.pptx_source().is_none() && self.odp_source().is_none())
                         || !self.deck.slides()[i]
                             .objects
                             .iter()
                             .any(|o| self.selection().contains(&o.id) && o.group_id.is_some()))
             }
             63 => {
-                self.pptx_source.is_none()
-                    && self.odp_source.is_none()
+                self.pptx_source().is_none()
+                    && self.odp_source().is_none()
                     && self.selection().len() >= 2
                     && self.deck.slides()[i]
                         .objects
@@ -2849,8 +2811,8 @@ impl suite42_app::App for Ppt {
                         .all(|o| o.group_id.is_none())
             }
             64 => {
-                self.pptx_source.is_none()
-                    && self.odp_source.is_none()
+                self.pptx_source().is_none()
+                    && self.odp_source().is_none()
                     && self.deck.slides()[i]
                         .objects
                         .iter()
@@ -2867,12 +2829,12 @@ impl suite42_app::App for Ppt {
                                 ppt42_core::ObjectKind::Picture | ppt42_core::ObjectKind::Table
                             )
                     })
-                }) && self.pptx_source.as_ref().is_none_or(|s| {
+                }) && self.pptx_source().is_none_or(|s| {
                     s.can_edit_text(
                         self.deck.slides()[i].source_identity(),
                         self.selected_object.unwrap(),
                     )
-                }) && self.odp_source.as_ref().is_none_or(|s| {
+                }) && self.odp_source().is_none_or(|s| {
                     s.can_edit_text(
                         self.deck.slides()[i].source_identity(),
                         self.selected_object.unwrap(),
@@ -2881,13 +2843,13 @@ impl suite42_app::App for Ppt {
             }
             40 => self.slide_size_points().is_some()
                 && (self.print_layout.hidden || self.deck.slides().iter().any(|slide| !slide.hidden)),
-            73 => self.odp_source.as_ref().is_none_or(|source| {
+            73 => self.odp_source().is_none_or(|source| {
                 source.can_edit_visibility(self.deck.slides()[i].source_identity())
             }),
             74 => {
                 let slide = self.deck.slides()[i].source_identity();
-                self.pptx_source.as_ref().is_none_or(|source| source.can_edit_notes(slide))
-                    && self.odp_source.as_ref().is_none_or(|source| source.can_edit_notes(slide))
+                self.pptx_source().is_none_or(|source| source.can_edit_notes(slide))
+                    && self.odp_source().is_none_or(|source| source.can_edit_notes(slide))
             }
             10 => self.deck.can_add(),
             11 => n > 1,
@@ -2895,15 +2857,13 @@ impl suite42_app::App for Ppt {
             13 => i + 1 < n,
             14 => self.deck.can_duplicate(),
             25 if self.selected_chart().is_some() => false,
-            25 if self.pptx_source.is_some() => self.selected_object.is_some_and(|id| {
-                self.pptx_source
-                    .as_ref()
+            25 if self.pptx_source().is_some() => self.selected_object.is_some_and(|id| {
+                self.pptx_source()
                     .unwrap()
                     .can_edit_text(self.deck.slides()[i].source_identity(), id)
             }),
-            25 if self.odp_source.is_some() => self.selected_object.is_some_and(|id| {
-                self.odp_source
-                    .as_ref()
+            25 if self.odp_source().is_some() => self.selected_object.is_some_and(|id| {
+                self.odp_source()
                     .unwrap()
                     .can_edit_text(self.deck.slides()[i].source_identity(), id)
             }),
@@ -2927,11 +2887,11 @@ impl suite42_app::App for Ppt {
             }),
             chart_ui::EDIT => self.selected_chart().is_some(),
             // Office sources keep their own theme parts; themes apply to native decks and new files.
-            THEME => self.pptx_source.is_none() && self.odp_source.is_none(),
+            THEME => self.pptx_source().is_none() && self.odp_source().is_none(),
             ANIMATION | ANIMATE_EARLIER | ANIMATE_LATER => {
                 let slide = &self.deck.slides()[i];
-                let editable = self.pptx_source.as_ref().is_none_or(|s| s.can_edit_animations(slide.source_identity()))
-                    && self.odp_source.as_ref().is_none_or(|s| s.can_edit_animations(slide.source_identity()));
+                let editable = self.pptx_source().is_none_or(|s| s.can_edit_animations(slide.source_identity()))
+                    && self.odp_source().is_none_or(|s| s.can_edit_animations(slide.source_identity()));
                 let position = self.selected_object.and_then(|id| slide.animations.iter().position(|a| a.object == id));
                 editable
                     && self.selected_object.is_some_and(|id| slide.objects.iter().any(|o| o.id == id))
@@ -3380,7 +3340,7 @@ mod tests {
         assert!(opened.slides()[0].objects[0].paragraphs[0].bullet);
         let (source_deck, source) = ppt42_core::pptx::import(&bytes).unwrap();
         let mut source_app = Ppt::new(source_deck);
-        source_app.pptx_source = Some(source);
+        source_app.source = Some(DeckSource::Pptx(source));
         source_app.selected_object = Some(source_app.deck.slides()[0].objects[0].id);
         assert!(source_app.enabled(58));
         source_app.action(58).unwrap();
@@ -3388,7 +3348,7 @@ mod tests {
         source_app.action(60).unwrap();
         source_app.action(58).unwrap();
         let bytes =
-            ppt42_core::pptx::export(&source_app.deck, source_app.pptx_source.as_ref().unwrap())
+            ppt42_core::pptx::export(&source_app.deck, source_app.pptx_source().unwrap())
                 .unwrap();
         let (reopened, _) = ppt42_core::pptx::import(&bytes).unwrap();
         assert!(reopened.slides()[0].objects[0].paragraphs[0]
@@ -3398,7 +3358,7 @@ mod tests {
         let odp = ppt42_core::odp::export(&a.deck).unwrap();
         let (deck, source) = ppt42_core::odp::import_with_source(&odp).unwrap();
         let mut source_app = Ppt::new(deck);
-        source_app.odp_source = Some(source);
+        source_app.source = Some(DeckSource::Odp(source));
         source_app.selected_object = Some(source_app.deck.slides()[0].objects[0].id);
         assert!(source_app.enabled(58));
         source_app.action(58).unwrap();
@@ -3407,7 +3367,7 @@ mod tests {
         source_app.action(58).unwrap();
         let odp = ppt42_core::odp::export_overlay(
             &source_app.deck,
-            source_app.odp_source.as_ref().unwrap(),
+            source_app.odp_source().unwrap(),
         )
         .unwrap();
         let (opened, _) = ppt42_core::odp::import_with_source(&odp).unwrap();
@@ -3965,7 +3925,7 @@ mod chart_ui_tests {
         app.action(4).unwrap();
         assert!(app.deck.theme().is_none());
         let (_, bytes) = app.save_snapshot("pptx").unwrap().unwrap();
-        app.pptx_source = Some(ppt42_core::pptx::import(&bytes).unwrap().1);
+        app.source = Some(DeckSource::Pptx(ppt42_core::pptx::import(&bytes).unwrap().1));
         assert!(!app.enabled(THEME));
     }
     #[test]

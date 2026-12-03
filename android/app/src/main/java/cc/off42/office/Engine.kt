@@ -42,6 +42,7 @@ sealed interface FileContent {
     data class Document(val html: String, val info: DocumentInfo) : FileContent
     data class Spreadsheet(val workbook: Workbook) : FileContent
     data class Presentation(val slides: List<Slide>) : FileContent
+    class Image(val png: ByteArray) : FileContent
     data class Pdf(val info: PdfInfo) : FileContent
 }
 
@@ -57,7 +58,7 @@ data class OpenedFile(
 ) {
     val stem: String get() = name.substringBeforeLast('.', name)
 
-    override fun equals(other: Any?) = other is OpenedFile && other.id == id && other.content == content && other.error == error
+    override fun equals(other: Any?) = other is OpenedFile && other.id == id && other.bytes === bytes && other.content == content && other.error == error
     override fun hashCode() = id.hashCode()
 }
 
@@ -79,6 +80,10 @@ fun extensionFor(name: String, mimeType: String?): String {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx"
         "application/vnd.oasis.opendocument.presentation" -> "odp"
         "application/pdf" -> "pdf"
+        "image/png" -> "png"
+        "image/jpeg" -> "jpeg"
+        "image/bmp" -> "bmp"
+        "image/webp" -> "webp"
         else -> fromName
     }
 }
@@ -95,6 +100,7 @@ fun load(id: Long, name: String, extension: String, kind: FileKind, bytes: ByteA
             FileKind.SPREADSHEET ->
                 FileContent.Spreadsheet(coreSpreadsheetOpen(bytes, extension, MAX_ROWS.toUInt(), MAX_COLS.toUInt()))
             FileKind.PRESENTATION -> FileContent.Presentation(coreOutline(bytes, extension))
+            FileKind.IMAGE -> FileContent.Image(cc.off42.mobile.imageOutput(bytes, "info", "png"))
             FileKind.PDF -> FileContent.Pdf(corePdfInfo(bytes))
         }
     } catch (e: Off42Exception) {

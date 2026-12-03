@@ -367,6 +367,7 @@ final class ExportOptions: NSObject {
     init(sourceType: UTType?, hasAlpha: Bool, panel: NSSavePanel) {
         self.panel = panel
         var list: [UTType] = [.png, .jpeg, .heic, .tiff, OpenRaster.type]
+        if ImageWriter.writableTypes.contains(.webP) { list.append(.webP) }
         if let avif = UTType("public.avif"), ImageWriter.writableTypes.contains(avif) { list.append(avif) }
         if let s = sourceType, ImageWriter.canWrite(s.identifier), !list.contains(s) { list.append(s) }
         types = list

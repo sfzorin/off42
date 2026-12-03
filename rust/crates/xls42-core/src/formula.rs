@@ -1672,7 +1672,9 @@ impl Parser<'_, '_> {
         self.eval.argument_text_bytes <= crate::MAX_TEXT * 2
     }
     fn call_extended(&mut self, name: &str, args: &[text::Arg]) -> Value {
-        if information::scalar_handles(name) {
+        if name == "INFO" {
+            information::workbook_info(args, self.eval.book.history.current().sheets.len())
+        } else if information::scalar_handles(name) {
             information::call(name, args)
         } else if statistics::handles(name) {
             statistics::call(name, args)

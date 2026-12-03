@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, TiffImagePlugin
+from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageFont, ImageOps, TiffImagePlugin
 
 ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser()
@@ -58,6 +58,22 @@ def formats():
         with Image.open(target) as result:
             assert result.format == reported and result.size == (96, 64)
     return 'PNG/JPEG/TIFF/BMP are readable and use the requested container and dimensions'
+
+
+def webp():
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
+    picture = Image.new('RGBA', (3, 2))
+    picture.putdata([(255, 0, 0, 255), (0, 255, 0, 128), (0, 0, 255, 255),
+                     (255, 255, 0, 255), (255, 0, 255, 255), (0, 255, 255, 255)])
+    png = out / 'webp-input.png'
+    picture.save(png, icc_profile=profile)
+    result = out / 'native.webp'
+    run('--edit', png, result, '--flip', 'v')
+    with Image.open(result) as saved:
+        assert saved.format == 'WEBP' and saved.n_frames == 1 and saved.size == picture.size
+        assert saved.convert('RGBA').tobytes() == ImageOps.flip(picture).tobytes()
+        assert saved.info.get('icc_profile', b'')[36:40] == b'acsp'
+    return 'Lossless WebP reopens in Pillow with the flipped RGBA pixels and a colour profile'
 
 
 def openraster():
@@ -228,7 +244,7 @@ def ocr():
 
 
 started = datetime.now(timezone.utc).isoformat()
-for name, body in [('Containers and dimensions', formats), ('OpenRaster flattened round trip', openraster), ('EXIF orientation', orientation), ('Pixel rotate and flip', transforms),
+for name, body in [('Shared WebP encoder', webp), ('Containers and dimensions', formats), ('OpenRaster flattened round trip', openraster), ('EXIF orientation', orientation), ('Pixel rotate and flip', transforms),
                    ('Resize and crop', geometry), ('Alpha and JPEG background', alpha), ('Description and DPI', metadata),
                    ('Markup follows geometry', marks), ('Colour adjustments', adjustments), ('Pages and animation', multiple),
                    ('Bounded decoding', bounded), ('Failure preservation', failures), ('Actual OCR', ocr)]:

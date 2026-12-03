@@ -184,11 +184,17 @@ impl SpreadsheetSession {
     }
 
     pub fn open(bytes: &[u8], from: &str) -> Result<Self> {
-        let kind = kind(from)?;
-        let mut book = if kind == "csv" { Workbook::from_csv_bytes(bytes) } else { Workbook::from_office_bytes(bytes, &kind) }
-            .map_err(failed)?;
+        let mut book = open_workbook(bytes, from)?;
         book.set_history_limit(crate::HISTORY_DEPTH);
         Ok(Self { book })
+    }
+
+    pub fn cell_input(mut self, index: usize, address: &str) -> Result<(usize, String, String)> {
+        let sheets = self.book.sheets();
+        let (id, name) = sheets.get(index).ok_or("No such sheet")?;
+        self.book.select_sheet(*id).map_err(failed)?;
+        let (row, col) = cell_ref(address)?;
+        Ok((sheets.len(), name.clone(), self.book.cell(row, col).unwrap_or_default().into()))
     }
 
     pub fn workbook(&self) -> &Workbook {
@@ -223,6 +229,9 @@ impl SpreadsheetSession {
                     self.book.with_sheet(id, |w| read(w, c)).map_err(failed)?
                 })
                 .collect();
+        }
+        if self.book.is_signed() {
+            return Err("The signed workbook is read-only to preserve its digital signature.".into());
         }
         if self.book.is_read_only() {
             return Err("XLS workbooks are read-only: save the values as CSV or open an XLSX or ODS copy.".into());
@@ -323,7 +332,7 @@ impl SpreadsheetSession {
         Ok(json!({
             "kind": "spreadsheet",
             "editable": !read_only,
-            "reason": if read_only { Some("XLS workbooks are read-only: export the values as CSV.") } else { None },
+            "reason": if self.book.is_signed() { Some("The signed workbook is read-only to preserve its digital signature.") } else if read_only { Some("XLS workbooks are read-only: export the values as CSV.") } else { None },
             "readOnly": read_only,
             "sheets": sheets.iter().map(|(_, name)| json!({ "name": name })).collect::<Vec<_>>(),
             "active": active,
@@ -332,13 +341,7 @@ impl SpreadsheetSession {
     }
 
     pub(crate) fn save(&self, to: &str) -> Result<Vec<u8>> {
-        match kind(to)?.as_str() {
-            "xlsx" => self.book.xlsx_bytes(),
-            "ods" => self.book.ods_bytes(),
-            "csv" => self.book.csv_bytes(),
-            other => return Err(format!("Cannot save spreadsheets as {other}")),
-        }
-        .map_err(failed)
+        encode_workbook(&self.book, to)
     }
 }
 
@@ -681,4 +684,20 @@ fn read(w: &Workbook, command: &Command) -> Result<Value> {
         }
         _ => Err("Not a read command".into()),
     }
+}
+
+pub fn open_workbook(bytes: &[u8], from: &str) -> Result<Workbook> {
+    let kind = kind(from)?;
+    if kind == "csv" { Workbook::from_csv_bytes(bytes) } else { Workbook::from_office_bytes(bytes, &kind) }
+        .map_err(failed)
+}
+
+pub fn encode_workbook(book: &Workbook, to: &str) -> Result<Vec<u8>> {
+    match kind(to)?.as_str() {
+        "xlsx" => book.xlsx_bytes(),
+        "ods" => book.ods_bytes(),
+        "csv" => book.csv_bytes(),
+        other => return Err(format!("Cannot save spreadsheets as {other}")),
+    }
+    .map_err(failed)
 }

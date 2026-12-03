@@ -1,6 +1,6 @@
 # off42 web
 
-OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. Documents and spreadsheets also have an optional file assistant. After consent, the editor sends the request and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files without the assistant works offline once the editor has loaded.
+OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. In an open document or editable spreadsheet, the round chat button at the bottom right opens the file assistant. It can draft text, edit the file and answer follow-up questions. The conversation stays in memory while that file is open. After consent, the editor sends each request, recent messages from the same chat and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files offline works once the editor has loaded.
 
 ## What it does
 
@@ -32,8 +32,8 @@ Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool name
 | --- | --- | --- |
 | DOCX, ODT, RTF, Markdown, HTML, text, or a blank document | An editable A4 page drawn by the engine: paragraphs with their bold/italic/underline/strike, size, font and colour runs, headings, lists, alignment and indents, links (shown, not followed); tables and pictures are shown and not editable. Word count in the toolbar, *Document statistics* (words, characters, paragraphs, format, size); zoom; print. Documents with tracked changes open as before, as the core's HTML on a sandboxed page, marked *View only* | DOCX, ODT, RTF, Markdown, HTML, text |
 | XLSX, ODS, XLS (read-only), CSV, or a blank workbook | A full-width grid with column letters and row numbers, sticky headers and the selected row/column highlighted; a formula bar with the cell address (or range) and the cell's input (a formula, not its result), editable; click, shift-click, drag and arrow-key selection with the sum and count of numbers in a status chip; sheet tabs at the bottom, a sheet list and a Sheet menu; calculated, formatted values (bold, italic, underline shown); first 1000 rows × 100 columns; print of the current sheet | XLSX, ODS, CSV, displayed values of a sheet as CSV |
-| PPTX, ODP | A slide strip with the selected slide ringed, the slide as a 16:9 card (fit or zoomed) with its text, tables and picture placeholders, speaker notes below (can be hidden); arrow keys, Home/End and the Slide menu move between slides; print of all slides | PPTX, ODP |
-| PDF | A summary page (title, author, pages, size, properties, bookmarks as contents) with a one-line note that page rendering is not available; a side panel (toggle) with document properties, bookmark tree, attachments and form fields | — (Download returns the PDF) |
+| PPTX, ODP | A slide strip with the selected slide ringed, the slide as a 16:9 card (fit or zoomed) with its text, tables and embedded raster pictures, speaker notes below (can be hidden); arrow keys, Home/End and the Slide menu move between slides; edit titles, body text and notes or append a slide; print of all slides | PPTX, ODP |
+| PDF | Page images rendered by a bundled PDFium worker with previous/next navigation, clockwise page rotation, Undo/Redo and export of the current page as PDF; a side panel (toggle) with document properties, bookmark tree, attachments and form fields | PDF |
 
 ### Editing
 
@@ -87,8 +87,8 @@ English text appears before another language.
 
 ### Limitations
 
-- New presentations support slide titles, body text, speaker notes, adding slides and PPTX/ODP downloads. Imported decks open in outline view. PDFs and older XLS workbooks open for viewing.
-- The image editor opens individual PNG, JPEG, BMP and still WebP images. It rotates, flips and exports them using IMG42, with Undo and Redo. Animated images require the native app.
+- New and imported presentations support slide titles, body text, speaker notes, adding slides and PPTX/ODP downloads. Imported layouts use outline cards with embedded raster pictures. PDFs support page rotation and single-page extraction. Older XLS workbooks open for viewing.
+- The image editor opens and exports PNG, JPEG, BMP, still WebP and single-frame GIF. It rotates in either direction and flips on either axis using IMG42, with Undo and Redo. Animated images require the native app.
 - Documents: no editing of tables, pictures, headers/footers, fonts, sizes or colours (they are shown and kept); no
   tracked changes — documents that have them are view-only. Headings are saved as outline levels (Word's navigation
   pane and tables of contents see them; a new DOCX has no heading styles, so Word may show them in the body style while
@@ -99,8 +99,8 @@ English text appears before another language.
   formats in ODS); files saved by off42 reopen fully editable. Currency formats use a symbol before or after the
   number (`"€"#,##0.00`, `#,##0.00 "₽"`); bracketed locale codes (`[$€-407]`) are shown unformatted.
 - No page rendering or PDF output for documents, spreadsheets or presentations: the cores have no PDF writer for
-  them (the desktop apps print through the operating system), and PDF page rendering needs PDFium for wasm32.
-- Presentations show their text, tables and picture placeholders, not rendered slides.
+  them (the desktop apps print through the operating system), while the PDF viewer uses a separate bundled PDFium module.
+- Presentations use an outline layout with text, tables and previews of embedded raster pictures.
 - Stamps use only the bundled Noto Sans font (Latin, Cyrillic, Greek); stamp templates for Chinese, Japanese,
   Korean, Arabic or Hebrew text need fonts that a browser does not expose to WebAssembly.
 - Large spreadsheets show their first 1000 rows and 100 columns (conversions include everything).
@@ -108,7 +108,7 @@ English text appears before another language.
   Russian and Turkish only, stamp categories and field names in English only; product mark names and descriptions
   exist in 11 languages (other languages show English).
 - The engine is one wasm file of 13.2 MB (5.4 MB with gzip -9, 5.2 MB with zstd -3, 4.2 MB with brotli -11; measured with the editing layer of stage 2). The
-  site-wide `Cache-Control: no-transform` is replaced for `/app/*` in `website/public/_headers`, so Cloudflare may
+  site-wide `Cache-Control: no-transform` is replaced for hashed files under `/app/assets/*` in `public/_headers` in the site repository, so Cloudflare may
   compress it (its compression list includes `application/wasm`); whether it does can only be checked after
   deployment, by requesting the wasm file with `Accept-Encoding: br, gzip` and looking at `Content-Encoding`.
   Cloudflare's static assets have no documented support for serving precompressed `.br`/`.gz` copies, so none are
@@ -133,8 +133,8 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   reports that the file must be opened again); `src/wasm` is generated and not committed.
 - `web/test/smoke.mjs` — Node loads the wasm package and exercises every export on fixtures.
 - `web/test/offline.mjs` — checks that the production build is self-contained (CSP, no remote URLs).
-- `web/test/ui.mjs` — headless Chromium (Playwright) drives the built page served at `/app/` with the headers of
-  `website/public/_headers` (`test/serve.mjs`, so the site's Content-Security-Policy applies as on off42.cc): the
+- `web/test/ui.mjs` — headless Chromium (Playwright) drives the built page served at `/app/` with the hosting headers in
+  `test/fixtures/hosting-headers` by default (`test/serve.mjs`, so the site's Content-Security-Policy applies as on off42.cc): the
   loading screen and the worker; the home screen (no fake tiles, the tile opens the file picker); the drawer (focus
   trap, Esc, scrim, switching apps); About and the language menu (20 languages, current one checked, keyboard);
   each editor through its menu bar, toolbar and keyboard — creating and editing a blank document (typing, Enter,
@@ -148,17 +148,18 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   navigation, DOCX → ODT package-parts confirmation), recent files (search, reopening from memory, re-prompt after
   a reload, removal), spreadsheets (formula bar, header highlight, range sum, XLSX/ODS/CSV, values CSV, a two-sheet
   workbook `test/fixtures/sheets.xlsx` with tabs, sheet list and Sheet menu, print), routing of a file to its app,
-  presentations (strip ring, 16:9, notes toggle, arrow keys, Slide menu, PPTX/ODP, print of every slide) and the
-  PDF fixture `test/fixtures/sample.pdf` (summary page, side panel sections and toggle, no conversions); one
+  presentations (creation, edits and speaker notes after reopening, embedded pictures, slide navigation, PPTX/ODP,
+  print of every slide) and the PDF fixture `test/fixtures/sample.pdf` (rendered pages, navigation, rotation,
+  undo, single-page export and the information panel); one
   snackbar replacing the previous message; codes, label sheets, marks, signature variants and the stamp editor;
   languages (language path with the catalog held back to show that no English appears, language menu, browser default,
   RTL drawer, bar and menus, localized names from the cores), the dark theme and the phone layout (bar sizes, ⋮
   menu with the same commands, bottom toolbar, 44 px targets, no horizontal scrolling); the snackbar never overlaps
   the sheet-tab bar or the phone toolbar. It fails on any request
   outside the page's origin or any page error.
-  `--dir ../website/public/app` tests the published copy; `--url <app URL>` tests an app served elsewhere, for
-  example by `npx wrangler dev` in `website/`; `--screenshots <dir>` saves screenshots of the main screens.
-- `web/scripts/publish-to-site.sh`, `web/scripts/site-build.mjs` — publishing to off42.cc (below).
+  `--dir /path/to/site/dist/app --headers /path/to/site/public/_headers` tests a site build; `--url <app URL>` tests an app served elsewhere, for
+  example by `npx wrangler dev` in the site repository; `--screenshots <dir>` saves screenshots of the main screens.
+- `web/scripts/package.sh` and `web/scripts/site-build.mjs` build and verify the website distribution.
 
 ## Build
 
@@ -190,33 +191,28 @@ the build does not run it.
 The cdylib crate type is requested on the command line only, so native workspace builds of `off42-wasm` stay a
 plain library.
 
-## Publishing on off42.cc
+## Website distribution
 
-The site is built by Cloudflare Workers Builds from `main`, which runs Node only and cannot compile Rust. The built
-app is therefore committed to `website/public/app/`, and the site generator copies it to `dist/app/`:
+From this office checkout, build the browser editor and its matching assistant interface with
 
 ```sh
-cd web
-npm run publish:site     # sh scripts/publish-to-site.sh: build:wasm, build, npm test, copy dist/ to
-                         #   website/public/app, write website/public/app/BUILD.txt
-npm run test:ui -- --dir ../website/public/app
-cd ../website && node scripts/build.mjs && node scripts/check.mjs
+npm --prefix web ci
+npm --prefix web run package
+npm --prefix web run check:package
+npm --prefix web run test:ui -- --dir release/app
 ```
 
-`BUILD.txt` records a SHA-256 over the sources (web/ without tests and generated files, and the off42-wasm crate
-without its tests) and the hash and size of every published file. CI (`.github/workflows/web.yml`, job `site-app`)
-runs `node web/scripts/site-build.mjs check website/public/app` and fails when the sources changed without
-republishing, a published file was edited, or a file exceeds Cloudflare's 25 MiB static asset limit. The source hash includes the app, its tool schemas, the Rust dependency crates and their embedded resources. Rebuild when those inputs change.
+The artifact `web/release/` contains the static app, localized tool names, the server prompt, document and spreadsheet tool definitions, and the schema validator. `BUILD.txt` identifies the inputs by SHA-256 and records the size and SHA-256 of every output. The Web workflow exercises the same package and uploads it as `off42-web`.
+
+In the separate `off42-site` checkout, run `npm run editor:import -- /absolute/path/to/web/release`, then `npm run build && npm run check && npm run test:assistant`. Commit the imported version to update the site's pinned editor. These commands run locally. The product and site can ship on independent schedules.
 
 The bundle uses shared assets under `/app/assets/`. The Worker handles video ranges and `/api/assistant`. Localized tool pages are served
 as static assets, whose MIME type follows the file extension (`.wasm` → `application/wasm`, checked with
-`wrangler dev` 4.166 and the browser test). Responses carry the site-wide headers from `website/public/_headers`;
+`wrangler dev` 4.166 and the browser test). Responses carry the site-wide headers from `public/_headers` in the site repository;
 its Content-Security-Policy allows `'wasm-unsafe-eval'` and `blob:` images for the app, and the page's own
 `<meta>` policy (scripts, styles, wasm and fetches from its own origin only) applies on top of it. The engine
-worker is a same-origin script, allowed by `script-src 'self'`. For `/app/*` the file replaces the site's
-`Cache-Control: public, no-transform` (detached with `! Cache-Control`; Cloudflare applies rules in file order):
-the page is revalidated on every visit, the content-hashed files under `/app/assets/` are cached for a year, and
-without `no-transform` the edge may compress them.
+worker is a same-origin script, allowed by `script-src 'self'`. Editor pages revalidate on every visit and carry `no-transform` to prevent edge script injection. Content-hashed
+files under `/app/assets/` can be compressed and cached for a year.
 
 ## Core crates on wasm32-unknown-unknown
 

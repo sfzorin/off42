@@ -37,6 +37,26 @@ enum PPTFilesAudit {
             print(ok ? "PASS" : "FAIL", "PPT files:", name)
         }
         let deck = fixture()
+        for ext in ["pptx", "odp"] {
+            do {
+                let picture = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGN8H6fIwMAAAAgCAXDmdv9wAAAAAElFTkSuQmCC")!
+                var source = deck
+                var object = SlideObject(id: 42, kind: .picture, frame: CGRect(x: 20, y: 40, width: 100, height: 50))
+                object.media = source.addMedia(picture, ext: "png")
+                source.slides[0].objects.append(object)
+                var package = try ZipArchive(data: DeckIO.write(source, ext: ext))
+                let attachment = Data([42, 0, 255])
+                package["Metadata/extension.bin"] = attachment
+                var opened = try DeckIO.read(package.data(), ext: ext)
+                opened.slides[0].objects.removeAll { $0.kind == .picture }
+                let saved = try ZipArchive(data: DeckIO.write(opened, ext: ext))
+                check(ext + " deletion removes the native picture and preserves the foreign entry",
+                      !saved.entries.values.contains(picture) && saved["Metadata/extension.bin"] == attachment)
+                let other = ext == "odp" ? "pptx" : "odp"
+                let converted = try ZipArchive(data: DeckIO.write(opened, ext: other))
+                check(ext + " conversion excludes source-specific foreign entries", converted["Metadata/extension.bin"] == nil)
+            } catch { check(ext + " media deletion and conversion: " + error.localizedDescription, false) }
+        }
         for ext in ["pptx", "odp", "potx", "otp"] {
             do {
                 let bytes = try DeckIO.write(deck, ext: ext)

@@ -208,6 +208,7 @@ enum PDFFilesAudit {
             do { _ = try PDFTools.mergeChecked([valid, root.appendingPathComponent("missing.pdf")]); check("missing merge input throws", false) }
             catch { check("missing merge input cannot produce a partial document", true) }
             check("valid merge keeps complete page order", try PDFTools.mergeChecked([valid, valid]).pageCount == 6)
+            try checkScannedCopies(in: root, check: check)
         } catch { check("fixture error: " + error.localizedDescription, false) }
 
         // Signatures and stamps are drawn at the page's resolution: a scan's own dpi, or the maximum on a vector page.

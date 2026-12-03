@@ -46,6 +46,16 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(PDFDocument(data: pdf.bytes)?.pageCount, Int(info.pages))
     }
 
+    func testRotatedPageSurvivesExtraction() throws {
+        let original = try fixture("sample.pdf")
+        let source = try XCTUnwrap(PDFDocument(data: original)?.page(at: 0))
+        let rotated = try pdfPageOutput(bytes: original, index: 0, extract: false)
+        let single = try pdfPageOutput(bytes: rotated, index: 0, extract: true)
+        let output = try XCTUnwrap(PDFDocument(data: single))
+        XCTAssertEqual(output.pageCount, 1)
+        XCTAssertEqual(output.page(at: 0)?.rotation, (source.rotation + 90) % 360)
+    }
+
     func testBrokenFilesReportTheEngineMessage() throws {
         let file = OpenedFile.load(id: 1, name: "broken.docx", ext: "docx", kind: .document, bytes: Data("not a zip".utf8))
         XCTAssertNil(file.content)
@@ -101,8 +111,8 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(dialog.pendingExport?.bytes.prefix(2), Data("PK".utf8))
 
         let photo = await dialog.openBytes(name: "photo.jpeg", type: nil, bytes: Data([0xFF, 0xD8]))
-        XCTAssertNil(photo)
-        XCTAssertEqual(dialog.notice?.isError, true)
+        XCTAssertEqual(photo?.kind, .image)
+        XCTAssertNotNil(photo?.error)
     }
 
     func testFileNamesAndTypes() {

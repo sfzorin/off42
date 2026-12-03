@@ -285,9 +285,10 @@ fn write_paragraph(
         p.style.first_line_twips,
         p.style.before_twips,
         p.style.after_twips,
-        p.style.line_twips
+        if p.style.line_multiple_240 > 0 { i64::from(p.style.line_multiple_240) } else { i64::from(p.style.line_twips) }
     )
     .unwrap();
+    if p.style.line_multiple_240 > 0 { out.push_str("\\slmult1 "); }
     for tab in &p.style.tabs_twips {
         write!(out, "\\tx{tab} ").unwrap();
     }

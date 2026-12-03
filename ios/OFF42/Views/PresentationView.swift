@@ -173,6 +173,13 @@ struct SlideCanvas: View {
                     }
                 }
             }
+        } else if let image = object.image, let comma = image.firstIndex(of: ","),
+                  let data = Data(base64Encoded: String(image[image.index(after: comma)...])),
+                  let picture = UIImage(data: data) {
+            Image(uiImage: picture)
+                .resizable().scaledToFit()
+                .frame(maxWidth: .infinity, maxHeight: 320 * scale, alignment: .leading)
+                .accessibilityLabel(tr("slides_picture"))
         } else if object.kind == "Picture" {
             Label(tr("slides_picture"), systemImage: "photo")
                 .font(.system(size: 22 * scale))

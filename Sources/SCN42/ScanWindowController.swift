@@ -70,6 +70,7 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let statusIcon = NSImageView()
     let statusLabel = NSTextField(labelWithString: "")
     let spinner = NSProgressIndicator()
+    let sourcePicker = NSPopUpButton(frame: .zero, pullsDown: false)
     let viewSwitch = NSSegmentedControl(labels: [L("Glass"), L("Pages")], trackingMode: .selectOne, target: nil, action: nil)
     let countLabel = NSTextField(labelWithString: "")
     let statusBar = NSStackView()
@@ -159,6 +160,16 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func setupContent() {
         let main = NSViewController()
         let root = NSView()
+        _ = settingsPanel.view
+
+        let sourceLabel = NSTextField(labelWithString: L("Source"))
+        sourcePicker.setAccessibilityLabel(sourceLabel.stringValue)
+        sourcePicker.target = self
+        sourcePicker.action = #selector(sourcePicked(_:))
+        let sourceRow = NSStackView()
+        sourceRow.setViews([sourceLabel, sourcePicker], in: .leading)
+        sourceRow.spacing = 8
+        sourceRow.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
 
         statusIcon.image = Theme42.symbol("circle.fill", size: 8)
         spinner.style = .spinning
@@ -183,10 +194,10 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
         let line = statusLine
         line.boxType = .separator
-        let stack = NSStackView(views: [banner, preview.view, line, statusBar])
+        let stack = NSStackView(views: [sourceRow, banner, preview.view, line, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
-        for v in [banner, preview.view, line, statusBar] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         banner.heightAnchor.constraint(equalToConstant: Theme42.bannerHeight).isActive = true
         statusBar.heightAnchor.constraint(equalToConstant: 30).isActive = true
         preview.view.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -271,6 +282,7 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     func refreshPreview() {
+        if settings.source != .flatbed { showingGlass = false }
         if showingGlass {
             preview.emptyTitle.stringValue = L("Nothing on the glass yet")
             preview.emptyHint.stringValue = L("Press Overview to see what lies on the glass, then drag to mark the parts to scan.")
@@ -284,10 +296,18 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         dropStalePlacement()
         viewSwitch.selectedSegment = showingGlass ? 0 : 1
-        viewSwitch.isHidden = !(scanner?.sources.contains(.flatbed) ?? false)
+        viewSwitch.isHidden = settings.source != .flatbed || !settingsPanel.sources.contains(.flatbed)
     }
 
     func updateStatus() {
+        let sources = settingsPanel.sources
+        let titles = sources.isEmpty ? ["—"] : sources.map(\.title)
+        if sourcePicker.itemTitles != titles {
+            sourcePicker.removeAllItems()
+            sourcePicker.addItems(withTitles: titles)
+        }
+        sourcePicker.selectItem(at: sources.firstIndex(of: settings.source) ?? 0)
+        sourcePicker.isEnabled = sources.count > 1
         let name = scanner?.name ?? (DeviceManager.shared.finishedLocalSearch ? L("No scanner found") : L("Looking for scanners…"))
         var text = name
         var color = NSColor.tertiaryLabelColor
@@ -317,7 +337,7 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window?.toolbar?.validateVisibleItems()
     }
 
-    var canScan: Bool { scanner?.status.canScan == true && !isScanning && !preparingSource && pendingProcessing == 0 && busyText == nil && !windowIsClosed && settingsPanel.hasValidInput }
+    var canScan: Bool { scanner?.status.canScan == true && preparedSource == settings.source && !hasPendingWork && !windowIsClosed && settingsPanel.hasValidInput }
     var hasPendingWork: Bool { isScanning || preparingSource || pendingProcessing > 0 || busyText != nil }
     var canOverview: Bool { canScan && settings.source == .flatbed && (scanner?.sources.contains(.flatbed) ?? false) }
 
@@ -325,6 +345,11 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         showingGlass = viewSwitch.selectedSegment == 0
         refreshPreview()
         updateStatus()
+    }
+
+    @objc private func sourcePicked(_ sender: NSPopUpButton) {
+        guard settingsPanel.sources.indices.contains(sender.indexOfSelectedItem) else { return }
+        settingsPanel.chooseSource(settingsPanel.sources[sender.indexOfSelectedItem])
     }
 
     // MARK: - Scanners
@@ -341,9 +366,8 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             if let preferred { choose(preferred) }
         }
         toolbarImpl.reloadScanners(list, selected: scanner)
-        settingsPanel.update(scanner: scanner, capabilitiesReady: preparedSource == settings.source && !preparingSource)
-        refreshPreview()
-        updateStatus()
+        refreshScannerSources()
+        settingsChanged()
     }
 
     func choose(_ s: ScannerBackend) {
@@ -352,18 +376,17 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         preparedSource = nil
         scanner = s
         Store.lastScanner = s.id
-        s.open()
         settingsPanel.update(scanner: s, capabilitiesReady: false)
-        // A scanner without the chosen source: take what it has.
-        if !s.sources.contains(settings.source), let first = s.sources.first {
-            var st = settings
-            st.source = first
-            settingsPanel.apply(st)
-        }
         toolbarImpl.reloadScanners(DeviceManager.shared.scanners, selected: s)
-        lastSettingsSource = settings.source
-        prepareScannerSource()
-        updateStatus()
+        s.open()
+        settingsChanged()
+    }
+
+    private func refreshScannerSources() {
+        let sources = scanner?.sources ?? []
+        guard sources != settingsPanel.sources else { return }
+        if let preparedSource, !sources.contains(preparedSource) { self.preparedSource = nil }
+        settingsPanel.update(scanner: scanner, capabilitiesReady: preparedSource == settings.source && !preparingSource)
     }
 
     /// Selecting a feeder before scanning exposes its actual duplex/resolution capabilities.
@@ -372,15 +395,20 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
               scanner.sources.contains(settings.source), preparedSource != settings.source else { return }
         let source = settings.source
         preparingSource = true
+        preparedSource = nil
         settingsPanel.update(scanner: scanner, capabilitiesReady: false)
         scanner.prepare(source: source) { [weak self, weak scanner] error in
             guard let self, let scanner, self.scanner === scanner, !self.windowIsClosed else { return }
             self.preparingSource = false
-            if let error { self.banner.show(.warning, error.localizedDescription) }
-            else { self.preparedSource = source }
+            if let error {
+                self.banner.show(.warning, error.localizedDescription, action: L("Retry")) { [weak self] in
+                    self?.banner.hide()
+                    self?.prepareScannerSource()
+                }
+            } else if scanner.sources.contains(source) { self.preparedSource = source }
             self.settingsPanel.update(scanner: scanner, capabilitiesReady: error == nil && self.settings.source == source)
             self.updateStatus()
-            if error == nil && self.settings.source != source { self.prepareScannerSource() }
+            if self.settings.source != source { self.prepareScannerSource() }
         }
     }
 
@@ -388,8 +416,13 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard let s = note.object as? ScannerBackend, s === scanner else { return }
         // Capabilities are refreshed after this window prepares its chosen source, not on every
         // progress notification (another window may be using a different functional unit).
-        prepareScannerSource()
-        updateStatus()
+        if s.sources != settingsPanel.sources {
+            refreshScannerSources()
+            settingsChanged()
+        } else {
+            prepareScannerSource()
+            updateStatus()
+        }
     }
 
     // MARK: - Window
@@ -495,7 +528,7 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(movePageDownAction(_:)): return pageList.selection.last.map { $0 < pages.count - 1 } ?? false
         case #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(actualSizeAction(_:)), #selector(zoomToFitAction(_:)):
             return preview.canvas.image != nil
-        case #selector(showGlassAction(_:)): return scanner?.sources.contains(.flatbed) ?? false
+        case #selector(showGlassAction(_:)): return settings.source == .flatbed && settingsPanel.sources.contains(.flatbed)
         case #selector(NSDocument.duplicate(_:)), #selector(NSDocument.revertToSaved(_:)): return false
         default: return true
         }

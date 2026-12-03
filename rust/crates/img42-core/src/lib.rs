@@ -1,4 +1,6 @@
 //! Portable raster editor with bounded codecs and versioned image snapshots.
+#[cfg(all(target_os = "macos", feature = "mac-bridge"))]
+mod mac_bridge;
 mod exif_metadata;
 mod recovery;
 mod smart_lasso;
@@ -456,7 +458,7 @@ impl ImageDocument {
     pub fn open_raster_bytes(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() as u64 > MAX_FILE_BYTES { return Err(Error::TooLarge); }
         let format = image::guess_format(bytes).map_err(|_| Error::UnsupportedFormat)?;
-        if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Bmp | ImageFormat::WebP) {
+        if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Bmp | ImageFormat::WebP | ImageFormat::Gif) {
             return Err(Error::UnsupportedFormat);
         }
         if format == ImageFormat::Png && image::codecs::png::PngDecoder::new(Cursor::new(bytes))?.is_apng()? {
@@ -1858,15 +1860,24 @@ impl ImageDocument {
             let (bytes, mut states) = Self::save_tiff_pages(&[self])?;
             return Ok((bytes, states.remove(0)));
         }
-        if matches!(format, "gif" | "webp") {
+        if format == "webp" {
+            use image::ImageEncoder;
+            let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut bytes);
+            if let Some(icc) = &self.icc {
+                encoder.set_icc_profile(icc.clone()).map_err(|_| Error::IncompatibleProfile)?;
+            }
+            if let Some(exif) = &self.exif {
+                let data = exif.encode(state.width, state.height, state.dpi).map_err(|_| Error::InvalidImage)?;
+                encoder.set_exif_metadata(data).map_err(|_| Error::UnsupportedFormat)?;
+            }
+            encoder.write_image(&state.pixels, state.width, state.height, image::ExtendedColorType::Rgba8)?;
+            return Ok((bytes, SaveState(state)));
+        }
+        if format == "gif" {
             let image =
                 image::RgbaImage::from_raw(state.width, state.height, state.pixels.to_vec())
                     .ok_or(Error::InvalidImage)?;
-            let target = match format {
-                "tiff" => ImageFormat::Tiff,
-                "gif" => ImageFormat::Gif,
-                _ => ImageFormat::WebP,
-            };
+            let target = ImageFormat::Gif;
             let mut output = Cursor::new(Vec::new());
             image::DynamicImage::ImageRgba8(image).write_to(&mut output, target)?;
             return Ok((output.into_inner(), SaveState(state)));

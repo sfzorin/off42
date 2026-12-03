@@ -3,9 +3,8 @@
 
 Usage: python3 appstore/mac/make_listings.py      (writes appstore/mac/listings/<language>.json)
 
-Subtitle, description and promotional text are assembled from the website's translated strings
-(website/locales/<language>.json), so they say what the site already says, in the same words. Keywords are
-written here; they avoid other companies' product names, which App Review rejects. Every field is checked
+The localized editorial copy lives in copy.json. Keywords and subtitle overrides are maintained here.
+Every field is checked
 against the App Store Connect limits; anything over a limit is listed under "check" for the owner.
 """
 import json
@@ -25,14 +24,7 @@ STORE_LOCALE = {
     "ko": "ko", "th": "th", "it": "it", "pl": "pl", "ms": "ms", "hu": "hu",
 }
 
-APPS = {  # app → (site app id, feature pages for the description)
-    "PDF42": ("pdf", ["edit-pdf", "sign-pdf"]),
-    "DOC42": ("doc", ["documents"]),
-    "XLS42": ("xls", ["spreadsheets", "labels-codes"]),
-    "PPT42": ("ppt", ["presentations"]),
-    "IMG42": ("img", ["image-editor"]),
-    "SCN42": ("scn", ["scan-ocr"]),
-}
+APPS = ("PDF42", "DOC42", "XLS42", "PPT42", "IMG42", "SCN42")
 
 LIMITS = {"name": 30, "subtitle": 30, "keywords": 100, "promotionalText": 170, "description": 4000}
 
@@ -223,32 +215,20 @@ SUBTITLES = {
 }
 
 
-def description(t, app):
-    site, pages = APPS[app]
-    parts = [t["apps"][site]["text"]]
-    for page in pages:
-        f = t["features"][page]
-        parts.append(f["intro"])
-        parts.append("\n".join("• " + p for p in f["points"]))
-        parts.append(f["note"])
-    parts.append(t["home"]["privacyText"])
-    parts.append(t["name"]["offText"])
-    return "\n\n".join(parts)
-
-
 def main():
     OUT.mkdir(exist_ok=True)
     summary = []
+    copy = json.loads((Path(__file__).parent / "copy.json").read_text(encoding="utf-8"))
     for lang, locale in STORE_LOCALE.items():
-        t = json.loads((ROOT / "website" / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+        t = copy[lang]
         apps = {}
-        for app, (site, _) in APPS.items():
+        for app in APPS:
             entry = {
                 "name": app,
-                "subtitle": SUBTITLES.get(lang, {}).get(app, t["apps"][site]["tag"]),
-                "promotionalText": t["name"]["offText"],
+                "subtitle": SUBTITLES.get(lang, {}).get(app, t["apps"][app]["subtitle"]),
+                "promotionalText": t["promotionalText"],
                 "keywords": KEYWORDS[lang][app],
-                "description": description(t, app),
+                "description": t["apps"][app]["description"],
             }
             check = [f"{k}: {len(v)} characters, limit {LIMITS[k]}" for k, v in entry.items() if len(v) > LIMITS[k]]
             if any(" ," in k or ", " in k for k in [entry["keywords"]]):

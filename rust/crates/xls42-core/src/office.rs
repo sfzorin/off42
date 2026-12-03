@@ -293,6 +293,9 @@ fn embed(bytes: Vec<u8>, format: &str, project: Vec<u8>) -> Result<Vec<u8>, Erro
 
 impl Workbook {
     pub fn xlsx_bytes(&self) -> Result<Vec<u8>, Error> {
+        if self.is_signed() && self.external_format.as_deref() == Some("xlsx") {
+            return self.external_source.clone().ok_or(Error::Invalid("missing signed source"));
+        }
         self.require_editable()?;
         if self.external_source.is_some() {
             return self.patch_external("xlsx");
@@ -737,6 +740,21 @@ impl Workbook {
             let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
                 .map_err(|_| Error::Invalid("invalid Office archive"))?;
             let sum = digest(&mut archive)?;
+            // A valid signature covers the original bytes. Even rewriting formula caches
+            // can invalidate it. Keep the source, including when an OFF42 project is embedded.
+            let signed = archive.file_names().any(|name| name.starts_with("_xmlsignatures/") ||
+                matches!(name, "META-INF/documentsignatures.xml" | "META-INF/macrosignatures.xml")) ||
+                zip_text(&mut archive, "_rels/.rels")?.is_some_and(|rels| {
+                    rels.contains("/digital-signature/origin") && xml(&rels).is_ok_and(|doc| {
+                        doc.descendants().any(|node| node.attribute("Type").is_some_and(|t| t.ends_with("/digital-signature/origin")))
+                    })
+                });
+            if signed {
+                let mut book = Self::from_external_office(bytes, kind)?;
+                book.external_format = Some(crate::ExternalFormat { name: kind.to_owned(), signed: true });
+                book.external_source = Some(bytes.to_vec());
+                return Ok(book);
+            }
             let mut payload = Vec::new();
             if let Ok(part) = archive.by_name(EXTRA) {
                 part.take((LIMIT + 1) as u64).read_to_end(&mut payload)?;
@@ -1224,6 +1242,9 @@ fn ods_formula(input: &str) -> Result<String, Error> {
 }
 impl Workbook {
     pub fn ods_bytes(&self) -> Result<Vec<u8>, Error> {
+        if self.is_signed() && self.external_format.as_deref() == Some("ods") {
+            return self.external_source.clone().ok_or(Error::Invalid("missing signed source"));
+        }
         self.require_editable()?;
         if self.external_source.is_some() {
             return self.patch_external("ods");
@@ -1562,6 +1583,16 @@ impl Workbook {
 mod tests {
     use super::*;
     #[test]
+    fn signed_workbook_opens_for_viewing_and_saves_its_exact_original() {
+        let source = include_bytes!("../../../../scripts/office-signatures/fixtures/libreoffice-25.2-signed.xlsx");
+        let mut book = Workbook::from_office_bytes(source, "xlsx").unwrap();
+        assert!(book.is_read_only() && book.is_signed());
+        assert!(book.set_cell(0, 0, "changed".into()).is_err());
+        assert_eq!(book.xlsx_bytes().unwrap(), source);
+        assert!(book.ods_bytes().is_err());
+    }
+
+    #[test]
     fn legacy_xls_opens_read_only() {
         // A BIFF8 workbook written by LibreOffice 25: XLS is a compound file, not a ZIP package, so the
         // package-part importers (dynamic arrays, solver models, pictures) must skip it.
@@ -1776,7 +1807,7 @@ impl Workbook {
             next_revision: 1,
             external_source: Some(bytes.to_vec()),
             external_baseline: Some(state),
-            external_format: Some(kind.to_owned()),
+            external_format: Some(crate::ExternalFormat { name: kind.to_owned(), signed: false }),
             external_cache: cache,
         })
     }

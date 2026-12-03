@@ -580,7 +580,14 @@ fn write_paragraph(
             format!("<w:rPr><w:{tag}{}/></w:rPr>", revision_attributes(author, date))
         })
         .unwrap_or_default();
-    body.push_str(&format!("<w:p><w:pPr>{style_ref}{list_ref}{extras}{tabs}<w:jc w:val=\"{a}\"/><w:ind w:left=\"{}\" w:right=\"{}\" {first}/><w:spacing w:before=\"{}\" w:after=\"{}\" w:line=\"{}\"/>{mark}</w:pPr>",p.style.left_twips,p.style.right_twips,p.style.before_twips,p.style.after_twips,p.style.line_twips));
+    let spacing = if p.style.line_multiple_240 != 0 {
+        format!(r#"w:line="{}" w:lineRule="auto""#, p.style.line_multiple_240)
+    } else if p.style.line_twips == 0 {
+        r#"w:line="240" w:lineRule="auto""#.to_owned()
+    } else {
+        format!(r#"w:line="{}" w:lineRule="exact""#, p.style.line_twips)
+    };
+    body.push_str(&format!("<w:p><w:pPr>{style_ref}{list_ref}{extras}{tabs}<w:jc w:val=\"{a}\"/><w:ind w:left=\"{}\" w:right=\"{}\" {first}/><w:spacing w:before=\"{}\" w:after=\"{}\" {spacing}/>{mark}</w:pPr>",p.style.left_twips,p.style.right_twips,p.style.before_twips,p.style.after_twips));
     enum Marker<'a> {
         Field(&'a Field),
         Start(u64),
@@ -766,22 +773,37 @@ fn allowed(n: roxmltree::Node<'_, '_>, names: &[&str]) -> Result<(), Error> {
     }
     Ok(())
 }
+// A package producer can attach custom XML or binary data outside Word's model.
+// These auxiliary parts travel in docx_parts together with their original OPC registry.
+fn auxiliary_part(name: &str) -> bool {
+    let first = name.split('/').next().unwrap_or_default();
+    !["word", "_rels", "_xmlsignatures", "[content_types].xml"]
+        .iter()
+        .any(|reserved| first.eq_ignore_ascii_case(reserved))
+}
+
 fn safe_part_name(name: &str) -> bool {
     !name.contains("..")
-        && !name.starts_with('/')
-        && ([
-            "[Content_Types].xml",
-            "_rels/.rels",
-            "word/document.xml",
-            "word/styles.xml",
-            "word/stylesWithEffects.xml",
-            "word/numbering.xml",
-            "word/settings.xml",
-            "word/fontTable.xml",
-            "word/webSettings.xml",
-            "word/_rels/document.xml.rels",
-        ]
-        .contains(&name)
+        && !name.contains(['\\', ':'])
+        && !name.chars().any(char::is_control)
+        && !name.split('/').any(|p| p.is_empty() || p == ".")
+        && !["%2e", "%2f", "%5c", "%00"]
+            .iter()
+            .any(|v| name.to_ascii_lowercase().contains(v))
+        && (auxiliary_part(name)
+            || [
+                "[Content_Types].xml",
+                "_rels/.rels",
+                "word/document.xml",
+                "word/styles.xml",
+                "word/stylesWithEffects.xml",
+                "word/numbering.xml",
+                "word/settings.xml",
+                "word/fontTable.xml",
+                "word/webSettings.xml",
+                "word/_rels/document.xml.rels",
+            ]
+            .contains(&name)
             || name.starts_with("docProps/")
             || name.starts_with("word/theme/")
             || name.starts_with("word/media/")
@@ -834,6 +856,16 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
             .filter(|n| n.is_element() && n.tag_name().name() == "Relationship")
         {
             let t = r.attribute("Type").unwrap_or("");
+            if r.attribute("TargetMode").unwrap_or("Internal") == "Internal" {
+                if let Some(part) = r
+                    .attribute("Target")
+                    .and_then(|path| path.strip_prefix("../").or_else(|| path.strip_prefix('/')))
+                {
+                    if auxiliary_part(part) && parts.contains_key(part) {
+                        continue;
+                    }
+                }
+            }
             if ![
                 "/styles",
                 "/settings",
@@ -878,17 +910,17 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
             | "endnoteReference" => &["id"],
             "fldChar" => &["fldCharType", "dirty", "fldLock"],
             "instrText" => &["space"],
-            "jc" | "sz" | "b" | "i" | "u" | "strike" | "pStyle" | "rStyle" | "ilvl" | "numId"
+            "jc" | "sz" | "szCs" | "b" | "bCs" | "i" | "iCs" | "u" | "strike" | "pStyle" | "rStyle" | "ilvl" | "numId"
             | "keepNext" | "keepLines" | "pageBreakBefore" | "outlineLvl" | "gridSpan" => &["val"],
             "tab" => &["val", "pos"],
             "shd" => &["val", "color", "fill"],
             "top" | "left" | "bottom" | "right" => &["val", "sz", "space", "color"],
             "color" => &["val", "themeColor", "themeTint", "themeShade"],
             "ind" => &["left", "right", "firstLine", "hanging"],
-            "spacing" => &["before", "after", "line"],
-            "rFonts" => &["ascii", "hAnsi", "asciiTheme", "hAnsiTheme"],
+            "spacing" => &["before", "after", "line", "lineRule"],
+            "rFonts" => &["ascii", "hAnsi", "eastAsia", "cs", "asciiTheme", "hAnsiTheme"],
             "pgSz" => &["w", "h"],
-            "pgMar" => &["left", "right", "top", "bottom", "header", "footer"],
+            "pgMar" => &["left", "right", "top", "bottom", "header", "footer", "gutter"],
             "t" | "delText" => &["space"],
             "ins" | "del" => &["id", "author", "date"],
             _ => {
@@ -928,7 +960,19 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
                 return Err(Error::Unsupported(format!("DOCX attribute {}", a.name())));
             }
         }
-        if n.has_tag_name((W, "rFonts")) && val(n, "ascii") != val(n, "hAnsi") {
+        if matches!(n.tag_name().name(), "szCs" | "bCs" | "iCs") {
+            let base = match n.tag_name().name() { "bCs" => "b", "iCs" => "i", _ => "sz" };
+            let sibling = n.parent().and_then(|p| p.children().find(|s| s.has_tag_name((W, base))));
+            let on = |e| !matches!(val(e, "val"), Some("0" | "false" | "off"));
+            if !sibling.is_some_and(|s| if base == "sz" { val(n, "val") == val(s, "val") } else { on(n) == on(s) }) {
+                return Err(Error::Unsupported("distinct complex-script formatting".into()));
+            }
+        }
+        if n.has_tag_name((W, "pgMar")) && num(n, "gutter", 0u32)? != 0 {
+            return Err(Error::Unsupported("DOCX binding gutter".into()));
+        }
+        if n.has_tag_name((W, "rFonts")) && (val(n, "ascii") != val(n, "hAnsi") ||
+            ["eastAsia", "cs"].iter().filter_map(|attr| val(n, attr)).any(|v| Some(v) != val(n, "ascii"))) {
             return Err(Error::Unsupported("different script fonts".into()));
         }
         if n.has_tag_name((W, "u"))
@@ -1600,7 +1644,7 @@ fn read_paragraph(
                 if let Some(properties) = cached.children().find(|n| n.has_tag_name((W, "rPr"))) {
                     allowed(
                         properties,
-                        &["rStyle", "rFonts", "sz", "b", "i", "u", "strike", "color"],
+                        &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color"],
                     )?;
                 }
             }
@@ -1629,7 +1673,7 @@ fn read_paragraph(
         if let Some(n) = rp {
             allowed(
                 n,
-                &["rStyle", "rFonts", "sz", "b", "i", "u", "strike", "color"],
+                &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color"],
             )?;
         }
         let reference_only = r
@@ -2066,6 +2110,39 @@ mod tests {
         assert_eq!(p.runs[0].style.theme_tint.as_deref(), Some("80"));
         assert_eq!(p.runs[0].style.color, Some(0x336699));
     }
+    #[test]
+    fn unused_template_styles_are_preserved_and_checked_when_applied() {
+        let styles = format!(r#"<w:styles xmlns:w="{W}"><w:style w:type="paragraph" w:styleId="TOC2"><w:pPr><w:tabs><w:tab w:val="right" w:pos="720"/></w:tabs></w:pPr></w:style></w:styles>"#);
+        let mut parts = std::collections::BTreeMap::new();
+        parts.insert("word/styles.xml".into(), styles.as_bytes().to_vec());
+        for used in [false, true] {
+            let style = if used { r#"<w:pStyle w:val="TOC2"/>"# } else { "" };
+            let xml = format!(r#"<w:document xmlns:w="{W}"><w:body><w:p><w:pPr>{style}</w:pPr><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>"#);
+            parts.insert("word/document.xml".into(), xml.into_bytes());
+            let result = decode(&package(&parts).unwrap());
+            if used {
+                assert!(matches!(result, Err(Error::Unsupported(reason)) if reason.contains("tab type")));
+            } else {
+                let out = decode(&encode(&result.unwrap()).unwrap()).unwrap();
+                assert_eq!(out.docx_parts["word/styles.xml"], styles.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn relative_line_spacing_survives_office_and_interchange_formats() {
+        let mut state = State::default();
+        let Block::Paragraph(p) = &mut state.blocks[0] else { panic!() };
+        p.runs[0].text = "Полторы строки".into();
+        p.style.line_multiple_240 = 360;
+        for format in [Format::Docx, Format::Html, Format::Rtf, Format::Odt, Format::Project] {
+            let bytes = RichDocument::encode_snapshot(state.clone(), format).unwrap();
+            let reopened = RichDocument::decode(&bytes, format).unwrap();
+            let Block::Paragraph(p) = &reopened.state().blocks[0] else { panic!() };
+            assert_eq!((p.style.line_twips, p.style.line_multiple_240), (0, 360), "{format:?}");
+        }
+    }
+
     #[test]
     fn inherited_styles_and_theme_fonts_round_trip() {
         let xml=br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading"/></w:pPr><w:r><w:rPr><w:rStyle w:val="Emphasis"/></w:rPr><w:t>Styled</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;

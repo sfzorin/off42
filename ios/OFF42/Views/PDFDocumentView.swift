@@ -10,6 +10,7 @@ struct PDFDocumentView: View {
     @State private var showInfo = false
     @State private var page = 1
     @State private var pageCount = 0
+    @State private var working = false
 
     var body: some View {
         Group {
@@ -18,6 +19,7 @@ struct PDFDocumentView: View {
                     .accessibilityIdentifier("pdf-encrypted")
             } else {
                 PDFKitView(data: file.bytes, page: $page, pageCount: $pageCount)
+                    .id(file.id)
                     .ignoresSafeArea(edges: .bottom)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if pageCount > 0 {
@@ -34,6 +36,14 @@ struct PDFDocumentView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if info.editable && pageCount > 0 {
+                    Menu {
+                        Button(tr("image_rotate")) { editPage(extract: false) }.accessibilityIdentifier("pdf-rotate")
+                        Button(tr("pdf_extract_page")) { editPage(extract: true) }.accessibilityIdentifier("pdf-extract")
+                    } label: { Label(tr("pdf_page", page, pageCount), systemImage: "doc.badge.ellipsis") }
+                    .disabled(working)
+                    .accessibilityIdentifier("pdf-page-actions")
+                }
                 Button {
                     showInfo = true
                 } label: {
@@ -41,12 +51,13 @@ struct PDFDocumentView: View {
                 }
                 .accessibilityIdentifier("pdf-info-button")
                 Button {
-                    model.output(name: file.name, bytes: file.bytes)
+                    model.output(name: file.name, bytes: file.bytes, source: file)
                 } label: {
                     Label(tr("save_pdf"), systemImage: "square.and.arrow.down")
                 }
+                .disabled(working)
                 .accessibilityIdentifier("save-pdf")
-                ShareButton(name: file.name, bytes: file.bytes)
+                ShareButton(name: file.name, bytes: file.bytes).disabled(working)
             }
         }
         .sheet(isPresented: $showInfo) {
@@ -57,6 +68,23 @@ struct PDFDocumentView: View {
                     .toolbar { DoneButton { showInfo = false } }
             }
             .presentationDetents([.medium, .large])
+        }
+    }
+    private func editPage(extract: Bool) {
+        let requested = page
+        working = true
+        Task {
+            defer { working = false }
+            do {
+                let output = try await Engine.run {
+                    try pdfPageOutput(bytes: file.bytes, index: UInt32(requested - 1), extract: extract)
+                }
+                if extract {
+                    model.output(name: "\(file.stem)-\(requested).pdf", bytes: output)
+                } else {
+                    try await model.replace(file, with: output)
+                }
+            } catch { model.notify(error.engineMessage, error: true) }
         }
     }
 }
@@ -115,12 +143,21 @@ struct PDFKitView: UIViewRepresentable {
         view.document = PDFDocument(data: data)
         context.coordinator.observe(view)
         let count = view.document?.pageCount ?? 0
-        DispatchQueue.main.async { pageCount = count }
+        DispatchQueue.main.async { pageCount = count; page = 1 }
         return view
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
+        let changed = context.coordinator.parent.data != data
         context.coordinator.parent = self
+        if changed, let document = PDFDocument(data: data) {
+            let index = min(max(0, page - 1), max(0, document.pageCount - 1))
+            context.coordinator.reloading = true
+            view.document = document
+            if let target = document.page(at: index) { view.go(to: target) }
+            context.coordinator.reloading = false
+            DispatchQueue.main.async { pageCount = document.pageCount }
+        }
     }
 
     static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
@@ -128,6 +165,7 @@ struct PDFKitView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject {
+        var reloading = false
         var parent: PDFKitView
 
         init(_ parent: PDFKitView) { self.parent = parent }
@@ -137,7 +175,7 @@ struct PDFKitView: UIViewRepresentable {
         }
 
         @objc func pageChanged(_ notification: Notification) {
-            guard let view = notification.object as? PDFView, let page = view.currentPage,
+            guard !reloading, let view = notification.object as? PDFView, let page = view.currentPage,
                   let index = view.document?.index(for: page) else { return }
             parent.page = index + 1
         }

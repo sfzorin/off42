@@ -4,7 +4,7 @@
 //! moves, `OpacityLayer` fades. Concave vector fills are rasterised with tiny-skia because egui
 //! only fills convex polygons.
 use eframe::egui::{
-    self, epaint::CubicBezierShape, Align2, Color32, FontFamily, FontId, Pos2, Rect, Shape,
+    self, epaint::CubicBezierShape, Color32, FontFamily, FontId, Pos2, Rect, Shape,
     Stroke, TextureHandle, Vec2,
 };
 use std::collections::HashMap;
@@ -399,9 +399,4 @@ fn raster_fill(ui: &egui::Ui, painter: &egui::Painter, textures: &mut SceneTextu
     };
     let rect = Rect::from_min_size(bounds.min - Vec2::splat(1.0 / ppp), Vec2::new(w as f32, h as f32) / ppp);
     painter.image(id, rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-}
-
-/// Centre `text` in `rect` (used for placeholder pages).
-pub fn centered_text(painter: &egui::Painter, rect: Rect, text: &str, color: Color32) {
-    painter.text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), color);
 }

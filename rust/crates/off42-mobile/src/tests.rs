@@ -7,13 +7,26 @@ fn s(text: &str) -> String {
 }
 
 #[test]
+fn edit_and_extract_second_pdf_page() {
+    let source = include_bytes!("../../../apps/pdf42/fixtures/page-export.pdf").to_vec();
+    let info = pdf_info(source.clone()).unwrap();
+    assert!(info.editable && info.pages > 1);
+    let edited = pdf_page_output(source.clone(), 1, false).unwrap();
+    assert_ne!(source, edited);
+    assert_eq!(pdf_info(edited.clone()).unwrap().pages, info.pages);
+    let single = pdf_page_output(edited, 1, true).unwrap();
+    assert_eq!(pdf_info(single).unwrap().pages, 1);
+    assert!(pdf_page_output(source, info.pages, false).is_err());
+}
+
+#[test]
 fn files_are_classified_by_extension() {
     assert_eq!(file_kind(s("Report.DOCX")), Some(FileKind::Document));
     assert_eq!(file_kind(s("notes.markdown")), Some(FileKind::Document));
     assert_eq!(file_kind(s("budget.xls")), Some(FileKind::Spreadsheet));
     assert_eq!(file_kind(s("deck.odp")), Some(FileKind::Presentation));
     assert_eq!(file_kind(s("pdf")), Some(FileKind::Pdf));
-    assert_eq!(file_kind(s("photo.jpeg")), None);
+    assert_eq!(file_kind(s("photo.jpeg")), Some(FileKind::Image));
     assert_eq!(normalized_extension(s("page.HTM")), "html");
     assert_eq!(save_formats(FileKind::Spreadsheet), ["xlsx", "ods", "csv"]);
     assert!(save_formats(FileKind::Pdf).is_empty());
@@ -79,7 +92,7 @@ fn presentations_give_outlines_and_convert() {
 
     let titled = Slide { title: s("T"), body: s(""), notes: s(""), hidden: false, objects: vec![] };
     assert_eq!(slide_title_object(titled), None);
-    let text = |role: Option<&str>, text: &str| SlideObject { kind: s("Text"), role: role.map(s), text: s(text), cells: vec![] };
+    let text = |role: Option<&str>, text: &str| SlideObject { kind: s("Text"), role: role.map(s), image: None, text: s(text), cells: vec![] };
     let placeholders = Slide {
         title: s(""),
         body: s(""),
@@ -205,4 +218,71 @@ fn errors_classify_core_messages() {
     assert!(matches!(Off42Error::classify(s("Label 1: Select a barcode format.")), Off42Error::InvalidInput { .. }));
     assert!(matches!(Off42Error::classify(s("Unknown ink: gold")), Off42Error::InvalidInput { .. }));
     assert_eq!(Off42Error::Failed { message: s("m") }.to_string(), "m");
+}
+
+#[test]
+fn native_office_editors_create_edit_save_and_reopen() {
+    for (kind, ext, address) in [(FileKind::Document,"docx",""),(FileKind::Spreadsheet,"xlsx","B2"),(FileKind::Presentation,"pptx","")] {
+        let original = office_blank(kind).unwrap();
+        let mut field = office_read(original.clone(),ext.into(),0,address.into()).unwrap();
+        field.text = if ext == "xlsx" { "=2+3".into() } else { "Résumé 🧭".into() };
+        if ext == "pptx" { field.title = "Привет".into(); field.notes = "Notes".into(); }
+        let bytes = office_write(original,ext.into(),0,address.into(),field.clone()).unwrap();
+        let reopened = office_read(bytes.clone(),ext.into(),0,address.into()).unwrap();
+        assert_eq!(reopened.text,field.text,"{ext}");
+        if ext == "pptx" {
+            assert_eq!(reopened.title,field.title);
+            assert_eq!(reopened.notes,field.notes);
+            let mut changed = reopened.clone(); changed.title = "Updated".into();
+            let updated = office_write(bytes,ext.into(),0,address.into(),changed).unwrap();
+            assert_eq!(office_read(updated.clone(),ext.into(),0,address.into()).unwrap().title,"Updated");
+            let more = office_write(updated,ext.into(),1,address.into(),field).unwrap();
+            assert_eq!(office_read(more,ext.into(),1,address.into()).unwrap().count,2);
+        }
+    }
+}
+
+#[test]
+fn image_edits_preserve_pixels_and_swap_dimensions() {
+    let png = include_bytes!("../../win42/fixtures/ocr-english.png");
+    let size = |bytes: &[u8]| (u32::from_be_bytes(bytes[16..20].try_into().unwrap()), u32::from_be_bytes(bytes[20..24].try_into().unwrap()));
+    let (w, h) = size(png);
+    assert_ne!(w,h);
+    let turned = image_output(png.to_vec(), s("rotate"), s("png")).unwrap();
+    assert_eq!(size(&turned), (h,w));
+    let original = image_output(png.to_vec(), s("info"), s("png")).unwrap();
+    assert_eq!(image_output(turned.clone(), s("rotate_left"), s("png")).unwrap(), original);
+    let vertical = image_output(png.to_vec(), s("flip_vertical"), s("png")).unwrap();
+    assert_ne!(vertical, original);
+    assert_eq!(image_output(vertical, s("flip_vertical"), s("png")).unwrap(), original);
+    for format in save_formats(FileKind::Image) {
+        let encoded = image_output(turned.clone(), s("info"), format).unwrap();
+        assert_eq!(size(&image_output(encoded, s("info"), s("png")).unwrap()), (h, w));
+    }
+    let flipped = image_output(turned.clone(), s("flip"), s("png")).unwrap();
+    assert_ne!(flipped, turned);
+    assert_eq!(image_output(flipped, s("flip"), s("png")).unwrap(), turned);
+    assert!(image_output(turned, s("info"), s("jpeg")).unwrap().starts_with(&[255,216]));
+    assert!(image_output(vec![1,2,3], s("rotate"), s("png")).is_err());
+}
+
+#[test]
+fn edits_an_imported_deck_without_losing_its_picture() {
+    let source = include_bytes!("../../../../web/test/fixtures/slide-picture.pptx").to_vec();
+    let picture = |slides: Vec<Slide>| slides.into_iter().flat_map(|s| s.objects).find_map(|o| o.image).unwrap();
+    let original = picture(presentation_outline(source.clone(), s("pptx")).unwrap());
+    for ext in ["pptx", "odp"] {
+        let bytes = if ext == "pptx" { source.clone() } else { presentation_convert(source.clone(), s("pptx"), s(ext)).unwrap() };
+        let mut field = office_read(bytes.clone(), s(ext), 0, String::new()).unwrap();
+        field.notes = s("Edited notes");
+        let edited = office_write(bytes, s(ext), 0, String::new(), field).unwrap();
+        let slides = presentation_outline(edited.clone(), s(ext)).unwrap();
+        assert_eq!(slides[0].notes, "Edited notes");
+        assert_eq!(picture(slides), original);
+        let extra = OfficeField {count: 0, title: String::new(), text:s("Body only"),notes:String::new()};
+        let count = office_read(edited.clone(), s(ext), 0, String::new()).unwrap().count;
+        let appended = office_write(edited,s(ext),count,String::new(),extra).unwrap();
+        let new = office_read(appended,s(ext),count,String::new()).unwrap();
+        assert_eq!((new.title.as_str(),new.text.as_str()), ("","Body only"));
+    }
 }

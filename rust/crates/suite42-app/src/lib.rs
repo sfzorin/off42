@@ -2,6 +2,7 @@
 //!
 //! Everything here is free of platform UI APIs. Shells own windows, dialogs, the clipboard and
 //! platform storage locations; this crate owns the logic and data formats they share.
+pub mod office;
 pub mod grid_axis;
 pub mod grid_geometry;
 pub mod host;

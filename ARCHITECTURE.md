@@ -4,7 +4,7 @@ Status: agreed by the project owner on 2026-11-26. Changing a decision needs the
 
 ## 1. Where we are
 
-off42 has two independent implementations of the same six apps (PDF42, DOC42, XLS42, PPT42, IMG42, SCN42):
+OFF42 has six editor families (PDF42, DOC42, XLS42, PPT42, IMG42, SCN42). Their file engines and interfaces are at different stages of migration.
 
 | Part | Technology | Size | Notes |
 | --- | --- | --- | --- |
@@ -14,24 +14,24 @@ off42 has two independent implementations of the same six apps (PDF42, DOC42, XL
 | — portable app services | `rust/crates/suite42-app` | ~12k lines | Phase 1: the `App` host contract and its data types, recovery, recents, preferences, localization, labels, generators, grid and page geometry; PDF comparison/text export/merge/Bates/OCR pipeline/signature binding, Goal Seek/Solver/sorting/charts/sheet print pages, scan naming and history, slide outline and show overlays, image batch and background removal. Builds for `wasm32` |
 | — Windows UI | `rust/crates/win42` | ~16k lines | Win32 shell only (windows, dialogs, drawing, clipboard, PDFium loading, OCR engine, spelling, theme); re-exports the `suite42-app` contract under its old names |
 | — app crates | `rust/apps/*` | ~23k lines | Win32 wiring of each app model; PDFium, WinRT, CryptoAPI, WIA and Windows OCR bindings |
-| Website | Node generator (`website/`), Cloudflare | — | 20 languages |
-| Linux | PR #4, paused | — | egui host + `off42` CLI over the Rust cores |
-| Web | `web/`, `rust/crates/off42-wasm`, `rust/crates/edit42` | — | off42.cc/app (phase 3); documents and spreadsheets editable (phase 8, stage 2) |
+| Website | Node generator and Cloudflare Worker in the standalone `off42-site` repository | — | 20 languages |
+| Linux | Rust, egui | — | Six desktop editors and the `off42` CLI over the Rust cores |
+| Web | TypeScript, WebAssembly | — | Document, spreadsheet, presentation, PDF and image tools over the shared Rust cores |
+| Android and iPadOS | Kotlin/Compose and SwiftUI, UniFFI | — | Two native interfaces to `off42-mobile` and its shared Rust services |
 
-Every feature is written twice, once in Swift and once in Rust. `rust/PARITY.md` tracks the drift, and some
-ports (for example `marks42`) must stay bit-identical to Swift by hand.
+Most AppKit file operations still use Swift implementations. IMG42 now uses the shared Rust WebP encoder.
+The [feature matrix](PARITY.md) compares all six platforms, including operations present only outside the Mac.
+The [Windows audit](rust/PARITY.md) records the detailed history of that port.
 
 ## 2. Decisions
 
 ### D1. The Mac keeps its Swift implementation for now — **Agreed**
 
-The Swift apps work and ship. They are not rewritten or re-platformed now. New Mac features continue in Swift.
-Moving the Mac onto the shared core happens much later, as a separate, planned project (see §5, phase 4).
+The existing apps keep their AppKit interfaces and current Swift implementations during migration. Shared format behaviour is developed in the Rust core. Move file operations to that core one at a time, using the existing Mac implementation and its richer files to verify compatibility before changing the Mac entry point (phase 4).
 
 ### D2. One Rust core for Windows and every other platform — **Agreed**
 
-Windows, Linux, the command line and a future web version all run the same Rust core. Platform code is a thin
-shell over it. Nothing that can run on more than one platform lives in a platform shell.
+Windows, Linux, the CLI, the browser, Android and iPadOS use the Rust format cores. Portable file operations belong in those cores and their shared services. Each platform owns its UI and integrations with the operating system. The Mac transition follows D1.
 
 ### D3. Shape of the core — **Agreed**
 
@@ -130,7 +130,7 @@ An optional assistant panel in the web editors (documents and spreadsheets first
   in the Rust core (stage 2 editing), so every assistant change is one Undo step and the same commands can later reach
   Windows, Linux, Android and iPad.
 - The agent loop runs in the browser; tools execute locally on the open document. Requests go to a same-origin
-  Cloudflare Worker (`off42.cc/api/assistant`) that holds the OpenRouter API key as a secret (`OPENROUTER_API_KEY`,
+  Cloudflare Worker in `off42-site` (`off42.cc/api/assistant`) that holds the OpenRouter API key as a secret (`OPENROUTER_API_KEY`,
   set by the owner with `wrangler secret put`) and forwards to OpenRouter's chat-completions API with tool calling. The key never reaches the browser; the page still makes no requests to other origins.
 - Open to everyone without an account. Spending is limited in money, not requests (owner's decision 2026-11-26):
   - a spending session is one anonymous browser ID on one UTC calendar day. Its $0.10 of model cost is shared
@@ -175,31 +175,31 @@ crate, `rust/crates/edit42`, rather than in `suite42-app` or `off42-wasm`.
   The State-level operations it needs went into the cores (`doc42_core::rich::ops`, `Workbook::batch`,
   `Workbook::update_style`, `Workbook::with_sheet`, history depth), so other hosts can use them without `edit42`.
 
-## 3. Target layering (Windows, Linux, CLI, web)
+## 3. Shared editor and platform boundaries
 
-```
- Win32 shell (win42)   egui/Linux shell   off42 CLI   Web UI (TypeScript)
-          \                 |                |              /
-           \                |                |        wasm-bindgen API
-            \               |                |            /
-             +-------- suite42-app: sessions, history, recovery, ---+
-             |         preferences, localization, batch, labels     |
-             +------------------------------------------------------+
-             | format/engine crates: doc42 xls42 ppt42 pdf42 img42  |
-             | scn42 label42 marks42 pdf-text                       |
-             +------------------------------------------------------+
-             | platform traits: Ocr PdfRaster Scanner Fonts Certs   |
-             |   impls: PDFium, Tesseract, WIA, Windows OCR, ...    |
-             +------------------------------------------------------+
- macOS: Swift/AppKit + Kit42, unchanged (phase 4 moves it onto the core)
-```
+The format crates own the document model, edits, calculation, import and serialization. A change to a format must be available to every client using that core. The command line is one client and a convenient independent file reader for integration tests.
+
+| Layer | Responsibility |
+| --- | --- |
+| Format cores | `doc42-core`, `xls42-core`, `ppt42-core`, `pdf42-core`, `img42-core` and `scn42-core` own their formats and models. Importers retain source data needed for a faithful save. |
+| `edit42` | Document and workbook edit sessions, addressed commands, history and snapshots. |
+| `suite42-app::office` | Operations that take file bytes and return values or file bytes. Paragraph, cell and slide edits, package-aware presentation open/save, raster operations and format conversion live here. Stateful desktop clients can also work directly with the same models. |
+| Platform adapters | Win32 and egui own UI and file dialogs. The CLI owns paths, stdin and stdout. The web binding owns browser handles. Android and iPadOS call the portable operations directly through the UniFFI binding. |
+| Existing Mac apps | Swift/AppKit and Kit42 still read and write independently under D1. A staged migration keeps the current UI. The same exchange tests exercise their current readers and writers. |
+
+### Compatibility checks and next migration steps
+
+1. For a shared feature, exercise a real client saving and another opening the result. The six-format exchange test covers styled Unicode text, formulas and calculated values, slide text and notes. An independent ZIP/XML reader follows the picture relationship after an adjacent text edit and compares the original image bytes. All six formats carry registered foreign parts. The tests check package relationships, a nested image and real edits, including the Mac editors. The macOS formats workflow hands the actual files produced by Swift to native Linux and Windows jobs that reopen, edit and check them. See [the executable test](scripts/check-office-interop.mjs).
+2. Extend the fixtures with the objects edited next: embedded pictures, tables, merged cells and formula references. Verify the changed object and its untouched neighbours, and verify native or browser undo on the same command.
+3. Port missing operations to their format core and expose them through the existing adapters. Move Mac paths individually once the shared implementation passes the Mac feature corpus. The Mac office writers use a shared source-package adapter for same-format saves. The WebP encoder is linked directly from img42-core into the shipping AppKit editor. Embedded markup and richer presentation edits remain migration coverage targets.
+4. Track UI access to each tested operation separately from file compatibility in the [bidirectional feature matrix](PARITY.md). Rendering, clipboard, file access and printing remain host responsibilities.
 
 ## 4. Rules until the plan is done
 
 - No new architecture (new crates, new UI toolkits, new platforms) beyond these decisions is merged without
   the owner's agreement.
 - New portable logic for Windows goes into a core crate or `suite42-app`, not into `win42` or `rust/apps/*`.
-- New Mac features stay in Swift; if the same feature exists in Rust, add a shared fixture (D8).
+- Mac-specific UI belongs in Swift. A portable editing or format feature starts in its core and gets a file exchange regression (D8).
 - No desktop GUI audits on the owner's Mac unless asked.
 
 ## 5. Plan
@@ -207,14 +207,14 @@ crate, `rust/crates/edit42`, rather than in `suite42-app` or `off42-wasm`.
 | Phase | Work | Depends on | Status |
 | --- | --- | --- | --- |
 | 0 | Finish the current release work on the current architecture: Windows dark mode, signature learning, DOC42 pages; macOS preview 2 DMG | — | Done: macOS preview 2, Windows preview 5 |
-| 1 | Create `suite42-app`; move portable logic out of `win42` and `rust/apps/*`; Windows keeps working at every step (Windows CI green) | D3 | Moved on branch `phase1-suite42-app` (pull request, not merged); see below |
+| 1 | Create `suite42-app`; move portable logic out of `win42` and `rust/apps/*`; Windows keeps working at every step (Windows CI green) | D3 | Merged in PR #9 |
 | 2 | `off42` CLI and the Linux preview on top of phase 1 (rebase PR #4 onto it) | D4, D6 | Done (PR #4); Linux preview 1 released |
 | 3 | WebAssembly build of the core and the web UI | D5, D7 | Done: off42.cc/app (PR #8, #10) |
-| 4 | Move the Mac apps onto the core, one app at a time, behind the existing AppKit UI | phases 1–3, owner's go-ahead | — |
+| 4 | Move the Mac apps onto the core, one app at a time, behind the existing AppKit UI | phases 1–3, Mac file and feature coverage | File exchange checks in place. AppKit still uses the Swift models |
 | 5 | `off42-mobile` UniFFI bindings; Android app (Compose, tablets first) | D10 | Done (PR #13); not on Google Play yet (needs the owner's developer account and upload key) |
-| 6 | iPad/iPhone SwiftUI app over `off42-mobile` | D11, phase 5 bindings | Built on branch `phase6-ios` (pull request, not merged; not on the App Store); see below |
+| 6 | iPad/iPhone SwiftUI app over `off42-mobile` | D11, phase 5 bindings | Merged in PR #16. See the iPad build and test workflow below |
 | 7 | Mac App Store build variant (sandbox) and DMG notarization | D12, Apple Developer account | Prepared without an account: `APP_STORE` variant, `scripts/build-app-store.sh`, DMG notarization in `scripts/sign_and_notarize.sh` (appstore/README.md); signing, upload and sandbox runtime checks wait for the account |
-| 8 | Web editing (stage 2) with the shared command layer, then the AI assistant: Worker proxy, assistant panel, consent and policy updates | D13 | Stage 2 (editing) in PR #25 (not merged); see below. Assistant next |
+| 8 | Web editing (stage 2) with the shared command layer, then the AI assistant: Worker proxy, assistant panel, consent and policy updates | D13 | Editing merged in PR #25. The web assistant uses the shared commands, paged reads and a daily session budget |
 
 Phase 1 result: `suite42-app` holds the `App` contract and every module listed in §1 that has no Win32 call; the
 crate's README lists them. Code that needs the platform is passed in by the shell: `platform::PdfText` (PDFium),
@@ -233,9 +233,7 @@ styles or glyph boxes) on every platform; PDFium for Linux/macOS (D7) and Tesser
 OCR and PDF rendering stay Windows-only, and the PDF42 window off Windows still has no text export.
 
 Phase 5 result: `crates/off42-mobile` exports the web API's capability set through UniFFI 0.33 (proc macros) as typed
-records and a typed error (`UnsupportedFormat`, `PackagePartsWouldBeLost`, `InvalidInput`, `Failed`). It calls the
-plain Rust functions of `off42-wasm` rather than copying them; giving that shared layer its own crate is deferred
-because it changes the provenance hash of the published web app. The crate builds as a `cdylib` for Android
+records and a typed error (`UnsupportedFormat`, `PackagePartsWouldBeLost`, `InvalidInput`, `Failed`). It calls `suite42_app::office` directly. The browser binds the same portable operations through `off42-wasm`. The crate builds as a `cdylib` for Android
 (arm64-v8a, armeabi-v7a, x86_64 via cargo-ndk) and as a `staticlib` plus Swift bindings and an XCFramework for
 `aarch64-apple-ios` and `aarch64-apple-ios-sim` (`rust/scripts/build-mobile-apple.sh`). `android/` is the Compose app
 (`cc.off42.office`); `.github/workflows/android.yml` runs the Rust, JVM, lint and emulator tests (tablet and phone) and
@@ -275,6 +273,6 @@ owner's steps are in `appstore/ios/`.
 
 ## 6. Work in flight
 
-- **PR #4 (Linux)**: rebased onto phase 1 and reworked as phase 2 (above); not merged.
+- **Shared core migration** follows the file exchange and feature checks in §3. The Linux host and CLI entered main in PR #4.
 - **Windows dark mode, signature learning, DOC42 pages**: Win32 features within the current Windows shell;
   compatible with D1–D2. Portable parts (for example signature learning in `marks42`) already sit in a core crate.

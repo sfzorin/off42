@@ -1,5 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use suite42_app::scan::{export_naming, history};
+mod acquisition;
+#[cfg(not(windows))]
+mod sane;
+#[cfg(all(test, target_os = "linux"))]
+mod sane_integration;
 mod ocr_batch;
 mod ocr_settings;
 mod pdf_import;
@@ -18,6 +23,9 @@ const SCAN_HISTORY: u16 = 41;
 const CLEAR_SCAN_HISTORY: u16 = 42;
 const EXPORT_PAGE_IMAGES: u16 = 43;
 const EXPORT_NAMING: u16 = 44;
+const SCAN_SOURCE: u16 = 45;
+const PICK_SCAN_SOURCE: u16 = 46;
+const STOP_SCAN: u16 = 47;
 const HISTORY_ACTIONS: [&str; 2] = ["Open in New Window", "Remove from History"];
 const IMAGE_FORMATS: [&str; 2] = ["PNG", "JPEG"];
 
@@ -45,6 +53,8 @@ struct Scn {
     index: usize,
     window: usize,
     generation: u64,
+    scanner: acquisition::Scanner,
+    scan_after_choice: Option<(u64, Option<u64>)>,
     scan: Option<std::sync::mpsc::Receiver<wia::ResultMessage>>,
     scan_target:Option<u64>,
     scan_status: String,
@@ -71,6 +81,33 @@ struct Scn {
     )>,
 }
 impl Scn {
+    fn discover_sources(&mut self, scan_after_choice: Option<(u64, Option<u64>)>) {
+        self.scan_after_choice = scan_after_choice;
+        self.scanner.discover();
+        self.scan_status = suite42_app::localization::text("Looking for scanners…");
+    }
+
+    fn start_scan(&mut self, target: Option<u64>) -> Result<(), String> {
+        let (bytes, pages) = if let Some(target) = target {
+            self.doc.replacement_capacity(target)?
+        } else {
+            self.doc.acquisition_capacity()
+        };
+        if bytes == 0 || pages == 0 { return Err("Document is at the acquisition limit".into()); }
+        let generation = self.generation.wrapping_add(1);
+        let receiver = self.scanner.start(generation, self.window, bytes, pages)?;
+        self.invalidate_ocr();
+        self.generation = generation;
+        self.scan_target = target;
+        self.scan = Some(receiver);
+        self.scan_status = if self.scanner.cancel.is_some() {
+            suite42_app::localization::text("Scanning…")
+        } else {
+            "Scanner dialog open; cancel in that dialog".into()
+        };
+        Ok(())
+    }
+
     fn remember_exports(&mut self, exports: &[(&Path, usize)]) {
         if let Err(error) = export_naming::advance() {
             self.scan_status = format!("Saved scan. Could not update the export counter: {error}");
@@ -86,6 +123,10 @@ impl Scn {
     }
 }
 impl suite42_app::App for Scn {
+    fn take_pending_command(&mut self) -> Option<u16> {
+        std::mem::take(&mut self.scanner.show_picker).then_some(PICK_SCAN_SOURCE)
+    }
+
     fn take_pending_new_window(&mut self) -> Option<std::path::PathBuf> {
         self.pending_history_open.take()
     }
@@ -93,7 +134,7 @@ impl suite42_app::App for Scn {
         &[(SCAN_HISTORY, "Scan History…"), (CLEAR_SCAN_HISTORY, "Clear Scan History…")]
     }
     fn toolbar_actions(&self) -> &'static [u16] {
-        &[19, 10, 18]
+        &[SCAN_SOURCE, 19, STOP_SCAN, 10, 18]
     }
     fn dialog_request(&self, id: u16) -> Option<suite42_app::DialogRequest> {
         match id {
@@ -156,6 +197,10 @@ impl suite42_app::App for Scn {
         self.window = window;
     }
     fn poll_background(&mut self) -> bool {
+        if let Some(result) = self.scanner.poll() {
+            self.scan_status = result.err().unwrap_or_default();
+            return true;
+        }
         let import_result = self
             .pdf_import
             .as_ref()
@@ -235,9 +280,15 @@ impl suite42_app::App for Scn {
             return false;
         };
         self.scan = None;
+        let cancelled = self.scanner.cancel.take()
+            .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed));
         let target=self.scan_target.take();
         if generation != self.generation {
             self.scan_status = "Scan result discarded because the project changed".into();
+            return true;
+        }
+        if cancelled {
+            self.scan_status = suite42_app::localization::text("The scan was cancelled.");
             return true;
         }
         match result {
@@ -568,7 +619,9 @@ impl suite42_app::App for Scn {
             (16, "Convert to &Grayscale"),
             (17, "Clean &Black and White"),
             (18, "&Crop Page..."),
+            (SCAN_SOURCE, "Source"),
             (19, "From &Scanner..."),
+            (STOP_SCAN, "Stop Scanning"),
             (39,"Rescan Page"),
             (23, "Recognize &Text..."),
             (24, "Cancel Recognition"),
@@ -586,6 +639,12 @@ impl suite42_app::App for Scn {
         ]
     }
     fn input_request(&self, id: u16) -> Option<suite42_app::InputRequest> {
+        if id == PICK_SCAN_SOURCE {
+            return Some(suite42_app::InputRequest {
+                title: "Scan Settings",
+                fields: vec![("Source", self.scanner.current_choice())],
+            });
+        }
         if id == EXPORT_NAMING {
             return Some(suite42_app::InputRequest {
                 title: "File Name",
@@ -712,6 +771,7 @@ impl suite42_app::App for Scn {
         })
     }
     fn input_choices(&self, id: u16) -> Vec<(usize, Vec<String>)> {
+        if id == PICK_SCAN_SOURCE { return vec![(0, self.scanner.choices())]; }
         if id == EXPORT_PAGE_IMAGES {
             return vec![(0, IMAGE_FORMATS.map(str::to_owned).to_vec())];
         }
@@ -732,6 +792,17 @@ impl suite42_app::App for Scn {
         ]
     }
     fn input_action(&mut self, id: u16, values: &[String]) -> Result<(), String> {
+        if id == PICK_SCAN_SOURCE {
+            let [choice] = values else { return Err("Choose a scanner source".into()); };
+            self.scanner.choose(choice)?;
+            if let Some((generation, target)) = self.scan_after_choice.take() {
+                if generation != self.generation || self.scan.is_some() {
+                    return Err("Scan cancelled because the project changed".into());
+                }
+                return self.start_scan(target);
+            }
+            return Ok(());
+        }
         if id == EXPORT_NAMING {
             let [template] = values else { return Err("Enter a filename template".into()) };
             return export_naming::set_template(template);
@@ -988,8 +1059,10 @@ impl suite42_app::App for Scn {
             })
             .unwrap_or_default();
         format!(
-            "{} pages | {}{}{}",
+            "{} pages | {}: {} | {}{}{}",
             self.doc.pages().len(),
+            suite42_app::localization::text("Source"),
+            self.scanner.selected_label(),
             self.scan_status,
             progress,
             ocr_progress
@@ -1008,8 +1081,9 @@ impl suite42_app::App for Scn {
         let n = self.doc.pages().len();
         match id {
             10 | 11 | 14 | 15 | 16 | 17 | 18 | 21 | 22 | EXPORT_PDF_PAGES | EXPORT_PAGE_IMAGES => n > 0,
-            19 => self.scan.is_none(),
-            39=>n>0&&self.scan.is_none()&&self.ocr.is_none()&&self.pdf_import.is_none(),
+            19 | SCAN_SOURCE => self.scan.is_none() && !self.scanner.discovering(),
+            STOP_SCAN => self.scanner.cancel.is_some(),
+            39 => n > 0 && self.enabled(19) && self.ocr.is_none() && self.pdf_import.is_none(),
             23 | 37 => n > 0 && self.ocr.is_none(),
             38 => cfg!(windows) && n > 0 && self.ocr.is_none(),
             24 => self.ocr.is_some(),
@@ -1118,22 +1192,21 @@ impl suite42_app::App for Scn {
                 }
                 self.scan_status = "Cancelling recognition…".into();
             }
-            19|39 => {
-                let target=if id==39{Some(self.doc.pages().get(self.index).ok_or("Select a page to rescan")?.id)}else{None};
-                let (byte_budget, page_budget) = if let Some(target)=target{self.doc.replacement_capacity(target)?}else{self.doc.acquisition_capacity()};
-                if byte_budget == 0 || page_budget == 0 {
-                    return Err("Document is at the acquisition limit".into());
+            SCAN_SOURCE => self.discover_sources(None),
+            STOP_SCAN => {
+                if let Some(cancel) = &self.scanner.cancel {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                self.invalidate_ocr();
-                self.generation = self.generation.wrapping_add(1);
-                self.scan_target=target;
-                self.scan = Some(wia::start(
-                    self.generation,
-                    self.window,
-                    byte_budget,
-                    page_budget,
-                ));
-                self.scan_status = "Scanner dialog open; cancel in that dialog".into();
+            }
+            19 | 39 => {
+                let target = if id == 39 {
+                    Some(self.doc.pages().get(self.index).ok_or("Select a page to rescan")?.id)
+                } else { None };
+                if !cfg!(windows) && self.scanner.selected.is_none() {
+                    self.discover_sources(Some((self.generation, target)));
+                } else {
+                    self.start_scan(target)?;
+                }
             }
             12 if self.index > 0 => {
                 self.doc.move_page(self.index, self.index - 1)?;
@@ -1167,6 +1240,8 @@ fn new_scn() -> Scn {
         index: 0,
         window: 0,
         generation: 0,
+        scanner: acquisition::Scanner::load(),
+        scan_after_choice: None,
         scan: None,
         scan_target:None,
         scan_status: String::new(),
@@ -1199,6 +1274,8 @@ mod tests {
                 index: 0,
                 window: 0,
                 generation: 1,
+                scanner: acquisition::Scanner::default(),
+                scan_after_choice: None,
                 scan: None,
                 scan_target:None,
                 scan_status: String::new(),
@@ -1257,6 +1334,8 @@ mod tests {
             index: 0,
             window: 0,
             generation: 1,
+            scanner: acquisition::Scanner::default(),
+            scan_after_choice: None,
             scan: None,
             scan_target:None,
             scan_status: String::new(),
@@ -1316,6 +1395,8 @@ mod tests {
             index: 0,
             window: 0,
             generation: 0,
+            scanner: acquisition::Scanner::default(),
+            scan_after_choice: None,
             scan: None,
             scan_target:None,
             scan_status: String::new(),
@@ -1362,6 +1443,8 @@ mod tests {
             index: 0,
             window: 0,
             generation: 1,
+            scanner: acquisition::Scanner::default(),
+            scan_after_choice: None,
             scan: None,
             scan_target:None,
             scan_status: String::new(),
@@ -1396,6 +1479,8 @@ mod tests {
             index: 0,
             window: 0,
             generation: 1,
+            scanner: acquisition::Scanner::default(),
+            scan_after_choice: None,
             scan: None,
             scan_target:None,
             scan_status: String::new(),
@@ -1432,6 +1517,8 @@ mod tests {
             index: 0,
             window: 0,
             generation: 0,
+            scanner: acquisition::Scanner::default(),
+            scan_after_choice: None,
             scan: None,
             scan_target:None,
             scan_status: String::new(),
@@ -1479,6 +1566,8 @@ mod rescan_tests {
             index: 1,
             window: 0,
             generation: 17,
+            scanner: acquisition::Scanner::default(),
+            scan_after_choice: None,
             scan: None,
             scan_target: None,
             scan_status: String::new(),
@@ -1575,6 +1664,50 @@ mod rescan_tests {
 
 #[cfg(all(test, not(windows)))]
 mod linux_window {
+    #[test]
+    #[ignore = "requires Tesseract with English data and pdftotext"]
+    fn recognize_scan_and_export_searchable_pdf_from_menus() {
+        use egui42::testing::egui_kittest::kittest::{NodeT as _, Queryable};
+        use suite42_app::App;
+
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("invoice.scn42");
+        let image = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/win42/fixtures/ocr-english.png");
+        let mut scan = super::new_scn();
+        scan.import_open(&image).unwrap();
+        scan.save(&project).unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::new_scn()), Some(&project), false);
+        window.get_by_label("Recognize Text...").click();
+        window.run_steps(3);
+        window.get_by_label("OK").click();
+        let start = std::time::Instant::now();
+        loop {
+            window.run_steps(2);
+            if !window.get_by_label("Undo").accesskit_node().is_disabled() { break; }
+            assert!(start.elapsed().as_secs() < 30, "recognition did not create an undoable edit");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        window.get_by_label("Save").click();
+        window.run_steps(3);
+        let reopened = scn42_core::ScanDocument::open_project(&project).unwrap();
+        assert!(reopened.recognized_text().contains("1234567890"));
+
+        window.get_by_label("File").click();
+        window.run_steps(3);
+        let menu = window.get_all_by_label_contains("Save as").last().unwrap().rect();
+        window.hover_at(menu.center());
+        window.run_steps(4);
+        window.get_by_label_contains("Export PDF...").click();
+        window.run_steps(3);
+        window.get_all_by_label("Save").last().unwrap().click();
+        window.run_steps(3);
+        let pdf = dir.path().read_dir().unwrap().filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .find(|path| path.extension().is_some_and(|ext| ext == "pdf")).unwrap();
+        let text = std::process::Command::new("pdftotext").arg(pdf).arg("-").output().unwrap();
+        assert!(text.status.success());
+        assert!(String::from_utf8(text.stdout).unwrap().contains("1234567890"));
+    }
+
     #[test]
     fn linux_window_states() {
         let dir = std::env::temp_dir().join(format!("off42-ui-{}-{}", env!("CARGO_PKG_NAME"), std::process::id()));

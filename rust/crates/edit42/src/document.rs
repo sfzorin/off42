@@ -9,8 +9,9 @@ use doc42_core::rich::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub(crate) fn format(name: &str) -> Result<Format> {
+pub fn format(name: &str) -> Result<Format> {
     Ok(match name.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        "doc42" => Format::Project,
         "docx" => Format::Docx,
         "odt" => Format::Odt,
         "rtf" => Format::Rtf,
@@ -298,19 +299,23 @@ impl DocumentSession {
     }
 
     pub(crate) fn save(&self, to: &str, drop_package_parts: bool) -> Result<Vec<u8>> {
-        let to = format(to)?;
-        if !drop_package_parts {
-            return self.doc.encode(to).map_err(failed);
-        }
-        let mut state = self.doc.snapshot();
-        if to != Format::Docx {
-            state.docx_parts.clear();
-        }
-        if to != Format::Odt {
-            state.odt_parts.clear();
-        }
-        RichDocument::encode_snapshot(state, to).map_err(failed)
+        encode_document(&self.doc, format(to)?, drop_package_parts)
     }
+}
+
+/// Every caller chooses whether conversion may discard foreign package parts. Project files retain both sets.
+pub fn encode_document(doc: &RichDocument, to: Format, drop_package_parts: bool) -> Result<Vec<u8>> {
+    if !drop_package_parts {
+        return doc.encode(to).map_err(failed);
+    }
+    let mut state = doc.snapshot();
+    if !matches!(to, Format::Docx | Format::Project) {
+        state.docx_parts.clear();
+    }
+    if !matches!(to, Format::Odt | Format::Project) {
+        state.odt_parts.clear();
+    }
+    RichDocument::encode_snapshot(state, to).map_err(failed)
 }
 
 // MARK: - Positions

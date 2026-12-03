@@ -3,7 +3,13 @@ import WebKit
 
 /// The open file: its viewer, with Save as / Share in the toolbar.
 struct FileDetailView: View {
+    @Environment(AppModel.self) private var model
     let file: OpenedFile
+
+    private var readOnlyWorkbook: Bool {
+        if case let .spreadsheet(workbook)? = file.content { return workbook.readOnly }
+        return false
+    }
 
     var body: some View {
         Group {
@@ -11,6 +17,7 @@ struct FileDetailView: View {
             case let .document(html, info)?: DocumentView(file: file, html: html, info: info)
             case let .spreadsheet(workbook)?: SpreadsheetView(file: file, workbook: workbook)
             case let .presentation(slides)?: PresentationView(file: file, slides: slides)
+            case let .image(data)?: RasterImageView(file: file, preview: data)
             case let .pdf(info)?: PDFDocumentView(file: file, info: info)
             case nil:
                 ScrollView {
@@ -18,8 +25,69 @@ struct FileDetailView: View {
                 }
             }
         }
+        .toolbar {
+            if !readOnlyWorkbook && file.content != nil {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if model.previous[file.id] != nil {
+                        Button { model.history(file, undo: true) } label: { Label(tr("editor_undo"), systemImage: "arrow.uturn.backward") }
+                    }
+                    if model.following[file.id] != nil {
+                        Button { model.history(file, undo: false) } label: { Label(tr("editor_redo"), systemImage: "arrow.uturn.forward") }
+                    }
+                    if file.kind != .image && file.kind != .pdf {
+                        Button { model.beginEdit(file) } label: { Label(tr("edit_office"), systemImage: "pencil") }
+                        .accessibilityIdentifier("edit-file")
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { model.editingID == file.id }, set: { if !$0 { model.editingID = nil } })) {
+            OfficeEditor(file: file, start: model.editIndex, cell: model.editAddress)
+        }
         .navigationTitle(file.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct RasterImageView: View {
+    @Environment(AppModel.self) private var model
+    let file: OpenedFile
+    let preview: Data
+    @State private var working = false
+    @State private var picture: UIImage?
+
+    var body: some View {
+        VStack {
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFit()
+                    .accessibilityLabel(file.name)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else { ProgressView() }
+            ViewThatFits(in: .horizontal) {
+                HStack { controls }
+                VStack { controls }
+            }.disabled(working).padding()
+        }
+        .task(id: preview) { picture = UIImage(data: preview) }
+        .toolbar { ToolbarItem(placement: .primaryAction) { SaveMenu(file: file, formats: saveFormats(kind: .image)) } }
+    }
+
+    @ViewBuilder private var controls: some View {
+        Button { transform("rotate") } label: { Label(tr("image_rotate"), systemImage: "rotate.right") }
+        Button { transform("rotate_left") } label: { Label(tr("image_rotate_left"), systemImage: "rotate.left") }
+        Button { transform("flip_vertical") } label: { Label(tr("image_flip_vertical"), systemImage: "arrow.up.and.down") }
+        Button { transform("flip") } label: { Label(tr("image_flip"), systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+    }
+
+    private func transform(_ action: String) {
+        working = true
+        Task {
+            defer { working = false }
+            do {
+                let png = try await Engine.run { try imageOutput(bytes: file.bytes, action: action, format: "png") }
+                try await model.replace(file, with: png, asPNG: true)
+            } catch { model.notify(error.engineMessage, error: true) }
+        }
     }
 }
 
@@ -137,7 +205,7 @@ struct SpreadsheetView: View {
         VStack(spacing: 0) {
             if workbook.readOnly || sheet?.truncated == true {
                 VStack(alignment: .leading, spacing: 4) {
-                    if workbook.readOnly { Text(tr("sheet_read_only")) }
+                    if workbook.readOnly { Text(tr(file.ext == "xls" ? "sheet_read_only" : "sheet_signed_read_only")) }
                     if sheet?.truncated == true { Text(tr("sheet_truncated", Engine.maxRows, Engine.maxCols)) }
                 }
                 .font(.footnote)
@@ -148,11 +216,13 @@ struct SpreadsheetView: View {
                 .background(Color(.secondarySystemBackground))
                 .accessibilityIdentifier("sheet-note")
             }
-            SheetGrid(grid: grid).id(current)
+            SheetGrid(grid: grid, select: workbook.readOnly ? nil : { row, col in
+                model.beginEdit(file, index: current, address: Sheets.columnName(col) + String(row + 1))
+            }).id(current)
             SheetTabs(names: workbook.sheets.map(\.name), current: $current)
         }
-        .task(id: current) {
-            if let sheet { grid = Sheets.grid(sheet) }
+        .onChange(of: sheet, initial: true) { _, new in
+            grid = new.map(Sheets.grid) ?? []
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -172,6 +242,7 @@ struct SpreadsheetView: View {
 /// Rows are lazy; the column letters stay pinned at the top while scrolling.
 struct SheetGrid: View {
     let grid: [[String]]
+    var select: ((Int, Int) -> Void)? = nil
     @ScaledMetric(relativeTo: .footnote) private var rowHeight: CGFloat = 30
     @ScaledMetric(relativeTo: .footnote) private var cellWidth: CGFloat = 104
     @ScaledMetric(relativeTo: .footnote) private var headerWidth: CGFloat = 46
@@ -185,7 +256,10 @@ struct SheetGrid: View {
                         HStack(spacing: 0) {
                             header(String(row + 1), width: headerWidth)
                             ForEach(0..<columns, id: \.self) { column in
-                                cell(grid[row][column], row: row, column: column)
+                                if let select {
+                                    Button { select(row, column) } label: { cell(grid[row][column], row: row, column: column).contentShape(Rectangle()) }
+                                        .buttonStyle(.plain)
+                                } else { cell(grid[row][column], row: row, column: column) }
                             }
                         }
                     }

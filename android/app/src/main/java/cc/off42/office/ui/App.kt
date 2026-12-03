@@ -29,6 +29,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -95,7 +102,8 @@ val Section.icon: ImageVector
         Section.DOCUMENTS -> Icons.AutoMirrored.Outlined.Article
         Section.SPREADSHEETS -> Icons.Outlined.TableChart
         Section.PRESENTATIONS -> Icons.Outlined.Slideshow
-        Section.PDF -> Icons.Outlined.PictureAsPdf
+        Section.IMAGES -> Icons.Outlined.Image
+    Section.PDF -> Icons.Outlined.PictureAsPdf
         Section.LABELS -> Icons.Outlined.QrCode2
         Section.MARKS -> Icons.Outlined.Draw
     }
@@ -105,7 +113,8 @@ val Section.title: Int
         Section.DOCUMENTS -> R.string.section_documents
         Section.SPREADSHEETS -> R.string.section_spreadsheets
         Section.PRESENTATIONS -> R.string.section_presentations
-        Section.PDF -> R.string.section_pdf
+        Section.IMAGES -> R.string.section_images
+    Section.PDF -> R.string.section_pdf
         Section.LABELS -> R.string.section_labels
         Section.MARKS -> R.string.section_marks
     }
@@ -116,7 +125,8 @@ val Section.shortTitle: Int
         Section.DOCUMENTS -> R.string.nav_documents
         Section.SPREADSHEETS -> R.string.nav_spreadsheets
         Section.PRESENTATIONS -> R.string.nav_presentations
-        Section.PDF -> R.string.section_pdf
+        Section.IMAGES -> R.string.section_images
+    Section.PDF -> R.string.section_pdf
         Section.LABELS -> R.string.nav_labels
         Section.MARKS -> R.string.nav_marks
     }
@@ -137,6 +147,7 @@ fun pickerTypes(kind: FileKind): Array<String> = when (kind) {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "application/vnd.oasis.opendocument.presentation", "application/octet-stream",
     )
+    FileKind.IMAGE -> arrayOf("image/png", "image/jpeg", "image/bmp", "image/webp", "image/gif")
     FileKind.PDF -> arrayOf("application/pdf")
 }
 
@@ -190,6 +201,13 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
         snackbar.showSnackbar(notice.text, duration = if (notice.error) SnackbarDuration.Long else SnackbarDuration.Short)
         viewModel.noticeShown()
     }
+    state.closing?.let { file ->
+        AlertDialog(onDismissRequest = viewModel::cancelClose,
+            title = { Text(stringResource(R.string.close_file)) },
+            text = { Text(stringResource(R.string.discard_edits, file.name)) },
+            confirmButton = { TextButton(onClick = { viewModel.close(file) }) { Text(stringResource(R.string.discard_button)) } },
+            dismissButton = { TextButton(onClick = viewModel::cancelClose) { Text(stringResource(R.string.cancel)) } })
+    }
     state.question?.let { question ->
         AlertDialog(
             onDismissRequest = { viewModel.answer(question, false) },
@@ -226,7 +244,8 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 NavigationBar {
-                    Section.entries.forEach { section ->
+                    val primary = listOf(Section.DOCUMENTS, Section.SPREADSHEETS, Section.PRESENTATIONS, Section.PDF)
+                    primary.forEach { section ->
                         NavigationBarItem(
                             selected = state.section == section,
                             onClick = { viewModel.show(section) },
@@ -236,13 +255,31 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
                             modifier = Modifier.testTag("nav-${section.name}"),
                         )
                     }
+                    var expanded by remember { mutableStateOf(false) }
+                    val extra = state.section.takeUnless { it in primary }
+                    Box(Modifier.weight(1f)) {
+                        Row { NavigationBarItem(
+                            selected = extra != null, onClick = { expanded = true },
+                            icon = { Icon(extra?.icon ?: Icons.Outlined.MoreHoriz, null) },
+                            label = { Text(stringResource(extra?.shortTitle ?: R.string.nav_more), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.fillMaxWidth().testTag("nav-more"),
+                        ) }
+                        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                            Section.entries.filterNot { it in primary }.forEach { section ->
+                                DropdownMenuItem(text = { Text(stringResource(section.title)) },
+                                    leadingIcon = { Icon(section.icon, null) },
+                                    onClick = { expanded = false; viewModel.show(section) },
+                                    modifier = Modifier.testTag("nav-${section.name}"))
+                            }
+                        }
+                    }
                 }
             },
         ) { padding -> content(Modifier.padding(padding).fillMaxSize()) }
     } else {
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { padding ->
             Row(Modifier.padding(padding).fillMaxSize()) {
-                NavigationRail(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+                NavigationRail(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState())) {
                     Spacer(Modifier.padding(top = 8.dp))
                     Section.entries.forEach { section ->
                         NavigationRailItem(
@@ -274,9 +311,10 @@ private fun FileSection(
         if (uri != null) viewModel.open(uri)
     }
     val open = { picker.launch(pickerTypes(kind)) }
+    val create = { viewModel.create(kind) }
     if (twoPane) {
         Row(Modifier.fillMaxSize()) {
-            FileList(files, selected, section, open, { viewModel.select(kind, it.id) }, { viewModel.close(it) },
+            FileList(files, selected, section, open, create, { viewModel.select(kind, it.id) }, { viewModel.requestClose(it) },
                 Modifier.width(320.dp).fillMaxHeight())
             VerticalDivider()
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -288,7 +326,7 @@ private fun FileSection(
         BackHandler { viewModel.select(kind, null) }
         FileDetail(viewModel, selected, onBack = { viewModel.select(kind, null) })
     } else {
-        FileList(files, null, section, open, { viewModel.select(kind, it.id) }, { viewModel.close(it) }, Modifier.fillMaxSize())
+        FileList(files, null, section, open, create, { viewModel.select(kind, it.id) }, { viewModel.requestClose(it) }, Modifier.fillMaxSize())
     }
 }
 
@@ -299,6 +337,7 @@ private fun FileList(
     selected: OpenedFile?,
     section: Section,
     open: () -> Unit,
+    create: () -> Unit,
     onSelect: (OpenedFile) -> Unit,
     onClose: (OpenedFile) -> Unit,
     modifier: Modifier,
@@ -307,7 +346,16 @@ private fun FileList(
         item {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(section.title), style = MaterialTheme.typography.headlineSmall)
-                Button(onClick = open, modifier = Modifier.testTag("open-file")) {
+                val newLabel = when (section) {
+                    Section.DOCUMENTS -> R.string.new_doc
+                    Section.SPREADSHEETS -> R.string.new_book
+                    Section.PRESENTATIONS -> R.string.new_deck
+                    else -> null
+                }
+                if (newLabel != null) {
+                    Button(onClick = create, modifier = Modifier.testTag("new-file")) { Text(stringResource(newLabel)) }
+                }
+                OutlinedButton(onClick = open, modifier = Modifier.testTag("open-file")) {
                     Icon(Icons.Outlined.FileOpen, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.open_file))
@@ -345,6 +393,7 @@ private fun FileList(
 private fun formatsOf(section: Section) = when (section) {
     Section.DOCUMENTS -> "DOCX, ODT, RTF, Markdown, HTML, TXT"
     Section.SPREADSHEETS -> "XLSX, ODS, XLS, CSV"
+    Section.IMAGES -> "PNG, JPEG, BMP, WebP"
     Section.PRESENTATIONS -> "PPTX, ODP"
     else -> "PDF"
 }
@@ -368,8 +417,13 @@ private fun EmptyDetail(section: Section, open: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() -> Unit)?) {
+    val editorState by viewModel.state.collectAsStateWithLifecycle()
+    if (editorState.editingId == file.id) {
+        OfficeEditor(viewModel, file, editorState.editIndex, editorState.editAddress)
+    }
     Column(Modifier.fillMaxSize().testTag("file-detail")) {
         Surface(tonalElevation = 2.dp) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -386,6 +440,11 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
                     Text(sizeText(file.bytes.size), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (file.content != null && (file.content as? FileContent.Spreadsheet)?.workbook?.readOnly != true) {
+                    if (file.id in editorState.previous) TextButton(onClick = { viewModel.history(file, true) }) { Text(stringResource(R.string.editor_undo)) }
+                    if (file.id in editorState.following) TextButton(onClick = { viewModel.history(file, false) }) { Text(stringResource(R.string.editor_redo)) }
+                    if (file.kind != FileKind.IMAGE && file.kind != FileKind.PDF) TextButton(onClick = { viewModel.edit(file.id) }, modifier = Modifier.testTag("edit-file")) { Text(stringResource(R.string.edit_office)) }
+                }
             }
         }
         val error = file.error
@@ -394,7 +453,17 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
             is FileContent.Document -> DocumentViewer(viewModel, file, content)
             is FileContent.Spreadsheet -> SpreadsheetViewer(viewModel, file, content.workbook)
             is FileContent.Presentation -> PresentationViewer(viewModel, file, content.slides)
-            is FileContent.Pdf -> PdfViewer(viewModel, file, content.info)
+            is FileContent.Image -> {
+                PngImage(content.png, file.name, Modifier.weight(1f).fillMaxWidth(), checker = true)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "rotate") }) { Text(stringResource(R.string.image_rotate)) }
+                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "rotate_left") }) { Text(stringResource(R.string.image_rotate_left)) }
+                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "flip_vertical") }) { Text(stringResource(R.string.image_flip_vertical)) }
+                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "flip") }) { Text(stringResource(R.string.image_flip)) }
+                }
+                SaveAsRow(cc.off42.mobile.saveFormats(file.kind)) { viewModel.saveAs(file, it) }
+            }
+            is FileContent.Pdf -> PdfViewer(viewModel, file, content.info, editorState.busy)
         }
     }
 }

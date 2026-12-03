@@ -3,6 +3,9 @@ name = "img42-core"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+mac-bridge = []
+
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "gif", "webp"] }
 kamadak-exif = "0.6"

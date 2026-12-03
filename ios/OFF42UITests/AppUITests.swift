@@ -1,3 +1,4 @@
+import PDFKit
 import UIKit
 import XCTest
 
@@ -263,6 +264,24 @@ final class AppUITests: XCTestCase {
         screenshot("2-spreadsheet")
     }
 
+    func testNewPresentationEditsAndSaves() throws {
+        launch()
+        showSection("presentations")
+        tapRow("new-file")
+        let title = wait("editor_title")
+        title.tap()
+        title.typeText("Quarterly results")
+        let notes = wait("slides_notes_title")
+        notes.tap()
+        notes.typeText("Discuss totals")
+        wait("apply-edit").tap()
+        saveAs("pptx")
+        let (_, bytes) = written(prefix: "", ext: "pptx")
+        let field = try officeRead(bytes: bytes, ext: "pptx", index: 0, address: "")
+        XCTAssertEqual(field.title, "Quarterly results")
+        XCTAssertEqual(field.notes, "Discuss totals")
+    }
+
     func testPresentationsShowTheirSlides() {
         launch(open: ["sample.odp", "sample.pptx"])
         for name in ["sample.odp", "sample.pptx"] {
@@ -289,6 +308,14 @@ final class AppUITests: XCTestCase {
         wait("pdf-info-pages")
         XCTAssertTrue(app.staticTexts["Pages"].exists)
         wait("done").tap()
+        wait("pdf-page-actions").tap()
+        menuItem("pdf-rotate", label: "Rotate clockwise").tap()
+        waitUntil(20, "rotation did not finish") { self.element("pdf-page-actions").isEnabled }
+        wait("pdf-page-actions").tap()
+        menuItem("pdf-extract", label: "Save current page as PDF").tap()
+        let extracted = PDFDocument(data: written("sample-1.pdf"))
+        XCTAssertEqual(extracted?.pageCount, 1)
+        XCTAssertEqual(extracted?.page(at: 0)?.rotation, 90)
     }
 
     func testSaveAsConvertsThroughTheSaveFlow() {

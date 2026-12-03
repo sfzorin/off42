@@ -59,24 +59,24 @@ extension ScanWindowController {
         runOverview { overviewResult = $0 }; device.overviewDone?(.success(image))
         check(overviewResult == true && overview === image && preview.canvas.editsAreas, "successful Overview displays editable scanner glass")
 
+        func pickSource(_ index: Int) {
+            sourcePicker.selectItem(at: index)
+            if let action = sourcePicker.action { _ = sourcePicker.sendAction(action, to: sourcePicker.target) }
+        }
         runOverview { overviewResult = $0 }
-        settingsPanel.source.selectedSegment = 1
-        if let selector = settingsPanel.source.action { _ = settingsPanel.source.sendAction(selector, to: settingsPanel.source.target) }
+        pickSource(1)
         check(isScanning && settings.source == .feeder && overview == nil,
               "source change during Overview invalidates pixels while retaining the active job")
         device.overviewDone?(.success(image))
         check(overviewResult == false && !isScanning && overview == nil && preparedSource == .feeder && canScan,
               "obsolete Overview completion releases its job and prepares the newly selected source")
-        settingsPanel.source.selectedSegment = 0
-        if let selector = settingsPanel.source.action { _ = settingsPanel.source.sendAction(selector, to: settingsPanel.source.target) }
+        pickSource(0)
         scanAction(nil)
-        settingsPanel.source.selectedSegment = 1
-        if let selector = settingsPanel.source.action { _ = settingsPanel.source.sendAction(selector, to: settingsPanel.source.target) }
+        pickSource(1)
         device.done?(nil)
         check(!isScanning && preparedSource == .feeder && settingsPanel.resolution.isEnabled && canScan,
               "scan completion prepares a source selected while the acquisition was running")
-        settingsPanel.source.selectedSegment = 0
-        if let selector = settingsPanel.source.action { _ = settingsPanel.source.sendAction(selector, to: settingsPanel.source.target) }
+        pickSource(0)
 
         var photos = plain; photos.detectPhotos = true
         settingsPanel.apply(photos); overview = nil; areaQuads = []
@@ -88,8 +88,7 @@ extension ScanWindowController {
               "invalidated photo detection cannot start a stale automatic scan")
         settingsPanel.apply(photos); settingsChanged(); overview = nil
         scanAction(nil); device.overviewDone?(.success(image))
-        settingsPanel.source.selectedSegment = 1
-        if let selector = settingsPanel.source.action { _ = settingsPanel.source.sendAction(selector, to: settingsPanel.source.target) }
+        pickSource(1)
         check(settings.source == .feeder && overview == nil && areas.isEmpty && areaQuads.isEmpty,
               "changing source clears obsolete overview pixels and scan regions")
         check(await UITest.wait({ self.busyText == nil }, seconds: 20) && device.requests.count == beforeDetection && overview == nil && areas.isEmpty,
