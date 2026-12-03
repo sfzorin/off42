@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// File/lifecycle regressions use small independent PDF fixtures and the real document writer.

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Side panel on the right of the pages, like Writer's sidebar: Styles (⌘T), Navigator (F5) and Format (⌥⌘I).
 final class DocSidebar: NSView {

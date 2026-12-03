@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Results of "Compare With…": word changes page by page. Clicking a row shows it in the document;

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 extension ScanWindowController {

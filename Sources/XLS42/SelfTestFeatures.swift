@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Self-test of the function catalog, data validation, outline, protection, pivot tables and
 /// find & replace, including .xlsx / .ods round trips. Returns the number of failures.

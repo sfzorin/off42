@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension Deck {
     /// Object ids unique on every slide (pptx needs them; builds and selection use them).

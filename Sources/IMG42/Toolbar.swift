@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Main toolbar, laid out like Preview's image toolbar:
 /// ‹ › · zoom − 1:1 + · Highlight ▾ · Remove Background, Rotate · Markup · Adjust · Info · Share · Search

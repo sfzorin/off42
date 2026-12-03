@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-ALL=($(for a in PDF42 DOC42 XLS42 IMG42 PPT42 SCN42; do [[ -d Sources/$a ]] && echo $a; done))
+ALL=($(for a in PDF42 DOC42 XLS42 IMG42 PPT42 SCN42 LBL42; do [[ -d Sources/$a ]] && echo $a; done))
 
 # App icons are drawn in code (scripts/make_icon.swift) and committed; redrawn when the script changes.
 make_icon() {
@@ -83,7 +83,7 @@ make_appex() {
   local X="$APP/Contents/PlugIns/$BIN.appex"
   mkdir -p "$X/Contents/MacOS" "$X/Contents/Resources"
   cp "$PRODUCTS/$BIN" "$X/Contents/MacOS/"
-  cp -R "$PRODUCTS/Suite42_Kit42.bundle" "$X/Contents/Resources/"
+  cp -R "$PRODUCTS/Suite42_Shared.bundle" "$X/Contents/Resources/"
   cat > "$X/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -127,7 +127,7 @@ for APP_NAME in $APPS; do
   cp "$PRODUCTS/$APP_NAME" "$APP/Contents/MacOS/"
   cp "$RES/Info.plist" "$APP/Contents/"
   cp "$RES/AppIcon.icns" "$APP/Contents/Resources/"
-  cp -R "$PRODUCTS/Suite42_Kit42.bundle" "$APP/Contents/Resources/"
+  cp -R "$PRODUCTS/Suite42_Shared.bundle" "$APP/Contents/Resources/"
   [[ -d $PRODUCTS/Suite42_$APP_NAME.bundle ]] && cp -R "$PRODUCTS/Suite42_$APP_NAME.bundle" "$APP/Contents/Resources/"
   if [[ -n "${P11_HOSTS[$APP_NAME]:-}" ]]; then
     mkdir -p "$APP/Contents/Helpers"

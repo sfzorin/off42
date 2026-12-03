@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// PDF export options (Writer's PDF Options dialog, the essentials).
 struct PDFOptions {

@@ -1,6 +1,6 @@
 import AppKit
 import PDFKit
-import Kit42
+import Shared
 
 extension ScanWindowController {
     /// Part of `SCN42 --uitest` and `SCN42 --audit marks`: a signature/stamp placed by native events and printed into the page pixels.

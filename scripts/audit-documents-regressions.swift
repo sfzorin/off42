@@ -1,5 +1,5 @@
 // Run from the repository root:
-// swiftc -module-cache-path /tmp/suite42-audit-cache Sources/Kit42/Zip.swift Sources/Kit42/TextDecoding.swift \
+// swiftc -module-cache-path /tmp/suite42-audit-cache Sources/Shared/Zip.swift Sources/Shared/TextDecoding.swift \
 //   scripts/audit-documents-regressions.swift -o /tmp/suite42-document-regressions && /tmp/suite42-document-regressions
 import Foundation
 

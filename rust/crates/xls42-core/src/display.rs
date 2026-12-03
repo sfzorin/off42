@@ -47,7 +47,10 @@ pub(super) fn format_cell(
                 } else {
                     date.format("%Y-%m-%d").to_string()
                 }),
-                _ => None,
+                _ => NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f")
+                    .ok()
+                    .or_else(|| date.and_hms_opt(0, 0, 0))
+                    .and_then(|moment| date_time_code(code, moment)),
             };
             if let Some(v) = rendered {
                 *text = v
@@ -102,7 +105,12 @@ pub(super) fn format_cell(
                 date.year() % 100
             )),
             "d-mmm-yy" => Some(date.format("%-d-%b-%y").to_string()),
-            _ => None,
+            _ => {
+                let seconds = ((value - value.floor()) * 86_400.0).round() as i64;
+                date.and_hms_opt(0, 0, 0)
+                    .map(|midnight| midnight + chrono::Duration::seconds(seconds))
+                    .and_then(|moment| date_time_code(code, moment))
+            }
         };
         if let Some(v) = rendered {
             *text = v;
@@ -112,6 +120,102 @@ pub(super) fn format_cell(
     if let Some(rendered) = number_pattern(value, code) {
         *text = rendered;
     }
+}
+
+/// Renders a date/time format code (yyyy yy mmmm mmm mm m dddd ddd dd d hh h mm ss AM/PM, quoted or escaped literals and
+/// separators); None for codes that are not date or time codes, which keep the number projection.
+pub(crate) fn date_time_code(code: &str, moment: NaiveDateTime) -> Option<String> {
+    use chrono::Timelike;
+    let code = code.split(';').next().unwrap_or("");
+    let mut tokens: Vec<(String, bool)> = Vec::new(); // (token, literal)
+    let chars: Vec<char> = code.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        match ch {
+            '"' => {
+                let end = chars[i + 1..].iter().position(|&c| c == '"').map_or(chars.len(), |p| i + 1 + p);
+                tokens.push((chars[i + 1..end.min(chars.len())].iter().collect(), true));
+                i = end + 1;
+            }
+            '\\' => {
+                if let Some(&next) = chars.get(i + 1) {
+                    tokens.push((next.to_string(), true));
+                }
+                i += 2;
+            }
+            '[' => {
+                // Locale and colour tags ([$-409], [Red]) are skipped; elapsed-time codes are not supported.
+                let end = chars[i..].iter().position(|&c| c == ']').map(|p| i + p)?;
+                if chars[i + 1..end].iter().any(|c| matches!(c.to_ascii_lowercase(), 'h' | 'm' | 's')) && chars[i + 1] != '$' {
+                    return None;
+                }
+                i = end + 1;
+            }
+            _ if chars[i..].iter().take(5).collect::<String>().eq_ignore_ascii_case("am/pm") => {
+                tokens.push(("AM/PM".into(), false));
+                i += 5;
+            }
+            _ if matches!(ch.to_ascii_lowercase(), 'y' | 'm' | 'd' | 'h' | 's') => {
+                let lc = ch.to_ascii_lowercase();
+                let mut j = i;
+                while j < chars.len() && chars[j].to_ascii_lowercase() == lc {
+                    j += 1;
+                }
+                tokens.push((std::iter::repeat_n(lc, j - i).collect(), false));
+                i = j;
+            }
+            '0' | '#' | '?' | '%' | '@' | 'E' | 'e' => return None,
+            _ => {
+                tokens.push((ch.to_string(), true));
+                i += 1;
+            }
+        }
+    }
+    if !tokens.iter().any(|(t, literal)| !literal && !t.is_empty()) {
+        return None;
+    }
+    let twelve = tokens.iter().any(|(t, l)| !l && t == "AM/PM");
+    let fields: Vec<usize> = (0..tokens.len()).filter(|&k| !tokens[k].1).collect();
+    let mut out = String::new();
+    for k in 0..tokens.len() {
+        let (token, literal) = &tokens[k];
+        if *literal {
+            out.push_str(token);
+            continue;
+        }
+        let position = fields.iter().position(|&f| f == k).unwrap_or(0);
+        let previous = position.checked_sub(1).map(|p| tokens[fields[p]].0.as_str());
+        let next = fields.get(position + 1).map(|&f| tokens[f].0.as_str());
+        let minutes = token.starts_with('m')
+            && token.len() <= 2
+            && (previous.is_some_and(|p| p.starts_with('h')) || next.is_some_and(|n| n.starts_with('s')));
+        let text = match token.as_str() {
+            "AM/PM" => (if moment.hour() < 12 { "AM" } else { "PM" }).to_string(),
+            "yy" | "y" => format!("{:02}", moment.year() % 100),
+            t if t.starts_with('y') => format!("{:04}", moment.year()),
+            "m" if minutes => moment.minute().to_string(),
+            "mm" if minutes => format!("{:02}", moment.minute()),
+            "m" => moment.month().to_string(),
+            "mm" => format!("{:02}", moment.month()),
+            "mmm" => moment.format("%b").to_string(),
+            "mmmmm" => moment.format("%B").to_string().chars().next().map(String::from).unwrap_or_default(),
+            t if t.starts_with('m') => moment.format("%B").to_string(),
+            "d" => moment.day().to_string(),
+            "dd" => format!("{:02}", moment.day()),
+            "ddd" => moment.format("%a").to_string(),
+            t if t.starts_with('d') => moment.format("%A").to_string(),
+            t if t.starts_with('h') => {
+                let h = if twelve { (moment.hour() + 11) % 12 + 1 } else { moment.hour() };
+                if t.len() > 1 { format!("{h:02}") } else { h.to_string() }
+            }
+            "s" => moment.second().to_string(),
+            t if t.starts_with('s') => format!("{:02}", moment.second()),
+            _ => return None,
+        };
+        out.push_str(&text);
+    }
+    Some(out)
 }
 
 pub(crate) fn parse_date(s: &str) -> Option<NaiveDate> {
@@ -217,6 +321,35 @@ pub(super) fn general(value: f64) -> String {
 mod tests {
     use super::*;
     use crate::{CellStyle, Range};
+    #[test]
+    fn date_and_time_codes_render_serials_and_dates() {
+        let moment = NaiveDate::from_ymd_opt(2025, 12, 9).unwrap().and_hms_opt(14, 5, 7).unwrap();
+        for (code, expected) in [
+            ("m/d/yyyy", "12/9/2025"),
+            ("dd.mm.yyyy", "09.12.2025"),
+            ("d mmmm yyyy", "9 December 2025"),
+            ("ddd, mmm d", "Tue, Dec 9"),
+            ("hh:mm", "14:05"),
+            ("h:mm:ss AM/PM", "2:05:07 PM"),
+            ("dd/mm/yyyy hh:mm", "09/12/2025 14:05"),
+            ("yyyy\"年\"m\"月\"d\"日\"", "2025年12月9日"),
+            ("[$-409]mmm-yy", "Dec-25"),
+        ] {
+            assert_eq!(date_time_code(code, moment).as_deref(), Some(expected), "{code}");
+        }
+        for code in ["0.00", "#,##0", "@", "0%", "[h]:mm", "General"] {
+            assert_eq!(date_time_code(code, moment), None, "{code}");
+        }
+        let mut book = Workbook::new(4, 2).unwrap();
+        book.set_cell(0, 0, "46000.5".into()).unwrap();
+        book.set_cell(1, 0, "2026-12-03".into()).unwrap();
+        for (format, first, second) in [("m/d/yyyy", "12/9/2025", "12/3/2026"), ("dd.mm.yyyy hh:mm", "09.12.2025 12:00", "03.12.2026 00:00")] {
+            let style = CellStyle { number_format: format.into(), ..Default::default() };
+            book.set_style(Range { top: 0, left: 0, bottom: 1, right: 0 }, style).unwrap();
+            let grid = book.display_grid();
+            assert_eq!((grid[0][0].as_str(), grid[1][0].as_str()), (first, second), "{format}");
+        }
+    }
     #[test]
     fn general_matches_actual_swift_formatter_at_boundaries_and_wide_exponents() {
         let fixture: serde_json::Value =

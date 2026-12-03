@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Table of contents built from Title and Heading 1–3 paragraphs: entries with dot leaders and page numbers,
 /// each a link to its heading's bookmark. Its paragraphs carry the Word styles TOCHeading and TOC1–3,

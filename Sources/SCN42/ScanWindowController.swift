@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Settings or History in the right-hand inspector.
 final class InspectorController: NSViewController {

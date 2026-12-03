@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Self-test of the data tools: sort, filters, subtotals, duplicates, text to columns, series, goal seek, solver.
 extension SelfTest {

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Fonts used by the pages of a file (page resources, forms inside them, annotation appearances).

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Title and author of the document (docProps/core.xml, PDF metadata, TITLE/AUTHOR fields).
 struct DocInfo: Equatable {

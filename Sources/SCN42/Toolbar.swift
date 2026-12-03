@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Scanner ▾ · Overview · Scan · iPhone ·  —  · Rotate · Delete · Enhance · OCR · Save · Share
 final class ScanToolbar: NSObject, NSSharingServicePickerDelegate {

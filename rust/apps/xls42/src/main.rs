@@ -2,6 +2,7 @@
 use suite42_app::sheet::{charts, goal_seek, print, solver};
 mod viewport;
 mod sorting;
+mod labels;
 use std::path::Path;
 use xls42_core::{
     Chart, ChartKind, ChartSeries, Condition, ConditionalFormat, DataValidation, Pivot,
@@ -9,6 +10,8 @@ use xls42_core::{
 };
 type PictureCache = std::collections::BTreeMap<u64, (std::sync::Arc<[u8]>, std::sync::Arc<[u8]>)>;
 const VALIDATION_CHOICE: u16 = 86;
+/// Production › Create Labels…: the selected range goes to LBL42 as a list of labels.
+const CREATE_LABELS: u16 = 87;
 struct Xls {
     goal_seek:goal_seek::Session,
     solver:solver::Session,
@@ -20,6 +23,8 @@ struct Xls {
     visible_cache: std::cell::RefCell<std::sync::Arc<[usize]>>,
     picture_cache: std::cell::RefCell<PictureCache>,
     selected_picture: Option<u64>,
+    /// File the workbook was opened from or saved to; names the source of labels made from it.
+    source: Option<std::path::PathBuf>,
 }
 impl Xls {
     fn normalize_focus(&mut self) {
@@ -233,33 +238,6 @@ impl suite42_app::App for Xls {
     fn supports_production(&self) -> bool {
         true
     }
-    fn label_source(&self) -> Result<suite42_app::LabelSource, String> {
-        let range = self.selection_range();
-        if range.right - range.left >= 200 || range.bottom - range.top >= 5000 {
-            return Err("Select up to 5,000 rows and 200 columns.".into());
-        }
-        let columns = (range.left..=range.right)
-            .filter(|column| !self.book.sheet_view().hidden_columns.contains(column))
-            .collect::<Vec<_>>();
-        if columns.is_empty() {
-            return Err("Select visible cells to create labels.".into());
-        }
-        let cells = self.book.display_cells();
-        let rows = self
-            .book
-            .visible_rows_from_cells(&cells)
-            .into_iter()
-            .filter(|row| *row >= range.top && *row <= range.bottom)
-            .map(|row| {
-                let values = columns.iter().map(|&col| cells.get(&(row,col)).cloned().unwrap_or_default()).collect();
-                (row + 1, values)
-            })
-            .collect::<Vec<_>>();
-        if rows.is_empty() {
-            return Err("Select visible cells to create labels.".into());
-        }
-        Ok(suite42_app::LabelSource::Rows(rows))
-    }
     fn supports_recovery(&self)->bool{true}
     fn recovery_snapshot(&self)->Result<Option<suite42_app::recovery::Snapshot>,String>{
         let(extension,bytes)=self.book.recovery_bytes().map_err(|e|e.to_string())?;
@@ -378,6 +356,7 @@ impl suite42_app::App for Xls {
             (80,"Cancel Goal Seek"),
             (82,"Solver…"),
             (83,"Cancel Solver"),
+            (CREATE_LABELS, "Create Labels…"),
         ]
         .into_iter()
         .map(|(id, title)| suite42_app::CommandSpec {
@@ -386,7 +365,7 @@ impl suite42_app::App for Xls {
             accelerator: None,
             group: match id {
                 0..=24 => "Sheets",
-                75 => "Production",
+                75 | CREATE_LABELS => "Production",
                 77 | 78 => "Pictures",
                 79|80|82|83=>"Tools",
                 _ => "Cells",
@@ -1476,6 +1455,7 @@ impl suite42_app::App for Xls {
         .map_err(|e| e.to_string())?;
         for (_,_,_,text) in book.cell_inputs(){suite42_app::validate_editable(text)?;}
         self.book = book;
+        self.source = Some(p.to_path_buf());
         self.viewport.borrow_mut().reset();
         self.goal_seek.cancel();
         self.solver.cancel();
@@ -1499,7 +1479,9 @@ impl suite42_app::App for Xls {
             Some("ods") => self.book.save_office(p, "ods"),
             _ => return Err("Unsupported workbook format".into()),
         }
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        self.source = Some(p.to_path_buf());
+        Ok(())
     }
     fn edit(&mut self, s: String) -> Result<(), String> {
         let (row,col)=(self.row,self.col);let range=self.selection_range();
@@ -1553,6 +1535,7 @@ impl suite42_app::App for Xls {
                 self.book.list_choice_values(self.row, self.col).map_err(|error| error.to_string())?;
                 return Err("The source range has no allowed values".into());
             }
+            CREATE_LABELS => return labels::create(self),
             goal_seek::CANCEL=>self.goal_seek.cancel(),
             solver::CANCEL=>self.solver.cancel(),
             78 => {
@@ -1694,6 +1677,7 @@ fn new_xls() -> Xls {
         picture_cache: Default::default(),
             viewport: Default::default(),
         selected_picture: None,
+        source: None,
     }
 }
 #[cfg(test)]
@@ -1715,6 +1699,7 @@ mod tests {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         assert_eq!(a.text(), "a\r\nb");
         a.edit("a".into()).unwrap();
@@ -1740,6 +1725,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         app.book.set_cell(0, 1, "=A1".into()).unwrap();
         let bytes = match app.clipboard_request(39).unwrap() {
@@ -1813,6 +1799,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         assert_eq!(
             app.table()
@@ -1904,17 +1891,14 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
-        let suite42_app::LabelSource::Rows(rows) = app.label_source().unwrap() else {
-            panic!("expected rows")
-        };
-        assert_eq!(
-            rows,
-            vec![
-                (1, vec!["Name".to_string(), "Code".to_string()]),
-                (2, vec!["Keep".to_string(), "PCB-0007".to_string()])
-            ]
-        );
+        // Create Labels… hands LBL42 only what is visible: no hidden column, hidden or filtered row.
+        let doc = labels::document(&app).unwrap();
+        let data = doc.data.unwrap();
+        assert_eq!(data.headers, ["Name", "Code"]);
+        assert_eq!(data.rows, vec![vec!["Keep".to_string(), "PCB-0007".to_string()]]);
+        assert_eq!(data.row_numbers, vec![2]);
     }
 
     #[test]
@@ -1952,6 +1936,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         let rendered = app.sparse_table().unwrap();
         assert_eq!(rendered.len(), 6);
@@ -2041,6 +2026,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         let rendered = app.table().unwrap();
         assert_eq!(
@@ -2088,6 +2074,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         app.book.set_cell(1, 1, "hidden value".into()).unwrap();
         app.book
@@ -2142,6 +2129,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         app.book.set_cell(0, 0, "Amount".into()).unwrap();
         app.book.set_cell(1, 0, "10".into()).unwrap();
@@ -2182,6 +2170,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         app.select_cell(1, 1);
         let prior = app.table().unwrap();
@@ -2224,6 +2213,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         a.select_cell(1, 1);
         a.action(11).unwrap();
@@ -2268,6 +2258,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         a.edit("a".into()).unwrap();
         a.select_cell(0, 1);
@@ -2296,6 +2287,7 @@ mod regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         assert!(!a.enabled(10));
         assert!(!a.enabled(11));
@@ -2323,6 +2315,7 @@ mod policy_regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         a.edit("single".into()).unwrap();
         assert!(a.edit("x".repeat(4 * 1024 * 1024 + 1)).is_err());
@@ -2382,6 +2375,7 @@ mod filter_ui_regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         assert_eq!(app.table().unwrap().len(), 3);
         app.select_cell(2, 0);
@@ -2426,6 +2420,7 @@ mod custom_grid_regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         assert!(app.uses_custom_grid());
         assert_eq!(app.table().unwrap().len(), 3);
@@ -2470,6 +2465,7 @@ mod picture_regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         let recipe = label42::TechnicalElement {
             symbol_id: Some("protective-earth".into()),
@@ -2550,6 +2546,7 @@ mod technical_edit_regression {
             picture_cache: Default::default(),
             viewport: Default::default(),
             selected_picture: None,
+            source: None,
         };
         let first = suite42_app::TechnicalElement {
             symbol_id: None,
@@ -2603,7 +2600,7 @@ mod sparse_open_regression {
         source.set_cell(xls42_core::MAX_ROWS-1,xls42_core::MAX_COLS-1,"LAST".into()).unwrap();
         let path=std::env::temp_dir().join(format!("off42-sparse-open-{}.xls42",std::process::id()));
         std::fs::write(&path,source.project_bytes().unwrap()).unwrap();
-        let mut app=Xls{goal_seek:Default::default(),solver:Default::default(),book:Workbook::new(2,2).unwrap(),row:0,col:0,preview:None,visible_cache:Default::default(),picture_cache:Default::default(),viewport:Default::default(),selected_picture:None};
+        let mut app=Xls{goal_seek:Default::default(),solver:Default::default(),book:Workbook::new(2,2).unwrap(),row:0,col:0,preview:None,visible_cache:Default::default(),picture_cache:Default::default(),viewport:Default::default(),selected_picture:None,source:None};
         app.open(&path).unwrap();let table=app.sparse_table().unwrap();assert_eq!(table.cell(1_048_575,16_383),"LAST");
         let before=app.book.project_bytes().unwrap();
         source.add_sheet("Other").unwrap();
@@ -2623,7 +2620,7 @@ mod far_picture_geometry_regression {
         let mut book=Workbook::new(xls42_core::MAX_ROWS,xls42_core::MAX_COLS).unwrap();
         let mut png=std::io::Cursor::new(Vec::new());image::RgbaImage::from_pixel(1,1,image::Rgba([255,0,0,255])).write_to(&mut png,image::ImageFormat::Png).unwrap();
         let id=book.insert_image(1_048_574,16_382,png.into_inner(),1.,1.,"far".into()).unwrap();let original=book.images()[0].clone();
-        let mut app=Xls{goal_seek:Default::default(),solver:Default::default(),book,row:1_048_575,col:16_383,preview:None,visible_cache:Default::default(),picture_cache:Default::default(),viewport:Default::default(),selected_picture:Some(id)};
+        let mut app=Xls{goal_seek:Default::default(),solver:Default::default(),book,row:1_048_575,col:16_383,preview:None,visible_cache:Default::default(),picture_cache:Default::default(),viewport:Default::default(),selected_picture:Some(id),source:None};
         let range=app.grid_selection().unwrap();assert_eq!((range.top,range.bottom),(1_048_575,1_048_575));assert_eq!(app.grid_frozen_panes(),(0,0));
         app.move_grid_picture(id,80.,20.).unwrap();let moved=app.book.images()[0].clone();
         assert_eq!((moved.row,moved.column),(1_048_575,16_383));assert_eq!((moved.offset_x,moved.offset_y),(0.,0.));assert_eq!(moved.data,original.data);

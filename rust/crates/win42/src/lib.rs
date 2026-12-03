@@ -11,8 +11,6 @@ mod proofing;
 use suite42_app::pdf_print_layout;
 #[cfg(windows)]
 pub mod pdfium;
-#[cfg(windows)]
-mod pdf_preview;
 pub use suite42_app::localization;
 mod theme;
 mod chrome;
@@ -40,8 +38,6 @@ use suite42_app::clipboard_envelope;
 mod dialogs;
 #[cfg(windows)]
 mod grid;
-#[cfg(windows)]
-use suite42_app::label_preferences;
 #[cfg(windows)]
 mod marks;
 pub mod generator;
@@ -71,8 +67,6 @@ mod rich_format;
 mod rich_notes;
 #[cfg(windows)]
 mod rich_preview;
-#[cfg(windows)]
-mod rich_artwork;
 #[cfg(windows)]
 mod rich_pages;
 #[cfg(windows)]

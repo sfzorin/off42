@@ -1,0 +1,4 @@
+module COff42Label {
+    header "off42_label.h"
+    export *
+}

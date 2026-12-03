@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// Routes File › Open, Open Recent and the welcome window's recent list to image windows (no NSDocument).

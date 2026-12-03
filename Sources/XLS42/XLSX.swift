@@ -1,12 +1,12 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Reads and writes .xlsx (Office Open XML SpreadsheetML).
 enum XLSX {
     /// XML normalizes literal CR in text and all whitespace in attributes.
     /// Character references preserve the exact cell text and formula literals.
     static func xmlEscape(_ text: String) -> String {
-        Kit42.xmlEscape(text).replacingOccurrences(of: "\r", with: "&#13;")
+        Shared.xmlEscape(text).replacingOccurrences(of: "\r", with: "&#13;")
             .replacingOccurrences(of: "\n", with: "&#10;").replacingOccurrences(of: "\t", with: "&#9;")
     }
 

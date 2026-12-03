@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// Arguments of one function call, evaluated on demand.
 struct FArgs {

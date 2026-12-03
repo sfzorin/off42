@@ -1,4 +1,4 @@
-//! Catalogue of stamp and seal templates by region and purpose (Kit42 `SealCatalog`). Generic company, personal
+//! Catalogue of stamp and seal templates by region and purpose (Shared `SealCatalog`). Generic company, personal
 //! and office stamps only: no state emblems, and no notary, court, customs, police or medical-prescription seals.
 //!
 //! Every text on a stamp is a field the user can edit; the template gives an example. Fields: `key`, English label
@@ -45,7 +45,7 @@ impl SealCategory {
         Self::Personal,
     ];
 
-    /// English title (the macOS app translates it in Kit42/Strings.swift).
+    /// English title (the macOS app translates it in Shared/Strings.swift).
     pub fn title(self) -> &'static str {
         match self {
             Self::Cis => "Russia and CIS",

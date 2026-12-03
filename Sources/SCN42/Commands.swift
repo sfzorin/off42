@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Every SCN42 action, defined once and reused by menus, toolbar and context menus.
 enum Cmd {

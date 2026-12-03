@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Pop-up menu of the signature/stamp library. Generated and imported stamps give a new impression on every call.

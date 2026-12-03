@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension Calculator {
     /// Day of week 0 = Monday … 6 = Sunday of a serial date.

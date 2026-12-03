@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Focused format/output regressions, called by --selftest and the native lifecycle audit.

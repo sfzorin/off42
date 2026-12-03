@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// The Solver model in files, as Excel and LibreOffice keep it: hidden sheet-scoped names
 /// `solver_opt`, `solver_typ`, `solver_val`, `solver_adj`, `solver_lhsN/relN/rhsN`, `solver_num`, `solver_neg`,

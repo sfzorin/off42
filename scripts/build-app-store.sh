@@ -19,7 +19,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ALL=(PDF42 DOC42 XLS42 IMG42 PPT42 SCN42)
+ALL=(PDF42 DOC42 XLS42 IMG42 PPT42 SCN42 LBL42)
 APPS=(${@:-$ALL})
 OUT=build/app-store
 TEAM=${APP_STORE_TEAM_ID:-}

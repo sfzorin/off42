@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// The Writer-like features in the --demo document and in --dump.
 extension CLI {

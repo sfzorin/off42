@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Find bar client for the whole document: the text is one storage shown by one text view per page column,
 /// so matches are reported in whichever view holds them, and replacing goes through the text system (undoable).

@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// Synthetic wire fixtures exercise boundaries without invoking Keynote or relying on user files.
 enum KeynoteArchiveAudit {

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 enum Cmd {
     typealias W = DocWindowController
@@ -26,7 +26,6 @@ enum Cmd {
     static let insertImage = Command(L("Image…"), #selector(W.insertImageAction(_:)), symbol: "photo", shortcut: Shortcut("i", [.command, .shift]))
     static let technicalElement = Command(L("Symbol or Code…"), #selector(W.insertTechnicalElementAction(_:)), symbol: "qrcode")
     static let editTechnicalElement = Command(L("Edit Symbol or Code…"), #selector(W.editTechnicalElementAction(_:)))
-    static let createLabels = Command(L("Create Labels…"), #selector(W.createLabelsAction(_:)), symbol: "tag")
     static let insertTable = Command(L("Table…"), #selector(W.insertTableAction(_:)), symbol: "tablecells", shortcut: Shortcut("t", [.command, .option]))
     static let stamps = Command(L("Signature or Stamp…"), #selector(W.showStampsAction(_:)), symbol: "signature",
                                 shortcut: Shortcut("k", [.command, .shift]), toolTip: L("Insert a signature or stamp"), label: L("Stamp"))
@@ -181,7 +180,7 @@ enum Cmd {
 
     static var menuBar: MenuBarSpec {
         var spec = MenuBarSpec(appName: "DOC42")
-        spec.fileExtras = [.command(exportPDF), .command(exportAs), .command(createLabels), .separator, .command(signDocument), .command(signatures), .separator, .command(properties)]
+        spec.fileExtras = [.command(exportPDF), .command(exportAs), .separator, .command(signDocument), .command(signatures), .separator, .command(properties)]
         spec.editExtras = [.command(trackChanges)]
         spec.find = [.command(find), .command(findReplace), .separator, .command(findNext), .command(findPrevious),
                      .command(useSelectionForFind), .separator, .command(replaceBar)]
@@ -244,6 +243,6 @@ enum Cmd {
     static var toolbarOptional: [ToolbarElement] {
         // The format bar is shown by default and toggled in View (⇧⌘A); the toolbar's Format button opens the Format panel.
         [.command(formatBar), .command(footnote), .command(trackChanges), .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
-         .command(print), .command(exportPDF), .command(technicalElement), .command(createLabels), .command(markupSource)]
+         .command(print), .command(exportPDF), .command(technicalElement), .command(markupSource)]
     }
 }

@@ -1,6 +1,6 @@
 import AppKit
 import AVFoundation
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// File › Export as Movie: the show as an H.264 .mp4 — each slide for its timing (or a fixed time), animation steps,

@@ -12,6 +12,29 @@ const PT_PER_MM: f64 = 72.0 / 25.4;
 const A4: [f64; 2] = [210.0, 297.0];
 pub const MAX_LABELS: usize = 5000;
 
+pub mod api;
+pub mod arrange;
+pub mod batch;
+pub mod design;
+pub mod fonts;
+mod geometry;
+pub mod icons;
+pub mod palettes;
+pub mod output;
+pub mod printers;
+mod render;
+pub mod scripts;
+pub mod templates;
+pub mod showcase;
+#[cfg(test)]
+mod lbl42_tests;
+#[cfg(test)]
+mod graphics_tests;
+pub use batch::{check, Problem, Report};
+pub use design::LabelDocument;
+pub use render::ProblemKind;
+#[cfg(feature = "mac-bridge")]
+mod mac_bridge;
 mod calibration;
 pub use calibration::calibration_pdf;
 mod marks_data;
@@ -28,35 +51,247 @@ pub enum Format {
     #[serde(rename = "code128")]
     Code128,
     Aztec,
+    /// Data Matrix rectangular extension (ISO 21471): long narrow symbols for reels and small parts.
+    #[serde(rename = "dataMatrixRect")]
+    DataMatrixRect,
+    /// GS1-128: Code 128 with FNC1 and application identifiers written as "(01)09501101530003(10)LOT".
+    #[serde(rename = "gs1-128")]
+    Gs1_128,
+    #[serde(rename = "ean13")]
+    Ean13,
+    #[serde(rename = "upcA")]
+    UpcA,
+    #[serde(rename = "code39")]
+    Code39,
+    /// Interleaved 2 of 5.
+    Itf,
+    #[serde(rename = "pdf417")]
+    Pdf417,
 }
 
 impl Format {
+    pub const ALL: [Format; 11] = [
+        Self::Qr,
+        Self::DataMatrix,
+        Self::DataMatrixRect,
+        Self::Code128,
+        Self::Gs1_128,
+        Self::Ean13,
+        Self::UpcA,
+        Self::Code39,
+        Self::Itf,
+        Self::Pdf417,
+        Self::Aztec,
+    ];
+
     pub fn parse(name: &str) -> Result<Self, String> {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "qr" => Ok(Self::Qr),
-            "data matrix" | "datamatrix" => Ok(Self::DataMatrix),
-            "code 128" | "code128" => Ok(Self::Code128),
+        let key: String = name.trim().to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        match key.as_str() {
+            "qr" | "qrcode" => Ok(Self::Qr),
+            "datamatrix" | "dm" => Ok(Self::DataMatrix),
+            "datamatrixrect" | "dmre" | "datamatrixrectangular" => Ok(Self::DataMatrixRect),
+            "code128" => Ok(Self::Code128),
+            "gs1128" | "ean128" | "gs1" => Ok(Self::Gs1_128),
+            "ean13" | "ean" => Ok(Self::Ean13),
+            "upca" | "upc" => Ok(Self::UpcA),
+            "code39" => Ok(Self::Code39),
+            "itf" | "interleaved2of5" | "i2of5" | "itf14" => Ok(Self::Itf),
+            "pdf417" => Ok(Self::Pdf417),
             "aztec" => Ok(Self::Aztec),
-            _ => Err("Choose QR, Data Matrix, Code 128, or Aztec.".into()),
+            _ => Err("Choose QR, Data Matrix, Data Matrix rectangular, Code 128, GS1-128, EAN-13, UPC-A, Code 39, ITF, PDF417 or Aztec.".into()),
         }
+    }
+
+    /// Stable id used in documents and APIs.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Qr => "qr",
+            Self::DataMatrix => "dataMatrix",
+            Self::DataMatrixRect => "dataMatrixRect",
+            Self::Code128 => "code128",
+            Self::Gs1_128 => "gs1-128",
+            Self::Ean13 => "ean13",
+            Self::UpcA => "upcA",
+            Self::Code39 => "code39",
+            Self::Itf => "itf",
+            Self::Pdf417 => "pdf417",
+            Self::Aztec => "aztec",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Qr => "QR",
+            Self::DataMatrix => "Data Matrix",
+            Self::DataMatrixRect => "Data Matrix (rectangular)",
+            Self::Code128 => "Code 128",
+            Self::Gs1_128 => "GS1-128",
+            Self::Ean13 => "EAN-13",
+            Self::UpcA => "UPC-A",
+            Self::Code39 => "Code 39",
+            Self::Itf => "ITF",
+            Self::Pdf417 => "PDF417",
+            Self::Aztec => "Aztec",
+        }
+    }
+
+    /// Bars in one row (the height is free); 2D symbols have square modules.
+    pub fn is_linear(self) -> bool {
+        matches!(self, Self::Code128 | Self::Gs1_128 | Self::Ean13 | Self::UpcA | Self::Code39 | Self::Itf)
     }
 
     fn engine(self) -> BarcodeFormat {
         match self {
             Self::Qr => BarcodeFormat::QR_CODE,
-            Self::DataMatrix => BarcodeFormat::DATA_MATRIX,
-            Self::Code128 => BarcodeFormat::CODE_128,
+            Self::DataMatrix | Self::DataMatrixRect => BarcodeFormat::DATA_MATRIX,
+            Self::Code128 | Self::Gs1_128 => BarcodeFormat::CODE_128,
             Self::Aztec => BarcodeFormat::AZTEC,
+            Self::Ean13 => BarcodeFormat::EAN_13,
+            Self::UpcA => BarcodeFormat::UPC_A,
+            Self::Code39 => BarcodeFormat::CODE_39,
+            Self::Itf => BarcodeFormat::ITF,
+            Self::Pdf417 => BarcodeFormat::PDF_417,
         }
     }
 
     fn quiet_zone(self) -> u32 {
         match self {
             Self::Qr => 4,
-            Self::Code128 => 10,
-            Self::DataMatrix | Self::Aztec => 1,
+            Self::Code128 | Self::Gs1_128 | Self::Code39 | Self::Itf => 10,
+            Self::Ean13 => 11,
+            Self::UpcA => 9,
+            Self::Pdf417 => 2,
+            Self::DataMatrix | Self::DataMatrixRect | Self::Aztec => 1,
         }
     }
+
+    /// Smallest printable module (narrow bar) in mm.
+    pub fn min_module(self) -> f64 {
+        match self {
+            Self::DataMatrix | Self::DataMatrixRect => 0.19,
+            _ => 0.25,
+        }
+    }
+}
+
+/// Checks a value for a symbology and returns what is encoded (FNC1-escaped for GS1-128, with check digits
+/// completed for EAN/UPC) and the human-readable caption.
+pub fn encode_value(format: Format, value: &str) -> Result<(String, String), String> {
+    fn digits(value: &str) -> bool {
+        !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+    }
+    fn check_digit(body: &str) -> u32 {
+        let sum: u32 = body
+            .bytes()
+            .rev()
+            .enumerate()
+            .map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 3 } else { 1 })
+            .sum();
+        (10 - sum % 10) % 10
+    }
+    fn with_check(value: &str, body: usize, name: &str) -> Result<String, String> {
+        if !digits(value) || !(value.len() == body || value.len() == body + 1) {
+            return Err(format!("{name} needs {body} digits (or {} with the check digit).", body + 1));
+        }
+        let check = check_digit(&value[..body]);
+        if value.len() == body + 1 && u32::from(value.as_bytes()[body] - b'0') != check {
+            return Err(format!("The check digit of this {name} should be {check}."));
+        }
+        Ok(format!("{}{check}", &value[..body]))
+    }
+    match format {
+        Format::Ean13 => with_check(value, 12, "EAN-13").map(|v| (v.clone(), v)),
+        Format::UpcA => with_check(value, 11, "UPC-A").map(|v| (v.clone(), v)),
+        Format::Itf => {
+            if !digits(value) || value.len() % 2 != 0 || value.len() > 80 {
+                return Err("ITF needs an even number of digits.".into());
+            }
+            Ok((value.into(), value.into()))
+        }
+        Format::Code39 => {
+            let upper = value.to_ascii_uppercase();
+            if upper.is_empty() || upper.len() > 80 || !upper.chars().all(|c| c.is_ascii_alphanumeric() || " -.$/+%".contains(c)) {
+                return Err("Code 39 accepts A–Z, 0–9, space and - . $ / + %.".into());
+            }
+            Ok((upper.clone(), upper))
+        }
+        Format::Gs1_128 => gs1(value),
+        _ => Ok((value.into(), value.into())),
+    }
+}
+
+/// "(01)09501101530003(10)ABC" → FNC1-escaped data for the Code 128 writer and the caption.
+fn gs1(value: &str) -> Result<(String, String), String> {
+    const FNC1: char = '\u{00f1}';
+    // Application identifiers with a fixed data length (GS1 General Specifications, figure 5.10.1-2).
+    fn fixed(ai: &str) -> Option<usize> {
+        let two = &ai[..2];
+        Some(match two {
+            "00" => 18,
+            "01" | "02" => 14,
+            "03" => 14,
+            "04" => 16,
+            "11" | "12" | "13" | "14" | "15" | "16" | "17" | "18" | "19" => 6,
+            "20" => 2,
+            "31" | "32" | "33" | "34" | "35" | "36" => 6,
+            "41" => 13,
+            _ => return None,
+        })
+    }
+    let mut data = String::from(FNC1);
+    let mut caption = String::new();
+    let mut rest = value.trim();
+    if !rest.starts_with('(') {
+        return Err("Write GS1-128 data with application identifiers in brackets, e.g. (01)09501101530003(10)LOT1.".into());
+    }
+    let mut count = 0;
+    while !rest.is_empty() {
+        let close = rest.find(')').ok_or("A GS1 application identifier is not closed with ')'.")?;
+        let ai = &rest[1..close];
+        if !(2..=4).contains(&ai.len()) || !ai.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("({ai}) is not a GS1 application identifier."));
+        }
+        rest = &rest[close + 1..];
+        let end = rest.find('(').unwrap_or(rest.len());
+        let field = &rest[..end];
+        rest = &rest[end..];
+        let length = fixed(ai).map(|n| n - if ai.len() > 2 { ai.len() - 2 } else { 0 });
+        match length {
+            Some(n) if field.len() != n || !field.bytes().all(|b| b.is_ascii_digit()) => {
+                return Err(format!("({ai}) needs {n} digits."));
+            }
+            None if field.is_empty() || field.len() > 30 || !field.bytes().all(|b| (33..=126).contains(&b)) => {
+                return Err(format!("({ai}) needs 1–30 printable characters."));
+            }
+            _ => {}
+        }
+        if ai.starts_with("01") || ai.starts_with("02") {
+            let check = {
+                let body = &field[..13];
+                let sum: u32 = body
+                    .bytes()
+                    .rev()
+                    .enumerate()
+                    .map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 3 } else { 1 })
+                    .sum();
+                (10 - sum % 10) % 10
+            };
+            if u32::from(field.as_bytes()[13] - b'0') != check {
+                return Err(format!("The check digit of ({ai}) should be {check}."));
+            }
+        }
+        data.push_str(ai);
+        data.push_str(field);
+        if length.is_none() && !rest.is_empty() {
+            data.push(FNC1);
+        }
+        caption.push_str(&format!("({ai}){field}"));
+        count += 1;
+    }
+    if count == 0 {
+        return Err("Enter at least one GS1 application identifier.".into());
+    }
+    Ok((data, caption))
 }
 
 struct Barcode {
@@ -72,8 +307,15 @@ impl Barcode {
         if format == Format::Code128 && !value.bytes().all(|b| (32..=126).contains(&b)) {
             return Err("Code 128 requires printable ASCII.".into());
         }
-        let matrix = if format == Format::DataMatrix {
-            let code = datamatrix::DataMatrix::encode_str(value, datamatrix::SymbolList::default())
+        let (encoded, _) = encode_value(format, value)?;
+        let value = encoded.as_str();
+        let matrix = if matches!(format, Format::DataMatrix | Format::DataMatrixRect) {
+            let symbols = if format == Format::DataMatrixRect {
+                datamatrix::SymbolList::with_extended_rectangles().enforce_rectangular()
+            } else {
+                datamatrix::SymbolList::default()
+            };
+            let code = datamatrix::DataMatrix::encode_str(value, symbols)
                 .map_err(|e| format!("Cannot encode this Data Matrix: {e:?}"))?;
             let bitmap = code.bitmap();
             let mut matrix = BitMatrix::new(bitmap.width() as u32, bitmap.height() as u32)
@@ -106,18 +348,14 @@ impl Barcode {
         let quiet = self.format.quiet_zone();
         let columns = self.matrix.getWidth() + 2 * quiet;
         let module = width / f64::from(columns);
-        let min = if self.format == Format::DataMatrix {
-            0.19
-        } else {
-            0.25
-        };
+        let min = self.format.min_module();
         if module + 1e-9 < min {
             let required = (f64::from(columns) * min * 10.0).ceil() / 10.0;
             return Err(format!(
                 "This barcode needs a width of at least {required:.1} mm."
             ));
         }
-        let rows = if self.format == Format::Code128 {
+        let rows = if self.format.is_linear() {
             (10.0 / module).ceil().max(40.0) as u32
         } else {
             self.matrix.getHeight() + 2 * quiet
@@ -145,7 +383,7 @@ impl Barcode {
     fn draw_pdf(&self, out: &mut String, x: f64, top: f64, module: f64, rows: u32) {
         let quiet = self.format.quiet_zone();
         self.runs(|col, row, length| {
-            let (row, height) = if self.format == Format::Code128 {
+            let (row, height) = if self.format.is_linear() {
                 (rows, rows)
             } else {
                 (quiet + row + 1, 1)
@@ -175,7 +413,7 @@ pub fn barcode_png(format: Format, value: &str, width_mm: f64) -> Result<Vec<u8>
     let mut image = vec![255; width as usize * height as usize];
     barcode.runs(|col, row, length| {
         let left = (quiet + col) * scale;
-        let (top, bottom) = if format == Format::Code128 {
+        let (top, bottom) = if format.is_linear() {
             (0, height)
         } else {
             ((quiet + row) * scale, (quiet + row + 1) * scale)
@@ -224,6 +462,24 @@ pub struct Stock {
     pub gap_y: f64,
     pub source: String,
     pub note: String,
+    /// Die-cut outline: rectangle (default), round or oval.
+    #[serde(default, skip_serializing_if = "Shape::is_rectangle")]
+    pub shape: Shape,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    #[default]
+    Rectangle,
+    Round,
+    Oval,
+}
+
+impl Shape {
+    pub(crate) fn is_rectangle(&self) -> bool {
+        *self == Shape::Rectangle
+    }
 }
 
 impl Stock {
@@ -270,6 +526,7 @@ impl Stock {
             gap_y,
             source: String::new(),
             note: String::new(),
+            shape: Shape::Rectangle,
         };
         stock.validate()?;
         Ok(stock)
@@ -531,7 +788,9 @@ mod tests {
     #[test]
     fn stock_catalog_preserves_template_layout_origin() {
         let catalog = Stock::catalog().unwrap();
-        assert_eq!(catalog.len(), 559);
+        assert_eq!(catalog.len(), 591);
+        assert_eq!(catalog.iter().filter(|s| s.shape == Shape::Round).count(), 24);
+        assert_eq!(catalog.iter().filter(|s| s.shape == Shape::Oval).count(), 8);
         let stock = catalog
             .iter()
             .find(|stock| stock.id == "avery-L4730")

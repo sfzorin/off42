@@ -17,6 +17,13 @@ const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 16_384;
 const MAX_PIXELS: u64 = 16_000_000;
 const HISTORY_LIMIT: usize = 4;
+static HISTORY_STEPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(HISTORY_LIMIT);
+
+/// How many Undo (and Redo) steps documents keep from now on (at least 1; default 4). Hosts with more memory than
+/// the image needs per step — the browser editor sizes it from the image — raise it; each step keeps a full raster.
+pub fn set_history_limit(steps: usize) {
+    HISTORY_STEPS.store(steps.max(1), std::sync::atomic::Ordering::Relaxed);
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -1202,10 +1209,32 @@ impl ImageDocument {
         self.current != self.saved
     }
     fn push(history: &mut Vec<Raster>, raster: Raster) {
-        if history.len() == HISTORY_LIMIT {
+        let limit = HISTORY_STEPS.load(std::sync::atomic::Ordering::Relaxed);
+        while history.len() >= limit {
             history.remove(0);
         }
         history.push(raster);
+    }
+    /// Runs several edits as one Undo step: on success the history gains at most one entry (none when nothing
+    /// changed); on failure the image and its history are left as they were.
+    pub fn edit_as_one_step(&mut self, edit: impl FnOnce(&mut Self) -> Result<(), Error>) -> Result<(), Error> {
+        let before = self.current.clone();
+        let undo = std::mem::take(&mut self.undo);
+        let redo = std::mem::take(&mut self.redo);
+        if let Err(error) = edit(self) {
+            self.current = before;
+            self.undo = undo;
+            self.redo = redo;
+            return Err(error);
+        }
+        self.undo = undo;
+        if self.current != before {
+            Self::push(&mut self.undo, before);
+            self.redo.clear();
+        } else {
+            self.redo = redo;
+        }
+        Ok(())
     }
     fn rotate(&mut self, orientation: u16) -> Result<(), Error> {
         let next = self.current.orient(orientation);
@@ -2031,6 +2060,22 @@ mod tests {
             undo: vec![],
             redo: vec![],
         }
+    }
+    #[test]
+    fn several_edits_can_form_one_undo_step() {
+        let mut d = document();
+        d.flip_horizontal().unwrap();
+        d.undo();
+        assert!(d.can_redo());
+        d.edit_as_one_step(|d| { d.adjust(20, 0, 0)?; d.flip_vertical() }).unwrap();
+        assert!(!d.can_redo());
+        assert!(d.undo() && !d.can_undo());
+        assert!(d.current == fixture());
+        let before = d.current.clone();
+        assert!(d.edit_as_one_step(|d| { d.adjust(20, 0, 0)?; d.adjust(999, 0, 0) }).is_err());
+        assert!(d.current == before && d.can_redo() && !d.can_undo(), "a failed batch leaves image and history alone");
+        d.edit_as_one_step(|_| Ok(())).unwrap();
+        assert!(d.can_redo(), "an empty batch adds no step");
     }
     #[test]
     fn png_color_chunks_handle_icc_and_reject_duplicates() {

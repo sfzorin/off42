@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 import UniformTypeIdentifiers
 
@@ -1295,7 +1295,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             return pdfDoc.map(Self.canMakeScannedCopy) ?? false
         case #selector(editTechnicalElementAction(_:)):
             return pdfView.selectedAnnotation?.technicalElement != nil
-        case #selector(insertTechnicalElementAction(_:)), #selector(createLabelsAction(_:)), #selector(selectLabelRegionAction(_:)):
+        case #selector(insertTechnicalElementAction(_:)):
             return pdfView.currentPage != nil
         case #selector(selectToolAction(_:)):
             menuItem?.state = tag == pdfView.tool.rawValue ? .on : .off

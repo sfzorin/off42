@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Format painter state: the attributes picked up and whether it stays on (double click).
 final class PainterState {

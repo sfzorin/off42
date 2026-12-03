@@ -1,4 +1,4 @@
-//! Copies of a signature made from the ink of a real sample rather than from a traced centre line (port of Kit42
+//! Copies of a signature made from the ink of a real sample rather than from a traced centre line (port of Shared
 //! `SignatureWarp` and the `SignatureLearning.darkness`/`inkThreshold` helpers it uses): the sample's ink (darkness
 //! against the local paper) is bent the way one hand varies between signatures — slant, width, a slight turn and a
 //! smooth, low-frequency bend — and inked again in the chosen colour with the pen's texture.

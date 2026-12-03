@@ -1103,6 +1103,20 @@ impl Presentation {
         self.history.apply(state);
         Ok(())
     }
+    /// Moves an object one place up (`forward`) or down the stacking order of the current slide; one Undo step.
+    /// An object already at the top (or bottom) stays and nothing is recorded.
+    pub fn step_object(&mut self, id: u64, forward: bool) -> Result<(), String> {
+        let mut state = self.history.current().clone();
+        let objects = &mut state.deck.slides[self.current()].objects;
+        let index = objects.iter().position(|o| o.id == id).ok_or("object not found")?;
+        let other = if forward { index + 1 } else { index.wrapping_sub(1) };
+        if other >= objects.len() {
+            return Ok(());
+        }
+        objects.swap(index, other);
+        self.history.apply(state);
+        Ok(())
+    }
     fn deck_with_new_slide(&self) -> Result<State, String> {
         if self.slides().len() >= MAX_SLIDES {
             return Err("slide limit exceeded".into());
@@ -1663,5 +1677,30 @@ mod preset_tests {
             assert!((actual.y - object.y).abs() < 0.001);
         }
         assert_eq!(deck.slides()[0].objects[0].id, id);
+    }
+}
+
+#[cfg(test)]
+mod stacking_tests {
+    use super::*;
+
+    #[test]
+    fn objects_step_forward_and_backward_one_place_as_single_undo_steps() {
+        let mut deck = Presentation::new();
+        let a = deck.insert_object(ObjectKind::Rectangle, String::new()).unwrap();
+        let b = deck.insert_object(ObjectKind::Ellipse, String::new()).unwrap();
+        let c = deck.insert_object(ObjectKind::Text, "Top".into()).unwrap();
+        let order = |deck: &Presentation| deck.slides()[0].objects.iter().map(|o| o.id).collect::<Vec<_>>();
+        deck.step_object(a, true).unwrap();
+        assert_eq!(order(&deck), [b, a, c]);
+        deck.step_object(c, false).unwrap();
+        assert_eq!(order(&deck), [b, c, a]);
+        let before = deck.can_undo();
+        deck.step_object(a, true).unwrap();
+        assert_eq!(order(&deck), [b, c, a], "the top object stays on top");
+        assert!(before);
+        assert!(deck.undo());
+        assert_eq!(order(&deck), [b, a, c]);
+        assert!(deck.step_object(99, true).is_err());
     }
 }

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import NaturalLanguage
 
 /// Bottom bar: words (of the selection), language, view layout, zoom slider.

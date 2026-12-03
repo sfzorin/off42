@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Edit › Paste Special… (⌥⌘V): what to paste, arithmetic with the destination, skip blanks, transpose.
 extension SheetWindowController {

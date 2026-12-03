@@ -1,4 +1,4 @@
-import Kit42
+import Shared
 import AppKit
 import PDFKit
 

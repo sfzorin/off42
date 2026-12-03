@@ -10,6 +10,8 @@ mod signing;
 pub use signing::{SignatureDraft, SignatureInput};
 pub use page_labels::PageLabelStyle;
 pub use page_export::PageExtraction;
+mod web_api;
+pub use web_api::{merge_bytes, AnnotationInfo, AnnotationStyle, FormWidget};
 use lopdf::{Document, LoadOptions, Object, ObjectId};
 use std::{
     collections::{HashMap, HashSet},
@@ -177,6 +179,7 @@ struct Annotation {
     image: Option<ImageStamp>,
     vector: Option<VectorStamp>,
     comparison:Option<(u64,[f64;3])>,
+    style: Option<web_api::AnnotationStyle>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AnnotationKind {
@@ -1542,6 +1545,7 @@ impl PdfDocument {
             image: None,
             vector: None,
             comparison:None,
+            style: None,
         });
         self.apply_edit(state)?;
         Ok(())
@@ -1668,6 +1672,7 @@ impl PdfDocument {
             image: if vector.is_some() { None } else { Some(image) },
             vector,
             comparison:None,
+            style: None,
         });
         self.apply_edit(state)?;
         Ok(target)
@@ -1760,6 +1765,7 @@ impl PdfDocument {
             image: None,
             vector: None,
             comparison:None,
+            style: None,
         });
         self.apply_edit(state)?;
         Ok(())
@@ -1826,6 +1832,7 @@ impl PdfDocument {
             image: None,
             vector: None,
             comparison:None,
+            style: None,
         });
         self.apply_edit(state)?;
         Ok(())
@@ -4056,6 +4063,11 @@ impl PdfDocument {
                     ),
                 }
             };
+            let drawing = match &annotation.style {
+                Some(style) => web_api::styled_drawing(annotation.kind, style, annotation.rect, &annotation.points, &annotation.quads)
+                    .unwrap_or(drawing),
+                None => drawing,
+            };
             let mut resources = lopdf::dictionary! {"ExtGState"=>lopdf::dictionary!{"GS"=>lopdf::dictionary!{"Type"=>"ExtGState", "BM"=>"Multiply", "ca"=>if annotation.comparison.is_some(){0.4}else{0.35}}}};
             if let Some(image) = annotation
                 .image
@@ -4087,6 +4099,13 @@ impl PdfDocument {
             }
             let ap = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {"Type"=>"XObject", "Subtype"=>"Form", "BBox"=>vec![0.into(), 0.into(), Object::Real(w as f32), Object::Real(h as f32)], "Resources"=>resources}, drawing.into_bytes()));
             let mut annot = lopdf::dictionary! {"Type"=>"Annot", "Subtype"=>subtype, "Rect"=>vec![Object::Real(left as f32),Object::Real(bottom as f32),Object::Real(right as f32),Object::Real(top as f32)], "C"=>vec![1.into(),0.into(),0.into()], "F"=>4, "AP"=>lopdf::dictionary!{"N"=>ap}};
+            if let Some(style) = &annotation.style {
+                annot.set("C", style.stroke.iter().map(|v| Object::Real(*v as f32)).collect::<Vec<_>>());
+                if let Some(fill) = style.fill {
+                    annot.set("IC", fill.iter().map(|v| Object::Real(*v as f32)).collect::<Vec<_>>());
+                }
+                annot.set("BS", lopdf::dictionary! {"W"=>Object::Real(style.width as f32)});
+            }
             if let Some((_,color))=annotation.comparison {
                 annot.set("C",color.into_iter().map(|v|Object::Real(v as f32)).collect::<Vec<_>>());
                 annot.set("T",lopdf::text_string("Comparison"));

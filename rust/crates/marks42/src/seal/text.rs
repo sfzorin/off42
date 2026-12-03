@@ -1,4 +1,4 @@
-//! Text for stamps (Kit42 `InkDraw.glyphs`, `width`, `fit`, `covers` and `CTFontGetCapHeight`).
+//! Text for stamps (Shared `InkDraw.glyphs`, `width`, `fit`, `covers` and `CTFontGetCapHeight`).
 //!
 //! macOS asks CoreText for a font by PostScript name and falls back per character to fonts that have the missing
 //! characters. Here fonts come from the system font database (fontdb): the macOS name first, then close Windows
@@ -290,7 +290,7 @@ pub(crate) struct Font {
 }
 
 /// One laid-out glyph: its outline at the line origin (y up, in points at the font size), where it was placed
-/// along the line, and its advance (Kit42 `LaidGlyph`).
+/// along the line, and its advance (Shared `LaidGlyph`).
 pub(crate) struct Glyph {
     pub(crate) path: Option<Path>,
     pub(crate) x: f64,

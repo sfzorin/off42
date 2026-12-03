@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Keeps the document centred when it is smaller than the visible area.
 final class CenteringClipView: NSClipView {

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import ImageIO
 import UniformTypeIdentifiers
 #if OFF42_MAC_IMAGE_CORE

@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// Machine-readable power of attorney (МЧД) in the FNS XML formats: the unified format (root `Доверенность`,
 /// `ВерсФорм="EMCHD_1"`) and the older format 002 (root `Файл`, `СвДов`). Only the fields needed to match a

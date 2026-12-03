@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Comments (and ODT footnotes) through the system RTF, ODT and HTML writers: the text gets markers
 /// ("\u{E00A}c1\u{E00B}" … "\u{E00A}C1\u{E00B}", footnote "\u{E00A}n1\u{E00B}"), the writer's output gets the real objects.

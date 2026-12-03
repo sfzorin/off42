@@ -1,6 +1,6 @@
 //! Generated handwritten signatures and stamp impressions for the Windows apps.
 //!
-//! A port of the macOS Kit42 generators (`SignatureGenerator`, `PenAlphabet`, `Kinematics`, `PenRenderer`,
+//! A port of the shared macOS generators (`SignatureGenerator`, `PenAlphabet`, `Kinematics`, `PenRenderer`,
 //! `InkRendering`, `SignatureWarp`, `SealGenerator`, `SealCatalog`). Everything here is platform-independent and
 //! renders straight to RGBA pixels with tiny-skia, so it is tested on any host and shipped inside the Windows apps.
 //! The same seeds give the same designs as on macOS wherever the algorithms are shared.

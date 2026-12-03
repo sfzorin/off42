@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension ImageWindowController {
     @MainActor func auditWindowModes() async -> Bool {

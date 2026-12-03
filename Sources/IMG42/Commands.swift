@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Every IMG42 action, defined once and reused by menus, toolbar and markup bar.
 enum Cmd {
@@ -71,7 +71,7 @@ enum Cmd {
     // View options
     static let sortOrders: [Command] = SortOrder.allCases.map { Command($0.title, #selector(W.sortAction(_:)), tag: $0.rawValue) }
     static let backgrounds: [Command] = Background.allCases.map { Command($0.title, #selector(W.backgroundAction(_:)), tag: $0.rawValue) }
-    /// Also wired by Kit42's shared View menu item (same selector) once it lands; listed here for IMG42 meanwhile.
+    /// Also wired by Shared's shared View menu item (same selector) once it lands; listed here for IMG42 meanwhile.
     static let wrap = Command(L("Loop Through Folder"), #selector(W.toggleWrapAction(_:)))
 
     static let welcome = Command(L("Welcome Window"), #selector(A.showWelcomeAction(_:)), shortcut: Shortcut("0", [.command, .shift]))

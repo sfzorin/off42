@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Master view: the master's placeholders with sample text, edited like a slide.
 enum MasterView {

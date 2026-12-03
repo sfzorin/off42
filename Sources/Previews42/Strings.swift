@@ -1,9 +1,9 @@
 import Foundation
-import Kit42
+import Shared
 
 /// Quick Look extensions run sandboxed and cannot read the suite's language choice:
 /// they follow the system language order instead. Existing rows are [en, ru, tr];
-/// the other interface languages use Kit42's bundled catalogs.
+/// the other interface languages use Shared's bundled catalogs.
 let previews42Strings: [[String]] = [
     ["First %d rows shown.", "Показаны первые %d строк.", "İlk %d satır gösteriliyor."],
     ["Empty document", "Пустой документ", "Boş belge"],

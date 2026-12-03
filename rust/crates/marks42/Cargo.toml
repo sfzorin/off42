@@ -3,7 +3,7 @@ name = "marks42"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Generated handwritten signatures and stamp impressions shared by the Windows apps (port of the macOS Kit42 generators)."
+description = "Generated handwritten signatures and stamp impressions shared by the Windows apps (port of the shared macOS generators)."
 
 [dependencies]
 tiny-skia = "0.11.4"

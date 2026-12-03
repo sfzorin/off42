@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import Kit42
+import Shared
 
 /// RFC 3161 trusted timestamp: asks a TSA to timestamp the signature value and embeds the token
 /// as an unsigned attribute (id-aa-signatureTimeStampToken) of the CMS SignerInfo.

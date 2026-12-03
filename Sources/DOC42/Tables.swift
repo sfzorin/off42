@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// A table as it is in the text: cells (paragraph ranges sharing a block) with their grid positions and spans.
 final class TableCell {

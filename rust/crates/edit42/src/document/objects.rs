@@ -9,11 +9,18 @@ const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Picture {
+    #[serde(default)]
     alt: String,
     mime: String,
     data: String,
-    credit: String,
-    source: String,
+    /// Credit and source of a stock picture (both or neither).
+    #[serde(default)]
+    credit: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    /// Width of a picture without a caption, in points.
+    #[serde(default)]
+    width_pt: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,13 +86,20 @@ fn fit(width: u32, height: u32, available: (u32, u32), requested_width: u32) -> 
 }
 
 pub(super) fn insert_image(state: &mut State, after_id: u64, picture: &Picture) -> Result<Value> {
+    let (credit, source) = match (&picture.credit, &picture.source) {
+        (None, None) => {
+            return insert_picture(state, after_id, &picture.mime, &picture.data, &picture.alt, picture.width_pt);
+        }
+        (Some(credit), Some(source)) if picture.width_pt.is_none() => (credit, source),
+        _ => return Err("A captioned picture needs both credit and source and takes its natural width".into()),
+    };
     let index = insertion_index(state, after_id)?;
     let single_line =
         |s: &str, max: usize| !s.trim().is_empty() && !s.chars().any(char::is_control) && s.chars().count() <= max;
     if !single_line(&picture.alt, 512)
-        || !single_line(&picture.credit, 4096)
-        || !single_line(&picture.source, 2048)
-        || !picture.source.starts_with("https://")
+        || !single_line(credit, 4096)
+        || !single_line(source, 2048)
+        || !source.starts_with("https://")
     {
         return Err("A picture needs a description, credit and HTTPS source".into());
     }
@@ -130,19 +144,62 @@ pub(super) fn insert_image(state: &mut State, after_id: u64, picture: &Picture) 
         ParagraphStyle::default(),
         vec![
             Run {
-                text: format!("{} · ", picture.credit.trim()),
+                text: format!("{} · ", credit.trim()),
                 style: style.clone(),
                 link: None,
             },
             Run {
-                text: picture.source.clone(),
+                text: source.clone(),
                 style,
-                link: Some(picture.source.clone()),
+                link: Some(source.clone()),
             },
         ],
     )
     .map_err(failed)?;
     Ok(json!({"id":id, "caption_id":caption_id}))
+}
+
+/// Pictures the user inserts (from the computer, or a signature or stamp) may be larger than stock photos.
+const MAX_PICTURE_BYTES: usize = 12 * 1024 * 1024;
+
+/// A PNG or JPEG picture without a caption at its natural size (96 px per inch) or `width_pt` wide, fitted to the page.
+fn insert_picture(
+    state: &mut State,
+    after_id: u64,
+    mime: &str,
+    data: &str,
+    alt: &str,
+    width_pt: Option<f64>,
+) -> Result<Value> {
+    let index = insertion_index(state, after_id)?;
+    if alt.chars().count() > 512 || alt.chars().any(char::is_control) {
+        return Err("A picture description has at most 512 printable characters".into());
+    }
+    if data.len() > MAX_PICTURE_BYTES.div_ceil(3) * 4 {
+        return Err("Picture exceeds 12 MiB".into());
+    }
+    let data = STANDARD.decode(data).map_err(|_| "Invalid base64 image")?;
+    let format = match mime {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" => ImageFormat::Jpeg,
+        _ => return Err("Use a PNG or JPEG picture".into()),
+    };
+    let reader = || ImageReader::with_format(Cursor::new(&data), format);
+    let (width, height) = reader().into_dimensions().map_err(|_| "Invalid image header")?;
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 40_000_000 {
+        return Err("Image exceeds 40 megapixels".into());
+    }
+    reader().decode().map_err(|_| "Invalid image content")?;
+    let requested = match width_pt {
+        Some(pt) if pt.is_finite() && (1.0..=2000.0).contains(&pt) => (pt * 20.0).round() as u32,
+        Some(_) => return Err("Picture width must be between 1 and 2000 points".into()),
+        None => width.saturating_mul(15),
+    };
+    let (width_twips, height_twips) = fit(width, height, page_size(state, index.saturating_sub(1)), requested);
+    let id = ops::allocate_id(state).map_err(failed)?;
+    let image = Image { id, mime: mime.into(), data, width_twips, height_twips, alt: alt.trim().into() };
+    ops::insert_block(state, index, Block::Image(image)).map_err(failed)?;
+    Ok(json!({"id": id, "width_pt": f64::from(width_twips) / 20., "height_pt": f64::from(height_twips) / 20.}))
 }
 
 pub(super) fn resize_image(state: &mut State, id: u64, width_px: u32) -> Result<Value> {

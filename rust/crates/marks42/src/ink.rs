@@ -1,4 +1,4 @@
-//! Ink colours offered for signatures and stamps (Kit42 `InkColor`), with the same sRGB values.
+//! Ink colours offered for signatures and stamps (Shared `InkColor`), with the same sRGB values.
 
 use serde::{Deserialize, Serialize};
 

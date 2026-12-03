@@ -399,7 +399,8 @@
         "properties": {
           "id": { "type": "integer", "description": "Paragraph id. Omit to replace in the whole document." },
           "find": { "type": "string", "description": "Exact text to replace. Omit to replace the whole paragraph.", "minLength": 1 },
-          "replace": { "type": "string", "description": "New text. May be empty to remove the found text." }
+          "replace": { "type": "string", "description": "New text. May be empty to remove the found text." },
+          "match_case": { "type": "boolean", "description": "With find only: whether letter case must match. Default true." }
         },
         "required": ["replace"],
         "additionalProperties": false
@@ -455,7 +456,7 @@
     "type": "function",
     "function": {
       "name": "apply_text_style",
-      "description": "Set text colour and/or bold, italic or underline. With from and to, format a precise range of Unicode character positions including across paragraphs. With find: applies to every occurrence of that text, in the given paragraphs or, if ids is omitted, in the whole document. Without find: applies to the whole text of the given paragraphs. Returns the number of spans changed.",
+      "description": "Set text colour, highlight, size, bold, italic, underline or strikethrough. With from and to, format a precise range of Unicode character positions including across paragraphs. With find: applies to every occurrence of that text, in the given paragraphs or, if ids is omitted, in the whole document. Without find: applies to the whole text of the given paragraphs. Returns the number of spans changed.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -477,7 +478,10 @@
             "required": ["id", "offset"],
             "additionalProperties": false
           },
-          "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "Text foreground RGB, e.g. #D04030."},
+          "color": {"type": "string", "pattern": "^(#[0-9A-Fa-f]{6}|none)$", "description": "Text foreground RGB, e.g. #D04030; none for the automatic colour."},
+          "highlight": {"type": "string", "pattern": "^(#[0-9A-Fa-f]{6}|none)$", "description": "Background highlight RGB, e.g. #FFFF00; none removes it."},
+          "size": {"type": "number", "minimum": 1, "maximum": 400, "description": "Font size in points."},
+          "strike": { "type": "boolean" },
           "ids": { "type": "array", "items": { "type": "integer" }, "minItems": 1, "maxItems": 200 },
           "find": { "type": "string", "minLength": 1 },
           "match_case": { "type": "boolean", "description": "For find. Default false." },
@@ -500,6 +504,96 @@
           "ids": { "type": "array", "items": { "type": "integer" }, "minItems": 1, "maxItems": 200 }
         },
         "required": ["ids"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "replace_range",
+      "description": "Replace length characters at offset in one paragraph (body or table cell), for example one match from find. The new text takes the formatting of the first replaced character.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "offset": { "type": "integer", "minimum": 0, "description": "Unicode character offset." },
+          "length": { "type": "integer", "minimum": 0 },
+          "text": { "type": "string", "description": "One line of text; may be empty." }
+        },
+        "required": ["id", "offset", "length", "text"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_page_setup",
+      "description": "Set the paper size and margins of the whole document in millimetres. A4 portrait is 210 × 297; landscape swaps width and height.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "width_mm": { "type": "number", "minimum": 25, "maximum": 600 },
+          "height_mm": { "type": "number", "minimum": 25, "maximum": 600 },
+          "margin_top_mm": { "type": "number", "minimum": 0 },
+          "margin_right_mm": { "type": "number", "minimum": 0 },
+          "margin_bottom_mm": { "type": "number", "minimum": 0 },
+          "margin_left_mm": { "type": "number", "minimum": 0 }
+        },
+        "required": ["width_mm", "height_mm", "margin_top_mm", "margin_right_mm", "margin_bottom_mm", "margin_left_mm"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "accept_revision",
+      "description": "Accept one tracked change by its id from the document's revisions.",
+      "parameters": {
+        "type": "object",
+        "properties": { "id": { "type": "integer", "minimum": 1 } },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "reject_revision",
+      "description": "Reject one tracked change by its id: an insertion is removed, a deletion restored.",
+      "parameters": {
+        "type": "object",
+        "properties": { "id": { "type": "integer", "minimum": 1 } },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "resolve_all_revisions",
+      "description": "Accept or reject every tracked change in the document.",
+      "parameters": {
+        "type": "object",
+        "properties": { "accept": { "type": "boolean" } },
+        "required": ["accept"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_track_changes",
+      "description": "Turn Track Changes on or off. With it on, the document cannot be edited here; turn it off after the review.",
+      "parameters": {
+        "type": "object",
+        "properties": { "on": { "type": "boolean" } },
+        "required": ["on"],
         "additionalProperties": false
       }
     }

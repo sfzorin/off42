@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension CellRange {
     func intersects(_ o: CellRange) -> Bool {

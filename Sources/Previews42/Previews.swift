@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// Entry points used by the Quick Look preview and thumbnail extensions (and the `ql42render` test tool).

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Markup tools, as in Preview's markup bar.
 enum MarkTool: Int, CaseIterable {

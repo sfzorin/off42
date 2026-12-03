@@ -1,6 +1,6 @@
 import AppKit
 import PDFKit
-import Kit42
+import Shared
 
 enum PrinterFilePanel {
     static func load(_ url: URL) throws -> Data {

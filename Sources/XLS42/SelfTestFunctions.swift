@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Function values checked by `--selftest` (expected values verified against LibreOffice with `--lo-compare`).
 extension SelfTest {

@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import Kit42
+import Shared
 import Security
 
 /// Validation data for long-term validation (PAdES B-LT): certificate chains, OCSP responses and CRLs,

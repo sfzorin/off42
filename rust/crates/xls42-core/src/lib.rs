@@ -18,6 +18,8 @@ pub use sorting::{SortKey,SortOptions};
 mod capacity_tests;
 #[cfg(test)]
 mod batch_tests;
+#[cfg(test)]
+mod alignment_tests;
 pub use analytics::{Chart, ChartData, ChartKind, ChartSeries, Pivot, PivotAggregate};
 mod formula;
 mod office;
@@ -86,6 +88,15 @@ pub struct CellStyle {
     pub background: Option<u32>,
     pub number_format: String,
     pub borders: u8,
+    /// Horizontal alignment: 0 general (numbers right, text left), 1 left, 2 center, 3 right.
+    #[serde(default)]
+    pub align: u8,
+    /// Vertical alignment: 0 bottom (the default), 1 top, 2 middle.
+    #[serde(default)]
+    pub valign: u8,
+    /// Wrap text onto several lines within the cell.
+    #[serde(default)]
+    pub wrap: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Range {
@@ -1040,6 +1051,21 @@ impl Workbook {
         }
         state.active = id;
         Ok(read(&self.copy_with_state(state)))
+    }
+
+    /// Stops patching the opened Office file: later saves write the workbook from its own model, so structural and
+    /// layout edits (fill, charts, filters, conditional formats…) become available. Parts of the original file that the
+    /// model does not represent are not written again. Signed and read-only workbooks stay as they are.
+    pub fn detach_external_source(&mut self) -> Result<bool, Error> {
+        self.require_editable()?;
+        if self.external_source.is_none() {
+            return Ok(false);
+        }
+        self.external_source = None;
+        self.external_baseline = None;
+        self.external_format = None;
+        self.external_cache.clear();
+        Ok(true)
     }
 
     /// A private editing copy with the same cell identities and Office fidelity checks.

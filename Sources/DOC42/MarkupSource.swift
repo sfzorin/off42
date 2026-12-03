@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Markup view of a Markdown or HTML file: the file's own text, editable, in place of the pages.
 /// Edits become one undoable document change when the formatted view comes back (or on save).

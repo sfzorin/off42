@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Markdown → document: the system parser gives semantic runs (headings, lists, tables, code),
 /// which get the document look here.

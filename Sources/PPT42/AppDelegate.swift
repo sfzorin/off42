@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var welcome = WelcomeWindowController(

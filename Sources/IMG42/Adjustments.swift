@@ -1,6 +1,6 @@
 import AppKit
 import CoreImage
-import Kit42
+import Shared
 
 /// Photo adjustments. Every value is a slider value; 0 means "unchanged".
 struct Adjustments: Equatable {

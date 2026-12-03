@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// The system .docx reader honours only direct formatting. Word documents mostly rely on styles
 /// (Title, Heading 1, List Bullet, docDefaults, theme fonts), so before reading we copy every
@@ -21,6 +21,9 @@ enum DocxStyles {
         /// Tracked changes by marker id; track changes on in the file's settings.
         var revisions: [String: DocRevision] = [:]
         var trackRevisions = false
+        /// Font pack substitute → the document's font it stands in for (Carlito → Calibri); saving writes the latter.
+        var fontNames: [String: Set<String>] = [:]
+        var usedFonts: Set<String> = []
         /// Style definitions of the file (styles.xml).
         var styles: [DocStyle] = []
         /// Title and author (docProps/core.xml).
@@ -83,6 +86,7 @@ enum DocxStyles {
         let text = NSMutableAttributedString(attributedString: try NSAttributedString(data: source, options: [.documentType: NSAttributedString.DocumentType.officeOpenXML], documentAttributes: nil))
         restoreImages(text, extras.images, props: extras.imageProps)
         restoreStyles(text)
+        restoreFontNames(text, extras)
         restoreLists(text, extras.lists)
         restoreMarks(text, extras)
         ListMarkers.insert(into: text)
@@ -244,6 +248,7 @@ enum DocxStyles {
                 let charChain = chain(rPr.child("rStyle")?.attr("val")).compactMap { $0.child("rPr") }
                 merge(into: rPr, from: inheritedR + charChain, skip: ["rStyle", "rPrChange"])
                 resolveThemeFonts(rPr, themeFonts)
+                substituteMissingFonts(rPr, &extras)
                 // The system reader takes <w:b w:val="0"/> for bold: switched-off toggles are left out.
                 for case let e as XMLElement in rPr.children ?? [] where ["b", "bCs", "i", "iCs", "strike", "dstrike", "caps", "smallCaps", "vanish"].contains(e.localName ?? "") && !onOff(e) {
                     e.detach()
@@ -419,6 +424,32 @@ enum DocxStyles {
                 f.addAttribute(XMLNode.attribute(withName: "w:" + attr, uri: ns, stringValue: name) as! XMLNode)
             }
             f.removeAttribute(forName: "w:" + themeAttr)
+        }
+    }
+
+    /// Fonts this Mac lacks become the font pack's substitute (Calibri → Carlito, same metrics) before the system
+    /// reader, which would otherwise draw them in Times. Saving writes the substitute's name for such runs.
+    private static func substituteMissingFonts(_ rPr: XMLElement, _ extras: inout Extras) {
+        guard let f = rPr.child("rFonts") else { return }
+        for attr in ["ascii", "hAnsi", "cs", "eastAsia"] {
+            guard let name = f.attr(attr) else { continue }
+            extras.usedFonts.insert(name)
+            guard let substitute = FontLibrary.shared.substitute(for: name) else { continue }
+            extras.fontNames[substitute, default: []].insert(name)
+            f.removeAttribute(forName: "w:" + attr)
+            f.addAttribute(XMLNode.attribute(withName: "w:" + attr, uri: ns, stringValue: substitute) as! XMLNode)
+        }
+    }
+
+    /// Marks text drawn with a substitute with the font name the document used, when that is unambiguous (one
+    /// original per substitute, and the document does not use the substitute itself).
+    private static func restoreFontNames(_ text: NSMutableAttributedString, _ extras: Extras) {
+        let names = extras.fontNames.compactMapValues { $0.count == 1 ? $0.first : nil }.filter { !extras.usedFonts.contains($0.key) }
+        guard !names.isEmpty else { return }
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if let family = (value as? NSFont)?.familyName, let original = names[family] {
+                text.addAttribute(.documentFontFamily, value: original, range: range)
+            }
         }
     }
 

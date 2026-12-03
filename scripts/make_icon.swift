@@ -1,14 +1,20 @@
 // Draws AppIcon.iconset (16…1024 px) for a Suite42 app, macOS 11+ style.
-// usage: swift make_icon.swift <out-dir> <PDF42|DOC42|XLS42|IMG42|PPT42|SCN42> [preview.png]
+// usage: swift make_icon.swift <out-dir> <PDF42|DOC42|XLS42|IMG42|PPT42|SCN42|LBL42> [preview.png]
+//        swift make_icon.swift --png <out-dir> <APP>   writes <app>-<px>.png (16…512) for the web, Windows and Linux
+//        (scripts/export-app-icons.sh copies them everywhere, so every platform shows these same icons).
 //
 // Family look: a coloured squircle (Apple icon grid: 824/1024 body, 100 px margins, soft drop shadow). Each app
 // shows its tool rather than a generic file sheet: PDF42 a signed sheet with a seal, DOC42 a fountain-pen nib,
-// XLS42 a table with a chart, IMG42 a photograph, PPT42 a screen on a tripod, SCN42 a page leaving a scanner.
+// XLS42 a table with a chart, IMG42 a photograph, PPT42 a screen on a tripod, SCN42 a page leaving a scanner,
+// LBL42 a sheet of stickers with one barcode label peeling off, SIG42 (the web signatures and stamps tool) a rubber
+// stamp over its impression.
 // Glyphs are drawn in a 100×100, y-down space (the design mockups' SVG coordinates) mapped onto the body.
 // Sizes ≤ 32 px keep only each object's silhouette with thicker marks.
 import AppKit
 
-let args = CommandLine.arguments
+var args = CommandLine.arguments
+let pngMode = args.count > 1 && args[1] == "--png"
+if pngMode { args.remove(at: 1) }
 let outDir = URL(fileURLWithPath: args[1])
 let app = args[2]
 
@@ -24,6 +30,8 @@ let palette: [String: (top: NSColor, bottom: NSColor)] = [
     "IMG42": (rgb(0xB57CFF), rgb(0x6A2BD9)),
     "PPT42": (rgb(0xFFB547), rgb(0xE5671A)),
     "SCN42": (rgb(0x3FD8E0), rgb(0x0B8FA6)),
+    "LBL42": (rgb(0xFF9470), rgb(0xF2603A)),
+    "SIG42": (rgb(0xF477B8), rgb(0xB21F78)),
 ]
 guard let colors = palette[app] else { fatalError("unknown app \(app)") }
 
@@ -269,6 +277,48 @@ func drawGlyph(small: Bool) {
             fill(rr(9, 48, 82, 8, 4), rgb(0xE9FFFF))
         }
 
+    case "SIG42":
+        // A rubber stamp above the impression it left: a signature inside an inked frame.
+        let ink = rgb(0x8E145E)
+        lifted(rr(14, 62, 72, 24, 5), white)
+        if !small {
+            stroke(rr(18.5, 66.5, 63, 15, 3), ink.withAlphaComponent(0.55), 1.4)
+            stroke(path("M24 78 C28 66 32 80 37 72 C40 67 42 77 46 74 C49 72 50 70 53 73 C55 75 58 74 61 71"), ink, 2.4)
+            stroke(path("M63 76 L76 76"), ink.withAlphaComponent(0.55), 1.6)
+        }
+        fill(circle(50, 18, small ? 11 : 10), white)
+        fill(rr(44, 25, 12, 14, 3), white.withAlphaComponent(small ? 1 : 0.85))
+        lifted(rr(25, 37, 50, 15, 5), white)
+        fill(rr(27, 51, 46, small ? 6 : 4.5, 2), ink)
+        if !small { fill(rr(30, 41, 18, 3, 1.5), rgb(0xF7D3E7)) }
+
+    case "LBL42":
+        // A sticker sheet with one barcode label peeling off its corner.
+        let coral = rgb(0xF2603A)
+        rotated(-5, 50, 50) {
+            lifted(rr(18, 12, 54, 72, 5), white)
+            if !small {
+                for row in 0..<4 { for col in 0..<2 {
+                    fill(rr(23 + CGFloat(col) * 23, 17 + CGFloat(row) * 16.5, 20, 13, 3), rgb(0xFDE3DA))
+                } }
+            }
+        }
+        rotated(9, 58, 60) {
+            let label = rr(34, 44, 46, 30, 6)
+            withShadow(NSColor.black.withAlphaComponent(0.28), blur: 22, dy: -8) { fill(label, white) }
+            if small {
+                for (i, x) in [42.0, 50, 58, 66].enumerated() { fill(rr(CGFloat(x), 51, i % 2 == 0 ? 4 : 3, 16, 0), rgb(0x2A1A16)) }
+            } else {
+                fill(rr(39, 49, 13, 4, 2), coral)
+                let bars: [(Double, Double)] = [(40, 1.6), (43, 0.8), (45, 2.4), (49, 0.8), (51, 1.6), (54, 0.8), (56, 2.4), (60, 1.2),
+                                                (62.5, 0.8), (64.5, 2.4), (68, 0.8), (70, 1.6), (73, 0.8)]
+                for (x, w) in bars { fill(rr(CGFloat(x), 56, CGFloat(w), 12, 0), rgb(0x2A1A16)) }
+                // The peeled corner: the label's back curls up showing the liner colour.
+                fill(path("M80 61 L80 68 C80 71.3 77.3 74 74 74 L67 74 C71 70 75 66 80 61 Z"), rgb(0xFFD2C2))
+                stroke(path("M80 61 C75 66 71 70 67 74"), coral.withAlphaComponent(0.6), 1)
+            }
+        }
+
     default: // IMG42
         // A photograph on top of another, with a sparkle for editing.
         if !small { rotated(9, 54, 45) { fill(rr(26, 20, 56, 50, 5), white.withAlphaComponent(0.45)) } }
@@ -302,6 +352,15 @@ func render(_ px: Int) -> NSBitmapImageRep {
     drawIcon(small: px <= 32)
     NSGraphicsContext.restoreGraphicsState()
     return rep
+}
+
+if pngMode {
+    try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+    for px in [16, 32, 48, 64, 128, 256, 512] {
+        let name = "\(app.lowercased())-\(px).png"
+        try render(px).representation(using: .png, properties: [:])!.write(to: outDir.appendingPathComponent(name))
+    }
+    exit(0)
 }
 
 let iconset = outDir.appendingPathComponent("AppIcon.iconset")

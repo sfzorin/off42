@@ -11,7 +11,8 @@ slide-pdf = ["dep:cosmic-text", "dep:suite42-pdf-text"]
 base64 = "0.22"
 edit42 = { path = "../edit42" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-label42 = { path = "../label42" }
+# Display fonts come from the app that draws labels (LBL42, the CLI); the browser loads them on demand.
+label42 = { path = "../label42", default-features = false }
 marks42 = { path = "../marks42" }
 pdf42-core = { path = "../pdf42-core" }
 doc42-core = { path = "../doc42-core" }

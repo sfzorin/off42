@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// "Get a Certificate…": 1) create a signing key (Secure Enclave or Keychain), 2) make a certificate request (CSR)

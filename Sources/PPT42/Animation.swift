@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 // Object animations: entrance, exit, emphasis and motion paths with their order and timing (p:timing, anim:*).
 

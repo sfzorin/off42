@@ -3,7 +3,7 @@
 
 Usage: python3 scripts/check_strings.py [--sources PATH]
 English/Russian/Turkish rows remain in Swift; the other 17 languages are JSON
-catalogs in Kit42/Resources/Translations. No network or app launch is needed.
+catalogs in Shared/Resources/Translations. No network or app launch is needed.
 """
 import argparse
 from collections import Counter
@@ -13,7 +13,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent / "Sources"
-APPS = ("Kit42", "PDF42", "DOC42", "XLS42", "IMG42", "PPT42", "SCN42")
+APPS = ("Shared", "PDF42", "DOC42", "XLS42", "IMG42", "PPT42", "SCN42")
 LANGUAGES = ("en", "zh-Hans", "zh-Hant", "es", "ar", "fr", "pt", "id", "ru", "de",
              "ja", "vi", "tr", "fil", "ko", "th", "it", "pl", "ms", "hu")
 CATALOG_LANGUAGES = tuple(language for language in LANGUAGES if language not in ("en", "ru", "tr"))
@@ -171,8 +171,8 @@ def check_catalog(path, required):
 def source_catalog(root):
     """All source keys, including dynamic stamp names and literal L/PL calls."""
     tables = [root / app / "Strings.swift" for app in (*APPS, "Previews42")]
-    tables += sorted((root / "Kit42").glob("ProductionStrings.swift"))
-    tables += sorted((root / "Kit42").glob("SealCatalog*.swift"))
+    tables += sorted((root / "Shared").glob("ProductionStrings.swift"))
+    tables += sorted((root / "Shared").glob("SealCatalog*.swift"))
     rows = [(path, row) for path in tables for row in table_rows(path)]
     required = {row[0] for _, row in rows}
     for app in (*APPS, "Previews42"):
@@ -185,14 +185,14 @@ def source_catalog(root):
 
 def check_sources(root):
     problems = []
-    kit = table(root / "Kit42/Strings.swift")
-    for path in (root / "Kit42").glob("ProductionStrings.swift"):
+    kit = table(root / "Shared/Strings.swift")
+    for path in (root / "Shared").glob("ProductionStrings.swift"):
         kit |= table(path)
     # Stamp template titles are registered separately at runtime.
-    for path in (root / "Kit42").glob("SealCatalog*.swift"):
+    for path in (root / "Shared").glob("SealCatalog*.swift"):
         kit |= table(path)
     for app in APPS:
-        known = kit | (table(root / app / "Strings.swift") if app != "Kit42" else set())
+        known = kit | (table(root / app / "Strings.swift") if app != "Shared" else set())
         missing = {}
         for path in sorted((root / app).glob("*.swift")):
             if path.name == "Strings.swift":
@@ -228,7 +228,7 @@ def audit(root):
             problem = translation_problem(row[0], translation)
             if problem:
                 problems.append(f"{path.relative_to(root)} ({language}): {row[0]!r}: {problem}")
-    directory = root / "Kit42/Resources/Translations"
+    directory = root / "Shared/Resources/Translations"
     for language in CATALOG_LANGUAGES:
         problems.extend(check_catalog(directory / f"{language}.json", required))
     unexpected = {path.stem for path in directory.glob("*.json")} - set(CATALOG_LANGUAGES)

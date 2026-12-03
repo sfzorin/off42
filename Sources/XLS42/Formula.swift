@@ -1,4 +1,4 @@
-import Kit42
+import Shared
 import Foundation
 
 /// One end of a reference: A1, $A$1, A:A (whole column), 3:3 (whole row).

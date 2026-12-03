@@ -1,6 +1,6 @@
 import AppKit
 import PDFKit
-import Kit42
+import Shared
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var welcome = WelcomeWindowController(
@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let path = ProcessInfo.processInfo.environment["K42_OPEN"] {
             NSDocumentController.shared.openDocument(withContentsOf: URL(fileURLWithPath: path), display: true) { document, _, error in
                 if let error { FileHandle.standardError.write(Data("cannot open \(path): \(error)\n".utf8)) }
-                // K42_SIGNATURE_AUDIT=1: signed-document lifecycle regression on the opened file (Kit42).
+                // K42_SIGNATURE_AUDIT=1: signed-document lifecycle regression on the opened file (Shared).
                 guard ProcessInfo.processInfo.environment["K42_SIGNATURE_AUDIT"] != nil, let sheet = document as? SheetDocument else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     let ok = sheet.signatureState.audit(edit: {

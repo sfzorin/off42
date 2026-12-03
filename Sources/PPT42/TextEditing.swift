@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Scaled host for the text view: bounds in slide points, frame in canvas pixels.
 final class EditorContainer: NSView {

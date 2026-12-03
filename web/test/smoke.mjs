@@ -201,7 +201,9 @@ check('PDF fixture info', () => {
 check('codes: QR PNG, Code 128 SVG', () => {
   assert.ok(starts(off42.barcodePng('qr', 'https://off42.cc', 30), '\x89PNG'));
   assert.ok(off42.barcodeSvg('code128', 'OFF42-001', 50, true).startsWith('<svg'));
-  assert.throws(() => off42.barcodePng('ean13', '1', 30), /Choose QR/);
+  // label42 now encodes EAN-13 (with its digit check); an unknown format is refused with the list of formats.
+  assert.throws(() => off42.barcodePng('nope', '1', 30), /Choose QR/);
+  assert.throws(() => off42.barcodePng('ean13', '1', 30), /EAN-13 needs 12 digits/);
 });
 check('label sheet PDF from a catalogue stock', () => {
   const stocks = JSON.parse(off42.labelStocks());
@@ -220,6 +222,39 @@ check('product marks', () => {
   assert.notEqual(chinese.find((m) => m.id === 'kc').name, marks.find((m) => m.id === 'kc').name);
   assert.ok(off42.productMarkSvg('ce', 20).startsWith('<svg'));
   assert.ok(starts(off42.productMarkPng('ce', 20), '\x89PNG'));
+});
+
+check('LBL42 through labelCall: gallery, sheet preview, used places, import, sheet PDF, printer file', () => {
+  const label = (name, request = {}) => JSON.parse(off42.labelCall(name, JSON.stringify(request)));
+  const templates = label('templates', { lang: 'en' });
+  assert.deepEqual([...new Set(templates.map((t) => t.shelf))], ['home', 'pro']);
+  assert.ok(label('stocks', { query: '70x37' }).length >= 5);
+  assert.ok(label('stock', { id: 'apli-01212' }).analogs.length > 0);
+  assert.equal(label('printers').length, 6);
+  const doc = label('template', { id: 'stock-items', lang: 'en' });
+  // The core reports text in a font that is not registered yet; the app loads the template's fonts first.
+  assert.ok(label('check', { document: doc }).problems.some((p) => /still loading/.test(p.message)));
+  for (const font of label('neededFonts', { document: doc })) {
+    const [regular, bold] = font.files.map((file) => readFileSync(join(here, '..', 'public', 'fonts', 'lbl42', file)));
+    off42.labelRegisterFont(font.id, regular, bold);
+  }
+  const report = label('check', { document: doc });
+  assert.deepEqual([report.labels, report.pages, report.perPage, report.free, report.problems.length], [6, 1, 24, 18, 0]);
+  doc.output.used = [0, 1];
+  const preview = label('sheetPreview', { document: doc, index: 0 });
+  assert.ok(preview.svg.startsWith('<svg'));
+  assert.deepEqual(preview.slots.slice(0, 3), [null, null, 0]);
+  assert.equal(label('check', { document: doc }).skipped, 2);
+  const table = label('import', { name: 'parts.csv', data: Buffer.from('SKU;Name;Qty\n000742;Bolt;1\n').toString('base64') });
+  assert.equal(table.rows[0][0], '000742');
+  assert.ok(label('labelSvg', { document: doc, index: 0 }).startsWith('<svg'));
+  assert.ok(starts(Buffer.from(label('sheetPdf', { document: doc, test: true }), 'base64'), '%PDF'));
+  assert.ok(starts(Buffer.from(label('sheetPdf', { document: doc }), 'base64'), '%PDF'));
+  const roll = label('template', { id: 'location', lang: 'en' });
+  const file = label('printerFile', { document: roll });
+  assert.equal(file.extension, 'zpl');
+  assert.ok(starts(Buffer.from(file.data, 'base64'), '^XA'));
+  assert.throws(() => off42.labelCall('check', JSON.stringify({ document: { label: { width: 1, height: 1 } } })), /between 5 and 500 mm/);
 });
 
 // Signatures and stamps
@@ -307,6 +342,26 @@ check('IMG42 rotates pixels and Undo restores their original dimensions', () => 
   assert.equal(info('undo').width,1200);
   assert.equal(info('redo').width,630);
   off42.imageClose(id);off42.imageClose(reopened);
+});
+check('Images editor handle: crop, resize, adjust, markup and marks are separate Undo steps; preview leaves the image alone', () => {
+  const id=off42.imgOpen(fixture('landscape.jpg'));
+  const apply=op=>JSON.parse(off42.imgApply(id,JSON.stringify(op)));
+  const frame=bytes=>[new DataView(bytes.buffer,bytes.byteOffset).getUint32(0,true),new DataView(bytes.buffer,bytes.byteOffset).getUint32(4,true)];
+  assert.deepEqual(frame(off42.imgPreview(id,'{"brightness":40}',300)),[300,158]);
+  assert.equal(JSON.parse(off42.imgInfo(id)).canUndo,false);
+  const ops=[{op:'crop',x:100,y:50,width:600,height:400},{op:'resize',width:300,height:200,quality:'lanczos'},
+    {op:'adjust',contrast:20,temperature:10},{op:'stroke',points:[[0,0],[50,50]],width:4,color:[255,0,0,255]}];
+  for (const op of ops) apply(op);
+  JSON.parse(off42.imgPlace(id,new Uint8Array([0,0,255,255]),1,1,10,10,20,20));
+  JSON.parse(off42.imgErase(id,new Uint8Array([1]),0,199,1,1));
+  const [w,h]=frame(off42.imgPixels(id));
+  assert.deepEqual([w,h],[300,200]);
+  for (let i=0;i<ops.length+2;i++) apply({op:'undo'});
+  const state=JSON.parse(off42.imgInfo(id));
+  assert.deepEqual([state.width,state.height,state.canUndo,state.dirty],[1200,630,false,false]);
+  assert.ok(off42.imgSave(id,'jpeg',30,false).length<off42.imgSave(id,'jpeg',95,false).length);
+  assert.throws(()=>apply({op:'crop',x:1190,y:0,width:20,height:20}));
+  off42.imgClose(id);
 });
 check('assistant returns complete JSON for oversized reads and completed writes', () => {
   const large = JSON.stringify({text:'😀'.repeat(5000)});

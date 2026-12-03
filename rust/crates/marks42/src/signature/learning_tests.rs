@@ -33,10 +33,10 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-6
 }
 
-/// Values printed by Kit42 (`SignatureLearning.trace`, `LearnedSignature.render(…capture:)`) for the same pictures,
+/// Values printed by Shared (`SignatureLearning.trace`, `LearnedSignature.render(…capture:)`) for the same pictures,
 /// samples and impressions: tracing, via-points, blending and every random draw follow the Swift code.
 #[test]
-fn matches_kit42_reference_values() {
+fn matches_macos_reference_values() {
     type Ends = [[f64; 3]; 2];
     let expect_trace = |s: &SignatureSample, counts: &[usize], pen: f64, ends: &[Ends]| {
         assert_eq!(s.strokes.iter().map(|s| s.len()).collect::<Vec<_>>(), counts);

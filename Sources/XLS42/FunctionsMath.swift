@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 extension Calculator {
     /// Cells covered by a reference argument (for SUBTOTAL/AGGREGATE, ISFORMULA, CELL…).

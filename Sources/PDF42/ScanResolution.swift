@@ -1,4 +1,4 @@
-import Kit42
+import Shared
 import PDFKit
 
 /// Resolution of a scanned page, for drawing signatures and stamps as sharp as the scan around them.

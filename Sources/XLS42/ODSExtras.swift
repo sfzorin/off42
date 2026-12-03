@@ -1,6 +1,6 @@
 import Foundation
 import CryptoKit
-import Kit42
+import Shared
 
 /// ODS parts for data validation (table:content-validation), outline groups and sheet protection.
 extension ODS {

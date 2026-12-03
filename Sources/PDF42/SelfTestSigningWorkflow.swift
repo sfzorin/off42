@@ -1,6 +1,6 @@
 import AppKit
 import CryptoKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Offline regressions for the signing workflow: handwritten appearance, batch signing, verification report

@@ -1400,6 +1400,7 @@ dependencies = [
  "serde",
  "serde_json",
  "xls42-core",
+ "zip 6.0.0",
 ]
 
 [[package]]
@@ -1509,6 +1510,7 @@ dependencies = [
  "doc42-core",
  "eframe",
  "egui_kittest",
+ "fonts42",
  "image",
  "resvg",
  "suite42-app",
@@ -1811,6 +1813,17 @@ dependencies = [
  "slotmap",
  "tinyvec",
  "ttf-parser 0.25.1",
+]
+
+[[package]]
+name = "fonts42"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ttf-parser 0.21.1",
 ]
 
 [[package]]
@@ -2535,15 +2548,20 @@ name = "label42"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "csv",
  "datamatrix",
+ "encoding_rs",
  "lopdf",
  "png 0.18.1",
  "resvg",
+ "rustybuzz 0.14.1",
  "rxing",
  "serde",
  "serde_json",
  "suite42-pdf-text",
  "ttf-parser 0.21.1",
+ "unicode-bidi",
+ "xls42-core",
 ]
 
 [[package]]
@@ -2551,6 +2569,22 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lbl42"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "egui42",
+ "image",
+ "label42",
+ "lopdf",
+ "serde_json",
+ "suite42-app",
+ "suite42-core",
+ "tempfile",
+ "win42",
+]
 
 [[package]]
 name = "libc"
@@ -3391,8 +3425,12 @@ dependencies = [
  "edit42",
  "image",
  "img42-core",
+ "label42",
+ "lopdf",
  "marks42",
+ "pdf42-core",
  "ppt42-core",
+ "serde",
  "serde_json",
  "suite42-app",
  "wasm-bindgen",

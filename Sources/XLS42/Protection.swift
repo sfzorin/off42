@@ -1,6 +1,6 @@
 import AppKit
 import CryptoKit
-import Kit42
+import Shared
 
 extension SheetProtection {
     /// Excel's legacy 16-bit password hash (`<sheetProtection password="CC1A"/>`).

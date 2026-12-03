@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Page size, margins, columns, header and footer of a document or section (points).
 struct PageSetup: Equatable {

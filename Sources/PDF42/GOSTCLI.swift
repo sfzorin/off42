@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 import PDFKit
 
 /// Command-line GOST signing through CryptoPro CSP:

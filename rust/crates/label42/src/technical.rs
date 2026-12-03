@@ -8,7 +8,7 @@ use super::{Barcode, Format, PT_PER_MM};
 const PREFIX: &str = "Suite42.TechnicalElement.v1:";
 const FONT: &[u8] = include_bytes!("../../doc42-layout-probe/fixtures/NotoSans.ttf");
 
-/// A product mark from the shared catalogue (`resources/marks/marks.json`, imported from Lably into Kit42): conformity,
+/// A product mark from the shared catalogue (`resources/marks/marks.json`, imported from Lably into Shared): conformity,
 /// electrical safety, environmental, hazard, handling and interface marks. Ids are file names, so recipes made on
 /// macOS and Windows resolve to the same artwork. Inserting a mark is artwork only: it certifies nothing.
 pub struct TechnicalSymbol {
@@ -232,7 +232,7 @@ impl TechnicalElement {
         );
         let quiet = self.code_type.quiet_zone();
         barcode.runs(|x, y, length| {
-            let (top, bar_height) = if self.code_type == Format::Code128 {
+            let (top, bar_height) = if self.code_type.is_linear() {
                 (0, rows)
             } else {
                 (quiet + y, 1)

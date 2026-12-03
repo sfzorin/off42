@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Where on the scanner the original lies.
 enum ScanSource: Int, CaseIterable, Codable {

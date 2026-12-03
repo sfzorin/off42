@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Recently saved scans (newest first) with small thumbnails, in Application Support/SCN42

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Footnotes, comments, bookmarks, hyperlinks and section breaks in .docx: the system reader drops them,
 /// so they become text markers in document.xml ("\u{E00A}" kind payload "\u{E00B}") and are restored after reading.

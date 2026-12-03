@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Evaluates conditional formatting rules for drawing. Built once per draw pass.
 final class ConditionalEngine {

@@ -1,4 +1,4 @@
-//! Shared drawing helpers (Kit42 `InkDraw` and `InkTexture`): canvases, tapered pen strokes, trimming and the ink
+//! Shared drawing helpers (Shared `InkDraw` and `InkTexture`): canvases, tapered pen strokes, trimming and the ink
 //! texture that makes a clean vector drawing look like real ink on paper.
 //!
 //! Coordinates: the macOS code draws in CoreGraphics space (origin bottom-left, y up) and then reads bitmap rows
@@ -19,7 +19,7 @@ pub const fn pt(x: f64, y: f64) -> Pt {
     Pt { x, y }
 }
 
-/// Transparent premultiplied RGBA canvas (Kit42 `InkDraw.context`).
+/// Transparent premultiplied RGBA canvas (Shared `InkDraw.context`).
 pub fn canvas(width: u32, height: u32) -> Option<Pixmap> {
     Pixmap::new(width.max(1), height.max(1))
 }
@@ -57,7 +57,7 @@ pub fn polygon(points: &[Pt]) -> Option<Path> {
 }
 
 /// A pen stroke along the points: a filled outline whose width follows `width(t)`, t in 0..=1
-/// (Kit42 `InkDraw.taperedStroke`).
+/// (Shared `InkDraw.taperedStroke`).
 pub fn tapered_stroke(points: &[Pt], width: impl Fn(f64) -> f64) -> Option<Path> {
     if points.len() < 2 {
         return None;
@@ -81,7 +81,7 @@ pub fn tapered_stroke(points: &[Pt], width: impl Fn(f64) -> f64) -> Option<Path>
     polygon(&left)
 }
 
-/// Points along a cubic Bézier (Kit42 `InkDraw.cubic`).
+/// Points along a cubic Bézier (Shared `InkDraw.cubic`).
 pub fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, steps: usize) -> Vec<Pt> {
     (0..=steps)
         .map(|i| {
@@ -93,7 +93,7 @@ pub fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, steps: usize) -> Vec<Pt> {
         .collect()
 }
 
-/// Copies a path, moving every point through `f` (Kit42 `InkDraw.warp`).
+/// Copies a path, moving every point through `f` (Shared `InkDraw.warp`).
 pub fn warp(path: &Path, f: impl Fn(Pt) -> Pt) -> Option<Path> {
     use tiny_skia::PathSegment::*;
     let m = |p: tiny_skia::Point| {
@@ -125,7 +125,7 @@ pub fn warp(path: &Path, f: impl Fn(Pt) -> Pt) -> Option<Path> {
     b.finish()
 }
 
-/// Crops fully transparent margins, keeping `pad` pixels (Kit42 `InkDraw.trim`).
+/// Crops fully transparent margins, keeping `pad` pixels (Shared `InkDraw.trim`).
 pub fn trim(pixmap: &Pixmap, pad: u32) -> Pixmap {
     let (w, h) = (pixmap.width() as i64, pixmap.height() as i64);
     let data = pixmap.data();
@@ -150,7 +150,7 @@ pub fn trim(pixmap: &Pixmap, pad: u32) -> Pixmap {
     pixmap.clone_rect(rect).unwrap_or_else(|| pixmap.clone())
 }
 
-/// How strongly the ink texture acts (Kit42 `InkTexture.Strength`).
+/// How strongly the ink texture acts (Shared `InkTexture.Strength`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strength {
     /// How much the overall pressure varies (0 = even, 1 = some areas almost blank).
@@ -165,10 +165,10 @@ pub struct Strength {
     pub paper: f64,
 }
 
-/// Stamp impressions (Kit42 `InkTexture.stamp`).
+/// Stamp impressions (Shared `InkTexture.stamp`).
 pub const STAMP: Strength = Strength { pressure: 0.55, gaps: 0.30, bleed: 0.9, along_x: 0.0, paper: 0.0 };
 
-/// Smooth value noise in 0..=1 (Kit42 `InkTexture.Noise`).
+/// Smooth value noise in 0..=1 (Shared `InkTexture.Noise`).
 struct Noise {
     seed: u64,
     cell: f64,
@@ -195,7 +195,7 @@ impl Noise {
     }
 }
 
-/// Uneven pressure, grain, small gaps, paper fibres and slight bleed (Kit42 `InkTexture.apply`).
+/// Uneven pressure, grain, small gaps, paper fibres and slight bleed (Shared `InkTexture.apply`).
 /// `scale`: pixels per pixel of the base rendering, so a high-resolution impression looks the same, only sharper.
 pub fn apply(pixmap: &mut Pixmap, seed: u64, strength: Strength, scale: f64) {
     let (w, h) = (pixmap.width() as usize, pixmap.height() as usize);

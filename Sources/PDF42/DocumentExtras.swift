@@ -1,6 +1,6 @@
 import AppKit
 import CoreGraphics
-import Kit42
+import Shared
 import PDFKit
 import UniformTypeIdentifiers
 

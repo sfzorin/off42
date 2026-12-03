@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Signs many PDFs with one identity and one PAdES level: each file gets its own signed copy (and, for a

@@ -1,4 +1,4 @@
-// Generated from resources/marks/marks.json (Lably catalogue imported into Kit42): embedded artwork per file.
+// Generated from resources/marks/marks.json (Lably catalogue imported into Shared): embedded artwork per file.
 pub(crate) fn asset(file: &str) -> Option<&'static [u8]> {
     Some(match file {
         "ce.svg" => include_bytes!("../resources/marks/ce.svg"),

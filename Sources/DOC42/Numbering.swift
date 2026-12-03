@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// List markers are text at the start of list paragraphs ("\t1.\t", like TextEdit); their numbers follow
 /// the lists (NSTextList per level, nested in textLists): counted per list, restarted under a new parent item,

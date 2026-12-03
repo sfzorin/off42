@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension UITest {
     static func deepSheetReferences(_ w: SheetWindowController, _ doc: SheetDocument) -> Int {

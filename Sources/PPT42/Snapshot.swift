@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Debug hooks for headless UI checks (with K42_SNAPSHOT):
 ///   K42_SLIDE=n (1-based), K42_VIEW=normal|outline|sorter|notes|master, K42_SELECT=i[,j] (object indexes on the slide),

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Sheet menu (rename, move/copy, tab colour, hide/show), hyperlinks, cell styles, View › Split and the status bar.
 extension SheetWindowController {

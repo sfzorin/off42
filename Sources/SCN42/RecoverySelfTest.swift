@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Crash-recovery records: complete page state round trip (pixels, 1-bit kind, DPI, options, report, OCR text),
 /// damaged records, and the autosave/clear lifecycle driven by the document's own dirty state.

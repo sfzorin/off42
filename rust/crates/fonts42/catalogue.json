@@ -1,0 +1,133 @@
+{
+  "comment": "off42 font library. scripts/build-fonts.py downloads the sources below, checks their SHA-256 and builds dist/; sources.lock.json pins every downloaded file's SHA-256 (refresh with --lock). Faces are regular, bold, italic, boldItalic; a [axes] source is cut to a static instance (wght 400 or 700, other axes at their defaults). 'metric' names are documents' fonts this one replaces with the same advance widths; 'similar' names only look alike. Every font has Latin and Cyrillic except where 'cyrillic' is false (Caladea, kept as the only metric match for Cambria).",
+  "sources": {
+    "google": {
+      "url": "https://raw.githubusercontent.com/google/fonts/ea38d571f5afd617cab890d5e86377c75ced3e99/",
+      "about": "github.com/google/fonts at commit ea38d571f5afd617cab890d5e86377c75ced3e99"
+    },
+    "liberation": {
+      "url": "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz",
+      "about": "Liberation Fonts 2.1.5 release (github.com/liberationfonts/liberation-fonts)"
+    }
+  },
+  "fonts": [
+    {
+      "id": "carlito", "name": "Carlito", "category": "sans", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/carlito", "licenceFile": "OFL.txt",
+      "faces": { "regular": "Carlito-Regular.ttf", "bold": "Carlito-Bold.ttf", "italic": "Carlito-Italic.ttf", "boldItalic": "Carlito-BoldItalic.ttf" },
+      "metric": ["Calibri", "Calibri Light"]
+    },
+    {
+      "id": "caladea", "name": "Caladea", "category": "serif", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/caladea", "licenceFile": "OFL.txt",
+      "faces": { "regular": "Caladea-Regular.ttf", "bold": "Caladea-Bold.ttf", "italic": "Caladea-Italic.ttf", "boldItalic": "Caladea-BoldItalic.ttf" },
+      "metric": ["Cambria", "Cambria Math"],
+      "cyrillic": false
+    },
+    {
+      "id": "liberation-sans", "name": "Liberation Sans", "category": "sans", "licence": "OFL-1.1",
+      "source": "liberation", "dir": "liberation-fonts-ttf-2.1.5", "licenceFile": "LICENSE",
+      "faces": { "regular": "LiberationSans-Regular.ttf", "bold": "LiberationSans-Bold.ttf", "italic": "LiberationSans-Italic.ttf", "boldItalic": "LiberationSans-BoldItalic.ttf" },
+      "metric": ["Arial", "Helvetica", "Arimo"],
+      "similar": ["Helvetica Neue", "Arial MT", "Liberation Sans Narrow"]
+    },
+    {
+      "id": "liberation-serif", "name": "Liberation Serif", "category": "serif", "licence": "OFL-1.1",
+      "source": "liberation", "dir": "liberation-fonts-ttf-2.1.5", "licenceFile": "LICENSE",
+      "faces": { "regular": "LiberationSerif-Regular.ttf", "bold": "LiberationSerif-Bold.ttf", "italic": "LiberationSerif-Italic.ttf", "boldItalic": "LiberationSerif-BoldItalic.ttf" },
+      "metric": ["Times New Roman", "Times", "Tinos"],
+      "similar": ["Times New Roman PS"]
+    },
+    {
+      "id": "liberation-mono", "name": "Liberation Mono", "category": "mono", "licence": "OFL-1.1",
+      "source": "liberation", "dir": "liberation-fonts-ttf-2.1.5", "licenceFile": "LICENSE",
+      "faces": { "regular": "LiberationMono-Regular.ttf", "bold": "LiberationMono-Bold.ttf", "italic": "LiberationMono-Italic.ttf", "boldItalic": "LiberationMono-BoldItalic.ttf" },
+      "metric": ["Courier New", "Courier", "Cousine"]
+    },
+    {
+      "id": "noto-sans", "name": "Noto Sans", "category": "sans", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/notosans", "licenceFile": "OFL.txt",
+      "faces": { "regular": "NotoSans[wdth,wght].ttf", "bold": "NotoSans[wdth,wght].ttf", "italic": "NotoSans-Italic[wdth,wght].ttf", "boldItalic": "NotoSans-Italic[wdth,wght].ttf" },
+      "similar": ["Segoe UI", "Segoe UI Light", "Segoe UI Semibold", "Tahoma", "Verdana", "Aptos", "Aptos Display", "DejaVu Sans", "Lucida Grande", "Lucida Sans Unicode", "Microsoft Sans Serif"]
+    },
+    {
+      "id": "noto-serif", "name": "Noto Serif", "category": "serif", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/notoserif", "licenceFile": "OFL.txt",
+      "faces": { "regular": "NotoSerif[wdth,wght].ttf", "bold": "NotoSerif[wdth,wght].ttf", "italic": "NotoSerif-Italic[wdth,wght].ttf", "boldItalic": "NotoSerif-Italic[wdth,wght].ttf" },
+      "similar": ["Georgia", "Constantia", "Book Antiqua", "Palatino Linotype", "Palatino", "DejaVu Serif", "Aptos Serif"]
+    },
+    {
+      "id": "inter", "name": "Inter", "category": "sans", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/inter", "licenceFile": "OFL.txt",
+      "faces": { "regular": "Inter[opsz,wght].ttf", "bold": "Inter[opsz,wght].ttf", "italic": "Inter-Italic[opsz,wght].ttf", "boldItalic": "Inter-Italic[opsz,wght].ttf" }
+    },
+    {
+      "id": "roboto", "name": "Roboto", "category": "sans", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/roboto", "licenceFile": "OFL.txt",
+      "faces": { "regular": "Roboto[wdth,wght].ttf", "bold": "Roboto[wdth,wght].ttf", "italic": "Roboto-Italic[wdth,wght].ttf", "boldItalic": "Roboto-Italic[wdth,wght].ttf" }
+    },
+    {
+      "id": "open-sans", "name": "Open Sans", "category": "sans", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/opensans", "licenceFile": "OFL.txt",
+      "faces": { "regular": "OpenSans[wdth,wght].ttf", "bold": "OpenSans[wdth,wght].ttf", "italic": "OpenSans-Italic[wdth,wght].ttf", "boldItalic": "OpenSans-Italic[wdth,wght].ttf" },
+      "similar": ["Trebuchet MS", "Corbel", "Candara"]
+    },
+    {
+      "id": "pt-sans", "name": "PT Sans", "category": "sans", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/ptsans", "licenceFile": "OFL.txt",
+      "faces": { "regular": "PT_Sans-Web-Regular.ttf", "bold": "PT_Sans-Web-Bold.ttf", "italic": "PT_Sans-Web-Italic.ttf", "boldItalic": "PT_Sans-Web-BoldItalic.ttf" }
+    },
+    {
+      "id": "montserrat", "name": "Montserrat", "category": "sans", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/montserrat", "licenceFile": "OFL.txt",
+      "faces": { "regular": "Montserrat[wght].ttf", "bold": "Montserrat[wght].ttf", "italic": "Montserrat-Italic[wght].ttf", "boldItalic": "Montserrat-Italic[wght].ttf" },
+      "similar": ["Century Gothic", "Gotham", "Avenir", "Avenir Next", "Futura"]
+    },
+    {
+      "id": "pt-serif", "name": "PT Serif", "category": "serif", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/ptserif", "licenceFile": "OFL.txt",
+      "faces": { "regular": "PT_Serif-Web-Regular.ttf", "bold": "PT_Serif-Web-Bold.ttf", "italic": "PT_Serif-Web-Italic.ttf", "boldItalic": "PT_Serif-Web-BoldItalic.ttf" }
+    },
+    {
+      "id": "eb-garamond", "name": "EB Garamond", "category": "serif", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/ebgaramond", "licenceFile": "OFL.txt",
+      "faces": { "regular": "EBGaramond[wght].ttf", "bold": "EBGaramond[wght].ttf", "italic": "EBGaramond-Italic[wght].ttf", "boldItalic": "EBGaramond-Italic[wght].ttf" },
+      "similar": ["Garamond", "Adobe Garamond Pro", "Baskerville", "Baskerville Old Face"]
+    },
+    {
+      "id": "ibm-plex-mono", "name": "IBM Plex Mono", "category": "mono", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/ibmplexmono", "licenceFile": "OFL.txt",
+      "faces": { "regular": "IBMPlexMono-Regular.ttf", "bold": "IBMPlexMono-Bold.ttf", "italic": "IBMPlexMono-Italic.ttf", "boldItalic": "IBMPlexMono-BoldItalic.ttf" },
+      "similar": ["Consolas", "Lucida Console", "Menlo", "Monaco", "SF Mono", "Cascadia Code", "Cascadia Mono"]
+    },
+    {
+      "id": "roboto-mono", "name": "Roboto Mono", "category": "mono", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/robotomono", "licenceFile": "OFL.txt",
+      "faces": { "regular": "RobotoMono[wght].ttf", "bold": "RobotoMono[wght].ttf", "italic": "RobotoMono-Italic[wght].ttf", "boldItalic": "RobotoMono-Italic[wght].ttf" }
+    },
+    {
+      "id": "oswald", "name": "Oswald", "category": "display", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/oswald", "licenceFile": "OFL.txt",
+      "faces": { "regular": "Oswald[wght].ttf", "bold": "Oswald[wght].ttf" },
+      "similar": ["Impact", "Bahnschrift Condensed", "Arial Narrow", "Franklin Gothic Medium Cond"]
+    },
+    {
+      "id": "noto-serif-display", "name": "Noto Serif Display", "category": "display", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/notoserifdisplay", "licenceFile": "OFL.txt",
+      "faces": { "regular": "NotoSerifDisplay[wdth,wght].ttf", "bold": "NotoSerifDisplay[wdth,wght].ttf", "italic": "NotoSerifDisplay-Italic[wdth,wght].ttf", "boldItalic": "NotoSerifDisplay-Italic[wdth,wght].ttf" },
+      "similar": ["Bodoni MT", "Didot", "Playfair Display"]
+    },
+    {
+      "id": "caveat", "name": "Caveat", "category": "script", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/caveat", "licenceFile": "OFL.txt",
+      "faces": { "regular": "Caveat[wght].ttf", "bold": "Caveat[wght].ttf" },
+      "similar": ["Segoe Print", "Comic Sans MS", "Bradley Hand"]
+    },
+    {
+      "id": "lobster", "name": "Lobster", "category": "script", "licence": "OFL-1.1",
+      "source": "google", "dir": "ofl/lobster", "licenceFile": "OFL.txt",
+      "faces": { "regular": "Lobster-Regular.ttf" },
+      "similar": ["Brush Script MT"]
+    }
+  ]
+}
