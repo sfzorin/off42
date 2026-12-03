@@ -294,6 +294,11 @@ lets you switch extensions off.
   1 = mismatch, 2 = none found). The page records; it is not itself signed (add a document timestamp afterwards to
   seal it).
 - Thumbnails: drag to reorder pages, multi-select, drop PDFs/images to insert.
+- Open **File › Make Scanned Copy…** to turn the visible contents of each PDF page into a single image.
+  Choose the resolution in DPI. For example, 300 DPI gives twice as many pixels along each side as 150 DPI
+  while keeping the physical page size. Choose colour or greyscale and check the current page in the preview.
+  Select **Clean** for a smooth page, or choose a grain setting and optionally add a slight tilt.
+  **Straighten pages** corrects a detectable skew. Click **Save Copy…** and choose a name for the new PDF.
 - OCR (⌥⌘T): Vision (ru/en/tr) adds an invisible searchable text layer to scans. It processes a captured document state,
   preserves the page's annotation appearance and avoids applying a stale result after intervening document changes.
   Print selected pages.

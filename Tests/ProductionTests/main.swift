@@ -20,6 +20,7 @@ func run(_ name: String, _ checks: () -> [String]) {
 run("Technical symbols and independent barcode decoding", TechnicalElementChecks.run)
 run("Complete label outputs and invalid inputs", LabelSheetChecks.run)
 run("Save-to-file printing and calibration") { LabelSheetChecks.runPrint(outputDirectory: output) }
+run("Color artwork and annotation on saved print jobs") { PrintColorChecks.run(in: output) }
 if args.contains("--ui") {
     run("Native technical-element controls", TechnicalElementChecks.runUI)
     run("Native label controls and stale preview") { LabelSheetChecks.runUI(outputDirectory: output) }

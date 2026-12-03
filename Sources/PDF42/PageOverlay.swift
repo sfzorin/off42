@@ -328,7 +328,8 @@ extension PageOverlay {
     /// rewritten without the old objects. `only` limits which overlays are baked and redacted (the
     /// others are lifted and left out of the result, for the caller to put back).
     static func bake(_ pdf: PDFDocument, keepTemporary: Bool = false,
-                     only: ((PageOverlay) -> Bool)? = nil) -> (data: Data, report: RedactionReport)? {
+                     only: ((PageOverlay) -> Bool)? = nil,
+                     serialize: (PDFDocument) -> Data? = { $0.dataRepresentation() }) -> (data: Data, report: RedactionReport)? {
         var overlays: [Int: [PageOverlay]] = [:]
         var areas: [Int: [RedactionArea]] = [:]
         var finalAreas: [Int: [RedactionArea]] = [:]
@@ -357,7 +358,7 @@ extension PageOverlay {
                 }
             }
         }
-        guard !lifted.isEmpty || !areas.isEmpty else { return pdf.dataRepresentation().map { ($0, RedactionReport()) } }
+        guard !lifted.isEmpty || !areas.isEmpty else { return serialize(pdf).map { ($0, RedactionReport()) } }
         lifted.forEach { $0.1.removeAnnotation($0.0) }
         defer {
             // Re-appending only lifted overlays would move them above every other annotation after Save.
@@ -366,7 +367,7 @@ extension PageOverlay {
                 annotations.forEach { page.addAnnotation($0) }
             }
         }
-        guard var data = pdf.dataRepresentation() else { return nil }
+        guard var data = serialize(pdf) else { return nil }
         guard !overlays.isEmpty || !areas.isEmpty else { return (data, RedactionReport()) }
 
         var report = RedactionReport()

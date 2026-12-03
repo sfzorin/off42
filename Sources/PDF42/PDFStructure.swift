@@ -180,6 +180,21 @@ struct PDFFileStructure {
     private(set) var offsets: [Int: (offset: Int, gen: Int)] = [:]
 
     init(_ data: Data) throws {
+        try self.init(data, readingPermissions: false)
+    }
+
+    /// PDFKit combines low- and high-resolution printing on some encrypted PDFs.
+    /// The standard encryption dictionary records copying (bit 5), printing (3) and high resolution (12).
+    static func rasterCopyLimit(_ data: Data) -> Int? {
+        guard let file = try? Self(data, readingPermissions: true),
+              let encryption = try? file.resolve(file.trailer["Encrypt"]),
+              encryption["Filter"]?.nameValue == "Standard", let flags = encryption["P"]?.int,
+              let revision = encryption["R"]?.int else { return nil }
+        guard flags & (1 << 4) != 0, flags & (1 << 2) != 0 else { return 0 }
+        return revision == 2 || flags & (1 << 11) != 0 ? Int.max : 150
+    }
+
+    private init(_ data: Data, readingPermissions: Bool) throws {
         bytes = [UInt8](data)
         guard let sx = Self.lastIndex(of: "startxref", in: bytes) else { throw PDFStructureError.malformed("no startxref") }
         var lx = PDFLexer(bytes: bytes, pos: sx + 9)
@@ -216,7 +231,7 @@ struct PDFFileStructure {
             next = t["Prev"]?.int
         }
         guard let firstTrailer else { throw PDFStructureError.malformed("trailer") }
-        if firstTrailer["Encrypt"] != nil { throw PDFStructureError.unsupported(L("the document is encrypted")) }
+        if !readingPermissions && firstTrailer["Encrypt"] != nil { throw PDFStructureError.unsupported(L("the document is encrypted")) }
         trailer = firstTrailer
     }
 

@@ -135,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch audit {
                 case "markup": passed = await editor.auditMarkup()
                 case "pages": passed = await editor.auditPages()
+                case "scanned-copy": passed = await editor.auditScannedCopy()
                 case "printer": passed = await editor.auditPrinterFiles()
                 case "core": passed = editor.auditCore()
                 case "technical":
