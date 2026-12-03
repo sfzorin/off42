@@ -30,23 +30,7 @@ impl RichDocument {
             }
             return Ok(count);
         }
-        self.replace_paragraph_matches(|text, limit| {
-            let ranges = text
-                .match_indices(query)
-                .take(limit)
-                .map(|(start, _)| start..start + query.len())
-                .collect::<Vec<_>>();
-            if ranges.len().saturating_mul(replacement.len()) > MAX_BYTES {
-                return Err(Error::Limit);
-            }
-            Ok(ranges
-                .into_iter()
-                .map(|range| Replacement {
-                    range,
-                    text: replacement.into(),
-                })
-                .collect())
-        })
+        self.transact_replacement(|s| replace_all_in_paragraphs(s, query, replacement))
     }
 
     /// Replace nonempty matches. Rich edits stay inside body and table-cell paragraphs.
@@ -74,161 +58,195 @@ impl RichDocument {
             }
             return Ok(edits.len());
         }
-        self.replace_paragraph_matches(|text, _| {
-            let edits = search
-                .replacements(text, &template, &mut budget)
-                .map_err(search_error)?;
-            if edits
-                .iter()
-                .any(|edit| edit.text.contains(['\r', '\n', '\0']))
-            {
-                return Err(Error::Unsupported(
-                    "replacement across rich paragraphs".into(),
-                ));
-            }
-            Ok(edits)
+        self.transact_replacement(|s| {
+            replace_paragraph_matches(s, |text, _| {
+                let edits = search
+                    .replacements(text, &template, &mut budget)
+                    .map_err(search_error)?;
+                if edits
+                    .iter()
+                    .any(|edit| edit.text.contains(['\r', '\n', '\0']))
+                {
+                    return Err(Error::Unsupported(
+                        "replacement across rich paragraphs".into(),
+                    ));
+                }
+                Ok(edits)
+            })
         })
     }
 
-    fn replace_paragraph_matches(
+    fn transact_replacement(
         &mut self,
-        mut match_paragraph: impl FnMut(&str, usize) -> Result<Vec<Replacement>, Error>,
+        replace: impl FnOnce(&mut State) -> Result<usize, Error>,
     ) -> Result<usize, Error> {
         let mut count = 0;
         self.transact(|s| {
-            let paragraphs = s.blocks.iter().flat_map(|block| match block {
-                Block::Paragraph(p) => vec![p],
-                Block::Table(table) => table
-                    .rows
-                    .iter()
-                    .flatten()
-                    .flat_map(|cell| &cell.paragraphs)
-                    .collect(),
-                _ => vec![],
-            });
-            let mut plans = vec![];
-            let mut resulting_bytes = 0usize;
-            let context_items = s
-                .bookmarks
-                .len()
-                .saturating_add(s.comments.len())
-                .saturating_add(s.footnotes.len())
-                .saturating_add(s.fields.len())
-                .saturating_add(s.revisions.len().saturating_mul(2))
-                .saturating_add(
-                    s.tables_of_contents
-                        .iter()
-                        .map(|toc| {
-                            toc.entries.len().saturating_add(
-                                toc.odt_cached
-                                    .as_ref()
-                                    .map_or(0, |cache| cache.title_paragraphs.len()),
-                            )
-                        })
-                        .sum::<usize>(),
-                );
-            for paragraph in paragraphs {
-                let text: String = paragraph.runs.iter().map(|run| run.text.as_str()).collect();
-                let matches = match_paragraph(&text, 100_001 - count)?;
-                count += matches.len();
-                if count > 100_000 {
-                    return Err(Error::Limit);
-                }
-                let (removed, inserted) = matches
-                    .iter()
-                    .try_fold((0usize, 0usize), |(old, new), edit| {
-                        Some((
-                            old.checked_add(edit.range.len())?,
-                            new.checked_add(edit.text.len())?,
-                        ))
-                    })
-                    .ok_or(Error::Limit)?;
-                resulting_bytes = resulting_bytes
-                    .checked_add(text.len() - removed)
-                    .and_then(|n| n.checked_add(inserted))
-                    .filter(|n| *n <= MAX_BYTES)
-                    .ok_or(Error::Limit)?;
-                if matches.is_empty() {
-                    continue;
-                }
-                // The existing anchor remapper walks document-wide contexts.
-                // Bound aggregate work before entering any matching/rewriting loop.
-                if count.saturating_mul(context_items) > 10_000_000 {
-                    return Err(Error::Limit);
-                }
-                if s.footnotes.iter().any(|note| {
-                    note.at.paragraph == paragraph.id
-                        && matches
-                            .iter()
-                            .any(|edit| edit.range.contains(&note.at.offset))
-                }) {
-                    return Err(Error::Unsupported(
-                        "replacement includes a footnote or endnote marker".into(),
-                    ));
-                }
-                if cached_toc_paragraph(s, paragraph.id) {
-                    return Err(Error::Unsupported(
-                        "update the imported TOC before editing its cached entries".into(),
-                    ));
-                }
-                if s.revisions.iter().any(|revision| {
-                    revision.start.paragraph == paragraph.id
-                        || revision.end.paragraph == paragraph.id
-                }) || s
-                    .fields
-                    .iter()
-                    .any(|field| field.at.paragraph == paragraph.id)
-                {
-                    return Err(Error::Unsupported(
-                        "replacement at revision or field anchors".into(),
-                    ));
-                }
-                let mut ends = Vec::with_capacity(paragraph.runs.len());
-                let mut end = 0;
-                for run in &paragraph.runs {
-                    end += run.text.len();
-                    ends.push(end);
-                }
-                let mut output = vec![];
-                let mut cursor = 0;
-                let mut remaps = Vec::with_capacity(matches.len());
-                for edit in matches {
-                    let start = edit.range.start;
-                    let inserted = edit.text.len();
-                    append_indexed_run_slice(&paragraph.runs, &ends, cursor..start, &mut output);
-                    if inserted != 0 {
-                        let index = ends.partition_point(|end| *end <= start);
-                        let mut run = paragraph
-                            .runs
-                            .get(index)
-                            .ok_or_else(|| Error::Invalid("replace position".into()))?
-                            .clone();
-                        run.text = edit.text;
-                        output.push(run);
-                    }
-                    cursor = edit.range.end;
-                    remaps.push((edit.range, inserted));
-                }
-                append_indexed_run_slice(&paragraph.runs, &ends, cursor..text.len(), &mut output);
-                plans.push((paragraph.id, output, remaps));
-            }
-            for (id, runs, matches) in plans {
-                paragraph_mut(s, id)
-                    .ok_or_else(|| Error::Invalid("replacement paragraph missing".into()))?
-                    .runs = runs;
-                // Original byte ranges remain valid when applied from right to left.
-                for (range, length) in matches.into_iter().rev() {
-                    annotations::remap_edit(s, id, range, length);
-                }
-            }
-            if count > 0 {
-                s.selection = Selection::default();
-            }
+            count = replace(s)?;
             Ok(())
         })?;
         Ok(count)
     }
 }
+
+/// Replace literal occurrences in body and table-cell paragraphs inside the caller's transaction.
+pub fn replace_all_in_paragraphs(s: &mut State, query: &str, replacement: &str) -> Result<usize, Error> {
+    if query.is_empty() {
+        return Ok(0);
+    }
+    if replacement.contains(['\r', '\n', '\0']) {
+        return Err(Error::Invalid("replacement must be a single line of text".into()));
+    }
+    replace_paragraph_matches(s, |text, limit| {
+        let ranges = text
+            .match_indices(query)
+            .take(limit)
+            .map(|(start, _)| start..start + query.len())
+            .collect::<Vec<_>>();
+        if ranges.len().saturating_mul(replacement.len()) > MAX_BYTES {
+            return Err(Error::Limit);
+        }
+        Ok(ranges
+            .into_iter()
+            .map(|range| Replacement {
+                range,
+                text: replacement.into(),
+            })
+            .collect())
+    })
+}
+
+fn replace_paragraph_matches(
+    s: &mut State,
+    mut match_paragraph: impl FnMut(&str, usize) -> Result<Vec<Replacement>, Error>,
+) -> Result<usize, Error> {
+    let mut count = 0;
+    let paragraphs = ops::paragraphs(s);
+    let mut plans = vec![];
+    let mut resulting_bytes = 0usize;
+    let context_items = s
+        .bookmarks
+        .len()
+        .saturating_add(s.comments.len())
+        .saturating_add(s.footnotes.len())
+        .saturating_add(s.fields.len())
+        .saturating_add(s.revisions.len().saturating_mul(2))
+        .saturating_add(
+            s.tables_of_contents
+                .iter()
+                .map(|toc| {
+                    toc.entries.len().saturating_add(
+                        toc.odt_cached
+                            .as_ref()
+                            .map_or(0, |cache| cache.title_paragraphs.len()),
+                    )
+                })
+                .sum::<usize>(),
+        );
+    for paragraph in paragraphs {
+        let text: String = paragraph.runs.iter().map(|run| run.text.as_str()).collect();
+        let matches = match_paragraph(&text, 100_001 - count)?;
+        count += matches.len();
+        if count > 100_000 {
+            return Err(Error::Limit);
+        }
+        let (removed, inserted) = matches
+            .iter()
+            .try_fold((0usize, 0usize), |(old, new), edit| {
+                Some((
+                    old.checked_add(edit.range.len())?,
+                    new.checked_add(edit.text.len())?,
+                ))
+            })
+            .ok_or(Error::Limit)?;
+        resulting_bytes = resulting_bytes
+            .checked_add(text.len() - removed)
+            .and_then(|n| n.checked_add(inserted))
+            .filter(|n| *n <= MAX_BYTES)
+            .ok_or(Error::Limit)?;
+        if matches.is_empty() {
+            continue;
+        }
+        // The existing anchor remapper walks document-wide contexts.
+        // Bound aggregate work before entering any matching/rewriting loop.
+        if count.saturating_mul(context_items) > 10_000_000 {
+            return Err(Error::Limit);
+        }
+        if s.footnotes.iter().any(|note| {
+            note.at.paragraph == paragraph.id
+                && matches
+                    .iter()
+                    .any(|edit| edit.range.contains(&note.at.offset))
+        }) {
+            return Err(Error::Unsupported(
+                "replacement includes a footnote or endnote marker".into(),
+            ));
+        }
+        if cached_toc_paragraph(s, paragraph.id) {
+            return Err(Error::Unsupported(
+                "update the imported TOC before editing its cached entries".into(),
+            ));
+        }
+        if s.revisions.iter().any(|revision| {
+            revision.start.paragraph == paragraph.id
+                || revision.end.paragraph == paragraph.id
+        }) || s
+            .fields
+            .iter()
+            .any(|field| field.at.paragraph == paragraph.id)
+        {
+            return Err(Error::Unsupported(
+                "replacement at revision or field anchors".into(),
+            ));
+        }
+        let mut ends = Vec::with_capacity(paragraph.runs.len());
+        let mut end = 0;
+        for run in &paragraph.runs {
+            end += run.text.len();
+            ends.push(end);
+        }
+        let mut output = vec![];
+        let mut cursor = 0;
+        let mut remaps = Vec::with_capacity(matches.len());
+        for edit in matches {
+            let start = edit.range.start;
+            let inserted = edit.text.len();
+            append_indexed_run_slice(&paragraph.runs, &ends, cursor..start, &mut output);
+            if inserted != 0 {
+                let index = ends.partition_point(|end| *end <= start);
+                let mut run = paragraph
+                    .runs
+                    .get(index)
+                    .ok_or_else(|| Error::Invalid("replace position".into()))?
+                    .clone();
+                run.text = edit.text;
+                output.push(run);
+            }
+            cursor = edit.range.end;
+            remaps.push((edit.range, inserted));
+        }
+        append_indexed_run_slice(&paragraph.runs, &ends, cursor..text.len(), &mut output);
+        if output.is_empty() {
+            // Typing into an emptied paragraph retains its first character's formatting.
+            output.push(Run { text: String::new(), style: ops::style_at(paragraph, 1), link: None });
+        }
+        plans.push((paragraph.id, output, remaps));
+    }
+    for (id, runs, matches) in plans {
+        paragraph_mut(s, id)
+            .ok_or_else(|| Error::Invalid("replacement paragraph missing".into()))?
+            .runs = runs;
+        // Original byte ranges remain valid when applied from right to left.
+        for (range, length) in matches.into_iter().rev() {
+            annotations::remap_edit(s, id, range, length);
+        }
+    }
+    if count > 0 {
+        s.selection = Selection::default();
+    }
+    Ok(count)
+}
+
 fn append_indexed_run_slice(
     runs: &[Run],
     ends: &[usize],

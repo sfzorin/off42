@@ -3361,6 +3361,7 @@ dependencies = [
  "image",
  "img42-core",
  "label42",
+ "lopdf",
  "marks42",
  "pdf42-core",
  "ppt42-core",
@@ -3370,6 +3371,7 @@ dependencies = [
  "suite42-pdf-text",
  "tempfile",
  "xls42-core",
+ "zip 6.0.0",
 ]
 
 [[package]]
@@ -4655,6 +4657,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "cosmic-text",
  "doc42-core",
  "edit42",
  "image",

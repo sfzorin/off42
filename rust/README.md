@@ -63,7 +63,7 @@ or glyph positions. PDFium for Linux and macOS (architecture decision D7) is not
 
 | Command | What it does |
 | --- | --- |
-| `off42 convert IN OUT` | Documents doc42/DOCX/RTF/ODT/HTML/Markdown/TXT; sheets XLSX/ODS/CSV/xls42 (XLS read-only); slides PPTX/ODP/JSON; images PNG/JPEG/TIFF/GIF/WebP/BMP. Any document, sheet or slide deck to `.pdf` as plain text layout (A4, bundled Noto Sans). Package parts a target cannot hold are left out with a note. |
+| `off42 convert IN OUT` | Documents doc42/DOCX/RTF/ODT/HTML/Markdown/TXT; sheets XLSX/ODS/CSV/xls42 (XLS read-only); slides PPTX/ODP/JSON; images PNG/JPEG/TIFF/GIF/WebP/BMP. Documents and sheets export to `.pdf` as plain text on A4 pages. Each visible slide becomes a page at its original size, with pictures, shapes and selectable text. Export reports unsupported drawing elements or an unknown ODP page size. Package parts a target cannot hold are left out with a note. |
 | `off42 markup IN` | Markdown/HTML formatted view as JSON blocks; each rendered character maps to its exact source range (UTF-16). |
 | `off42 markup edit IN OUT` | Apply formatted-view commands from stdin (`replace`, `toggle`, `style`, `list`, `source`, `replaceAll`); only edited text changes in the file, and its encoding and byte order mark are kept. |
 | `off42 text IN` / `off42 info IN` | Text of documents, all sheets (calculated values, tab-separated), slide titles and bodies, PDF text; summary counts. |
@@ -90,7 +90,7 @@ off42 field get revised.ods 0 C3
 off42 text revised.ods
 ```
 
-Use `off42 edit IN OUT` for a document or workbook command or a batch. For slides, `field set` accepts `title`, `text` and `notes`. From the repository root, run `node scripts/check-office-interop.mjs rust/target/debug/off42 --wasm` after building the CLI and web engine. On a Mac, `--mac .build/debug` exchanges the same fixtures with the Swift apps.
+Use `off42 edit IN OUT` for a document or workbook command or a batch. Paragraph and object IDs returned for DOCX and ODT address the output file. Read the outline again when switching to another version of a document. For slides, `field set` accepts `title`, `text` and `notes`. From the repository root, run `node scripts/check-office-interop.mjs rust/target/debug/off42 --wasm` after building the CLI and web engine. On a Mac, `--mac .build/debug` exchanges the same fixtures with the Swift apps.
 
 ### Linux preview
 

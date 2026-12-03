@@ -29,13 +29,15 @@ mod editor;
 const USAGE: &str = "off42 — documents, spreadsheets, presentations, PDF, images, labels and marks
 
 Usage:
-  off42 convert IN OUT              convert within a family, documents/sheets/slides to .pdf (plain-text
-                                    layout), or PDF to .txt/.rtf/.html/.docx (text only)
+  off42 convert IN OUT              convert within a family, slides to visual PDF (visible slides),
+                                    documents/sheets to plain-text PDF, or PDF to .txt/.rtf/.html/.docx
   off42 new OUT                     create a blank document, spreadsheet or presentation
   off42 field get IN INDEX [CELL]   read a paragraph, sheet cell or slide as JSON (zero-based INDEX)
   off42 field set IN OUT INDEX [CELL]   patch the field from a JSON object on stdin; e.g. {\"text\":\"New\"}
   off42 edit IN OUT                 apply one edit42 document or sheet command or a batch (JSON on stdin)
                                     new/set/edit create a new output file; set/edit keep the input format
+                                    DOCX/ODT result IDs address OUT; refresh older IDs after structural edits.
+                                    An object removed later in the same batch has a null output ID.
   off42 text IN                     print text (documents, sheets, slides, PDF)
   off42 markup IN                   Markdown/HTML formatted view as JSON blocks, each character mapped to
                                     its exact source range (UTF-16 positions)
@@ -364,7 +366,7 @@ fn convert(input: &Path, output: &Path) -> Result<()> {
     let mut loaded = load(input)?;
     let ext = extension(output);
     let title = input.file_stem().and_then(|s| s.to_str()).unwrap_or("off42");
-    if ext == "pdf" && !matches!(loaded, Loaded::Pdf(_) | Loaded::Image(_)) {
+    if ext == "pdf" && matches!(loaded, Loaded::Document(_) | Loaded::Sheet(_)) {
         return write(output, &suite42_pdf_text::plain_text_pdf(title, &text(&mut loaded)?, 10.5)?);
     }
     let bytes = match (&loaded, ext.as_str()) {
@@ -383,6 +385,7 @@ fn convert(input: &Path, output: &Path) -> Result<()> {
         }
         (Loaded::Sheet(book), "xls42") => book.project_bytes().map_err(|e| e.to_string())?,
         (Loaded::Sheet(book), _) => edit42::encode_workbook(book, &ext)?,
+        (Loaded::Slides(deck, source), "pdf") => suite42_app::slides::pdf::export(deck, source.as_ref())?,
         (Loaded::Slides(deck, _), "json") => deck.save_snapshot()?.0,
         (Loaded::Slides(deck, source), _) => office::presentation_encode(deck, source.as_ref(), &ext)?,
         (Loaded::Image(image), _) => {
