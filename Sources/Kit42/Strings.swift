@@ -323,4 +323,5 @@ let kit42Strings: [[String]] = [
     ["Discard", "Отбросить", "At"],
     ["Recovered Changes", "Восстановленные изменения", "Kurtarılan Değişiklikler"],
     ["Recovered", "Восстановлено", "Kurtarıldı"],
+    ["Language", "Язык", "Dil"],
 ]

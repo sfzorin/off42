@@ -177,8 +177,104 @@ final class HoldButton: NSButton {
     }
 }
 
-/// Side panel with adjustment sliders, looks, Auto Enhance, Reset and Show Original.
-final class AdjustPanelController: NSViewController {
+/// Slider track for adjustments. Ranges that can go negative fill from zero, with a tick at zero, so the control
+/// shows which way and how far a value moved; ranges starting at zero fill from the left, like a level.
+final class AdjustSliderCell: NSSliderCell {
+    override func drawBar(inside rect: NSRect, flipped: Bool) {
+        let track = NSRect(x: rect.minX, y: rect.midY - 1.5, width: rect.width, height: 3)
+        NSColor.quaternaryLabelColor.setFill()
+        NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+        let span = maxValue - minValue
+        guard span > 0 else { return }
+        let knob = knobRect(flipped: flipped)
+        let travel = max(0, rect.width - knob.width)
+        func x(_ value: Double) -> CGFloat { rect.minX + knob.width / 2 + CGFloat((value - minValue) / span) * travel }
+        let origin = x(min(max(0, minValue), maxValue))
+        if minValue < 0 {
+            NSColor.tertiaryLabelColor.setFill()
+            NSBezierPath(roundedRect: NSRect(x: origin - 1, y: rect.midY - 4.5, width: 2, height: 9), xRadius: 1, yRadius: 1).fill()
+        }
+        let value = x(doubleValue)
+        guard abs(value - origin) > 0.5 else { return }
+        (isEnabled ? NSColor.controlAccentColor : NSColor.disabledControlTextColor).setFill()
+        NSBezierPath(roundedRect: NSRect(x: min(origin, value), y: track.minY, width: abs(value - origin), height: track.height),
+                     xRadius: 1.5, yRadius: 1.5).fill()
+    }
+}
+
+/// Luminance and RGB distribution of the displayed image, drawn as soft overlapping areas.
+final class HistogramView: NSView {
+    private var bins: [[CGFloat]] = []
+    private var generation = 0
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 64) }
+
+    func show(_ image: CGImage?) {
+        generation += 1
+        let current = generation
+        guard let image else { bins = []; needsDisplay = true; return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Self.compute(image)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == current else { return }
+                self.bins = result
+                self.needsDisplay = true
+            }
+        }
+    }
+
+    /// Red, green, blue and luminance, 64 bins each, normalised to the tallest bin (ignoring clipped ends).
+    static func compute(_ image: CGImage) -> [[CGFloat]] {
+        let scale = min(1, 192 / CGFloat(max(image.width, image.height)))
+        let w = max(1, Int(CGFloat(image.width) * scale)), h = max(1, Int(CGFloat(image.height) * scale))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = ctx.data else { return [] }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let px = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        var counts = Array(repeating: Array(repeating: 0, count: 64), count: 4)
+        for i in 0..<(w * h) {
+            let r = Int(px[i * 4]), g = Int(px[i * 4 + 1]), b = Int(px[i * 4 + 2])
+            counts[0][r >> 2] += 1; counts[1][g >> 2] += 1; counts[2][b >> 2] += 1
+            counts[3][min(63, (r * 54 + g * 183 + b * 19) >> 10)] += 1
+        }
+        let peak = max(1, counts.flatMap { $0[1..<63] }.max() ?? 1)
+        return counts.map { channel in channel.map { min(1, CGFloat($0) / CGFloat(peak)) } }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let frame = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let shape = NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6)
+        NSColor.quaternaryLabelColor.withAlphaComponent(0.5).setFill()
+        shape.fill()
+        guard bins.count == 4 else { return }
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        let colours: [NSColor] = [.systemRed, .systemGreen, .systemBlue, .secondaryLabelColor]
+        for (channel, colour) in zip(bins, colours) {
+            let area = NSBezierPath()
+            area.move(to: NSPoint(x: frame.minX, y: frame.minY))
+            for (i, v) in channel.enumerated() {
+                area.line(to: NSPoint(x: frame.minX + frame.width * CGFloat(i) / 63, y: frame.minY + 4 + (frame.height - 8) * v))
+            }
+            area.line(to: NSPoint(x: frame.maxX, y: frame.minY))
+            area.close()
+            colour.withAlphaComponent(colour == .secondaryLabelColor ? 0.35 : 0.22).setFill()
+            area.fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
+/// Side panel: Auto Enhance, histogram, look, grouped adjustment sliders, Show Original and Reset All.
+final class AdjustPanelController: NSViewController, NSTextFieldDelegate {
     /// Called on every change (live preview); `final` is true at the end of a slider drag or a click.
     var onChange: ((Adjustments, _ final: Bool) -> Void)?
     var onBeginChange: (() -> Void)?
@@ -186,17 +282,34 @@ final class AdjustPanelController: NSViewController {
 
     private(set) var adjustments = Adjustments()
     private var sliders: [Adjustments.Key: ResettingSlider] = [:]
-    private var valueLabels: [Adjustments.Key: NSTextField] = [:]
+    private var valueFields: [Adjustments.Key: NSTextField] = [:]
+    private var nameLabels: [Adjustments.Key: NSTextField] = [:]
     private let lookPopup = NSPopUpButton()
-    private let autoButton = NSButton(checkboxWithTitle: L("Auto Enhance"), target: nil, action: nil)
+    private let autoButton = NSButton(title: L("Auto Enhance"), target: nil, action: nil)
+    let histogram = HistogramView()
+
+    static let groups: [(title: String, keys: [Adjustments.Key])] = [
+        (L("Tone"), [.exposure, .brightness, .contrast, .highlights, .shadows]),
+        (L("Colour"), [.saturation, .vibrance, .temperature, .tint]),
+        (L("Detail"), [.sharpness, .vignette]),
+    ]
 
     override func loadView() {
         let title = NSTextField(labelWithString: L("Adjust"))
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.font = .systemFont(ofSize: 15, weight: .bold)
 
+        autoButton.setButtonType(.pushOnPushOff)
+        autoButton.bezelStyle = .push
+        autoButton.controlSize = .small
+        autoButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         autoButton.target = self
         autoButton.action = #selector(autoChanged)
         autoButton.toolTip = L("Let the computer balance exposure, colour and contrast")
+        let header = NSStackView(views: [title, NSView(), autoButton])
+
+        histogram.setAccessibilityElement(true)
+        histogram.setAccessibilityRole(.image)
+        histogram.setAccessibilityLabel(L("Histogram"))
 
         let lookLabel = NSTextField(labelWithString: L("Look"))
         lookLabel.font = .systemFont(ofSize: 12)
@@ -208,18 +321,15 @@ final class AdjustPanelController: NSViewController {
         lookPopup.action = #selector(lookChanged)
         let lookRow = NSStackView(views: [lookLabel, NSView(), lookPopup])
 
-        var rows: [NSView] = [title, autoButton, lookRow, separator()]
-        let groups: [[Adjustments.Key]] = [[.exposure, .brightness, .contrast, .highlights, .shadows],
-                                           [.saturation, .vibrance, .temperature, .tint],
-                                           [.sharpness, .vignette]]
-        for (gi, group) in groups.enumerated() {
-            if gi > 0 { rows.append(separator()) }
-            for key in group { rows.append(row(for: key)) }
+        var rows: [NSView] = [header, histogram, lookRow]
+        for group in Self.groups {
+            rows.append(separator())
+            rows.append(groupHeader(group.title, keys: group.keys))
+            for key in group.keys { rows.append(row(for: key)) }
         }
 
         let reset = NSButton(title: L("Reset All"), target: self, action: #selector(resetAll))
         reset.bezelStyle = .push
-        reset.controlSize = .regular
         let original = HoldButton(title: L("Show Original"), target: nil, action: nil)
         original.bezelStyle = .push
         original.toolTip = L("Hold to compare with the original")
@@ -232,12 +342,11 @@ final class AdjustPanelController: NSViewController {
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
-        stack.setCustomSpacing(14, after: title)
+        stack.spacing = 8
+        stack.setCustomSpacing(12, after: header)
+        stack.setCustomSpacing(12, after: histogram)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in rows where !(v === title) && !(v === autoButton) {
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
+        for v in rows { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
 
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
@@ -247,7 +356,7 @@ final class AdjustPanelController: NSViewController {
         scroll.drawsBackground = false
         scroll.documentView = document
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 16),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 14),
             stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -16),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16),
@@ -262,15 +371,41 @@ final class AdjustPanelController: NSViewController {
         return box
     }
 
+    private func groupHeader(_ title: String, keys: [Adjustments.Key]) -> NSView {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 13, weight: .bold)
+        let reset = ActionButton(symbol: "arrow.counterclockwise", toolTip: L("Reset these adjustments")) { [weak self] in
+            guard let self, keys.contains(where: { self.adjustments[$0] != 0 }) else { return }
+            self.onBeginChange?()
+            for key in keys { self.adjustments[key] = 0 }
+            self.sync()
+            self.onChange?(self.adjustments, true)
+        }
+        return NSStackView(views: [label, NSView(), reset])
+    }
+
     private func row(for key: Adjustments.Key) -> NSView {
         let name = NSTextField(labelWithString: key.title)
         name.font = .systemFont(ofSize: 12)
-        let value = NSTextField(labelWithString: "0")
+        let value = NSTextField(string: "0")
         value.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        value.textColor = .secondaryLabelColor
         value.alignment = .right
+        value.isBordered = false
+        value.drawsBackground = false
+        value.focusRingType = .none
+        value.delegate = self
+        value.identifier = NSUserInterfaceItemIdentifier("value." + key.rawValue)
+        value.setAccessibilityLabel(key.title)
+        value.widthAnchor.constraint(equalToConstant: 44).isActive = true
         let header = NSStackView(views: [name, NSView(), value])
         let slider = ResettingSlider(value: 0, minValue: key.range.lowerBound, maxValue: key.range.upperBound, target: self, action: #selector(sliderMoved(_:)))
+        let cell = AdjustSliderCell()
+        cell.minValue = key.range.lowerBound
+        cell.maxValue = key.range.upperBound
+        cell.controlSize = .small
+        slider.cell = cell
+        slider.target = self
+        slider.action = #selector(sliderMoved(_:))
         slider.isContinuous = true
         slider.controlSize = .small
         slider.toolTip = L("Double-click to reset")
@@ -287,12 +422,13 @@ final class AdjustPanelController: NSViewController {
             self.onChange?(self.adjustments, true)
         }
         sliders[key] = slider
-        valueLabels[key] = value
+        valueFields[key] = value
+        nameLabels[key] = name
         slider.identifier = NSUserInterfaceItemIdentifier(key.rawValue)
         let stack = NSStackView(views: [header, slider])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 2
+        stack.spacing = 0
         header.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         slider.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         return stack
@@ -304,12 +440,19 @@ final class AdjustPanelController: NSViewController {
     }
 
     private func sync() {
-        for (key, slider) in sliders {
-            slider.doubleValue = adjustments[key]
-            valueLabels[key]?.stringValue = Self.format(adjustments[key])
-        }
+        for key in Adjustments.Key.allCases { showValue(key) }
         lookPopup.selectItem(at: adjustments.look.rawValue)
         autoButton.state = adjustments.autoEnhance ? .on : .off
+    }
+
+    /// Changed values read in full colour, untouched ones are muted, so edits stand out at a glance.
+    private func showValue(_ key: Adjustments.Key) {
+        let v = adjustments[key]
+        sliders[key]?.doubleValue = v
+        sliders[key]?.needsDisplay = true
+        if valueFields[key]?.currentEditor() == nil { valueFields[key]?.stringValue = Self.format(v) }
+        valueFields[key]?.textColor = v == 0 ? .tertiaryLabelColor : .labelColor
+        nameLabels[key]?.textColor = v == 0 ? .secondaryLabelColor : .labelColor
     }
 
     static func format(_ v: Double) -> String {
@@ -327,8 +470,23 @@ final class AdjustPanelController: NSViewController {
         // Keyboard/accessibility actions do not pass through mouseDown's begin/end callbacks.
         if !sender.isTrackingDrag { onBeginChange?() }
         adjustments[key] = sender.doubleValue.rounded()
-        valueLabels[key]?.stringValue = Self.format(adjustments[key])
+        showValue(key)
         onChange?(adjustments, !sender.isTrackingDrag)
+    }
+
+    /// A typed value ("+25", "−10", "7") is clamped to the slider's range; anything else restores the shown value.
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField, let raw = field.identifier?.rawValue,
+              raw.hasPrefix("value."), let key = Adjustments.Key(rawValue: String(raw.dropFirst(6))) else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: "+", with: "")
+        guard let typed = Double(text.replacingOccurrences(of: ",", with: ".")), typed.isFinite else { showValue(key); return }
+        let value = min(key.range.upperBound, max(key.range.lowerBound, typed.rounded()))
+        guard value != adjustments[key] else { showValue(key); return }
+        onBeginChange?()
+        adjustments[key] = value
+        showValue(key)
+        onChange?(adjustments, true)
     }
 
     @objc private func lookChanged() {
@@ -350,6 +508,27 @@ final class AdjustPanelController: NSViewController {
         sync()
         onChange?(adjustments, true)
     }
+}
+
+/// Small borderless symbol button running a closure (group reset).
+final class ActionButton: NSButton {
+    private let handler: () -> Void
+
+    init(symbol: String, toolTip: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(frame: .zero)
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)
+        imagePosition = .imageOnly
+        isBordered = false
+        contentTintColor = .secondaryLabelColor
+        self.toolTip = toolTip
+        target = self
+        action = #selector(run)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func run() { handler() }
 }
 
 final class FlippedView: NSView {

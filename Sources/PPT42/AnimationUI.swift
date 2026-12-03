@@ -82,9 +82,8 @@ final class AnimationPane: NSStackView, NSTableViewDataSource, NSTableViewDelega
         orientation = .vertical
         alignment = .leading
         spacing = 10
-        let header = NSTextField(labelWithString: L("ANIMATIONS"))
-        header.font = .systemFont(ofSize: 11, weight: .semibold)
-        header.textColor = .secondaryLabelColor
+        let header = NSTextField(labelWithString: L("Animations"))
+        header.font = .systemFont(ofSize: 13, weight: .bold)
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("a"))
         col.width = 230
         table.addTableColumn(col)
@@ -187,8 +186,8 @@ final class AnimationPane: NSStackView, NSTableViewDataSource, NSTableViewDelega
         guard let a else { return }
         effectPopup.selectItem(at: AnimEffect.allCases.firstIndex(of: a.effect) ?? 0)
         triggerPopup.selectItem(at: AnimTrigger.allCases.firstIndex(of: a.trigger) ?? 0)
-        duration.stringValue = String(format: "%.2f", a.duration)
-        delay.stringValue = String(format: "%.2f", a.delay)
+        duration.stringValue = LocalizedDecimal.string(Double(a.duration), fractionDigits: 2)
+        delay.stringValue = LocalizedDecimal.string(Double(a.delay), fractionDigits: 2)
         let dirs = ["b", "t", "l", "r"]
         if a.effect == .path {
             directionPopup.removeAllItems()

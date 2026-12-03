@@ -39,8 +39,11 @@ and scope; detailed build logs, executable identities and installation history a
   keys, nonempty values and printf argument identity/type/width/precision, including positional reordering;
   document template fields, shortcut symbols and executable command/formula syntax must also remain intact.
   The formula audit accepts XLS42's existing Russian SUM alias and localized sheet names in reference examples.
-  Welcome action buttons share the width required by their longest translated title; the identity pane and window
-  grow to fit that width and the translated tagline. `audit-localization.py` launches isolated copies and checks the
+  Welcome action buttons share the width required by their longest translated title plus its shortcut; the identity
+  pane and window grow to fit that width and the wrapped tagline. The first action is the primary one (accent fill,
+  Return); every action shows its menu-bar shortcut, read from the built main menu. Recent files list name, folder
+  (Finder display names joined by "›" below Home) and modification date in the interface language; the language
+  picker sits at the bottom of the identity pane. `audit-localization.py` launches isolated copies and checks the
   native picker, current language, translated File menu, catalog loading and visible label/action widths before
   capturing each welcome window. It does not establish editing behavior or full dialog coverage.
   Interface language does not translate document content, add OCR languages or alter the accepted formula syntax.
@@ -228,6 +231,20 @@ Typical PDF42 layout; other apps add their own formula bar, notes, inspectors or
 - App windows use native toolbar/titlebar controls. Split-view sidebars use `NSSplitViewItem(sidebarWithViewController:)`;
   not every app has the same split-view structure.
 - Toolbar order: `toggleSidebar · sidebarTrackingSeparator · flexibleSpace · view group · document actions · mode toggle · search`.
+- The sidebar toggle keeps the system label. Format bars are toggled from View only (DOC42 toolbar item "Format Bar"
+  is optional). A toolbar button labelled "Format" always opens a Pages/Keynote-style panel: DOC42 Format (⌥⌘I, the
+  third page of the right-hand side panel beside Styles and Navigator: paragraph alignment, line spacing, spacing,
+  indents; page orientation, margins, columns) and PPT42 Inspector. The DOC42 format bar keeps character and paragraph
+  controls; page margins/orientation/columns moved to the Format panel and the Format/Page menus.
+- Toolbars are icon-only by default (`NSToolbar.displayMode = .iconOnly`); View › Show Toolbar Labels adds labels.
+  Signing in PDF42 is one `Sign` menu button (Signatures and Stamps, Sign, Verify).
+- Toolbar labels are short nouns or short verbs and the same command keeps the same label in every app
+  (Rotate ← → group in PDF42, IMG42 and SCN42; Highlight). Known exception: the Russian "Zoom" key is shared with
+  Window › Zoom, so IMG42's zoom group reads "Масштабировать" while PDF42/DOC42 override it as "Масштаб". Related variants share one
+  `ToolbarElement.menu` button (`NSMenuToolbarItem`; XLS42 Sort: Ascending, Descending, Sort…).
+- A control with only one possible value is shown as text (SCN42 single scanner source).
+- Decimal values in editable fields go through `LocalizedDecimal` (region decimal comma/point, ASCII digits, no
+  grouping); field parsers accept both separators. File formats and CLI output keep ".".
 - Default toolbars hold only frequent actions. A command that already has a home elsewhere (zoom when the window has
   a zoom slider, print/export in File, page tools in a menu) goes to `ToolbarController(optional:)`: it stays in
   Customize Toolbar but is not placed by default. Never put the same action twice in one window (toolbar and inspector).
@@ -535,7 +552,7 @@ documented by the app: PPT42 uses ⇧⌘P for Play from Current Slide and remove
 | `MenuBarSpec`, `MenuBar.build` | menu bar |
 | `RecentDocumentsMenu` | live recent-file list with custom-controller routing and Clear validation |
 | `Panels`, `PanelHiding`, `ToolbarLabelsToggle` | temporary panel hiding/restoration, toolbar labels and full-screen behavior |
-| `ToolbarController`, `ToolbarElement` | toolbar from commands (button, group, search, view) |
+| `ToolbarController`, `ToolbarElement` | toolbar from commands (button, group, menu, search, view) |
 | `ToolStrip` | slim bar under the toolbar; controls in rounded groups (`.group`, `.tools` exclusive, `.buttons`, `.view`) |
 | `StripButton` | borderless icon button: soft hover, accent when on, optional drop-down menu (alignment, lists, borders) |
 | `ColorButton` + palette | icon with a colour bar; click opens a curated palette with "No colour" and "More colours…" |
@@ -566,10 +583,10 @@ documented by the app: PPT42 uses ⇧⌘P for Play from Current Slide and remove
 - Icons are drawn in code (`scripts/make_icon.swift`, redrawn by `build.sh` when the script changes, `./build.sh icons`
   forces it; the `.icns` files are committed). Apple's grid: 1024 px canvas, 824 px squircle body (superellipse n = 5)
   with 100 px margins and a soft drop shadow; body = vertical gradient of the app colour with a top light.
-  On it the same white sheet with a folded top-right corner; the sheet carries the app's mark: PDF — text lines and a
-  red "PDF" label, DOC — blue heading bar and text lines, XLS — green grid with header row, IMG — landscape photo,
-  PPT — slide/chart, SCN — page crossed by a scanning beam.
-  ≤ 32 px use a simplified drawing (fewer, thicker marks).
+  On it each app shows its tool, not a generic sheet: PDF — tilted page with a signature and a red seal, DOC — fountain-pen
+  nib over text lines, XLS — panel with bars and a trend line, IMG — two photos and a sparkle, PPT — screen on a tripod,
+  SCN — page coming out of a dark scanner over a glowing beam. Glyphs are drawn on a 100-unit grid (`path()` accepts a
+  small SVG subset) and shadows scale with the output size. ≤ 32 px use a silhouette-only drawing.
 - Dark mode: only semantic colours (`labelColor`, `separatorColor`, `controlAccentColor` …) in Kit42 drawing; layer
   colours (`cgColor`) are resolved again in `viewDidChangeEffectiveAppearance`. Paper-like things (stamp tiles,
   document pages) stay white on purpose.
@@ -588,6 +605,15 @@ documented by the app: PPT42 uses ⇧⌘P for Play from Current Slide and remove
 - Colours are never big wells: icon + colour bar, palette in a popover.
 - Thumbnails (PDF42 sidebar, IMG42 filmstrip): one centred column in sidebars; selection is an accent outline around
   the page or picture, never a filled cell.
+- Inspector/panel sections start with a bold 13 pt sentence-case header (no grey capitals); field labels carry no
+  trailing colon (keys may keep it, the panel strips it). PPT42 picks layouts from thumbnails in the layout menu,
+  steps transition duration with a stepper, and leaves Theme/Slide Size to the Format menu.
+- IMG42 Adjust: histogram (R/G/B/luma, recomputed for the displayed image off the main thread), groups Tone / Colour /
+  Detail each with a reset button, editable value fields, and sliders whose accent fill runs from zero (bipolar) or
+  from the minimum. Untouched values are drawn muted.
+- SCN42 settings: preset summary line under the preset ("300 dpi · Colour · A4"), sentence-case section headers,
+  Scan as the only prominent button and Overview as a link beside the hint.
+- PDF42 page thumbnails follow the sidebar width (104–240 pt boxes, rendered at up to 360×460 px).
 - Segmented tab bars use either all text or all icons with translated tooltips (PPT42 inspector uses icons because
   five translated text labels do not fit its 290 pt width). Check intrinsic label widths across all 20 languages;
   long translations must not be clipped to the English width.

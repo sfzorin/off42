@@ -1,9 +1,11 @@
 // Draws AppIcon.iconset (16…1024 px) for a Suite42 app, macOS 11+ style.
 // usage: swift make_icon.swift <out-dir> <PDF42|DOC42|XLS42|IMG42|PPT42|SCN42> [preview.png]
 //
-// Family look: a coloured squircle (Apple icon grid: 824/1024 body, 100 px margins, soft drop shadow)
-// carrying a white document sheet with a folded corner; the sheet shows what the app is about.
-// Sizes ≤ 32 px use a simplified drawing with fewer, thicker marks so they stay recognisable.
+// Family look: a coloured squircle (Apple icon grid: 824/1024 body, 100 px margins, soft drop shadow). Each app
+// shows its tool rather than a generic file sheet: PDF42 a signed sheet with a seal, DOC42 a fountain-pen nib,
+// XLS42 a table with a chart, IMG42 a photograph, PPT42 a screen on a tripod, SCN42 a page leaving a scanner.
+// Glyphs are drawn in a 100×100, y-down space (the design mockups' SVG coordinates) mapped onto the body.
+// Sizes ≤ 32 px keep only each object's silhouette with thicker marks.
 import AppKit
 
 let args = CommandLine.arguments
@@ -14,16 +16,19 @@ func rgb(_ hex: Int, _ a: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: a)
 }
 
-/// Background gradient (top, bottom) and the mark colour on the sheet.
-let palette: [String: (top: NSColor, bottom: NSColor, mark: NSColor)] = [
-    "PDF42": (rgb(0xFF6A5C), rgb(0xD81E35), rgb(0xE2283A)),
-    "DOC42": (rgb(0x4FA3FF), rgb(0x1659D6), rgb(0x1E63E0)),
-    "XLS42": (rgb(0x3FD486), rgb(0x0E8A4A), rgb(0x12924F)),
-    "IMG42": (rgb(0xB57CFF), rgb(0x6A2BD9), rgb(0x7A3BE6)),
-    "PPT42": (rgb(0xFFB547), rgb(0xE5671A), rgb(0xEC6F1C)),
-    "SCN42": (rgb(0x3FD8E0), rgb(0x0B8FA6), rgb(0x0FA3B8)),
+/// Background gradient (top, bottom).
+let palette: [String: (top: NSColor, bottom: NSColor)] = [
+    "PDF42": (rgb(0xFF6A5C), rgb(0xD81E35)),
+    "DOC42": (rgb(0x4FA3FF), rgb(0x1659D6)),
+    "XLS42": (rgb(0x3FD486), rgb(0x0E8A4A)),
+    "IMG42": (rgb(0xB57CFF), rgb(0x6A2BD9)),
+    "PPT42": (rgb(0xFFB547), rgb(0xE5671A)),
+    "SCN42": (rgb(0x3FD8E0), rgb(0x0B8FA6)),
 ]
 guard let colors = palette[app] else { fatalError("unknown app \(app)") }
+
+/// Output pixels per 1024-unit; shadows are specified in device space, so they are scaled by hand.
+var deviceScale: CGFloat = 1
 
 /// Superellipse (n = 5) — close to Apple's continuous-corner icon shape.
 func squircle(_ r: NSRect) -> NSBezierPath {
@@ -40,31 +45,101 @@ func squircle(_ r: NSRect) -> NSBezierPath {
     return p
 }
 
-func rounded(_ r: NSRect, _ radius: CGFloat) -> NSBezierPath { NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius) }
-
+/// `blur` and `dy` are in 1024-unit icon space; dy < 0 casts downwards.
 func withShadow(_ color: NSColor, blur: CGFloat, dy: CGFloat, _ draw: () -> Void) {
     NSGraphicsContext.saveGraphicsState()
     let sh = NSShadow()
     sh.shadowColor = color
-    sh.shadowBlurRadius = blur
-    sh.shadowOffset = NSSize(width: 0, height: dy)
+    sh.shadowBlurRadius = blur * deviceScale
+    sh.shadowOffset = NSSize(width: 0, height: dy * deviceScale)
     sh.set()
     draw()
     NSGraphicsContext.restoreGraphicsState()
 }
 
-/// Sheet outline with the top-right corner cut for the fold.
-func sheetPath(_ r: NSRect, fold: CGFloat, radius: CGFloat) -> NSBezierPath {
+// MARK: - Glyph space (100×100, y down)
+
+func rr(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> NSBezierPath {
+    NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: r, yRadius: r)
+}
+
+func circle(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat) -> NSBezierPath {
+    NSBezierPath(ovalIn: NSRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+}
+
+/// Absolute SVG path data: M, L, H, V, C and Z.
+func path(_ d: String) -> NSBezierPath {
     let p = NSBezierPath()
-    p.move(to: NSPoint(x: r.minX + radius, y: r.minY))
-    p.line(to: NSPoint(x: r.maxX - radius, y: r.minY))
-    p.appendArc(withCenter: NSPoint(x: r.maxX - radius, y: r.minY + radius), radius: radius, startAngle: 270, endAngle: 360)
-    p.line(to: NSPoint(x: r.maxX, y: r.maxY - fold))
-    p.line(to: NSPoint(x: r.maxX - fold, y: r.maxY))
-    p.line(to: NSPoint(x: r.minX + radius, y: r.maxY))
-    p.appendArc(withCenter: NSPoint(x: r.minX + radius, y: r.maxY - radius), radius: radius, startAngle: 90, endAngle: 180)
-    p.line(to: NSPoint(x: r.minX, y: r.minY + radius))
-    p.appendArc(withCenter: NSPoint(x: r.minX + radius, y: r.minY + radius), radius: radius, startAngle: 180, endAngle: 270)
+    var tokens: [String] = []
+    var number = ""
+    for ch in d {
+        if ch.isLetter { if !number.isEmpty { tokens.append(number); number = "" }; tokens.append(String(ch)) }
+        else if ch == " " || ch == "," { if !number.isEmpty { tokens.append(number); number = "" } }
+        else if ch == "-" && !number.isEmpty { tokens.append(number); number = "-" }
+        else { number.append(ch) }
+    }
+    if !number.isEmpty { tokens.append(number) }
+    var i = 0, command = "M", current = NSPoint.zero
+    func next() -> CGFloat { defer { i += 1 }; return CGFloat(Double(tokens[i])!) }
+    while i < tokens.count {
+        if tokens[i].first!.isLetter { command = tokens[i]; i += 1; if command == "Z" { p.close(); continue } }
+        switch command {
+        case "M": current = NSPoint(x: next(), y: next()); p.move(to: current); command = "L"
+        case "L": current = NSPoint(x: next(), y: next()); p.line(to: current)
+        case "H": current = NSPoint(x: next(), y: current.y); p.line(to: current)
+        case "V": current = NSPoint(x: current.x, y: next()); p.line(to: current)
+        case "C":
+            let c1 = NSPoint(x: next(), y: next()), c2 = NSPoint(x: next(), y: next())
+            current = NSPoint(x: next(), y: next())
+            p.curve(to: current, controlPoint1: c1, controlPoint2: c2)
+        default: fatalError("unsupported path command \(command)")
+        }
+    }
+    return p
+}
+
+func fill(_ p: NSBezierPath, _ color: NSColor) { color.setFill(); p.fill() }
+
+func stroke(_ p: NSBezierPath, _ color: NSColor, _ width: CGFloat) {
+    p.lineWidth = width
+    p.lineCapStyle = .round
+    p.lineJoinStyle = .round
+    color.setStroke()
+    p.stroke()
+}
+
+/// Fills with a soft drop shadow (icon-space units, scaled to glyph space).
+func lifted(_ p: NSBezierPath, _ color: NSColor, alpha: CGFloat = 0.26) {
+    withShadow(NSColor.black.withAlphaComponent(alpha), blur: 26, dy: -10) { fill(p, color) }
+}
+
+/// Rotates clockwise by `degrees` around (cx, cy), like SVG `rotate()`.
+func rotated(_ degrees: CGFloat, _ cx: CGFloat, _ cy: CGFloat, _ draw: () -> Void) {
+    NSGraphicsContext.saveGraphicsState()
+    let t = NSAffineTransform()
+    t.translateX(by: cx, yBy: cy)
+    t.rotate(byDegrees: degrees)
+    t.translateX(by: -cx, yBy: -cy)
+    t.concat()
+    draw()
+    NSGraphicsContext.restoreGraphicsState()
+}
+
+func clipped(_ clip: NSBezierPath, _ draw: () -> Void) {
+    NSGraphicsContext.saveGraphicsState()
+    clip.addClip()
+    draw()
+    NSGraphicsContext.restoreGraphicsState()
+}
+
+func star(_ cx: CGFloat, _ cy: CGFloat, outer: CGFloat, inner: CGFloat, points: Int) -> NSBezierPath {
+    let p = NSBezierPath()
+    for k in 0..<(points * 2) {
+        let r = k % 2 == 0 ? outer : inner
+        let a = -CGFloat.pi / 2 + CGFloat(k) * .pi / CGFloat(points)
+        let pt = NSPoint(x: cx + r * cos(a), y: cy + r * sin(a))
+        k == 0 ? p.move(to: pt) : p.line(to: pt)
+    }
     p.close()
     return p
 }
@@ -72,222 +147,143 @@ func sheetPath(_ r: NSRect, fold: CGFloat, radius: CGFloat) -> NSBezierPath {
 /// Draws in a 1024×1024 coordinate space (origin bottom-left).
 func drawIcon(small: Bool) {
     // Body
-    let body = squircle(NSRect(x: 100, y: 100, width: 824, height: 824))
+    let bodyRect = NSRect(x: 100, y: 100, width: 824, height: 824)
+    let body = squircle(bodyRect)
     withShadow(NSColor.black.withAlphaComponent(0.28), blur: 28, dy: -12) {
         colors.bottom.setFill()
         body.fill()
     }
     NSGraphicsContext.saveGraphicsState()
     body.addClip()
-    NSGradient(starting: colors.top, ending: colors.bottom)!.draw(in: NSRect(x: 100, y: 100, width: 824, height: 824), angle: -90)
+    NSGradient(starting: colors.top, ending: colors.bottom)!.draw(in: bodyRect, angle: -90)
     // Soft top light
     NSGradient(colors: [NSColor.white.withAlphaComponent(0.22), NSColor.white.withAlphaComponent(0)])!
         .draw(in: NSRect(x: 100, y: 560, width: 824, height: 364), angle: -90)
+
+    // Glyph space: (0, 0) top-left of the body, 100 units across, y down.
+    let t = NSAffineTransform()
+    t.translateX(by: bodyRect.minX, yBy: bodyRect.maxY)
+    t.scaleX(by: bodyRect.width / 100, yBy: -bodyRect.height / 100)
+    t.concat()
+    drawGlyph(small: small)
     NSGraphicsContext.restoreGraphicsState()
+
     NSColor.white.withAlphaComponent(0.18).setStroke()
     body.lineWidth = 4
     body.stroke()
+}
 
-    // Sheet
-    let sheet = small ? NSRect(x: 262, y: 196, width: 500, height: 632) : NSRect(x: 282, y: 206, width: 460, height: 612)
-    let fold: CGFloat = small ? 150 : 132
-    let outline = sheetPath(sheet, fold: fold, radius: small ? 30 : 26)
-    withShadow(NSColor.black.withAlphaComponent(0.30), blur: 34, dy: -14) {
-        NSColor.white.setFill()
-        outline.fill()
-    }
-    NSGraphicsContext.saveGraphicsState()
-    outline.addClip()
-    NSGradient(starting: .white, ending: rgb(0xEEF0F4))!.draw(in: sheet, angle: -90)
-    NSGraphicsContext.restoreGraphicsState()
-
-    // Folded corner
-    let corner = NSBezierPath()
-    corner.move(to: NSPoint(x: sheet.maxX - fold, y: sheet.maxY))
-    corner.line(to: NSPoint(x: sheet.maxX - fold, y: sheet.maxY - fold + 18))
-    corner.curve(to: NSPoint(x: sheet.maxX - fold + 18, y: sheet.maxY - fold),
-                 controlPoint1: NSPoint(x: sheet.maxX - fold, y: sheet.maxY - fold + 8), controlPoint2: NSPoint(x: sheet.maxX - fold + 8, y: sheet.maxY - fold))
-    corner.line(to: NSPoint(x: sheet.maxX, y: sheet.maxY - fold))
-    corner.close()
-    withShadow(NSColor.black.withAlphaComponent(0.22), blur: 14, dy: -6) {
-        rgb(0xD9DDE5).setFill()
-        corner.fill()
-    }
-    NSGradient(starting: rgb(0xF7F8FA), ending: rgb(0xCDD2DC))!.draw(in: corner, angle: -45)
-
-    // Content area of the sheet
-    let inner = NSRect(x: sheet.minX + 56, y: sheet.minY + 60, width: sheet.width - 112, height: sheet.height - 120 - fold * 0.35)
-    let gray = rgb(0xC3C8D2)
-    let mark = colors.mark
-
+func drawGlyph(small: Bool) {
+    let white = NSColor.white
     switch app {
     case "PDF42":
-        // Text lines above a red "PDF" label.
-        let lines = small ? 2 : 4
-        for i in 0..<lines {
-            let w = inner.width * (i == lines - 1 ? 0.55 : (i == 0 ? 0.62 : 1)) * (small ? 1 : 1)
-            let h: CGFloat = small ? 34 : 22
-            let y = inner.maxY - CGFloat(i) * (small ? 70 : 50) - h - (small ? 10 : 0)
-            gray.setFill()
-            rounded(NSRect(x: inner.minX, y: y, width: i == 0 ? w * (small ? 1 : 0.7) : w, height: h), h / 2).fill()
+        // A signed sheet, tilted, with a round seal overlapping its corner.
+        let ink = rgb(0xB3122A)
+        rotated(-6, 50, 50) {
+            lifted(rr(22, 14, 52, 68, 5), white)
+            guard !small else { return }
+            fill(rr(29, 23, 30, 4, 2), rgb(0xF0C9CD))
+            for (y, w) in [(31.0, 38.0), (37, 34), (43, 36)] { fill(rr(29, CGFloat(y), CGFloat(w), 3, 1.5), rgb(0xEEDDE0)) }
+            stroke(path("M28 66 C32 54 37 70 42 60 C45 54 47 66 52 61"), rgb(0x1F3D94), 2.6)
         }
-        // Small sizes keep the label inside the sheet so the white edge separates it from the red body.
-        let label = small ? NSRect(x: sheet.minX + 44, y: sheet.minY + 64, width: sheet.width - 88, height: 250)
-            : NSRect(x: sheet.minX - 34, y: sheet.minY + 88, width: sheet.width + 68, height: 196)
-        withShadow(NSColor.black.withAlphaComponent(0.25), blur: 16, dy: -6) {
-            mark.setFill()
-            rounded(label, small ? 44 : 36).fill()
-        }
-        NSGradient(starting: rgb(0xFF5A4E), ending: rgb(0xCC1730))!.draw(in: rounded(label, small ? 44 : 36), angle: -90)
-        if !small {
-            let font = NSFont.systemFont(ofSize: 150, weight: .heavy)
-            let text = NSAttributedString(string: "PDF", attributes: [.font: font, .foregroundColor: NSColor.white, .kern: 6])
-            let sz = text.size()
-            text.draw(at: NSPoint(x: label.midX - sz.width / 2 + 3, y: label.midY - sz.height / 2 + 4))
+        if small {
+            stroke(circle(66, 66, 16), ink, 6)
         } else {
-            NSColor.white.setFill()
-            rounded(NSRect(x: label.minX + 60, y: label.midY - 26, width: label.width - 120, height: 52), 26).fill()
+            fill(circle(66, 66, 16), white.withAlphaComponent(0.15))
+            stroke(circle(66, 66, 16), ink, 3.4)
+            stroke(circle(66, 66, 10.5), ink, 1.4)
+            fill(star(66, 66.4, outer: 6, inner: 2.6, points: 5), ink)
         }
 
     case "DOC42":
-        // Heading bar and paragraphs of text lines.
-        let lineH: CGFloat = small ? 40 : 22
-        let gap: CGFloat = small ? 82 : 44
-        var y = inner.maxY - (small ? 40 : 34)
-        mark.setFill()
-        rounded(NSRect(x: inner.minX, y: y, width: inner.width * 0.62, height: small ? 52 : 34), small ? 26 : 17).fill()
-        y -= small ? 100 : 74
-        let widths: [CGFloat] = small ? [1, 1, 0.7, 1] : [1, 1, 0.92, 0.6, 0, 1, 0.96, 1, 0.7]
-        for w in widths {
-            if w > 0 {
-                (small ? rgb(0x8FA6C9) : rgb(0xA9B8CF)).setFill()
-                rounded(NSRect(x: inner.minX, y: y, width: inner.width * w, height: lineH), lineH / 2).fill()
-            }
-            y -= gap
+        // A fountain-pen nib over a few faint lines, finishing a handwritten stroke.
+        if !small {
+            for (y, w) in [(22.0, 34.0), (30, 26), (38, 30)] { fill(rr(16, CGFloat(y), CGFloat(w), 3, 1.5), white.withAlphaComponent(0.28)) }
         }
+        let nibBlue = rgb(0x2C6FE0)
+        rotated(38, 52, 48) {
+            let nib = path("M52 10 C65 26 72 42 68 57 L60 70 L52 86 L44 70 L36 57 C32 42 39 26 52 10 Z")
+            withShadow(NSColor.black.withAlphaComponent(0.25), blur: 22, dy: -9) { fill(nib, white) }
+            if small {
+                fill(circle(52, 46, 6), nibBlue)
+                return
+            }
+            clipped(nib) { NSGradient(starting: white, ending: rgb(0xE3EBF8))!.draw(in: NSRect(x: 30, y: 10, width: 44, height: 76), angle: 0) }
+            stroke(path("M52 48 L52 84"), nibBlue, 2.4)
+            fill(circle(52, 46, 4.2), nibBlue)
+        }
+        if !small { stroke(path("M14 84 C24 78 32 86 42 80 C48 77 52 82 58 80"), white.withAlphaComponent(0.85), 3) }
 
     case "XLS42":
-        // Grid with a coloured header row and first column.
-        let rows = small ? 4 : 6, cols = small ? 2 : 3
-        let grid = NSRect(x: inner.minX - 10, y: inner.minY + 8, width: inner.width + 20, height: inner.height - 30)
-        let rh = grid.height / CGFloat(rows), cw = grid.width / CGFloat(cols)
-        mark.withAlphaComponent(0.14).setFill()
-        NSRect(x: grid.minX, y: grid.minY, width: cw, height: grid.height).fill()
-        mark.setFill()
-        rounded(NSRect(x: grid.minX, y: grid.maxY - rh, width: grid.width, height: rh), small ? 18 : 12).fill()
-        NSRect(x: grid.minX, y: grid.maxY - rh, width: grid.width, height: rh / 2).fill()
-        mark.withAlphaComponent(0.55).setStroke()
-        let lines = NSBezierPath()
-        lines.lineWidth = small ? 16 : 7
-        for r in 1..<rows { lines.move(to: NSPoint(x: grid.minX, y: grid.minY + CGFloat(r) * rh)); lines.line(to: NSPoint(x: grid.maxX, y: grid.minY + CGFloat(r) * rh)) }
-        for c in 1..<cols { lines.move(to: NSPoint(x: grid.minX + CGFloat(c) * cw, y: grid.minY)); lines.line(to: NSPoint(x: grid.minX + CGFloat(c) * cw, y: grid.maxY - rh)) }
-        lines.stroke()
-        let frame = rounded(grid, small ? 18 : 12)
-        frame.lineWidth = small ? 16 : 7
-        frame.stroke()
+        // A table whose numbers rise into a bar chart.
+        let panel = rr(17, 19, 66, 62, 8)
+        lifted(panel, white)
         if !small {
-            // A few values in the cells
-            rgb(0x6E8F7C).setFill()
-            for r in 0..<(rows - 1) {
-                for c in 1..<cols where (r + c) % 3 != 0 {
-                    let w = cw * (0.35 + CGFloat((r * 7 + c * 3) % 4) * 0.1)
-                    rounded(NSRect(x: grid.minX + CGFloat(c + 1) * cw - w - 22, y: grid.minY + CGFloat(r) * rh + rh / 2 - 9, width: w, height: 18), 9).fill()
-                }
+            clipped(panel) {
+                fill(NSBezierPath(rect: NSRect(x: 17, y: 19, width: 66, height: 13)), rgb(0xD5F3E2))
+                stroke(path("M39 32 V81 M61 32 V81"), rgb(0xE6F2EA), 1.2)
             }
         }
+        let bars: [(CGFloat, CGFloat, CGFloat, Int)] = small
+            ? [(25, 56, 18, 0x13A35A), (44, 45, 29, 0x13A35A), (63, 34, 40, 0x0E8A4A)]
+            : [(25, 58, 16, 0x13A35A), (45, 47, 27, 0x13A35A), (65, 37, 37, 0x0E8A4A)]
+        for (x, y, h, c) in bars { fill(rr(x, y, small ? 12 : 10, h, 2), rgb(c)) }
+        if !small { stroke(path("M30 52 L50 41 L70 31"), rgb(0xF2A93B), 2.6) }
 
     case "PPT42":
-        // A slide (landscape, orange title bar) with a bar chart, and a pie under it.
-        let slide = NSRect(x: inner.minX - 18, y: inner.maxY - (small ? 300 : 262), width: inner.width + 36, height: small ? 290 : 248)
-        let slidePath = rounded(slide, small ? 26 : 18)
-        rgb(0xFFF3E6).setFill()
-        slidePath.fill()
-        mark.setStroke()
-        slidePath.lineWidth = small ? 16 : 8
-        slidePath.stroke()
-        // Title bar
-        mark.setFill()
-        rounded(NSRect(x: slide.minX + (small ? 40 : 34), y: slide.maxY - (small ? 82 : 62), width: slide.width * 0.5, height: small ? 36 : 24), small ? 18 : 12).fill()
-        // Bars
-        let heights: [CGFloat] = small ? [0.35, 0.7] : [0.3, 0.55, 0.42, 0.8]
-        let base = slide.minY + (small ? 36 : 30)
-        let maxH = slide.height - (small ? 140 : 112)
-        let bw: CGFloat = small ? 70 : 42
-        let gap = (slide.width - (small ? 80 : 68) - bw * CGFloat(heights.count)) / CGFloat(max(1, heights.count - 1))
-        for (i, h) in heights.enumerated() {
-            (i == heights.count - 1 ? mark : rgb(0xF5A25A)).setFill()
-            rounded(NSRect(x: slide.minX + (small ? 40 : 34) + CGFloat(i) * (bw + gap), y: base, width: bw, height: maxH * h), small ? 10 : 7).fill()
+        // A presentation screen on a tripod, showing a pie and bars.
+        let accent = rgb(0xE5671A)
+        if !small { lifted(rr(13, 16, 74, 6, 3), rgb(0xFFF3E2), alpha: 0.2) }
+        lifted(small ? rr(15, 18, 70, 44, 3) : rr(17, 20, 66, 42, 3), white)
+        if small {
+            fill(circle(38, 40, 12), accent)
+        } else {
+            fill(circle(36, 41, 11), rgb(0xFCE3CF))
+            let wedge = NSBezierPath()
+            wedge.move(to: NSPoint(x: 36, y: 41))
+            wedge.appendArc(withCenter: NSPoint(x: 36, y: 41), radius: 11, startAngle: -90, endAngle: 17, clockwise: false)
+            wedge.close()
+            fill(wedge, accent)
+            fill(rr(54, 44, 6, 11, 1.5), rgb(0xF4A259))
+            fill(rr(63, 37, 6, 18, 1.5), accent)
+            fill(rr(72, 30, 6, 25, 1.5), rgb(0xC9520F))
         }
-        // Pie and legend lines below the slide
-        let pieR: CGFloat = small ? 78 : 64
-        let pieCenter = NSPoint(x: inner.minX + pieR + 4, y: slide.minY - (small ? 40 : 46) - pieR)
-        rgb(0xF5A25A).setFill()
-        NSBezierPath(ovalIn: NSRect(x: pieCenter.x - pieR, y: pieCenter.y - pieR, width: pieR * 2, height: pieR * 2)).fill()
-        let wedge = NSBezierPath()
-        wedge.move(to: pieCenter)
-        wedge.appendArc(withCenter: pieCenter, radius: pieR, startAngle: 90, endAngle: -30, clockwise: true)
-        wedge.close()
-        mark.setFill()
-        wedge.fill()
-        if !small {
-            gray.setFill()
-            for i in 0..<3 {
-                rounded(NSRect(x: pieCenter.x + pieR + 36, y: pieCenter.y + 34 - CGFloat(i) * 42, width: inner.width - pieR * 2 - 40 - CGFloat(i) * 30, height: 20), 10).fill()
-            }
-        }
+        stroke(path("M50 62 V72 M50 72 L37 87 M50 72 L63 87"), white, small ? 7 : 4)
+
     case "SCN42":
-        // Text lines being read by a glowing scan beam; the lines above the beam are already "scanned" (tinted).
-        let lineH: CGFloat = small ? 40 : 22
-        let gap: CGFloat = small ? 84 : 46
-        let beamY = inner.minY + inner.height * (small ? 0.40 : 0.38)
-        var y = inner.maxY - (small ? 40 : 30)
-        let widths: [CGFloat] = small ? [0.62, 1, 0.8, 1, 0.7] : [0.6, 1, 0.94, 0.72, 1, 0.9, 1, 0.66, 0.85]
-        for w in widths where y > inner.minY - 10 {
-            (y > beamY ? rgb(0x7FC9D4) : rgb(0xC3C8D2)).setFill()
-            rounded(NSRect(x: inner.minX, y: y, width: inner.width * w, height: lineH), lineH / 2).fill()
-            y -= gap
+        // A page leaving a dark scanner through a glowing slot.
+        lifted(rr(26, 12, 48, 48, 4), white)
+        if !small {
+            fill(rr(32, 20, 26, 4, 2), rgb(0x7FD3DC))
+            for (y, w) in [(28.0, 36.0), (34, 32), (40, 34)] { fill(rr(32, CGFloat(y), CGFloat(w), 3, 1.5), rgb(0xCDEBEF)) }
         }
-        // Light trail above the beam.
-        NSGraphicsContext.saveGraphicsState()
-        outline.addClip()
-        NSGradient(colors: [mark.withAlphaComponent(0), mark.withAlphaComponent(0.28)])!
-            .draw(in: NSRect(x: sheet.minX, y: beamY, width: sheet.width, height: small ? 170 : 210), angle: -90)
-        NSGraphicsContext.restoreGraphicsState()
-        // The beam reaches past the sheet edges like a scanner carriage.
-        let beam = NSRect(x: sheet.minX - (small ? 40 : 52), y: beamY - (small ? 26 : 16), width: sheet.width + (small ? 80 : 104), height: small ? 52 : 32)
-        withShadow(rgb(0x5FF4FF, 0.9), blur: small ? 18 : 30, dy: 0) {
-            rgb(0x2FE6F2).setFill()
-            rounded(beam, beam.height / 2).fill()
+        let scanner = rr(13, 54, 74, 28, 8)
+        withShadow(NSColor.black.withAlphaComponent(0.3), blur: 24, dy: -10) { fill(scanner, rgb(0x0D3A47)) }
+        if !small {
+            clipped(scanner) { NSGradient(starting: rgb(0x175062), ending: rgb(0x0A2E39))!.draw(in: NSRect(x: 13, y: 54, width: 74, height: 28), angle: 90) }
+            fill(rr(19, 60, 62, 3, 1.5), rgb(0x1E5766))
+            fill(circle(76, 73, 2.6), rgb(0x5CF2A0))
+            withShadow(rgb(0x7FF7FF, 0.95), blur: 40, dy: 0) { fill(rr(9, 49, 82, 6, 3), rgb(0xA6FCFF)) }
+            fill(rr(9, 50, 82, 4, 2), rgb(0xE9FFFF))
+        } else {
+            fill(rr(9, 48, 82, 8, 4), rgb(0xE9FFFF))
         }
-        NSGradient(starting: rgb(0xB8FBFF), ending: rgb(0x14BFD3))!.draw(in: rounded(beam, beam.height / 2), angle: -90)
 
     default: // IMG42
-        // Landscape photo: sky, sun, two mountains.
-        let photo = NSRect(x: inner.minX - 16, y: inner.minY + (small ? 10 : 40), width: inner.width + 32, height: inner.height - (small ? 20 : 60))
-        let frame = rounded(photo, small ? 30 : 22)
-        NSGraphicsContext.saveGraphicsState()
-        frame.addClip()
-        NSGradient(starting: rgb(0xD9C6FF), ending: rgb(0x9C6CF5))!.draw(in: photo, angle: -90)
-        rgb(0xFFD35A).setFill()
-        let sunR = photo.width * (small ? 0.16 : 0.13)
-        NSBezierPath(ovalIn: NSRect(x: photo.maxX - photo.width * 0.32 - sunR, y: photo.maxY - photo.height * 0.3 - sunR, width: sunR * 2, height: sunR * 2)).fill()
-        let back = NSBezierPath()
-        back.move(to: NSPoint(x: photo.minX + photo.width * 0.25, y: photo.minY))
-        back.line(to: NSPoint(x: photo.minX + photo.width * 0.66, y: photo.minY + photo.height * 0.62))
-        back.line(to: NSPoint(x: photo.maxX + 40, y: photo.minY + photo.height * 0.18))
-        back.line(to: NSPoint(x: photo.maxX + 40, y: photo.minY))
-        back.close()
-        rgb(0x7B45DB).setFill()
-        back.fill()
-        let front = NSBezierPath()
-        front.move(to: NSPoint(x: photo.minX - 40, y: photo.minY))
-        front.line(to: NSPoint(x: photo.minX - 40, y: photo.minY + photo.height * 0.22))
-        front.line(to: NSPoint(x: photo.minX + photo.width * 0.32, y: photo.minY + photo.height * 0.56))
-        front.line(to: NSPoint(x: photo.minX + photo.width * 0.78, y: photo.minY))
-        front.close()
-        rgb(0x5A23B8).setFill()
-        front.fill()
-        NSGraphicsContext.restoreGraphicsState()
+        // A photograph on top of another, with a sparkle for editing.
+        if !small { rotated(9, 54, 45) { fill(rr(26, 20, 56, 50, 5), white.withAlphaComponent(0.45)) } }
+        rotated(-6, 48, 52) {
+            lifted(rr(18, 26, 60, 54, 5), white)
+            let inner = small ? rr(18, 26, 60, 54, 5) : rr(23, 31, 50, 38, 2.5)
+            clipped(inner) {
+                if !small { NSGradient(starting: rgb(0xC9B0FF), ending: rgb(0xF4ECFF))!.draw(in: NSRect(x: 23, y: 31, width: 50, height: 38), angle: 90) }
+                fill(circle(61, 40, small ? 7 : 5), rgb(0xFFC23C))
+                let bottom: CGFloat = small ? 80 : 69
+                fill(path("M23 \(bottom) L38 49 L48 60 L56 52 L73 \(bottom) Z"), rgb(0x7B3FE4))
+                if !small { fill(path("M23 69 L38 49 L44 56 L33 69 Z"), rgb(0x5A23C2)) }
+            }
+        }
+        if !small { fill(star(80, 23, outer: 9, inner: 2.4, points: 4), white) }
     }
 }
 
@@ -301,6 +297,7 @@ func render(_ px: Int) -> NSBitmapImageRep {
     ctx.imageInterpolation = .high
     let t = NSAffineTransform()
     t.scale(by: CGFloat(px) / 1024)
+    deviceScale = CGFloat(px) / 1024
     t.concat()
     drawIcon(small: px <= 32)
     NSGraphicsContext.restoreGraphicsState()

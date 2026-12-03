@@ -626,6 +626,11 @@ The capabilities below describe the current source. The regression scenarios bel
   supported in headers/footers target that editor; drop caps are available only in the body.
 - Links (⌘K: insert, edit, remove; saved in docx/odt/rtf/md/html), special characters, Paragraph dialog (indents, spacing,
   exact line height), Clone Formatting (⌥⌘C; double-click keeps it on), Statistics (document and selection).
+- Format panel (⌥⌘I, toolbar Format button, View › Format Panel): the third page of the right-hand side panel, beside
+  Styles and Navigator. Paragraph: alignment, line spacing (single, 1.15, 1.5, double), spacing before/after in points
+  and left/right/first-line indents in centimetres, each with a stepper; Paragraph… opens the full dialog. Page:
+  portrait/landscape, margin presets (Custom Margins… opens Document Setup) and one to three columns. Each change is one
+  undo step; fields that were not edited create none. The format bar no longer carries margins, orientation and columns.
 - Styles panel (⌘T or F11, also Format › Styles): paragraph styles (Body, Title, Heading 1–6, Quote, List, Caption,
   TOC 1–3, Footnote, custom) and character styles (Emphasis, Strong, Code, custom), each shown in its look; click to
   apply; New Style from Selection, Update Style to Match Selection, Modify Style (font, size, bold/italic/underline,
@@ -703,9 +708,9 @@ The capabilities below describe the current source. The regression scenarios bel
 - Panels (View menu, each with a check mark; state remembered): Markup Toolbar ⇧⌘A, Filmstrip ⌥⌘F (lazy cached
   thumbnails, click to jump), Info Panel ⌘I (file, dimensions, format, colour profile, camera, lens, exposure, ISO,
   GPS with Show in Maps, all EXIF/IPTC/TIFF fields in a collapsible All Metadata section), Adjust Colour ⌥⌘C, Hide All Panels ⇧⌘\.
-- Toolbar like Preview's: Previous/Next · Zoom − 1:1 + · Highlight ▾ (colour) · Remove Background, Rotate · Markup ·
+- Toolbar like Preview's: Previous/Next · Zoom − 1:1 + · Highlight ▾ (colour) · Rotate ← → · Markup ·
   Adjust · Info · Share · Search (Live Text: words are recognised with Vision and highlighted, Return goes to the next
-  match; Edit › Copy Text in Image ⇧⌘C).
+  match; Edit › Copy Text in Image ⇧⌘C). Remove Background is in the Image menu and in Customize Toolbar.
 - Live Text like Preview (VisionKit): text in the image is recognised in the background when it is shown (cached per
   image; Russian, English, Turkish and your preferred languages, plus automatic detection) and can be selected with the
   mouse while viewing or in the Select tool — I-beam over text, drag across words and lines (rotated text too),
@@ -729,8 +734,9 @@ The capabilities below describe the current source. The regression scenarios bel
   edge inside the stroke — colour edges across the band, a two-region fit and Vision's subject mask, joined into one
   closed path by dynamic programming. Then Crop / Delete / Copy / Invert as with any selection. Excessive or invalid
   strokes are rejected; contour resampling is bounded to 20,000 points.
-- Adjust panel (Core Image, live, non-destructive): exposure, brightness, contrast, highlights, shadows, saturation,
-  vibrance, temperature, tint, sharpness, vignette; looks (Black & White, Noir, Sepia, Invert); Auto Enhance; double-click
+- Adjust panel (Core Image, live, non-destructive) with a histogram of the displayed image, grouped into Tone (exposure,
+  brightness, contrast, highlights, shadows), Colour (saturation, vibrance, temperature, tint) and Detail (sharpness,
+  vignette), each group with its own reset button; values can be typed (comma or point); sliders fill from zero; looks (Black & White, Noir, Sepia, Invert); Auto Enhance; double-click
   a slider resets it; hold Show Original to compare; Reset All. One undo step per slider drag; keyboard/accessibility
   changes also create undoable edits. Both positive and negative Highlights values affect rendered pixels.
 - Image: Rotate ⌘L / ⌘R and Flip — untouched JPEG/HEIC/PNG/TIFF files get a new orientation tag (no re-encoding, undoable);
@@ -814,7 +820,8 @@ The capabilities below describe the current source. The regression scenarios bel
 - Editing like Impress/Keynote: thumbnails sidebar, New Slide with a layout picker, canvas with zoom, handles to move /
   resize / rotate with snapping guides, align/distribute, arrange, group, copy/paste, drag & drop of images; text in
   place with the format bar (formatting while editing is its own undo step); tables; Inspector (⌥⌘I) with Slide,
-  Shape, Text, Animation and Comments tabs; six built-in themes; Outline, Slide Sorter and Notes Page views; Find and
+  Shape, Text, Animation and Comments tabs (layouts chosen from thumbnails, transition duration stepper; theme and
+  slide size are in the Format menu); six built-in themes; Outline, Slide Sorter and Notes Page views; Find and
   Replace. Find Next/Previous visits each occurrence in text, individual table cells and notes. Replace All can match
   across formatting runs, preserves surrounding formatting, inherits the first matched character's formatting for the
   replacement, and leaves dynamic fields intact. Individual replacement works in table cells; notes replacement updates
@@ -1018,6 +1025,9 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
   ±2°; round stamps 2–8°, rectangular 0.3–2°), uneven pad pressure, grain, skips and sometimes a faint double
   strike. `PDF42 --mark-samples DIR` writes a sample sheet of every form, style and an imported SVG.
 - Interface language is chosen from 20 native language names on the welcome screen and shared by all apps.
+  The welcome window's first action is the default (Return) and every action shows its keyboard shortcut; recent
+  files show their folder and modification date. App icons show each app's tool (signature and seal, pen nib, chart,
+  photos, presentation screen, scanner).
   Changing it restarts the current app; already running sister apps pick up the choice at their next launch.
   Translations are bundled and work offline. System panels (Print, Save, toolbar items) use the chosen language
   where macOS provides it; Quick Look follows the system language. Arabic text is supported, while document
@@ -1026,7 +1036,15 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
 - Any panel can be hidden: View › Hide All Panels (⇧⌘\\) leaves only the document; View › Show Toolbar (⌥⌘T),
   Show Toolbar Labels (icons only makes the toolbar half as tall) and each app's own bars. Default toolbars carry
   frequent actions only; View › Customize Toolbar offers the rest (for example DOC42's Footnote, Track Changes, Zoom,
-  Print and Export as PDF, SCN42's Overview, Delete and Enhance). In full screen (⌃⌘F) the
+  Print and Export as PDF, PDF42's Print, SCN42's Scan, Overview, Delete and Enhance, IMG42's Remove Background).
+  The format bar is toggled in the View menu (DOC42, XLS42, PPT42); a toolbar button labelled Format always opens a
+  panel (DOC42's Format panel), and PPT42's toolbar keeps a single Inspector button. Toolbars show icons only until
+  View › Show Toolbar Labels is chosen. PDF42 groups Signatures and Stamps, Sign and Verify under one Sign button. XLS42's Sort toolbar button opens a menu
+  with Sort Ascending, Sort Descending and Sort…. SCN42's Scan button lives at the bottom of the settings inspector
+  (⌘B in the menu); a scanner with a single source shows its name as text instead of a one-segment control.
+  Decimal values in editable fields (PPT42 position, size, line width, transition and animation timing; DOC42 page,
+  paragraph, table, image and style measurements) use the macOS region's decimal comma or point; both are accepted when
+  typing. Toolbar layouts saved by earlier versions are reset once to the new defaults. In full screen (⌃⌘F) the
   bars slide in only when the pointer reaches the top edge.
 - PDF42, DOC42, XLS42 and PPT42 use AppKit autosave with a 30-second delay to a backup location. This does not save
   every keystroke immediately. IMG42 and SCN42 (which have no NSDocument) keep a crash-recovery record of unsaved work

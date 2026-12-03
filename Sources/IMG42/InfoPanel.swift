@@ -169,9 +169,8 @@ final class InfoPanelController: NSViewController {
     @discardableResult
     private func section(_ title: String, _ rows: [(String, String)], small: Bool = false) -> NSView? {
         guard !rows.isEmpty else { return nil }
-        let header = NSTextField(labelWithString: title.uppercased())
-        header.font = .systemFont(ofSize: 10, weight: .semibold)
-        header.textColor = .secondaryLabelColor
+        let header = NSTextField(labelWithString: title)
+        header.font = .systemFont(ofSize: 13, weight: .bold)
         stack.addArrangedSubview(header)
         stack.setCustomSpacing(4, after: header)
         if let prev = stack.arrangedSubviews.dropLast().last { stack.setCustomSpacing(16, after: prev) }

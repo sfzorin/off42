@@ -139,9 +139,8 @@ final class CommentsPane: NSStackView {
         replyLabel.font = .systemFont(ofSize: 11)
         replyLabel.textColor = .secondaryLabelColor
         replyLabel.isHidden = true
-        let header = NSTextField(labelWithString: L("COMMENTS"))
-        header.font = .systemFont(ofSize: 11, weight: .semibold)
-        header.textColor = .secondaryLabelColor
+        let header = NSTextField(labelWithString: L("Comments"))
+        header.font = .systemFont(ofSize: 13, weight: .bold)
         setViews([header, list, empty, replyLabel, input, addButton], in: .top)
     }
 

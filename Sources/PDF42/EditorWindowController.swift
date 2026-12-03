@@ -62,8 +62,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         setupContent()
         window.toolbar = toolbarController.toolbar
         toolbarController.searchItem?.visibilityPriority = .high
-        toolbarController.item(for: Cmd.sign)?.visibilityPriority = .low
-        toolbarController.item(for: Cmd.print)?.visibilityPriority = .low
         markupStrip.isShown = false
         window.addTitlebarAccessoryViewController(markupStrip)
         window.setContentSize(Self.windowSize(for: pdf))
@@ -610,7 +608,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         vc.popover = popover
         popover.contentViewController = vc
         popover.behavior = .transient
-        if let item = toolbarController.item(for: Cmd.stamps), window?.toolbar?.isVisible == true {
+        if let item = toolbarController.item(for: Cmd.stamps) ?? toolbarController.item(id: "sign"), window?.toolbar?.isVisible == true {
             popover.show(relativeTo: item)
         } else {
             popover.show(relativeTo: NSRect(x: pdfView.bounds.midX, y: pdfView.bounds.maxY - 20, width: 1, height: 1), of: pdfView, preferredEdge: .minY)

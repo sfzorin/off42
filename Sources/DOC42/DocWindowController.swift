@@ -79,17 +79,12 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
                                                menu: commandMenu([Cmd.alignLeft, Cmd.alignCenter, Cmd.alignRight, Cmd.justify]))
     private lazy var listButton = StripButton(symbol: "list.bullet", toolTip: L("Lists"),
                                               menu: commandMenu([Cmd.bulletList, Cmd.numberedList]))
-    private lazy var marginsButton = StripButton(symbol: "rectangle.center.inset.filled", toolTip: L("Margins"), menu: commandMenu(Cmd.margins))
-    private lazy var orientationButton = StripButton(symbol: "rectangle.landscape.rotate", toolTip: L("Orientation"),
-                                                     menu: commandMenu([Cmd.portrait, Cmd.landscape]))
-    private lazy var columnsButton = StripButton(symbol: "rectangle.split.2x1", toolTip: L("Columns"), menu: commandMenu(Cmd.columns))
     private lazy var formatStrip = ToolStrip([
         .group([.view(stylePopup)]),
         .group([.view(fontPopup), .view(sizeStepper)]),
         .buttons([Cmd.bold, Cmd.italic, Cmd.underline, Cmd.strike]),
         .group([.view(textColorButton), .view(highlightButton)]),
         .group([.view(alignButton), .view(listButton), .command(Cmd.outdent), .command(Cmd.indent)]),
-        .group([.view(marginsButton), .view(orientationButton), .view(columnsButton)]),
         .buttons([Cmd.formatPainter]),
     ])
 
@@ -323,6 +318,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         syncRulerSetup()
         layoutComments()
         sidebar.styles.syncSelection()
+        sidebar.format.sync()
         scheduleStatusBar()
         if let i = extras2.imageIndex {
             let sel = textView.selectedRange()
@@ -340,6 +336,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
             if view.location != at { view.location = at }
         }
         refreshRulers()
+        sidebar.format.sync()   // page setup and text changes (including Undo/Redo) refresh the Format panel
     }
 
     func refreshRulers() {
@@ -864,6 +861,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         case #selector(togglePageNumbersAction(_:)): item.state = hasPageNumbers ? .on : .off
         case #selector(toggleStylesAction(_:)): item.state = !sidebar.isHidden && sidebar.page == .styles ? .on : .off
         case #selector(toggleNavigatorAction(_:)): item.state = !sidebar.isHidden && sidebar.page == .navigator ? .on : .off
+        case #selector(toggleFormatPanelAction(_:)): item.state = !sidebar.isHidden && sidebar.page == .format ? .on : .off
         case #selector(toggleStatusBarAction(_:)): item.title = statusBar.isHidden ? L("Show Status Bar") : L("Hide Status Bar")
         case #selector(viewModeAction(_:)): item.state = paged.viewMode.rawValue == item.tag ? .on : .off
         case #selector(mergeCellsAction(_:)), #selector(splitCellsAction(_:)), #selector(sortTableAction(_:)), #selector(tableFormulaAction(_:)),

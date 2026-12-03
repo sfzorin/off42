@@ -267,7 +267,7 @@ extension DocWindowController {
 
     static func num(_ v: CGFloat) -> String {
         let s = String(format: "%.2f", v)
-        return s.hasSuffix(".00") ? String(s.dropLast(3)) : s.hasSuffix("0") ? String(s.dropLast()) : s
+        return LocalizedDecimal.localize(s.hasSuffix(".00") ? String(s.dropLast(3)) : s.hasSuffix("0") ? String(s.dropLast()) : s)
     }
 
     // MARK: Menu commands
@@ -276,6 +276,7 @@ extension DocWindowController {
     @objc func toggleStylesAction(_ sender: Any?) { toggleSidebar(.styles) }
     /// View › Navigator (F5).
     @objc func toggleNavigatorAction(_ sender: Any?) { toggleSidebar(.navigator) }
+    @objc func toggleFormatPanelAction(_ sender: Any?) { toggleSidebar(.format) }
 
     @objc func newStyleAction(_ sender: Any?) { newStyleFromSelection(character: false) }
     @objc func updateStyleAction(_ sender: Any?) {

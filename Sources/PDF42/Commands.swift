@@ -197,16 +197,16 @@ enum Cmd {
         return spec
     }
 
-    static let toolbarOptional: [ToolbarElement] = [.command(technicalElement), .command(createLabels)]
+    // Print lives in File (⌘P) as in the other apps; it stays available in Customize Toolbar.
+    static let toolbarOptional: [ToolbarElement] = [.command(print), .command(stamps), .command(sign), .command(technicalElement), .command(createLabels)]
     static let toolbar: [ToolbarElement] = [
         .toggleSidebar, .sidebarSeparator,
         .flexibleSpace,
         .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
-        .command(rotateLeft),
+        .group(id: "rotate", label: L("Rotate"), [rotateLeft, rotateRight]),
         .command(markupBar),
-        .command(stamps),
-        .command(sign),
-        .command(print),
+        // One Sign button: a visual signature/stamp and a certificate signature are two ways of signing, not two tools.
+        .menu(id: "sign", label: L("Sign"), symbol: "signature", toolTip: L("Sign"), [stamps, sign, nil, verify]),
         .search(id: "search", placeholder: L("Search"), action: #selector(W.searchChanged(_:))),
     ]
 }
