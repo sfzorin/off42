@@ -511,16 +511,6 @@ fn matches(text: &str, needle: &str, match_case: bool) -> Vec<std::ops::Range<us
     found
 }
 
-fn body_ids(s: &State) -> Vec<u64> {
-    s.blocks
-        .iter()
-        .filter_map(|b| match b {
-            Block::Paragraph(p) => Some(p.id),
-            _ => None,
-        })
-        .collect()
-}
-
 // MARK: - Commands
 
 /// Runs one command; returns its result and the caret it leaves (if any).
@@ -609,16 +599,23 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
                     }
                 }
                 (None, None) => {
-                    let targets = ids.clone().unwrap_or_else(|| body_ids(s));
-                    for id in targets {
-                        let text = paragraph_text(s, id)?;
-                        match find {
-                            Some(needle) => {
-                                spans.extend(matches(&text, needle, *match_case).into_iter().map(|r| (id, r)))
-                            }
-                            None if ids.is_some() => spans.push((id, 0..text.len())),
-                            None => return Err("Give a range, paragraph ids or text to find".into()),
+                    let mut add_spans = |p: &Paragraph| {
+                        let text = ops::text(p);
+                        if let Some(needle) = find {
+                            spans.extend(matches(&text, needle, *match_case).into_iter().map(|r| (p.id, r)));
+                        } else {
+                            spans.push((p.id, 0..text.len()));
                         }
+                    };
+                    if let Some(ids) = ids {
+                        for id in ids {
+                            let p = ops::paragraph(s, *id).ok_or_else(|| format!("No paragraph {id}"))?;
+                            add_spans(p);
+                        }
+                    } else if find.is_some() {
+                        ops::paragraphs(s).for_each(add_spans);
+                    } else {
+                        return Err("Give a range, paragraph ids or text to find".into());
                     }
                 }
                 _ => return Err("Give both ends of the range".into()),
@@ -633,28 +630,22 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
             if replace.contains(['\n', '\r']) {
                 return Err("Use insert_paragraphs for new paragraphs".into());
             }
-            if find.is_none() && id.is_none() {
-                return Err("Give a paragraph id or text to find".into());
-            }
-            let targets = match id {
-                Some(id) => vec![*id],
-                None => body_ids(s),
+            let Some(id) = *id else {
+                let needle = find.as_deref().ok_or("Give a paragraph id or text to find")?;
+                let count = ops::replace_all_in_paragraphs(s, needle, replace).map_err(failed)?;
+                return Ok((json!({ "replaced": count }), None));
             };
-            let mut count = 0;
-            for id in targets {
-                let text = paragraph_text(s, id)?;
-                let ranges = match find {
-                    Some(needle) => matches(&text, needle, true),
-                    None => vec![0..text.len()],
-                };
-                // From the end, so earlier offsets stay valid. The replacement takes the style of the first
-                // replaced character.
-                for range in ranges.into_iter().rev() {
-                    let p = ops::paragraph(s, id).ok_or_else(|| format!("No paragraph {id}"))?;
-                    let style = ops::style_at(p, range.start + usize::from(range.start < range.end));
-                    ops::replace_text(s, id, range, replace, style).map_err(failed)?;
-                    count += 1;
-                }
+            let text = paragraph_text(s, id)?;
+            let ranges = match find {
+                Some(needle) => matches(&text, needle, true),
+                None => vec![0..text.len()],
+            };
+            let count = ranges.len();
+            // Original offsets stay valid from the end. Use the first replaced character's style.
+            for range in ranges.into_iter().rev() {
+                let p = ops::paragraph(s, id).ok_or_else(|| format!("No paragraph {id}"))?;
+                let style = ops::style_at(p, range.start + usize::from(range.start < range.end));
+                ops::replace_text(s, id, range, replace, style).map_err(failed)?;
             }
             Ok((json!({ "replaced": count }), None))
         }
@@ -865,8 +856,7 @@ fn read(s: &State, command: &Command) -> Result<Value> {
                 return Err("Give text to find".into());
             }
             let mut found = Vec::new();
-            'outer: for block in &s.blocks {
-                let Block::Paragraph(p) = block else { continue };
+            'outer: for p in ops::paragraphs(s) {
                 let id = p.id;
                 let all = ops::text(p);
                 for range in matches(&all, text, *match_case) {

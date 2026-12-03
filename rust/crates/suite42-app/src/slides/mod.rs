@@ -6,3 +6,6 @@ pub mod rich;
 pub mod show_markup;
 pub mod show_overview;
 pub mod show_settings;
+pub mod scene;
+#[cfg(feature = "slide-pdf")]
+pub mod pdf;

@@ -5,7 +5,7 @@
 use crate::{column_name, Result, Rgb};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use xls42_core::{CellStyle, Range, SheetId, SortKey, SortOptions, Workbook, MAX_COLS, MAX_ROWS};
+use xls42_core::{CellStyle, GridEdit, Range, SheetId, SortKey, SortOptions, Workbook, MAX_COLS, MAX_ROWS};
 
 pub(crate) fn kind(name: &str) -> Result<String> {
     let kind = name.trim().trim_start_matches('.').to_ascii_lowercase();
@@ -514,35 +514,15 @@ fn write(w: &mut Workbook, command: &Command) -> Result<Value> {
             if *row == 0 || *count == 0 || *count > 1000 {
                 return Err("Rows are numbered from 1; insert or delete 1 to 1000 at a time".into());
             }
-            let at = row - 1;
-            if at >= w.rows() {
-                // Beyond the used area every row is already empty.
-                return Ok(json!({ "changed": false }));
-            }
-            if delete {
-                let count = (*count).min(w.rows() - at);
-                w.delete_rows(at, count).map_err(failed)?;
-            } else {
-                w.insert_rows(at, *count).map_err(failed)?;
-            }
-            Ok(json!({ "changed": true }))
+            let edit = if delete { GridEdit::DeleteRows } else { GridEdit::InsertRows };
+            Ok(json!({ "changed": w.edit_grid(edit, row - 1, *count).map_err(failed)? }))
         }
         Command::InsertColumns { column, count, .. } | Command::DeleteColumns { column, count, .. } => {
-            let delete = matches!(command, Command::DeleteColumns { .. });
             if *count == 0 || *count > 100 {
                 return Err("Insert or delete 1 to 100 columns at a time".into());
             }
-            let at = column_ref(column)?;
-            if at >= w.cols() {
-                return Ok(json!({ "changed": false }));
-            }
-            if delete {
-                let count = (*count).min(w.cols() - at);
-                w.delete_columns(at, count).map_err(failed)?;
-            } else {
-                w.insert_columns(at, *count).map_err(failed)?;
-            }
-            Ok(json!({ "changed": true }))
+            let edit = if matches!(command, Command::DeleteColumns { .. }) { GridEdit::DeleteColumns } else { GridEdit::InsertColumns };
+            Ok(json!({ "changed": w.edit_grid(edit, column_ref(column)?, *count).map_err(failed)? }))
         }
         Command::SetNumberFormat { range, format, .. } => {
             let r = range_ref(range)?;

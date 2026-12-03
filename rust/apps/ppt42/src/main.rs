@@ -2,7 +2,7 @@
 use ppt42_core::Presentation;
 use suite42_app::office::{presentation_encode, presentation_open, DeckSource};
 use std::path::Path;
-use suite42_app::slides::{chart_ui, outline, rich, show_markup, show_overview, show_settings};
+use suite42_app::slides::{chart_ui, outline, rich, scene, show_markup, show_overview, show_settings};
 mod slide_images;
 #[cfg(windows)]
 mod slide_pdf;
@@ -67,17 +67,6 @@ impl SlideOutput {
             ],
         }
     }
-}
-fn decode_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    reader.decode().map_err(|e| e.to_string())
 }
 fn object_point(o: &ppt42_core::SlideObject, x: f64, y: f64) -> suite42_app::Point {
     let cx = o.x + o.width / 2.0;
@@ -721,62 +710,8 @@ impl Ppt {
     ) -> Option<suite42_app::CanvasScene> {
         use suite42_app::{CanvasScene, Point, SceneItem};
         let slide = &self.deck.slides()[index];
-        let theme = self.deck.theme();
-        let background = theme
-            .map(|t| t.background())
-            .or_else(|| self.pptx_source().and_then(|s| s.background(slide.source_identity())))
-            .or_else(|| self.odp_source().and_then(|s| s.background()))
-            .unwrap_or([255, 255, 255]);
-        let text_color = theme.map_or([0, 0, 0], |t| t.text());
-        let (title_font, body_font) = theme.map_or(("Arial", "Arial"), |t| (t.major_font.as_str(), t.minor_font.as_str()));
-        let decorations = self
-            .pptx_source()
-            .map(|s| s.decorations(slide.source_identity()))
-            .unwrap_or(&[]);
-        let mut items = vec![
-            SceneItem::Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 720.0,
-                height: 405.0,
-                fill: background,
-                stroke: [80, 80, 80],
-            },
-            SceneItem::TextBox {
-                x: 35.0,
-                y: 30.0,
-                width: 650.0,
-                height: 40.0,
-                text: slide.title.clone(),
-                color: text_color,
-                font: suite42_app::SceneFont {
-                    family: title_font.into(),
-                    points: 28.0,
-                    bold: true,
-                    italic: false,
-                    underline: false,
-                },
-                align: suite42_app::TextAlign::Left,
-                wrap: true,
-            },
-            SceneItem::TextBox {
-                x: 35.0,
-                y: 75.0,
-                width: 650.0,
-                height: 290.0,
-                text: slide.body.clone(),
-                color: text_color,
-                font: suite42_app::SceneFont {
-                    family: body_font.into(),
-                    points: 18.0,
-                    bold: false,
-                    italic: false,
-                    underline: false,
-                },
-                align: suite42_app::TextAlign::Left,
-                wrap: true,
-            },
-        ];
+        let decorations = scene::decorations(self.source.as_ref(), slide);
+        let mut items = scene::background_and_text(slide, self.deck.theme(), self.source.as_ref());
         for (editable, original) in decorations
             .iter()
             .map(|o| (false, o))
@@ -814,322 +749,10 @@ impl Ppt {
                 }
                 None => o,
             };
-            let stroke = if editable && show_selection && self.selection().contains(&o.id) {
-                [0, 100, 220]
-            } else {
-                o.stroke
-            };
             let object_start = items.len();
-            if let Some(preset) = &o.preset {
-                let subpaths = preset.paths(o.width, o.height);
-                for fill_pass in [true, false] {
-                    for sub in &subpaths {
-                        let fill = if fill_pass && o.fill_visible {
-                            sub.fill.color(o.fill)
-                        } else {
-                            None
-                        };
-                        let stroke = (!fill_pass
-                            && sub.stroke
-                            && (o.stroke_visible
-                                || (editable
-                                    && show_selection
-                                    && self.selection().contains(&o.id))))
-                        .then_some(stroke);
-                        if fill.is_some() || stroke.is_some() {
-                            let p = |p: ppt42_core::geometry::Point| Point {
-                                x: o.x + p.x,
-                                y: o.y + p.y,
-                            };
-                            items.push(SceneItem::VectorPath {
-                                segments: sub
-                                    .segments
-                                    .iter()
-                                    .map(|s| match *s {
-                                        ppt42_core::geometry::Segment::Move(a) => {
-                                            suite42_app::PathSegment::Move(p(a))
-                                        }
-                                        ppt42_core::geometry::Segment::Line(a) => {
-                                            suite42_app::PathSegment::Line(p(a))
-                                        }
-                                        ppt42_core::geometry::Segment::Cubic(a, b, c) => {
-                                            suite42_app::PathSegment::Cubic(p(a), p(b), p(c))
-                                        }
-                                        ppt42_core::geometry::Segment::Close => {
-                                            suite42_app::PathSegment::Close
-                                        }
-                                    })
-                                    .collect(),
-                                fill,
-                                stroke,
-                            });
-                        }
-                    }
-                }
-            } else {
-                match o.kind {
-                    ppt42_core::ObjectKind::Chart => {
-                        if let Some(chart) = &o.chart {
-                            items.extend(chart_ui::scene(chart, o.x, o.y, o.width, o.height));
-                        }
-                        if editable && show_selection && self.selection().contains(&o.id) {
-                            items.push(SceneItem::Path {
-                                points: vec![
-                                    Point { x: o.x, y: o.y },
-                                    Point { x: o.x + o.width, y: o.y },
-                                    Point { x: o.x + o.width, y: o.y + o.height },
-                                    Point { x: o.x, y: o.y + o.height },
-                                ],
-                                color: stroke,
-                                closed: true,
-                            });
-                        }
-                    }
-                    ppt42_core::ObjectKind::Rectangle | ppt42_core::ObjectKind::Text => {
-                        if o.fill_visible {
-                            items.push(SceneItem::Rect {
-                                x: o.x,
-                                y: o.y,
-                                width: o.width,
-                                height: o.height,
-                                fill: o.fill,
-                                stroke: if o.stroke_visible
-                                    || (editable
-                                        && show_selection
-                                        && self.selection().contains(&o.id))
-                                {
-                                    stroke
-                                } else {
-                                    o.fill
-                                },
-                            })
-                        } else if o.stroke_visible
-                            || (editable && show_selection && self.selection().contains(&o.id))
-                        {
-                            items.push(SceneItem::Path {
-                                points: vec![
-                                    Point { x: o.x, y: o.y },
-                                    Point {
-                                        x: o.x + o.width,
-                                        y: o.y,
-                                    },
-                                    Point {
-                                        x: o.x + o.width,
-                                        y: o.y + o.height,
-                                    },
-                                    Point {
-                                        x: o.x,
-                                        y: o.y + o.height,
-                                    },
-                                ],
-                                color: stroke,
-                                closed: true,
-                            });
-                        }
-                    }
-                    ppt42_core::ObjectKind::Line => items.push(SceneItem::Path {
-                        points: vec![
-                            Point { x: o.x, y: o.y },
-                            Point {
-                                x: o.x + o.width,
-                                y: o.y + o.height,
-                            },
-                        ],
-                        color: stroke,
-                        closed: false,
-                    }),
-                    ppt42_core::ObjectKind::Ellipse => {
-                        items.push(SceneItem::Ellipse {
-                            x: o.x,
-                            y: o.y,
-                            width: o.width,
-                            height: o.height,
-                            fill: o.fill_visible.then_some(o.fill),
-                            stroke: (o.stroke_visible
-                                || (editable
-                                    && show_selection
-                                    && self.selection().contains(&o.id)))
-                            .then_some(stroke),
-                        });
-                    }
-                    ppt42_core::ObjectKind::Picture => {
-                        if let Ok(image) = decode_image(&o.media) {
-                            let pixels = image.to_rgba8();
-                            items.push(SceneItem::ImageScaled {
-                                x: o.x,
-                                y: o.y,
-                                width: o.width,
-                                height: o.height,
-                                pixel_width: pixels.width(),
-                                pixel_height: pixels.height(),
-                                rgba: pixels.into_raw(),
-                            });
-                            if editable && show_selection && self.selection().contains(&o.id) {
-                                items.push(SceneItem::Path {
-                                    points: vec![
-                                        Point { x: o.x, y: o.y },
-                                        Point {
-                                            x: o.x + o.width,
-                                            y: o.y,
-                                        },
-                                        Point {
-                                            x: o.x + o.width,
-                                            y: o.y + o.height,
-                                        },
-                                        Point {
-                                            x: o.x,
-                                            y: o.y + o.height,
-                                        },
-                                    ],
-                                    color: stroke,
-                                    closed: true,
-                                });
-                            }
-                        }
-                    }
-                    ppt42_core::ObjectKind::Table => {
-                        let rows = o.cells.len();
-                        let cols = o.cells.first().map_or(0, Vec::len);
-                        if rows > 0 && cols > 0 {
-                            let w = o.width / cols as f64;
-                            let h = o.height / rows as f64;
-                            for (r, row) in o.cells.iter().enumerate() {
-                                for (c, value) in row.iter().enumerate() {
-                                    let x = o.x + c as f64 * w;
-                                    let y = o.y + r as f64 * h;
-                                    items.push(SceneItem::Rect {
-                                        x,
-                                        y,
-                                        width: w,
-                                        height: h,
-                                        fill: o.fill,
-                                        stroke,
-                                    });
-                                    items.push(SceneItem::TextBox {
-                                        x: x + 4.0,
-                                        y: y + 4.0,
-                                        width: (w - 8.0).max(1.0),
-                                        height: (h - 8.0).max(1.0),
-                                        text: value.clone(),
-                                        color: [0, 0, 0],
-                                        font: suite42_app::SceneFont {
-                                            family: "Arial".into(),
-                                            points: 12.0,
-                                            bold: false,
-                                            italic: false,
-                                            underline: false,
-                                        },
-                                        align: suite42_app::TextAlign::Left,
-                                        wrap: true,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if !o.text.is_empty() {
-                let rect = o
-                    .preset
-                    .as_ref()
-                    .map(|p| p.text_rect(o.width, o.height))
-                    .unwrap_or([0.0, 0.0, o.width, o.height]);
-                let style = &o.text_style;
-                if o.paragraphs.is_empty() {
-                    items.push(SceneItem::TextBox {
-                        x: o.x + rect[0] + 5.0,
-                        y: o.y + rect[1] + 5.0,
-                        width: (rect[2] - 10.0).max(1.0),
-                        height: (rect[3] - 10.0).max(1.0),
-                        text: o.text.clone(),
-                        color: style.color,
-                        font: suite42_app::SceneFont {
-                            family: style.family.clone(),
-                            points: style.points,
-                            bold: style.bold,
-                            italic: style.italic,
-                            underline: style.underline,
-                        },
-                        align: match style.align {
-                            ppt42_core::TextAlign::Left => suite42_app::TextAlign::Left,
-                            ppt42_core::TextAlign::Center => suite42_app::TextAlign::Center,
-                            ppt42_core::TextAlign::Right => suite42_app::TextAlign::Right,
-                        },
-                        wrap: true,
-                    });
-                } else {
-                    items.push(SceneItem::RichText {
-                        x: o.x + rect[0] + 5.0,
-                        y: o.y + rect[1] + 5.0,
-                        width: (rect[2] - 10.0).max(1.0),
-                        height: (rect[3] - 10.0).max(1.0),
-                        paragraphs: o
-                            .paragraphs
-                            .iter()
-                            .map(|p| suite42_app::SceneParagraph {
-                                align: match p.align {
-                                    ppt42_core::TextAlign::Left => suite42_app::TextAlign::Left,
-                                    ppt42_core::TextAlign::Center => suite42_app::TextAlign::Center,
-                                    ppt42_core::TextAlign::Right => suite42_app::TextAlign::Right,
-                                },
-                                bullet: p.bullet,
-                                runs: p
-                                    .runs
-                                    .iter()
-                                    .map(|r| suite42_app::SceneRun {
-                                        text: r.text.clone(),
-                                        font: suite42_app::SceneFont {
-                                            family: r.style.family.clone(),
-                                            points: r.style.points,
-                                            bold: r.style.bold,
-                                            italic: r.style.italic,
-                                            underline: r.style.underline,
-                                        },
-                                        color: r.style.color,
-                                    })
-                                    .collect(),
-                            })
-                            .collect(),
-                    });
-                }
-            }
-            if editable
-                && show_selection
-                && self.selection().len() == 1
-                && self.selection().contains(&o.id)
-            {
-                if let Some(preset) = &o.preset {
-                    for h in preset.handles(o.width, o.height) {
-                        items.push(SceneItem::Ellipse {
-                            x: o.x + h.x - 4.0,
-                            y: o.y + h.y - 4.0,
-                            width: 8.0,
-                            height: 8.0,
-                            fill: Some([255, 210, 0]),
-                            stroke: Some([130, 90, 0]),
-                        });
-                    }
-                }
-                items.push(SceneItem::Rect {
-                    x: o.x + o.width - 4.0,
-                    y: o.y + o.height - 4.0,
-                    width: 8.0,
-                    height: 8.0,
-                    fill: [255, 255, 255],
-                    stroke: [0, 100, 220],
-                });
-            }
-            if o.rotation_degrees.rem_euclid(360.0) != 0.0 {
-                let children = items.split_off(object_start);
-                items.push(SceneItem::Transform {
-                    center: Point {
-                        x: o.x + o.width / 2.0,
-                        y: o.y + o.height / 2.0,
-                    },
-                    degrees: o.rotation_degrees,
-                    items: children,
-                });
-            }
+            let selected = editable && show_selection && self.selection().contains(&o.id);
+            let handles = selected && self.selection().len() == 1;
+            let _ = scene::draw_object(&mut items, o, selected, handles);
             if let Some(opacity) = visual.map(|v| v.opacity).filter(|v| *v < 1.0) {
                 let children = items.split_off(object_start);
                 items.push(SceneItem::OpacityLayer {
@@ -1631,7 +1254,7 @@ impl suite42_app::App for Ppt {
         if bytes.len() > 16 * 1024 * 1024 {
             return Err("Image exceeds size limit".into());
         }
-        decode_image(&bytes)?;
+        scene::decode_image(&bytes)?;
         self.selected_object = Some(self.deck.insert_picture(bytes)?);
         self.selected_objects.clear();
         Ok(())

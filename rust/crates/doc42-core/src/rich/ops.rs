@@ -4,6 +4,7 @@
 //! Text edits refuse paragraphs anchored by revisions, fields or a cached table of contents, like
 //! [`RichDocument::replace_text`]; comments, bookmarks and notes move with the text around them.
 use super::*;
+pub use super::search::replace_all_in_paragraphs;
 pub use super::table_edit::{edit_table_structure, merge_table_rectangle, split_table_cell};
 
 /// The paragraph's text (all runs).
@@ -11,20 +12,21 @@ pub fn text(p: &Paragraph) -> String {
     p.runs.iter().map(|r| r.text.as_str()).collect()
 }
 
+/// Body and table-cell paragraphs in reading order.
+pub fn paragraphs(s: &State) -> impl Iterator<Item = &Paragraph> {
+    s.blocks.iter().flat_map(|block| {
+        let (body, rows) = match block {
+            Block::Paragraph(p) => (Some(p), &[][..]),
+            Block::Table(t) => (None, t.rows.as_slice()),
+            _ => (None, &[][..]),
+        };
+        body.into_iter().chain(rows.iter().flatten().flat_map(|cell| &cell.paragraphs))
+    })
+}
+
 /// A paragraph in the body or in a table cell.
 pub fn paragraph(s: &State, id: u64) -> Option<&Paragraph> {
-    for block in &s.blocks {
-        match block {
-            Block::Paragraph(p) if p.id == id => return Some(p),
-            Block::Table(t) => {
-                if let Some(p) = t.rows.iter().flatten().flat_map(|c| &c.paragraphs).find(|p| p.id == id) {
-                    return Some(p);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    paragraphs(s).find(|p| p.id == id)
 }
 
 pub fn paragraph_mut(s: &mut State, id: u64) -> Option<&mut Paragraph> {

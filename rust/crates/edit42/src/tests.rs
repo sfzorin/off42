@@ -123,6 +123,21 @@ fn sample_document() -> Session {
 // MARK: - Documents
 
 #[test]
+fn typing_after_a_whole_document_replacement_keeps_the_emptied_paragraph_style() {
+    let mut doc = Session::blank("document").unwrap();
+    let id = ids(&doc)[0];
+    let start = json!({"id":id, "offset":0});
+    apply(&mut doc, json!([
+        {"command":"insert_text", "at":start, "text":"A", "marks":{"bold":true}},
+        {"command":"replace_text", "find":"A", "replace":""},
+        {"command":"insert_text", "at":start, "text":"B"}
+    ]));
+    let range = apply(&mut doc, json!({"command":"read_range", "ids":[id]}));
+    assert_eq!(range["paragraphs"][0]["text"], "B");
+    assert_eq!(range["paragraphs"][0]["spans"][0]["bold"], true);
+}
+
+#[test]
 fn blank_document_typing_enter_and_one_undo_step_per_request() {
     let mut d = Session::blank("document").unwrap();
     assert_eq!(d.kind(), "document");

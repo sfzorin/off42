@@ -7,6 +7,8 @@ use std::{
 };
 use suite42_app::office;
 
+mod saved_ids;
+
 pub(super) fn run(args: &[&str]) -> Result<()> {
     match args {
         ["new", out] => {
@@ -53,9 +55,13 @@ pub(super) fn run(args: &[&str]) -> Result<()> {
             let (input, out, ext) = paths(input, out)?;
             let bytes = read(input)?;
             let mut session = edit42::Session::open(&bytes, &ext)?;
-            let result = session.apply_value(request()?)?;
+            let mut result = session.apply_value(request()?)?;
             let output = if session.is_dirty() {
-                session.save(&ext, false)?
+                let output = session.save(&ext, false)?;
+                if let edit42::Session::Document(doc) = &session {
+                    saved_ids::rebind(&mut result, doc, &ext, &output)?;
+                }
+                output
             } else {
                 bytes
             };

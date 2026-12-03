@@ -20,6 +20,7 @@ struct ObjectSource {
     chart_part: Option<String>,
 }
 struct PageSource {
+    unsupported_visual: Option<String>,
     slide_id: u64,
     objects: Vec<ObjectSource>,
     timing: SlideTiming,
@@ -37,6 +38,10 @@ pub struct Source {
     background: Option<[u8; 3]>,
 }
 impl Source {
+    /// First drawing element absent from the editable model.
+    pub fn unsupported_visual(&self, slide: u64) -> Option<&str> {
+        self.pages.iter().find(|entry| entry.slide_id == slide)?.unsupported_visual.as_deref()
+    }
     pub fn outline_role(&self, slide: u64, object: u64) -> Option<OutlineRole> {
         self.pages.iter().find(|entry| entry.slide_id == slide)?
             .objects.iter().find(|entry| entry.object_id == object)?.outline_role
@@ -962,7 +967,20 @@ pub fn import_with_source(bytes: &[u8]) -> Result<(Presentation, Source), String
             })
             .collect::<Vec<_>>();
         let animations = if deck.set_slide_animations(animations.clone()).is_ok() { animations } else { Vec::new() };
+        let represented: HashSet<_> = source_objects.iter().map(|object| object.start).collect();
+        let drawing_namespace = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+        let unsupported_visual = page.descendants().filter(|n| n.is_element()).find(|node| {
+            node.tag_name().namespace() == Some(drawing_namespace)
+                && node.parent_element().is_some_and(|parent| parent == *page || parent.tag_name().name() == "g")
+                && node.tag_name().name() != "g" && !represented.contains(&node.range().start)
+        }).map(|n| n.tag_name().name().to_owned()).or_else(|| {
+            let master = common.as_ref()?.descendants().find(|n| n.is_element()
+                && n.tag_name().name() == "master-page" && attr(*n, "name") == attr(*page, "master-page-name"))?;
+            master.children().find(|n| n.is_element() && n.tag_name().namespace() == Some(drawing_namespace)
+                && attr(*n, "placeholder") != Some("true")).map(|n| format!("master {}", n.tag_name().name()))
+        });
         source_pages.push(PageSource {
+            unsupported_visual,
             animations,
             slide_id: deck.slides()[i].id,
             objects: source_objects,
