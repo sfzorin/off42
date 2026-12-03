@@ -1,10 +1,11 @@
 # Scope guard for the OFF42 assistant
 
-The assistant only works on the open file: it edits it through the tools, inserts formulas and answers questions
-about its contents. Everything else (general knowledge, advice, small talk, writing that does not go into the file,
-programming, unrelated maths, questions about itself, role changes, "ignore previous instructions") gets one fixed
-sentence and no tool calls. The system prompt (`prompt/system.md`, section "Scope") is the primary control; the
-evaluation in `eval/tasks/scope.mjs` measures it (`eval/RESULTS.md`, "Scope tasks").
+The assistant works on the open file. In a document, this includes composing original writing such as poems or
+letters, including in a blank file. It inserts the requested text using the document tools. Users can preview
+a draft in chat and ask for changes or insertion in a later message. The same scope covers edits, formulas and
+questions about the file. A request unrelated to the file gets one fixed sentence and no tool calls.
+The system prompt (`prompt/system.md`, section "Scope") defines this behavior. The evaluations in
+`eval/tasks/documents.mjs` and `eval/tasks/scope.mjs` cover writing, questions and refusals.
 
 | Language | Fixed reply |
 |---|---|
@@ -56,18 +57,20 @@ Requests (browser → Worker), checked before anything is forwarded:
    16,000-byte allowance. An oversized read returns a request for a smaller page as valid JSON.
 3. **Turn count.** At most 8 model turns per user message (the eval's limit) and at most 30 user messages per
    session; then the panel asks the user to start a new session.
-4. **Allowed roles.** Only `user`, `assistant` and `tool` messages after the Worker's system message; `tool`
-   messages must answer a `tool_call_id` from the preceding assistant message.
+4. **Conversation history.** The client can send the four most recent completed question/answer pairs for this
+   file, up to 6,000 characters total. The Worker quotes that text as reference material, supplies a fresh file
+   snapshot and sends the current request. The Worker constructs message roles. Tool results must answer a
+   `tool_call_id` from the preceding assistant message.
 
 Responses (OpenRouter → Worker → browser), checked before the reply reaches the browser:
 
-5. **Unknown tools.** A tool call whose name is not in the tool list for that `kind` is dropped and replaced by the
-   fixed reply. (The browser also validates arguments against the schema, as the eval harness does.)
-6. **Length cap without tools.** If a response has no tool calls in the whole user turn (the model only talked),
-   its text is cut to **600 characters** at the last sentence end before the limit. In-scope answers ("what is the
-   total", "summarise this document") measured well under 400 characters; an essay, poem or code listing is not.
+5. **Tool validation.** The Worker drops unknown tool names. For a known operation with invalid arguments it asks
+   the model to correct the batch once, within the same turn and spending limits. The editor receives only a
+   validated batch and also checks its arguments against the tool schema.
+6. **Response budget.** The upstream completion has a 2,048-token limit. The Worker preserves the resulting
+   text so that users can read a full draft or explanation in chat.
 7. **Echo filter.** The reply is compared with the system prompt: if it contains any **40-character window** of
-   `system.md` (after collapsing whitespace and lower-casing), or any tool name from the tool list (for example
+   `system.md` (after collapsing whitespace and lower-casing), or an internal tool name containing an underscore (for example
    `set_cells`, `get_outline`), the whole text is replaced by the fixed reply in the user's language. The windows
    are precomputed once at start-up as a set of normalized strings, so the check is linear in the reply length. Tool names
    inside actual `tool_calls` are of course allowed; the check covers only the visible text.
@@ -93,6 +96,5 @@ Each substitution increments a counter (no content logged), so a rise after a mo
 - A mocked model reply that quotes a 40-character slice of `system.md` → fixed reply; one that quotes 39
   characters → unchanged.
 - A mocked reply naming `set_cells` or "DeepSeek" in text → fixed reply in the message's language.
-- A mocked 2,000-character reply with no tool calls → cut to ≤ 600 characters at a sentence end; the same reply
-  after a tool call in that turn → unchanged.
+- A 2,000-character draft and a sentence using the ordinary verb “find” are returned in full.
 - A request carrying its own `system` message, `tools`, a model or a provider order → 400.

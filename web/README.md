@@ -1,6 +1,6 @@
 # off42 web
 
-OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. Documents and spreadsheets also have an optional file assistant. After consent, the editor sends the request and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files without the assistant works offline once the editor has loaded.
+OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. In an open document or editable spreadsheet, the round chat button at the bottom right opens the file assistant. It can draft text, edit the file and answer follow-up questions. The conversation stays in memory while that file is open. After consent, the editor sends each request, recent messages from the same chat and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files offline works once the editor has loaded.
 
 ## What it does
 

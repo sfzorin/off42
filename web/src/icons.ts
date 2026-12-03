@@ -33,6 +33,7 @@ const ICONS: Record<string, string> = {
   warn: 'M12 3 22 20H2z M12 9v5 M12 17h.01',
   refresh: 'M20 8a8 8 0 1 0 .8 6 M20 3v5h-5',
   notes: 'M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4',
+  chat: 'M20.5 13.5a4 4 0 0 1-4 4h-6L5 21v-4.2a4 4 0 0 1-2-3.5V7a4 4 0 0 1 4-4h9.5a4 4 0 0 1 4 4z M7.5 8.2h8.7 M7.5 12.3h5.8',
   flip: 'M12 2v20 M9 5 3 18h6z M15 5l6 13h-6z',
   picture: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M9 8a2 2 0 1 0 0 4a2 2 0 1 0 0-4z M21 16l-5-5-9 9',
   fullscreen: 'M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5',

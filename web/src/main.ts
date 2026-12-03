@@ -633,6 +633,7 @@ type Context = {
 };
 type Editor = {
   body: HTMLElement;
+  assistant?: HTMLElement;
   toolbar: (HTMLElement | 'sep')[];
   /** Download as ▸ entries. */
   exports: { label: string; ext: string; run: () => Promise<void> }[];
@@ -905,6 +906,7 @@ async function openEditor(app: FileApp, file: OpenFile) {
     if (app.editor !== state) return editor.dispose?.();
     state.editor = editor;
     body.replaceChildren(editor.body);
+    if (editor.assistant) body.append(editor.assistant);
     render();
   } catch (error) {
     if (app.editor !== state) return;
@@ -1041,11 +1043,14 @@ class EditSession {
 
 function editorAssistant(kind: 'document' | 'spreadsheet', session: EditSession,
   context: () => { selection: AssistantSelection; sheet?: number }, redraw: () => Promise<void>) {
-  const panel = fileAssistant({
+  return fileAssistant({
     kind,
-    start: () => session.run(async () => ({
-      draft: await call<number>('editFork', session.id), version: session.revision, ...context(),
-    })),
+    start: () => {
+      const target = context();
+      return session.run(async () => ({
+        draft: await call<number>('editFork', session.id), version: session.revision, ...target,
+      }));
+    },
     commit: (commands, version, signal) => session.run(async () => {
       signal.throwIfAborted();
       if (version !== session.revision) throw new Error('ai.stale');
@@ -1053,7 +1058,6 @@ function editorAssistant(kind: 'document' | 'spreadsheet', session: EditSession,
       await redraw();
     }),
   });
-  return { button: tool('notes', t('ai.title'), panel.open, t('ai.title')), dispose: panel.dispose };
 }
 
 /** Undo and Redo toolbar buttons and Edit menu items that follow a session's state. */
@@ -1690,8 +1694,9 @@ async function viewDocument(ctx: Context): Promise<Editor> {
   if (snap.selection) select(snap.selection);
   return {
     body: canvas,
+    assistant: assistant.element,
     toolbar: [...history.buttons, tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, 'sep', styleButton, 'sep',
-      boldButton, italicButton, underlineButton, 'sep', ...alignButtons, 'sep', bulletButton, numberedButton, 'sep', statsButton, assistant.button],
+      boldButton, italicButton, underlineButton, 'sep', ...alignButtons, 'sep', bulletButton, numberedButton, 'sep', statsButton],
     exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => save(ext) })),
     fileItems: [{ label: t('stats.title'), icon: 'stats', run: stats }],
     menus: [
@@ -2233,7 +2238,8 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       el('div', { className: 'formula-bar' }, nameBox, el('span', { className: 'fx', textContent: 'fx', aria: { hidden: 'true' } }), valueBox),
       scroll,
       el('footer', { className: 'sheet-bar' }, sheets, tabs, note, chip)),
-    toolbar: [...(editable ? history.buttons : []), tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, ...editTools, ...(assistant ? [assistant.button] : [])],
+    assistant: assistant?.element,
+    toolbar: [...(editable ? history.buttons : []), tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, ...editTools],
     exports: snap.readOnly ? [] : [['xlsx', 'Microsoft Excel'], ['ods', t('format.ods')], ['csv', 'CSV']]
       .map(([ext, label]) => ({ label, ext, run: () => convert(ext) })),
     extraExports: [{ label: t('sheet.valuesCsv'), run: valuesCsv }],
@@ -3181,7 +3187,7 @@ function setupKeys() {
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented) return;
     const target = e.target as HTMLElement;
-    if (target.closest('.menu, [role="menubar"], dialog') || document.querySelector('dialog[open]')) return;
+    if (target.closest('.menu, [role="menubar"], .assistant-chat, dialog') || document.querySelector('dialog:modal')) return;
     const app = fileApps.find((a) => a.id === current);
     const open = app?.editor;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && app) {
