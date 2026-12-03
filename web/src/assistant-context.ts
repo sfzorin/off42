@@ -12,15 +12,35 @@ export function contextCommand(selection: Selection, sheet?: number): Command {
 // can still request an entire paragraph through edit42.
 export function toolCommand(name: string, args: Record<string, unknown>, sheet?: number): Command {
   const command: Command = { command: name, ...args };
-  if (sheet !== undefined) command.sheet = sheet;
+  if (sheet !== undefined && command.sheet === undefined) command.sheet = sheet;
   if (name === 'get_outline') command.limit ??= 16;
   if (name === 'read_range' || name === 'read_cells') command.length ??= 1600;
   return command;
 }
 
+// The browser captures its visible worksheet when the request starts. Keep targeting
+// the same tab after structural edits, including when later calls omit their sheet.
+export function sheetAfterCommand(current: number | undefined, command: Command, result: string): number | undefined {
+  const source = command.sheet;
+  if (current === undefined || typeof source !== 'number') return current;
+  if (command.command === 'delete_sheet') {
+    if (source < current) return current - 1;
+    if (source === current) return Math.min(current, JSON.parse(result).sheet_count - 1);
+  }
+  if (command.command === 'reorder_sheet' && typeof command.index === 'number') {
+    const destination = command.index;
+    if (source === current) return destination;
+    if (source < current && destination >= current) return current - 1;
+    if (source > current && destination <= current) return current + 1;
+  }
+  return current;
+}
+
 export const readTools = new Set([
+  'document_context',
   'get_outline',
   'read_range',
+  'read_table',
   'find',
   'get_sheet_info',
   'read_cells',

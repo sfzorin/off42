@@ -17,6 +17,23 @@ mod spreadsheet;
 pub use document::{encode_document, format as document_format, DocumentSession};
 pub use spreadsheet::{cell_ref, encode_workbook, open_workbook, SpreadsheetSession};
 
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(try_from = "String")]
+struct Rgb(u32);
+
+impl TryFrom<String> for Rgb {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        let error = "Expected a color in #RRGGBB format";
+        let hex = value.strip_prefix('#').ok_or(error)?;
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(error);
+        }
+        u32::from_str_radix(hex, 16).map(Self).map_err(|_| error)
+    }
+}
+
 pub type Result<T> = std::result::Result<T, String>;
 
 /// How many Undo steps a session keeps (the cores keep 8 by default).

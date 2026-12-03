@@ -1,6 +1,6 @@
 # off42 web
 
-OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. In an open document or editable spreadsheet, the round chat button at the bottom right opens the file assistant. It can draft text, edit the file and answer follow-up questions. The conversation stays in memory while that file is open. After consent, the editor sends each request, recent messages from the same chat and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files offline works once the editor has loaded.
+OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. The round chat button opens the assistant in all seven web editors. It uses the active editor’s commands for document and spreadsheet changes, presentation slides, PDF pages, image adjustments, labels, signatures and stamps. In documents it can search Wikimedia Commons for an illustration and embed the image with attribution. Downloads use the existing export handlers. Actions that need a browser gesture, such as opening a local file, appear as buttons in the chat. The conversation stays in memory while that file is open. After consent, the editor sends each request, recent messages from the same chat and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files offline works once the editor has loaded.
 
 ## What it does
 
@@ -30,17 +30,16 @@ Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool name
 
 | Input | Shown as | Download as |
 | --- | --- | --- |
-| DOCX, ODT, RTF, Markdown, HTML, text, or a blank document | An editable A4 page drawn by the engine: paragraphs with their bold/italic/underline/strike, size, font and colour runs, headings, lists, alignment and indents, links (shown, not followed); tables and pictures are shown and not editable. Word count in the toolbar, *Document statistics* (words, characters, paragraphs, format, size); zoom; print. Documents with tracked changes open as before, as the core's HTML on a sandboxed page, marked *View only* | DOCX, ODT, RTF, Markdown, HTML, text |
+| DOCX, ODT, RTF, Markdown, HTML, text, or a blank document | An editable A4 page drawn by the engine: paragraphs with their bold/italic/underline/strike, size, font and colour runs, headings, lists, alignment and indents, links (shown, not followed); tables and pictures are displayed. In an editable document, the assistant can insert tables, edit cell text and resize pictures. Word count in the toolbar, *Document statistics* (words, characters, paragraphs, format, size); zoom; print. Documents with tracked changes open as before, as the core's HTML on a sandboxed page, marked *View only* | DOCX, ODT, RTF, Markdown, HTML, text |
 | XLSX, ODS, XLS (read-only), CSV, or a blank workbook | A full-width grid with column letters and row numbers, sticky headers and the selected row/column highlighted; a formula bar with the cell address (or range) and the cell's input (a formula, not its result), editable; click, shift-click, drag and arrow-key selection with the sum and count of numbers in a status chip; sheet tabs at the bottom, a sheet list and a Sheet menu; calculated, formatted values (bold, italic, underline shown); first 1000 rows × 100 columns; print of the current sheet | XLSX, ODS, CSV, displayed values of a sheet as CSV |
 | PPTX, ODP | A slide strip with the selected slide ringed, the slide as a 16:9 card (fit or zoomed) with its text, tables and embedded raster pictures, speaker notes below (can be hidden); arrow keys, Home/End and the Slide menu move between slides; edit titles, body text and notes or append a slide; print of all slides | PPTX, ODP |
 | PDF | Page images rendered by a bundled PDFium worker with previous/next navigation, clockwise page rotation, Undo/Redo and export of the current page as PDF; a side panel (toggle) with document properties, bookmark tree, attachments and form fields | PDF |
 
 ### Editing
 
-Every change is a command of the editing layer (`rust/crates/edit42`, ARCHITECTURE.md D13), sent to an edit session
-in the engine; the page is then redrawn from the session's snapshot. One user action (or one paste, one toolbar
+Document and spreadsheet edits use the editing layer (`rust/crates/edit42`, ARCHITECTURE.md D13). The engine applies each command to the open edit session, and the page is then redrawn from the session's snapshot. One user action (or one paste, one toolbar
 click) is one request and one Undo step; consecutive typing at the caret is one step until the caret moves or another
-command runs. Sessions keep 100 steps. The same JSON commands are meant for the AI assistant.
+command runs. Sessions keep 100 steps. The assistant sends edits through the same JSON commands.
 
 - **Documents**: typing, Enter (a new paragraph; after a heading it is normal text; in an empty list item it ends the
   list), Backspace/Delete (characters, words with Alt/Ctrl, joining paragraphs; at the start of a heading or list item

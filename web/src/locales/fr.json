@@ -263,6 +263,8 @@
   "ai.title": "Assistant de fichier",
   "ai.you": "Vous",
   "ai.cancelled": "Demande annulée.",
+  "ai.imagePrivacy": "L’assistant reçoit aussi les paramètres actuels de l’éditeur. Pour trouver des illustrations, OFF42 envoie les termes de recherche à Wikimedia Commons.",
+  "ai.partial": "Certaines actions ont été effectuées. La dernière action n’a pas pu aboutir.",
   "ai.consent": "Pour vous aider avec ce fichier, OFF42 envoie votre demande, la sélection, un bref plan et tout texte demandé par l’assistant à OpenRouter et à ses fournisseurs de modèles. Cloudflare vérifie les requêtes automatisées et compte l’utilisation quotidienne à l’aide d’un identifiant anonyme et d’un hachage IP journalier. Les derniers messages de cette conversation sont également transmis.",
   "ai.agree": "Accepter et continuer",
   "ai.send": "Envoyer",
@@ -274,5 +276,5 @@
   "ai.wait": "Traitement de votre demande…",
   "ai.revoke": "Retirer le consentement",
   "ai.stale": "Le fichier a changé. Envoyez à nouveau votre demande.",
-  "ai.privacy": "Dans les éditeurs web de documents et de feuilles de calcul, vous pouvez choisir d’utiliser l’assistant de fichier. Après votre accord, votre demande, la sélection, le plan et le texte demandé pour la tâche sont transmis via Cloudflare à OpenRouter et à ses fournisseurs de modèles. OFF42 conserve les totaux d’utilisation quotidiens avec un identifiant de navigateur anonyme et un hachage IP quotidien. Fermez l’assistant ou retirez votre consentement à tout moment."
+  "ai.privacy": "Pour vous aider avec ce fichier, OFF42 envoie votre demande, la sélection, un bref plan et tout texte demandé par l’assistant à OpenRouter et à ses fournisseurs de modèles. Cloudflare vérifie les requêtes automatisées et compte l’utilisation quotidienne à l’aide d’un identifiant anonyme et d’un hachage IP journalier. Les derniers messages de cette conversation sont également transmis. L’assistant reçoit aussi les paramètres actuels de l’éditeur. Pour trouver des illustrations, OFF42 envoie les termes de recherche à Wikimedia Commons. Vous pouvez retirer votre consentement dans le chat."
 }

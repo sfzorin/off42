@@ -263,6 +263,8 @@
   "ai.title": "Fájlasszisztens",
   "ai.you": "Ön",
   "ai.cancelled": "A kérés megszakítva.",
+  "ai.imagePrivacy": "Az asszisztens a szerkesztő aktuális beállításait is megkapja. Illusztrációk keresésekor az OFF42 a keresőkifejezést a Wikimedia Commonsnak küldi el.",
+  "ai.partial": "Néhány művelet sikerült. Az utolsó műveletet nem sikerült befejezni.",
   "ai.consent": "A fájlhoz nyújtott segítség érdekében az OFF42 elküldi az OpenRouternek és modellszolgáltatóinak a kérését, a kijelölést, egy rövid vázlatot és minden, az asszisztens által kért szöveget. A Cloudflare ellenőrzi az automatizált kéréseket, és névtelen azonosítóval, valamint napi IP-hash-sel számolja a napi használatot. A kérés a beszélgetés legutóbbi üzeneteit is tartalmazza.",
   "ai.agree": "Elfogadom és folytatom",
   "ai.send": "Küldés",
@@ -274,5 +276,5 @@
   "ai.wait": "A kérés feldolgozása folyamatban…",
   "ai.revoke": "Hozzájárulás visszavonása",
   "ai.stale": "A fájl megváltozott. Küldje el újra a kérést.",
-  "ai.privacy": "A webes dokumentum- és táblázatszerkesztőkben választhatja a fájlasszisztens használatát. Hozzájárulása után a kérése, a kijelölés, a vázlat és a feladathoz kért szöveg a Cloudflare-en keresztül az OpenRouterhez és modellszolgáltatóihoz jut. Az OFF42 névtelen böngészőazonosítóval és napi IP-hash-sel tárolja a napi használati összesítéseket. Az asszisztenst bármikor bezárhatja, vagy visszavonhatja hozzájárulását."
+  "ai.privacy": "A fájlhoz nyújtott segítség érdekében az OFF42 elküldi az OpenRouternek és modellszolgáltatóinak a kérését, a kijelölést, egy rövid vázlatot és minden, az asszisztens által kért szöveget. A Cloudflare ellenőrzi az automatizált kéréseket, és névtelen azonosítóval, valamint napi IP-hash-sel számolja a napi használatot. A kérés a beszélgetés legutóbbi üzeneteit is tartalmazza. Az asszisztens a szerkesztő aktuális beállításait is megkapja. Illusztrációk keresésekor az OFF42 a keresőkifejezést a Wikimedia Commonsnak küldi el. A hozzájárulást a csevegésben lehet visszavonni."
 }

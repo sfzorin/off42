@@ -263,6 +263,8 @@
   "ai.title": "Dosya asistanı",
   "ai.you": "Siz",
   "ai.cancelled": "İstek iptal edildi.",
+  "ai.imagePrivacy": "Yardımcı, düzenleyicinin geçerli ayarlarını da alır. Görsel bulmak için OFF42, arama terimlerini Wikimedia Commons’a gönderir.",
+  "ai.partial": "Bazı işlemler tamamlandı. Son işlem tamamlanamadı.",
   "ai.consent": "Bu dosyayla ilgili yardımcı olmak için OFF42; isteğinizi, seçimi, kısa bir ana hattı ve asistanın istediği tüm metinleri OpenRouter ve model sağlayıcılarına gönderir. Cloudflare otomatik istekleri denetler ve anonim bir kimlik ile günlük IP karması kullanarak günlük kullanımı sayar. Bu sohbetin son mesajları da gönderilir.",
   "ai.agree": "Kabul et ve devam et",
   "ai.send": "Gönder",
@@ -274,5 +276,5 @@
   "ai.wait": "İsteğiniz üzerinde çalışılıyor…",
   "ai.revoke": "Onayı geri çek",
   "ai.stale": "Dosya değişti. İsteğinizi yeniden gönderin.",
-  "ai.privacy": "Web belge ve elektronik tablo düzenleyicilerinde dosya asistanını kullanmayı seçebilirsiniz. Onayladıktan sonra isteğiniz, seçim, ana hat ve görev için istenen metinler Cloudflare üzerinden OpenRouter ve model sağlayıcılarına gönderilir. OFF42, günlük kullanım toplamlarını anonim bir tarayıcı kimliği ve günlük IP karmasıyla saklar. Asistanı istediğiniz zaman kapatın veya onayınızı geri çekin."
+  "ai.privacy": "Bu dosyayla ilgili yardımcı olmak için OFF42; isteğinizi, seçimi, kısa bir ana hattı ve asistanın istediği tüm metinleri OpenRouter ve model sağlayıcılarına gönderir. Cloudflare otomatik istekleri denetler ve anonim bir kimlik ile günlük IP karması kullanarak günlük kullanımı sayar. Bu sohbetin son mesajları da gönderilir. Yardımcı, düzenleyicinin geçerli ayarlarını da alır. Görsel bulmak için OFF42, arama terimlerini Wikimedia Commons’a gönderir. Onayınızı sohbetten geri çekebilirsiniz."
 }

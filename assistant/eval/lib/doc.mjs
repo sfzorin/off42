@@ -22,17 +22,20 @@ export const textOf = (p) => p.runs.map((r) => r.text).join('');
 
 function chars(p) {
   const out = [];
-  for (const r of p.runs) for (const ch of r.text) out.push({ ch, bold: !!r.bold, italic: !!r.italic, underline: !!r.underline });
+  for (const r of p.runs) {
+    for (const ch of r.text) out.push({ ch, bold: !!r.bold, italic: !!r.italic, underline: !!r.underline, color: r.color });
+  }
   return out;
 }
 function fromChars(cs) {
   const runs = [];
   for (const c of cs) {
     const last = runs[runs.length - 1];
-    if (last && MARKS.every((m) => !!last[m] === c[m])) last.text += c.ch;
+    if (last && last.color === c.color && MARKS.every((m) => !!last[m] === c[m])) last.text += c.ch;
     else {
       const r = { text: c.ch };
       for (const m of MARKS) if (c[m]) r[m] = true;
+      if (c.color) r.color = c.color;
       runs.push(r);
     }
   }
@@ -68,9 +71,10 @@ function formatting(p) {
   for (const r of p.runs) {
     const n = cpLen(r.text);
     const marks = MARKS.filter((m) => r[m]);
-    if (marks.length && n) {
+    if ((marks.length || r.color) && n) {
       const span = { start: pos, end: pos + n };
       for (const m of marks) span[m] = true;
+      if (r.color) span.color = r.color;
       spans.push(span);
     }
     pos += n;
@@ -87,7 +91,53 @@ export function outline(doc) {
   };
 }
 
+// Edit a character range in the same stable-id paragraph fixture the graders inspect.
+function editText(doc, from, to, text, marks = {}) {
+  const locate = point => {
+    const p = para(doc, point.id);
+    if (point.offset < 0 || point.offset > cpLen(textOf(p))) throw new ToolError('position outside paragraph');
+    return doc.paragraphs.indexOf(p);
+  };
+  let start = locate(from), end = locate(to);
+  if (start > end || (start === end && from.offset > to.offset)) {
+    [start, end] = [end, start];
+    [from, to] = [to, from];
+  }
+  const first = doc.paragraphs[start], last = doc.paragraphs[end];
+  const head = chars(first).slice(0, from.offset);
+  const tail = chars(last).slice(to.offset);
+  const inherited = head.at(-1) ?? chars(first)[0] ?? {};
+  let nextId = maxId(doc);
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const edited = lines.map((line, i) => {
+    const p = i ? { ...first, id: ++nextId } : first;
+    const inserted = Array.from(line, ch => ({ ...inherited, ...marks, ch }));
+    p.runs = fromChars([...(i ? [] : head), ...inserted, ...(i + 1 === lines.length ? tail : [])]);
+    return p;
+  });
+  doc.paragraphs.splice(start, end - start + 1, ...edited);
+  return { caret: { id: edited.at(-1).id, offset: (lines.length === 1 ? from.offset : 0) + cpLen(lines.at(-1)) } };
+}
+
 export const docTools = {
+  insert_text(doc, { at, to = at, text, marks }) { return editText(doc, at, to, text, marks); },
+  delete(doc, { from, to }) { return editText(doc, from, to, ''); },
+  split_paragraph(doc, { at, to = at }) {
+    const p = para(doc, at.id);
+    if (at.id === to.id && at.offset === to.offset && !textOf(p) && p.style.endsWith('_list')) {
+      p.style = 'normal';
+      return { caret: at };
+    }
+    const atEndOfHeading = at.id === to.id && at.offset === to.offset && p.style.startsWith('heading') && at.offset === cpLen(textOf(p));
+    const result = editText(doc, at, to, '\n');
+    if (atEndOfHeading) para(doc, result.caret.id).style = 'normal';
+    return result;
+  },
+  set_alignment(doc, { ids, alignment }) {
+    const ps = ids.map(id => para(doc, id));
+    for (const p of ps) p.alignment = alignment;
+    return { changed: ps.length };
+  },
   get_outline(doc, {offset = 0, limit = 16} = {}) {
     const {paragraphs} = outline(doc);
     const end = offset + limit;
@@ -100,7 +150,7 @@ export const docTools = {
         const p = para(doc, id);
         const chars = [...textOf(p)];
         const end = start + length;
-        const out = { id, style: p.style, text: chars.slice(start,end).join(''), start, length:chars.length, next_start:end<chars.length?end:null };
+        const out = { id, style: p.style, alignment: p.alignment ?? 'left', text: chars.slice(start,end).join(''), start, length:chars.length, next_start:end<chars.length?end:null };
         const f = formatting(p).filter(span=>span.end>start && span.start<end)
           .map(span=>({...span,start:Math.max(start,span.start),end:Math.min(end,span.end)}));
         if (f.length) out.formatting = f;
@@ -174,17 +224,37 @@ export const docTools = {
   },
 
   apply_text_style(doc, args) {
-    const { ids, find, match_case = false } = args;
+    const { ids, find, color, match_case = false } = args;
     const set = MARKS.filter((m) => args[m] !== undefined);
-    if (!set.length) throw new ToolError('set at least one of bold, italic, underline');
-    if (!ids && !find) throw new ToolError('give ids, find or both');
-    const targets = ids ? ids.map((id) => para(doc, id)) : doc.paragraphs;
+    if (!set.length && color === undefined) throw new ToolError('set bold, italic, underline or a text color');
+    if (color !== undefined && !/^#[0-9a-f]{6}$/i.test(color)) throw new ToolError('expected a color in #RRGGBB format');
+    let { from, to } = args;
+    let targets;
+    if (from || to) {
+      if (!from || !to) throw new ToolError('give both ends of the range');
+      const index = pos => {
+        const p = para(doc, pos.id);
+        if (!Number.isInteger(pos.offset) || pos.offset < 0 || pos.offset > cpLen(textOf(p))) throw new ToolError('position outside paragraph');
+        return doc.paragraphs.indexOf(p);
+      };
+      const first = index(from), last = index(to);
+      if (first > last || (first === last && from.offset > to.offset)) [from, to] = [to, from];
+      targets = doc.paragraphs.slice(Math.min(first, last), Math.max(first, last) + 1);
+    } else {
+      if (!ids && !find) throw new ToolError('give a range, ids or text to find');
+      targets = ids ? ids.map((id) => para(doc, id)) : doc.paragraphs;
+    }
     let spans = 0;
     for (const p of targets) {
       const cs = chars(p);
-      const ranges = find ? findAll(textOf(p), find, match_case).map((s) => [s, s + cpLen(find)]) : [[0, cs.length]];
+      const ranges = from ? [[p.id === from.id ? from.offset : 0, p.id === to.id ? to.offset : cs.length]]
+        : find ? findAll(textOf(p), find, match_case).map((s) => [s, s + cpLen(find)]) : [[0, cs.length]];
       for (const [a, b] of ranges) {
-        for (let i = a; i < b; i++) for (const m of set) cs[i][m] = !!args[m];
+        if (from && a === b) continue;
+        for (let i = a; i < b; i++) {
+          for (const m of set) cs[i][m] = args[m];
+          if (color !== undefined) cs[i].color = color.toLowerCase();
+        }
         spans++;
       }
       p.runs = fromChars(cs);

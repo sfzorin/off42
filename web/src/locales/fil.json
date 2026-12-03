@@ -263,6 +263,8 @@
   "ai.title": "Katulong sa file",
   "ai.you": "Ikaw",
   "ai.cancelled": "Kinansela ang kahilingan.",
+  "ai.imagePrivacy": "Natatanggap din ng assistant ang kasalukuyang mga setting ng editor. Para maghanap ng larawan, ipinapadala ng OFF42 ang mga salitang hahanapin sa Wikimedia Commons.",
+  "ai.partial": "Natapos ang ilang aksyon. Hindi natapos ang huling aksyon.",
   "ai.consent": "Para makatulong sa file na ito, ipinapadala ng OFF42 ang iyong kahilingan, ang seleksyon, isang maikling outline at anumang tekstong hiniling ng assistant sa OpenRouter at sa mga provider ng modelo nito. Sinusuri ng Cloudflare ang mga automated na kahilingan at binibilang ang pang-araw-araw na paggamit gamit ang anonymous na ID at pang-araw-araw na IP hash. Kasama rin ang mga pinakabagong mensahe sa chat na ito.",
   "ai.agree": "Sumang-ayon at magpatuloy",
   "ai.send": "Ipadala",
@@ -274,5 +276,5 @@
   "ai.wait": "Ginagawa ang iyong kahilingan…",
   "ai.revoke": "Bawiin ang pahintulot",
   "ai.stale": "Nagbago ang file. Ipadala muli ang iyong kahilingan.",
-  "ai.privacy": "Sa mga editor ng web document at spreadsheet, maaari mong piliing gamitin ang file assistant. Pagkatapos mong sumang-ayon, ang iyong kahilingan, seleksyon, outline at tekstong hiniling para sa gawain ay dadaan sa Cloudflare papunta sa OpenRouter at sa mga provider ng modelo nito. Iniimbak ng OFF42 ang pang-araw-araw na kabuuang paggamit gamit ang anonymous na browser ID at pang-araw-araw na IP hash. Isara ang assistant o bawiin ang iyong pahintulot anumang oras."
+  "ai.privacy": "Para makatulong sa file na ito, ipinapadala ng OFF42 ang iyong kahilingan, ang seleksyon, isang maikling outline at anumang tekstong hiniling ng assistant sa OpenRouter at sa mga provider ng modelo nito. Sinusuri ng Cloudflare ang mga automated na kahilingan at binibilang ang pang-araw-araw na paggamit gamit ang anonymous na ID at pang-araw-araw na IP hash. Kasama rin ang mga pinakabagong mensahe sa chat na ito. Natatanggap din ng assistant ang kasalukuyang mga setting ng editor. Para maghanap ng larawan, ipinapadala ng OFF42 ang mga salitang hahanapin sa Wikimedia Commons. Maaari mong bawiin ang pahintulot sa chat."
 }

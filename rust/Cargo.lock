@@ -1394,7 +1394,9 @@ dependencies = [
 name = "edit42"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "doc42-core",
+ "image",
  "serde",
  "serde_json",
  "xls42-core",

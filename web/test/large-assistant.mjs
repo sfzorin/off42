@@ -121,7 +121,7 @@ cases.push({
   answer: String((1200 * 1201) / 2 - 1),
 });
 let mf, dir, metric;
-const body = { id: crypto.randomUUID(), session: crypto.randomUUID(), challenge: 'fixture' };
+const body = { version:2, id: crypto.randomUUID(), session: crypto.randomUUID(), challenge: 'fixture' };
 async function startWorker() {
   const site = process.env.OFF42_SITE_DIR;
   if (!site) throw new Error('Set OFF42_SITE_DIR to an absolute site checkout with its npm dependencies installed for the live evaluation.');
@@ -144,13 +144,7 @@ async function startWorker() {
           modulesRoot: dir,
           modules: [
             { type: 'ESModule', path: join(dir, 'index.js') },
-            {
-              type: 'Text',
-              path: join(
-                dir,
-                readdirSync(dir).find((f) => f.endsWith('-system.md')),
-              ),
-            },
+            ...readdirSync(dir).filter(name=>name.endsWith('.md')).map(name=>({type:'Text',path:join(dir,name)})),
           ],
           compatibilityDate: JSON.parse(readFileSync(join(site, 'wrangler.jsonc'), 'utf8')).compatibility_date,
           durableObjects: { ASSISTANT_BUDGET: { className: 'AssistantBudget', useSQLite: true } },
@@ -187,7 +181,7 @@ async function startWorker() {
 async function completion(id, kind, prompt, context) {
   let request = { ...body, kind, prompt, context };
   const writes = [];
-  for (let turn = 0; turn < 8; turn++) {
+  for (let turn = 0; turn < 16; turn++) {
     const res = await mf.dispatchFetch('https://off42.test/api/assistant', {
       method: 'POST',
       headers: {

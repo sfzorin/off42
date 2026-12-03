@@ -2,6 +2,8 @@ use super::*;
 use doc42_core::rich::{Annotation, Block, Position};
 use serde_json::json;
 
+mod objects;
+
 fn apply(session: &mut Session, request: Value) -> Value {
     session.apply_value(request.clone()).unwrap_or_else(|e| panic!("{request}: {e}"))
 }
@@ -63,6 +65,51 @@ fn style(session: &Session, cell: &str) -> Value {
         .iter()
         .find(|c| c[0] == row && c[1] == col)
         .map_or(Value::Null, |c| c[2].clone())
+}
+
+#[test]
+fn assistant_workbook_chains_resolve_sheets_after_each_operation() {
+    let mut book = Session::blank("spreadsheet").unwrap();
+    let commands = json!([
+        {"command":"add_sheet","name":"Sales"},
+        {"command":"set_cells","sheet":1,"range":"A1","values":[[12.5]]},
+        {"command":"set_text_style","sheet":1,"range":"A1","bold":true,"italic":true,"color":"#125599","background":"#FFEEAA"},
+        {"command":"set_number_format","sheet":1,"range":"A1","format":"0.0"},
+        {"command":"adjust_decimals","sheet":1,"range":"A1","delta":1},
+        {"command":"duplicate_sheet","sheet":1,"name":"Draft"},
+        {"command":"clear","sheet":2,"range":"A1"},
+        {"command":"rename_sheet","sheet":2,"name":"Copy"},
+        {"command":"reorder_sheet","sheet":2,"index":0},
+        {"command":"delete_sheet","sheet":1}
+    ]);
+    let mut draft = book.editing_copy();
+    for command in commands.as_array().unwrap() {
+        apply(&mut draft, command.clone());
+    }
+    apply(&mut book, commands);
+    let inspect = |book: &mut Session| apply(book, json!([
+        {"command":"get_sheet_info","sheet":0},
+        {"command":"read_cells","sheet":0,"range":"A1"},
+        {"command":"read_cells","sheet":1,"range":"A1"}
+    ]));
+    let final_state = inspect(&mut book);
+    assert_eq!(final_state, inspect(&mut draft));
+    assert_eq!(final_state[0]["sheets"], json!(["Copy", "Sales"]));
+    assert_eq!(final_state[0]["sheet_index"], 0);
+    assert_eq!(final_state[1]["values"], json!([[""]]));
+    assert_eq!(final_state[2]["values"], json!([["12.50"]]));
+    assert_eq!(final_state[2]["styles"]["A1"]["color"], "#125599");
+    assert_eq!(final_state[2]["styles"]["A1"]["background"], "#FFEEAA");
+    let mut reopened = Session::open(&book.save("xlsx", false).unwrap(), "xlsx").unwrap();
+    assert_eq!(inspect(&mut reopened), final_state);
+    assert!(book.undo());
+    assert_eq!(apply(&mut book, json!({"command":"get_sheet_info"}))["sheets"], json!(["Sheet1"]));
+    assert!(!book.can_undo());
+    assert!(book.apply_value(json!([
+        {"command":"add_sheet","name":"Transient"},
+        {"command":"delete_sheet","sheet":9}
+    ])).is_err());
+    assert_eq!(apply(&mut book, json!({"command":"get_sheet_info"}))["sheets"], json!(["Sheet1"]));
 }
 
 /// A blank document with "Report" / "Hello brave world" / "One" / "Two".
@@ -188,6 +235,43 @@ fn paragraph_styles_lists_and_text_styles() {
     assert_eq!(block(&d, 0)["runs"][1]["text"], "ort");
     assert_eq!(block(&d, 1)["runs"][0], json!({ "text": "He", "bold": true, "font": "Arial" }));
     assert!(d.apply_value(json!({ "command": "apply_text_style", "ids": [body] })).is_err(), "nothing to apply");
+}
+
+#[test]
+fn assistant_text_colors_preserve_runs_and_survive_docx_and_odt() {
+    let mut d = sample_document();
+    let [title, body, ..] = ids(&d)[..] else { panic!() };
+    apply(&mut d, json!({ "command": "apply_text_style", "ids": [body], "find": "brave", "italic": true }));
+    let before = snapshot(&d)["blocks"].clone();
+    let text = texts(&d);
+    apply(&mut d, json!([
+        { "command": "apply_text_style", "ids": [title], "color": "#A31F2A" },
+        { "command": "apply_text_style", "ids": [body], "color": "#2468A3" }
+    ]));
+    let output = apply(&mut d, json!({ "command": "read_range", "ids": [body] }));
+    assert_eq!(output["paragraphs"][0]["spans"][1]["color"], "#2468a3");
+    assert_eq!(output["paragraphs"][0]["spans"][1]["italic"], true);
+    for format in ["docx", "odt"] {
+        let bytes = d.save(format, false).unwrap();
+        let reopened = Session::open(&bytes, format).unwrap();
+        assert_eq!(texts(&reopened), text, "{format}");
+        assert_eq!(block(&reopened, 0)["runs"][0]["color"], "#a31f2a", "{format}");
+        let runs = block(&reopened, 1)["runs"].as_array().unwrap().clone();
+        assert!(runs.iter().all(|run| run["color"] == "#2468a3"), "{format}");
+        let italic: String = runs.iter().filter(|run| run["italic"] == true)
+            .map(|run| run["text"].as_str().unwrap()).collect();
+        assert_eq!(italic, "brave", "{format}");
+        assert!(block(&reopened, 2)["runs"][0]["color"].is_null(), "{format}");
+    }
+    assert!(d.undo());
+    assert_eq!(snapshot(&d)["blocks"], before);
+    for invalid in ["blue", "#012", "#fffg00", "#+12345", "#12345678"] {
+        assert!(d.apply_value(json!([
+            { "command": "apply_text_style", "ids": [title], "color": "#000000" },
+            { "command": "apply_text_style", "ids": [body], "color": invalid }
+        ])).is_err());
+        assert_eq!(snapshot(&d)["blocks"], before);
+    }
 }
 
 #[test]
