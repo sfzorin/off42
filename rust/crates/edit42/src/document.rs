@@ -1,13 +1,15 @@
 //! Document commands over doc42-core. Positions are `{id, offset}`: a body paragraph id and an offset in Unicode
 //! characters (code points) within its text; the core works in UTF-8 bytes and the conversion happens here.
 
-use crate::Result;
+use crate::{Result, Rgb};
 use doc42_core::rich::{
     ops, Alignment, Block, Error as DocError, Format, ListMarker, Paragraph, ParagraphStyle, Position, RichDocument,
     Run, Selection, State, TextStyle,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+mod objects;
 
 pub fn format(name: &str) -> Result<Format> {
     Ok(match name.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
@@ -39,6 +41,8 @@ struct Marks {
     italic: Option<bool>,
     #[serde(default)]
     underline: Option<bool>,
+    #[serde(default)]
+    color: Option<Rgb>,
 }
 
 impl Marks {
@@ -53,10 +57,16 @@ impl Marks {
         if let Some(v) = self.underline {
             s.underline = v;
         }
+        if let Some(Rgb(rgb)) = self.color {
+            s.color = Some(rgb);
+            s.theme_color = None;
+            s.theme_tint = None;
+            s.theme_shade = None;
+        }
         s
     }
     fn is_empty(self) -> bool {
-        self.bold.is_none() && self.italic.is_none() && self.underline.is_none()
+        self.bold.is_none() && self.italic.is_none() && self.underline.is_none() && self.color.is_none()
     }
 }
 
@@ -91,7 +101,7 @@ struct NewParagraph {
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     /// Replace the range `at`..`to` (or insert at `at`) with text; line breaks start new paragraphs. `marks`
-    /// overrides bold/italic/underline of the inserted text; `typing` joins consecutive typing into one Undo step.
+    /// overrides the formatting of the inserted text; `typing` joins consecutive typing into one Undo step.
     InsertText {
         at: Pos,
         #[serde(default)]
@@ -112,8 +122,7 @@ enum Command {
     },
     SetParagraphStyle { ids: Vec<u64>, style: StyleName },
     SetAlignment { ids: Vec<u64>, alignment: Align },
-    /// Bold/italic/underline on (true) or off (false): over `from`..`to`, or occurrences of `find` (in `ids` or
-    /// everywhere), or the whole text of `ids`.
+    /// Apply the supplied marks over `from`..`to`, or occurrences of `find` (in `ids` or everywhere), or all of `ids`.
     ApplyTextStyle {
         #[serde(default)]
         from: Option<Pos>,
@@ -131,6 +140,8 @@ enum Command {
         italic: Option<bool>,
         #[serde(default)]
         underline: Option<bool>,
+        #[serde(default)]
+        color: Option<Rgb>,
     },
     /// With id and find: every occurrence in that paragraph; find only: everywhere; id only: the whole paragraph.
     ReplaceText {
@@ -142,6 +153,14 @@ enum Command {
     },
     /// New paragraphs after `after_id` (0: at the start).
     InsertParagraphs { after_id: u64, paragraphs: Vec<NewParagraph> },
+    InsertTable { after_id: u64, rows: Vec<Vec<String>> },
+    InsertImage { after_id: u64, picture: objects::Picture },
+    ResizeImage { id: u64, width_px: u32 },
+    RemoveObject { id: u64 },
+    ReadTable { id: u64, row: Option<usize>, col: Option<usize>, rows: Option<usize>, cols: Option<usize> },
+    EditTableStructure { id: u64, axis: objects::Axis, operation: objects::Operation, index: usize },
+    MergeTableCells { id: u64, top: usize, left: usize, bottom: usize, right: usize },
+    SplitTableCell { id: u64, row: usize, col: usize },
     DeleteParagraphs { ids: Vec<u64> },
     DocumentContext { start: Option<Pos>, end: Option<Pos> },
     GetOutline { offset: Option<usize>, limit: Option<usize> },
@@ -155,7 +174,7 @@ enum Command {
 
 impl Command {
     fn reads_only(&self) -> bool {
-        matches!(self, Self::DocumentContext { .. } | Self::GetOutline { .. } | Self::ReadRange { .. } | Self::Find { .. })
+        matches!(self, Self::DocumentContext { .. } | Self::GetOutline { .. } | Self::ReadRange { .. } | Self::Find { .. } | Self::ReadTable { .. })
     }
 }
 
@@ -568,10 +587,10 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
             set_alignment(s, ids, *alignment)?;
             Ok((json!({ "changed": ids.len() }), None))
         }
-        Command::ApplyTextStyle { from, to, ids, find, match_case, bold, italic, underline } => {
-            let marks = Marks { bold: *bold, italic: *italic, underline: *underline };
+        Command::ApplyTextStyle { from, to, ids, find, match_case, bold, italic, underline, color } => {
+            let marks = Marks { bold: *bold, italic: *italic, underline: *underline, color: *color };
             if marks.is_empty() {
-                return Err("Choose bold, italic or underline".into());
+                return Err("Choose bold, italic, underline or a text color".into());
             }
             let patch = |style: &TextStyle| marks.apply(style);
             let mut spans: Vec<(u64, std::ops::Range<usize>)> = Vec::new();
@@ -643,11 +662,7 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
             if paragraphs.is_empty() || paragraphs.len() > 1000 {
                 return Err("Insert 1 to 1000 paragraphs".into());
             }
-            let mut index = if *after_id == 0 {
-                0
-            } else {
-                ops::body_index(s, *after_id).ok_or_else(|| format!("No paragraph {after_id} in the document body"))? + 1
-            };
+            let mut index = objects::insertion_index(s, *after_id)?;
             let base = match body_paragraph(s, index.saturating_sub(1)).or_else(|| body_paragraph(s, index)) {
                 Some(p) => p.runs.first().map(|r| r.style.clone()).unwrap_or_default(),
                 None => TextStyle::default(),
@@ -698,6 +713,22 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
                 ops::remove_block(s, index, to).map_err(failed)?;
             }
             Ok((json!({ "deleted": ids.len() }), None))
+        }
+        Command::InsertTable { after_id, rows } => Ok((objects::insert_table(s, *after_id, rows)?, None)),
+        Command::InsertImage { after_id, picture } => Ok((objects::insert_image(s, *after_id, picture)?, None)),
+        Command::ResizeImage { id, width_px } => Ok((objects::resize_image(s, *id, *width_px)?, None)),
+        Command::RemoveObject { id } => Ok((objects::remove(s, *id)?, None)),
+        Command::EditTableStructure { id, axis, operation, index } => {
+            ops::edit_table_structure(s, *id, matches!(axis, objects::Axis::Row), matches!(operation, objects::Operation::Insert), *index).map_err(failed)?;
+            Ok((json!({ "id": id }), None))
+        }
+        Command::MergeTableCells { id, top, left, bottom, right } => {
+            ops::merge_table_rectangle(s, *id, *top, *left, *bottom, *right).map_err(failed)?;
+            Ok((json!({ "id": id }), None))
+        }
+        Command::SplitTableCell { id, row, col } => {
+            ops::split_table_cell(s, *id, *row, *col).map_err(failed)?;
+            Ok((json!({ "id": id }), None))
         }
         command => Ok((read(s, command)?, None)),
     }
@@ -814,13 +845,17 @@ fn read(s: &State, command: &Command) -> Result<Value> {
                     if left < right {
                         text.extend(run.text.chars().skip(left-pos).take(right-left));
                         let st = &run.style;
-                        if st.bold || st.italic || st.underline {
-                            spans.push(json!({"start":left,"end":right,"bold":st.bold,"italic":st.italic,"underline":st.underline}));
+                        if st.bold || st.italic || st.underline || st.color.is_some() {
+                            let mut span = json!({"start":left,"end":right,"bold":st.bold,"italic":st.italic,"underline":st.underline});
+                            if st.color.is_some() {
+                                span["color"] = color(st.color);
+                            }
+                            spans.push(span);
                         }
                     }
                     pos += len;
                 }
-                Ok(json!({"id":id,"style":style_name(p),"text":text,"spans":spans,"start":from,"length":pos,
+                Ok(json!({"id":id,"style":style_name(p),"alignment":alignment_name(&p.style.alignment),"text":text,"spans":spans,"start":from,"length":pos,
                     "next_start":(to<pos).then_some(to)}))
             }).collect::<Result<Vec<_>>>()?;
             Ok(json!({"paragraphs":items}))
@@ -847,6 +882,8 @@ fn read(s: &State, command: &Command) -> Result<Value> {
             }
             Ok(json!({ "matches": found }))
         }
+        Command::ReadTable { id, row, col, rows, cols } =>
+            objects::read_table(s, *id, row.unwrap_or(0), col.unwrap_or(0), rows.unwrap_or(8), cols.unwrap_or(8)),
         _ => Err("Not a document read command".into()),
     }
 }
@@ -855,6 +892,15 @@ fn read(s: &State, command: &Command) -> Result<Value> {
 
 fn color(value: Option<u32>) -> Value {
     value.map_or(Value::Null, |c| format!("#{:06x}", c & 0xff_ffff).into())
+}
+
+fn alignment_name(alignment: &Alignment) -> &'static str {
+    match alignment {
+        Alignment::Left => "left",
+        Alignment::Center => "center",
+        Alignment::Right => "right",
+        Alignment::Justify => "justify",
+    }
 }
 
 fn paragraph_json(p: &Paragraph) -> Value {
@@ -889,19 +935,13 @@ fn paragraph_json(p: &Paragraph) -> Value {
             Value::Object(run)
         })
         .collect();
-    let align = match p.style.alignment {
-        Alignment::Left => "left",
-        Alignment::Center => "center",
-        Alignment::Right => "right",
-        Alignment::Justify => "justify",
-    };
     json!({
         "type": "paragraph",
         "id": p.id,
         "style": style_name(p),
         "level": p.style.outline_level,
         "list": p.style.list.as_ref().map(|l| json!({ "id": l.id, "numbered": l.numbered, "level": l.level })),
-        "align": align,
+        "align": alignment_name(&p.style.alignment),
         "indent": p.style.left_twips.max(0) / 20,
         "runs": runs,
     })

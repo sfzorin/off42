@@ -263,6 +263,8 @@
   "ai.title": "Trợ lý tệp",
   "ai.you": "Bạn",
   "ai.cancelled": "Đã hủy yêu cầu.",
+  "ai.imagePrivacy": "Trợ lý cũng nhận các cài đặt hiện tại của trình chỉnh sửa. Để tìm hình minh họa, OFF42 gửi từ khóa tìm kiếm đến Wikimedia Commons.",
+  "ai.partial": "Đã hoàn tất một số thao tác. Không thể hoàn tất thao tác cuối cùng.",
   "ai.consent": "Để hỗ trợ tệp này, OFF42 gửi yêu cầu của bạn, phần đã chọn, dàn ý ngắn và mọi văn bản mà trợ lý yêu cầu đến OpenRouter và các nhà cung cấp mô hình. Cloudflare kiểm tra yêu cầu tự động và đếm lượt dùng hằng ngày bằng ID ẩn danh và hàm băm IP theo ngày. Các tin nhắn gần đây trong cuộc trò chuyện này cũng được gửi.",
   "ai.agree": "Đồng ý và tiếp tục",
   "ai.send": "Gửi",
@@ -274,5 +276,5 @@
   "ai.wait": "Đang xử lý yêu cầu của bạn…",
   "ai.revoke": "Rút lại sự đồng ý",
   "ai.stale": "Tệp đã thay đổi. Hãy gửi lại yêu cầu.",
-  "ai.privacy": "Trong trình soạn thảo tài liệu và bảng tính trên web, bạn có thể chọn sử dụng trợ lý tệp. Sau khi đồng ý, yêu cầu, phần đã chọn, dàn ý và văn bản được yêu cầu cho tác vụ sẽ đi qua Cloudflare đến OpenRouter và các nhà cung cấp mô hình. OFF42 lưu tổng lượt dùng hằng ngày bằng ID trình duyệt ẩn danh và hàm băm IP theo ngày. Bạn có thể đóng trợ lý hoặc rút lại sự đồng ý bất cứ lúc nào."
+  "ai.privacy": "Để hỗ trợ tệp này, OFF42 gửi yêu cầu của bạn, phần đã chọn, dàn ý ngắn và mọi văn bản mà trợ lý yêu cầu đến OpenRouter và các nhà cung cấp mô hình. Cloudflare kiểm tra yêu cầu tự động và đếm lượt dùng hằng ngày bằng ID ẩn danh và hàm băm IP theo ngày. Các tin nhắn gần đây trong cuộc trò chuyện này cũng được gửi. Trợ lý cũng nhận các cài đặt hiện tại của trình chỉnh sửa. Để tìm hình minh họa, OFF42 gửi từ khóa tìm kiếm đến Wikimedia Commons. Bạn có thể rút lại sự đồng ý trong cuộc trò chuyện."
 }

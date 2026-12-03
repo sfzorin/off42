@@ -13,7 +13,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/assistant/prompt" "$stage/assistant/tools" "$stage/assistant/eval/lib"
 cp -R dist "$stage/app"
 cp ../assistant/prompt/system.md "$stage/assistant/prompt/"
-cp ../assistant/tools/document.json ../assistant/tools/spreadsheet.json "$stage/assistant/tools/"
+cp ../assistant/tools/document.json ../assistant/tools/spreadsheet.json ../assistant/tools/editor.json "$stage/assistant/tools/"
 cp ../assistant/eval/lib/schema.mjs "$stage/assistant/eval/lib/"
 node scripts/site-build.mjs record "$stage" > /dev/null
 node scripts/site-build.mjs check "$stage"

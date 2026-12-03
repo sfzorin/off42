@@ -489,7 +489,7 @@ table.fields { border-collapse: collapse; font-size: 13px; width: 100%; }
 .panel-body { padding: 16px 20px 24px; }
 
 /* MARK: Tool screens (labels & codes, signatures & stamps): settings left, canvas right. */
-.tool-screen { background: var(--bg); }
+.tool-screen { position: relative; background: var(--bg); }
 .tabs { display: flex; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); flex: none; overflow-x: auto; scrollbar-width: none; }
 .tabs [role="tab"] {
   height: 48px; border: 0; background: none; padding: 0 12px; color: var(--muted); font-weight: 500; white-space: nowrap;

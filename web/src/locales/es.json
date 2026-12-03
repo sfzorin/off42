@@ -263,6 +263,8 @@
   "ai.title": "Asistente de archivos",
   "ai.you": "Tú",
   "ai.cancelled": "Solicitud cancelada.",
+  "ai.imagePrivacy": "El asistente también recibe los ajustes actuales del editor. Para buscar ilustraciones, OFF42 envía los términos de búsqueda a Wikimedia Commons.",
+  "ai.partial": "Se completaron algunas acciones. No se pudo completar la última.",
   "ai.consent": "Para ayudar con este archivo, OFF42 envía tu solicitud, la selección, un breve esquema y cualquier texto solicitado por el asistente a OpenRouter y a sus proveedores de modelos. Cloudflare comprueba las solicitudes automatizadas y cuenta el uso diario mediante un ID anónimo y un hash diario de IP. También se incluyen los mensajes recientes de este chat.",
   "ai.agree": "Aceptar y continuar",
   "ai.send": "Enviar",
@@ -274,5 +276,5 @@
   "ai.wait": "Procesando tu solicitud…",
   "ai.revoke": "Retirar consentimiento",
   "ai.stale": "El archivo ha cambiado. Envía tu solicitud de nuevo.",
-  "ai.privacy": "En los editores web de documentos y hojas de cálculo, puedes optar por usar el asistente de archivos. Cuando aceptas, tu solicitud, la selección, el esquema y el texto solicitado para la tarea pasan por Cloudflare hacia OpenRouter y sus proveedores de modelos. OFF42 guarda los totales de uso diario con un ID de navegador anónimo y un hash diario de IP. Puedes cerrar el asistente o retirar tu consentimiento en cualquier momento."
+  "ai.privacy": "Para ayudar con este archivo, OFF42 envía tu solicitud, la selección, un breve esquema y cualquier texto solicitado por el asistente a OpenRouter y a sus proveedores de modelos. Cloudflare comprueba las solicitudes automatizadas y cuenta el uso diario mediante un ID anónimo y un hash diario de IP. También se incluyen los mensajes recientes de este chat. El asistente también recibe los ajustes actuales del editor. Para buscar ilustraciones, OFF42 envía los términos de búsqueda a Wikimedia Commons. Puedes retirar tu consentimiento en el chat."
 }

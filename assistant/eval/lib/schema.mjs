@@ -9,6 +9,7 @@ export function validate(schema, value, path = '$') {
     if (!ok) return [`${path}: expected ${types.join('|')}, got ${t}`];
   }
   if (schema.enum && !schema.enum.includes(value)) errs.push(`${path}: must be one of ${schema.enum.join(', ')}`);
+  if (typeof value === 'string' && schema.pattern && !new RegExp(schema.pattern).test(value)) errs.push(`${path}: expected ${schema.pattern}`);
   if (typeof value === 'string' && schema.minLength && value.length < schema.minLength) errs.push(`${path}: too short`);
   if (typeof value === 'number') {
     if (schema.minimum !== undefined && value < schema.minimum) errs.push(`${path}: below ${schema.minimum}`);

@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
-import { toolResult } from '../src/assistant-context.ts';
+import { readTools, sheetAfterCommand, toolCommand, toolResult } from '../src/assistant-context.ts';
+import { validate } from '../../assistant/eval/lib/schema.mjs';
 import * as off42 from '../src/wasm/off42_wasm.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -27,6 +28,86 @@ function check(name, fn) {
     process.exit(1);
   }
 }
+
+check('assistant tools expose the edit engine commands in both editors', () => {
+  for (const [kind, source] of [['document', 'document'], ['spreadsheet', 'spreadsheet']]) {
+    const definitions = JSON.parse(text(repoFile('assistant/tools/' + kind + '.json')));
+    const names = definitions.map(def => def.function.name);
+    assert.equal(new Set(names).size, names.length, kind + ' has duplicate tool names');
+    const rust = text(repoFile('rust/crates/edit42/src/' + source + '.rs'));
+    const commands = rust.split('enum Command {')[1].split('\n}')[0];
+    const variants = Array.from(commands.matchAll(/^    ([A-Z]\w+)\s*\{/gm), match => match[1]);
+    assert.ok(variants.length >= 13);
+    for (const variant of variants) {
+      const command = variant.replace(/[A-Z]/g, c => '_' + c.toLowerCase()).slice(1);
+      assert.ok(names.includes(command), kind + ' assistant is missing ' + command);
+    }
+  }
+});
+
+check('assistant can edit Unicode ranges, split paragraphs, align and style them in one transaction', () => {
+  const doc = off42.editNew('document');
+  const schema = JSON.parse(text(repoFile('assistant/tools/document.json')));
+  const writes = [];
+  const draft = off42.editFork(doc);
+  function invoke(name, args) {
+    const parameters = schema.find(def => def.function.name === name).function.parameters;
+    assert.deepEqual(validate(parameters, args), []);
+    const command = toolCommand(name, args);
+    const result = JSON.parse(off42.editApply(draft, JSON.stringify(command)));
+    if (!readTools.has(name)) writes.push(command);
+    return result;
+  }
+  try {
+    const [{ id }] = invoke('get_outline', {}).paragraphs;
+    const point = offset => ({ id, offset });
+    invoke('insert_text', { at: point(0), text: '☀️ яркий день' });
+    invoke('delete', { from: point(3), to: point(9) });
+    const { caret } = invoke('split_paragraph', { at: point(3) });
+    invoke('set_alignment', { ids: [caret.id], alignment: 'center' });
+    invoke('apply_text_style', { from: caret, to: { ...caret, offset: 4 }, bold: true, color: '#993344' });
+    const read = invoke('read_range', { ids: [id, caret.id] }).paragraphs;
+    assert.deepEqual(read.map(p => p.text), ['☀️ ', 'день']);
+    assert.equal(read[1].alignment, 'center');
+    assert.equal(read[1].spans[0].color.toLowerCase(), '#993344');
+    assert.ok(read[1].spans[0].bold);
+    off42.editApply(doc, JSON.stringify(writes));
+    assert.ok(JSON.parse(off42.editUndo(doc)).changed);
+    assert.equal(JSON.parse(off42.editApply(doc, '{"command":"get_outline"}')).paragraphs[0].text, '');
+  } finally {
+    off42.editClose(draft);
+    off42.editClose(doc);
+  }
+});
+
+check('assistant keeps the original target worksheet as tabs are moved and deleted', () => {
+  const reorder = (sheet, index) => ({ command: 'reorder_sheet', sheet, index });
+  const del = sheet => ({ command: 'delete_sheet', sheet });
+  assert.equal(sheetAfterCommand(1, reorder(0, 2), '{}'), 0);
+  assert.equal(sheetAfterCommand(1, reorder(2, 0), '{}'), 2);
+  assert.equal(sheetAfterCommand(1, reorder(1, 2), '{}'), 2);
+  assert.equal(sheetAfterCommand(1, del(0), '{"sheet_count":2}'), 0);
+  assert.equal(sheetAfterCommand(2, del(2), '{"sheet_count":2}'), 1);
+});
+
+check('assistant can target another worksheet without changing the editor tab', () => {
+  const book = off42.editOpen(fixture('sheets.xlsx'), 'xlsx');
+  try {
+    const command = (name, args) => toolCommand(name, args, 0);
+    const run = (name, args) => JSON.parse(off42.editApply(book, JSON.stringify(command(name, args))));
+    const info = run('get_sheet_info', {});
+    assert.ok(info.sheets.length > 1);
+    assert.equal(info.sheet_index, 0);
+    const next = run('get_sheet_info', { sheet: 1 });
+    assert.equal(next.name, info.sheets[1]);
+    const original = run('read_cells', { sheet: 0, range: 'D8' });
+    run('set_cells', { sheet: 1, range: 'D8', values: [[42]] });
+    assert.deepEqual(run('read_cells', { sheet: 1, range: 'D8' }).values, [['42']]);
+    assert.deepEqual(run('read_cells', { sheet: 0, range: 'D8' }), original);
+  } finally {
+    off42.editClose(book);
+  }
+});
 
 check('version', () => assert.match(off42.version(), /^\d+\.\d+\.\d+$/));
 

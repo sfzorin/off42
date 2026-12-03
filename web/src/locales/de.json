@@ -263,6 +263,8 @@
   "ai.title": "Dateiassistent",
   "ai.you": "Sie",
   "ai.cancelled": "Anfrage abgebrochen.",
+  "ai.imagePrivacy": "Der Assistent erhält auch die aktuellen Editoreinstellungen. Für Illustrationen sendet OFF42 die Suchbegriffe an Wikimedia Commons.",
+  "ai.partial": "Einige Aktionen wurden ausgeführt. Die letzte Aktion konnte nicht abgeschlossen werden.",
   "ai.consent": "Um bei dieser Datei zu helfen, sendet OFF42 Ihre Anfrage, die Auswahl, eine kurze Übersicht und jeden vom Assistenten angeforderten Text an OpenRouter und dessen Modellanbieter. Cloudflare prüft auf automatisierte Anfragen und zählt die tägliche Nutzung anhand einer anonymen ID und eines täglichen IP-Hashes. Auch die letzten Nachrichten dieses Chats werden mitgesendet.",
   "ai.agree": "Zustimmen und fortfahren",
   "ai.send": "Senden",
@@ -274,5 +276,5 @@
   "ai.wait": "Ihre Anfrage wird bearbeitet…",
   "ai.revoke": "Zustimmung widerrufen",
   "ai.stale": "Die Datei wurde geändert. Senden Sie Ihre Anfrage erneut.",
-  "ai.privacy": "In den Web-Dokument- und Tabelleneditoren können Sie den Dateiassistenten verwenden. Nach Ihrer Zustimmung werden Ihre Anfrage, Auswahl, Übersicht und der für die Aufgabe angeforderte Text über Cloudflare an OpenRouter und dessen Modellanbieter übermittelt. OFF42 speichert tägliche Nutzungssummen mit einer anonymen Browser-ID und einem täglichen IP-Hash. Sie können den Assistenten jederzeit schließen oder Ihre Zustimmung widerrufen."
+  "ai.privacy": "Um bei dieser Datei zu helfen, sendet OFF42 Ihre Anfrage, die Auswahl, eine kurze Übersicht und jeden vom Assistenten angeforderten Text an OpenRouter und dessen Modellanbieter. Cloudflare prüft auf automatisierte Anfragen und zählt die tägliche Nutzung anhand einer anonymen ID und eines täglichen IP-Hashes. Auch die letzten Nachrichten dieses Chats werden mitgesendet. Der Assistent erhält auch die aktuellen Editoreinstellungen. Für Illustrationen sendet OFF42 die Suchbegriffe an Wikimedia Commons. Sie können Ihre Einwilligung im Chat widerrufen."
 }

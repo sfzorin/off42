@@ -4,6 +4,7 @@
 //! Text edits refuse paragraphs anchored by revisions, fields or a cached table of contents, like
 //! [`RichDocument::replace_text`]; comments, bookmarks and notes move with the text around them.
 use super::*;
+pub use super::table_edit::{edit_table_structure, merge_table_rectangle, split_table_cell};
 
 /// The paragraph's text (all runs).
 pub fn text(p: &Paragraph) -> String {
@@ -322,9 +323,18 @@ pub fn insert_paragraph(s: &mut State, index: usize, style: ParagraphStyle, runs
         return Err(Error::Invalid("line breaks start a new paragraph".into()));
     }
     normalize_runs(&mut p);
-    s.blocks.insert(index, Block::Paragraph(p));
-    shift_sections_for_insert(s, index);
+    insert_block(s, index, Block::Paragraph(p))?;
     Ok(id)
+}
+
+/// Insert an allocated block and keep the original section boundaries with their content.
+pub fn insert_block(s: &mut State, index: usize, block: Block) -> Result<(), Error> {
+    if index > s.blocks.len() {
+        return Err(Error::Invalid("insertion point outside the document".into()));
+    }
+    s.blocks.insert(index, block);
+    shift_sections_for_insert(s, index);
+    Ok(())
 }
 
 fn block_paragraph_ids(block: &Block) -> Vec<u64> {

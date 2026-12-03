@@ -8,9 +8,11 @@ cent. This file is the request layout the browser must follow and what was measu
 
 ```
 messages[0]  system   assistant/prompt/system.md                         identical for every request and every user
-tools        []       assistant/tools/document.json or spreadsheet.json   identical per editor (2 variants in total)
-messages[1]  user     file snapshot: outline / sheet info + selection    fixed for the session (one per opened file)
-messages[2…] user / assistant / tool: the conversation                  append-only
+tools        []       editor.json in every editor, plus document.json or spreadsheet.json in those two editors
+messages     user     recent exchanges, if any, supplied as quoted reference data
+             user     fresh snapshot of the active editor
+             user     current request
+             …        assistant and tool messages appended during this request
 ```
 
 Providers put `tools` next to the system prompt when they render the chat template, so system prompt and tools form
@@ -37,9 +39,8 @@ Rules that keep the prefix byte-identical:
   different tool list is a different prefix.
 - Serialize with fixed key order. The web client should send the parsed JSON unchanged (insertion order) and build
   tool results with sorted keys (`stable()` in `eval/lib/harness.mjs`), so identical state gives identical bytes.
-- The snapshot is taken once when the user opens the assistant and is not refreshed in place; changes after edits
-  reach the model through tool results (`get_outline`, `get_sheet_info`). Refreshing the snapshot would invalidate
-  the conversation that follows it.
+- Each user request starts with a fresh snapshot of the active editor. During its tool loop, updates reach the
+  model through tool results. The original snapshot stays in the conversation.
 - Never rewrite earlier turns (no trimming of old tool results while a session is short). If the conversation must
   be shortened, start a new session with a new snapshot; it re-uses the system+tools cache.
 - Keep the model and the provider fixed for a session (see provider pinning below); caches are per provider and

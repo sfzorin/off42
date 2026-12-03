@@ -2,7 +2,7 @@
 //! `insert_rows`/`delete_rows` are 1-based numbers and columns are letters, as a user would say them. Every command
 //! may name a sheet by its 0-based index (`sheet`); without it the command acts on the active sheet.
 
-use crate::{column_name, Result};
+use crate::{column_name, Result, Rgb};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use xls42_core::{CellStyle, Range, SheetId, SortKey, SortOptions, Workbook, MAX_COLS, MAX_ROWS};
@@ -124,6 +124,8 @@ enum Command {
         italic: Option<bool>,
         #[serde(default)]
         underline: Option<bool>,
+        color: Option<Rgb>,
+        background: Option<Rgb>,
     },
     SortRange {
         #[serde(default)]
@@ -133,6 +135,11 @@ enum Command {
         descending: bool,
         has_header: bool,
     },
+    AddSheet { sheet: Option<usize>, name: String },
+    DuplicateSheet { sheet: Option<usize>, name: String },
+    RenameSheet { sheet: Option<usize>, name: String },
+    ReorderSheet { sheet: Option<usize>, index: usize },
+    DeleteSheet { sheet: usize },
     GetSheetInfo { sheet: Option<usize>, focus: Option<String> },
     AggregateCells { sheet: Option<usize>, range: String, function: String },
     FindCells { sheet: Option<usize>, text: String, range: Option<String>, after: Option<String> },
@@ -156,11 +163,16 @@ impl Command {
             | Self::SetNumberFormat { sheet, .. }
             | Self::AdjustDecimals { sheet, .. }
             | Self::SetTextStyle { sheet, .. }
+            | Self::AddSheet { sheet, .. }
+            | Self::DuplicateSheet { sheet, .. }
+            | Self::RenameSheet { sheet, .. }
+            | Self::ReorderSheet { sheet, .. }
             | Self::SortRange { sheet, .. }
             | Self::AggregateCells { sheet, .. }
             | Self::FindCells { sheet, .. }
             | Self::GetSheetInfo { sheet, .. }
             | Self::ReadCells { sheet, .. } => *sheet,
+            Self::DeleteSheet { sheet } => Some(*sheet),
         }
     }
     fn reads_only(&self) -> bool {
@@ -236,26 +248,42 @@ impl SpreadsheetSession {
         if self.book.is_read_only() {
             return Err("XLS workbooks are read-only: save the values as CSV or open an XLSX or ODS copy.".into());
         }
-        let ids = commands.iter().map(|c| self.sheet_id(c.sheet())).collect::<Result<Vec<_>>>()?;
         let active = self.book.active_sheet();
         let mut error = None;
         let outcome = self.book.batch(|w| {
             let mut results = Vec::new();
-            for (command, id) in commands.iter().zip(ids) {
+            // Resolve a target when the command runs. Earlier commands in this batch can
+            // create or reorder sheets, as they did in the assistant's working copy.
+            let mut default_sheet = active;
+            for command in &commands {
+                let id = if let Some(index) = command.sheet() {
+                    let Some((id, _)) = w.sheets().into_iter().nth(index) else {
+                        error = Some(format!("No sheet {index}"));
+                        return Err(xls42_core::Error::Invalid("worksheet index"));
+                    };
+                    id
+                } else {
+                    default_sheet
+                };
                 if w.active_sheet() != id {
                     w.select_sheet(id)?;
                 }
                 let result = if command.reads_only() { read(w, command) } else { write(w, command) };
                 match result {
-                    Ok(v) => results.push(v),
+                    Ok(v) => {
+                        if matches!(command, Command::DeleteSheet { .. }) && id == default_sheet {
+                            default_sheet = w.active_sheet();
+                        }
+                        results.push(v);
+                    }
                     Err(e) => {
                         error = Some(e);
                         return Err(xls42_core::Error::Invalid(""));
                     }
                 }
             }
-            if w.active_sheet() != active {
-                w.select_sheet(active)?;
+            if w.active_sheet() != default_sheet {
+                w.select_sheet(default_sheet)?;
             }
             Ok(results)
         });
@@ -346,7 +374,18 @@ impl SpreadsheetSession {
 }
 
 fn style_json(row: usize, col: usize, style: &CellStyle) -> Value {
-    json!([row, col, { "bold": style.bold, "italic": style.italic, "underline": style.underline, "format": style.number_format }])
+    json!([row, col, cell_style(style)])
+}
+
+fn cell_style(style: &CellStyle) -> Value {
+    let mut result = json!({ "bold":style.bold, "italic":style.italic, "underline":style.underline, "format":style.number_format });
+    if let Some(rgb) = style.foreground {
+        result["color"] = json!(format!("#{rgb:06X}"));
+    }
+    if let Some(rgb) = style.background {
+        result["background"] = json!(format!("#{rgb:06X}"));
+    }
+    result
 }
 
 fn value_text(value: &Value) -> Result<String> {
@@ -537,15 +576,17 @@ fn write(w: &mut Workbook, command: &Command) -> Result<Value> {
                 Ok(json!({ "changed": changed }))
             })
         }
-        Command::SetTextStyle { range, bold, italic, underline, .. } => {
-            if bold.is_none() && italic.is_none() && underline.is_none() {
-                return Err("Choose bold, italic or underline".into());
+        Command::SetTextStyle { range, bold, italic, underline, color, background, .. } => {
+            if bold.is_none() && italic.is_none() && underline.is_none() && color.is_none() && background.is_none() {
+                return Err("Choose a text style, text color or cell background".into());
             }
             let r = range_ref(range)?;
             patch_styles(w, r, |s| CellStyle {
                 bold: bold.unwrap_or(s.bold),
                 italic: italic.unwrap_or(s.italic),
                 underline: underline.unwrap_or(s.underline),
+                foreground: color.map(|rgb| rgb.0).or(s.foreground),
+                background: background.map(|rgb| rgb.0).or(s.background),
                 ..s.clone()
             })
         }
@@ -566,6 +607,21 @@ fn write(w: &mut Workbook, command: &Command) -> Result<Value> {
                 .map_err(failed)?;
             Ok(json!({ "changed": changed }))
         }
+        Command::AddSheet { name, .. } | Command::DuplicateSheet { name, .. } => {
+            let id = if matches!(command, Command::AddSheet { .. }) {
+                w.add_sheet(name)
+            } else {
+                w.duplicate_sheet(w.active_sheet(), name)
+            }.map_err(failed)?;
+            let index = w.sheets().iter().position(|(sheet, _)| *sheet == id).ok_or("New sheet is missing")?;
+            Ok(json!({ "sheet": index, "name": name }))
+        }
+        Command::RenameSheet { name, .. } => w.rename_sheet(w.active_sheet(), name)
+            .map(|changed| json!({ "changed": changed, "name": name })).map_err(failed),
+        Command::ReorderSheet { index, .. } => w.reorder_sheet(w.active_sheet(), *index)
+            .map(|changed| json!({ "changed": changed, "sheet": index })).map_err(failed),
+        Command::DeleteSheet { .. } => w.delete_sheet(w.active_sheet())
+            .map(|changed| json!({ "changed": changed, "sheet_count": w.sheets().len() })).map_err(failed),
         Command::AggregateCells { .. } | Command::FindCells { .. } | Command::GetSheetInfo { .. } | Command::ReadCells { .. } => read(w, command),
     }
 }
@@ -581,7 +637,10 @@ fn read(w: &Workbook, command: &Command) -> Result<Value> {
             let used = shown.keys().fold(None, |acc: Option<(usize, usize)>, &(r, c)| {
                 Some(acc.map_or((r, c), |(mr, mc)| (mr.max(r), mc.max(c))))
             });
-            let name = w.sheets().into_iter().find(|s| s.0 == w.active_sheet()).map(|s| s.1).unwrap_or_default();
+            let sheets = w.sheets();
+            let index = sheets.iter().position(|(id, _)| *id == w.active_sheet()).ok_or("No active sheet")?;
+            let name = &sheets[index].1;
+            let names: Vec<_> = sheets.iter().map(|(_, name)| name).collect();
             let (rows, cols) = used.map_or((0, 0), |(r, c)| (r + 1, c + 1));
             let used_range = used.map(|(bottom, right)| range_text(Range { top: 0, left: 0, bottom, right }));
             if let Some(focus) = focus {
@@ -600,7 +659,7 @@ fn read(w: &Workbook, command: &Command) -> Result<Value> {
                     .flat_map(|row| (left..=right).map(move |col| cell(row, col)))
                     .collect();
                 return Ok(
-                    json!({"kind":"spreadsheet","sheet":name,"used_range":used_range,"selection":range_text(selection),
+                    json!({"kind":"spreadsheet","sheet":name,"sheet_index":index,"sheets":names,"used_range":used_range,"selection":range_text(selection),
                     "headers_row_1":headers,"near_selection":nearby}),
                 );
             }
@@ -612,7 +671,7 @@ fn read(w: &Workbook, command: &Command) -> Result<Value> {
                 })
                 .collect();
             Ok(json!({
-                "name": name,
+                "name": name, "sheet_index": index, "sheets": names,
                 "used_range": used_range, "columns_not_shown":cols.saturating_sub(6),
                 "rows": preview,
                 "rows_not_shown": rows.saturating_sub(5),
@@ -663,6 +722,7 @@ fn read(w: &Workbook, command: &Command) -> Result<Value> {
             };
             let mut formulas = serde_json::Map::new();
             let mut formats = serde_json::Map::new();
+            let mut styles = serde_json::Map::new();
             let values: Vec<Vec<String>> = (r.top..=r.bottom)
                 .map(|row| {
                     (r.left..=r.right)
@@ -670,8 +730,13 @@ fn read(w: &Workbook, command: &Command) -> Result<Value> {
                             if let Some(input) = w.cell(row, col).filter(|t| t.starts_with('=')) {
                                 formulas.insert(a1(row, col), part(input, &a1(row, col)).into());
                             }
-                            if let Some(style) = w.style(row, col).filter(|s| !s.number_format.is_empty()) {
-                                formats.insert(a1(row, col), part(&style.number_format, &a1(row, col)).into());
+                            if let Some(style) = w.style(row, col) {
+                                if !style.number_format.is_empty() {
+                                    formats.insert(a1(row, col), part(&style.number_format, &a1(row, col)).into());
+                                }
+                                if style.bold || style.italic || style.underline || style.foreground.is_some() || style.background.is_some() {
+                                    styles.insert(a1(row, col), cell_style(style));
+                                }
                             }
                             shown.get(&(row, col)).map(|v| part(v, &a1(row, col))).unwrap_or_default()
                         })
@@ -679,7 +744,7 @@ fn read(w: &Workbook, command: &Command) -> Result<Value> {
                 })
                 .collect();
             Ok(
-                json!({ "range": range_text(r), "values": values, "formulas": formulas, "formats": formats, "next_starts":next_starts }),
+                json!({ "range": range_text(r), "values": values, "formulas": formulas, "formats": formats, "styles":styles, "next_starts":next_starts }),
             )
         }
         _ => Err("Not a read command".into()),

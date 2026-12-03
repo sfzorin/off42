@@ -263,6 +263,8 @@
   "ai.title": "File assistant",
   "ai.you": "You",
   "ai.cancelled": "Request cancelled.",
+  "ai.imagePrivacy": "The assistant also receives the current editor settings. To find illustrations, OFF42 sends the public image search terms to Wikimedia Commons.",
+  "ai.partial": "Some actions were completed. The last action could not be finished.",
   "ai.consent": "To help with this file, OFF42 sends your request, the selection, a short outline and any text requested by the assistant to OpenRouter and its model providers. Cloudflare checks for automated requests and counts daily use using an anonymous ID and a daily IP hash. Recent messages from this chat are also included.",
   "ai.agree": "Agree and continue",
   "ai.send": "Send",
@@ -274,5 +276,5 @@
   "ai.wait": "Working on your request…",
   "ai.revoke": "Withdraw consent",
   "ai.stale": "The file changed. Send your request again.",
-  "ai.privacy": "In the web document and spreadsheet editors, you can choose to use the file assistant. After you agree, your request, selection, outline and text requested for the task go through Cloudflare to OpenRouter and its model providers. OFF42 stores daily usage totals with an anonymous browser ID and a daily IP hash. Close the assistant or withdraw your consent at any time."
+  "ai.privacy": "To help with this file, OFF42 sends your request, the selection, a short outline and any text requested by the assistant to OpenRouter and its model providers. Cloudflare checks for automated requests and counts daily use using an anonymous ID and a daily IP hash. Recent messages from this chat are also included. The assistant also receives the current editor settings. To find illustrations, OFF42 sends the public image search terms to Wikimedia Commons. You can withdraw consent in the chat."
 }
