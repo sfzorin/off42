@@ -163,17 +163,63 @@ extension EditorWindowController {
             let previousPrintInfo = doc.printInfo
             let printInfo = previousPrintInfo.copy() as! NSPrintInfo
             let printURL = FileManager.default.temporaryDirectory.appendingPathComponent("PDF42-print-audit-" + UUID().uuidString + ".pdf")
-            defer { doc.printInfo = previousPrintInfo; try? FileManager.default.removeItem(at: printURL) }
-            // Save disposition writes a temporary PDF. This audit never sends a job to a physical printer.
-            printInfo.jobDisposition = .save
-            printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = printURL
+            let selectedURL = printURL.deletingPathExtension().appendingPathExtension("selected.pdf")
+            defer {
+                doc.printInfo = previousPrintInfo
+                for url in [printURL, selectedURL] { try? FileManager.default.removeItem(at: url) }
+            }
+            // Both operations start with a non-printing disposition. Only run verified local PDF saves.
+            printInfo.jobDisposition = .cancel
+            printInfo.printSettings["ColorModel"] = "Gray"
+            printInfo.printSettings["print-color-mode"] = "monochrome"
+            printInfo.printSettings["com_apple_print_PrintSettings_PMColorMatchingMode"] = "Vendor"
+            printInfo.printSettings["PDF42AuditDriverOption"] = "retained"
+            printInfo.scalingFactor = 0.9
+            ProductionPrint.setCorrection(PrintCorrection(offsetX: 0.5), in: printInfo)
             doc.printInfo = printInfo
-            let operation = try doc.printOperation(withSettings: [:])
-            operation.printInfo.jobDisposition = .save
-            operation.printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = printURL
-            operation.showsPrintPanel = false; operation.showsProgressPanel = false
-            let printed = operation.run()
-            check(printed && FileManager.default.fileExists(atPath: printURL.path), "standard Print writes its PDF through the native save disposition")
+            let originalPrinter = doc.printInfo.printer.name
+            let destination = NSPrinter.printerNames.first { $0 != originalPrinter } ?? originalPrinter
+            let operation = try doc.printOperation(withSettings: [
+                .printerName: destination, .scalingFactor: 0.8, .copies: 1,
+                .jobDisposition: NSPrintInfo.JobDisposition.save.rawValue, .jobSavingURL: printURL,
+                .init(rawValue: "ColorModel"): "RGB", .init(rawValue: "print-color-mode"): "color",
+                .init(rawValue: "com.apple.print.PrintSettings.PMColorMatchingMode"): "ColorSync",
+            ])
+            let job = operation.printInfo
+            check(job.printer.name == destination && job.scalingFactor == 0.8 && job.dictionary()[NSPrintInfo.AttributeKey.copies] as? Int == 1,
+                  "explicit printer and AppKit job attributes reach the standard print operation")
+            check(job.printSettings["ColorModel"] as? String == "RGB" && job.printSettings["print-color-mode"] as? String == "color" &&
+                  job.printSettings["com_apple_print_PrintSettings_PMColorMatchingMode"] as? String == "ColorSync",
+                  "explicit PPD, IPP and PrintCore colour settings reach the driver ticket")
+            check(job.printSettings["PDF42AuditDriverOption"] as? String == "retained" && ProductionPrint.correction(in: job)?.offsetX == 0.5,
+                  "the standard job retains other driver and calibration settings")
+            check(doc.printInfo.printer.name == originalPrinter && doc.printInfo.scalingFactor == 0.9 &&
+                  doc.printInfo.printSettings["ColorModel"] as? String == "Gray" && doc.printInfo.jobDisposition == .cancel,
+                  "per-job overrides do not mutate the document's printer or print settings")
+            let normal = try doc.printOperation(withSettings: [:])
+            if let second = doc.pdf.page(at: 1) { sidebar.thumbnails.selectPages([second]); pdfView.go(to: second) }
+            let selected = try selectedPagesPrintOperation()
+            check([normal, selected].allSatisfy {
+                $0.printInfo.printer.name == originalPrinter && $0.printInfo.scalingFactor == 0.9 &&
+                $0.printInfo.printSettings["print-color-mode"] as? String == "monochrome" &&
+                $0.printInfo.printSettings["PDF42AuditDriverOption"] as? String == "retained" &&
+                ProductionPrint.correction(in: $0.printInfo)?.offsetX == 0.5
+            }, "ordinary Cmd-P and selected-page printing inherit the same document and driver settings")
+            selected.printInfo.jobDisposition = .save
+            selected.printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = selectedURL
+            func saveLocalPDF(_ operation: NSPrintOperation, to url: URL) -> Bool {
+                guard operation.printInfo.jobDisposition == .save,
+                      operation.printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] as? URL == url else { return false }
+                operation.showsPrintPanel = false
+                operation.showsProgressPanel = false
+                return operation.run()
+            }
+            let selectedSaved = saveLocalPDF(selected, to: selectedURL)
+            let selectedPDF = PDFDocument(url: selectedURL)
+            check(selectedSaved && selectedPDF?.pageCount == 1 && selectedPDF?.string?.contains("PAGE TWO") == true,
+                  "Print Selected Pages saves only the chosen page through the native renderer")
+            let printed = saveLocalPDF(operation, to: printURL)
+            check(printed && FileManager.default.fileExists(atPath: printURL.path), "standard Print writes its PDF through the explicit native save disposition")
             let printedPDF = PDFDocument(url: printURL)
             check(printedPDF?.string?.contains("PRINTED DRAFT") == true && printedPDF?.string?.contains("SECRET REMOVE") == false && printedPDF?.string?.contains("ORIGINAL TEXT") == false,
                   "printed PDF contains the visible draft and excludes redacted/replaced source text")

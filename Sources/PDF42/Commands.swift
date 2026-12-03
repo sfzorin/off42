@@ -24,6 +24,7 @@ enum Cmd {
                                   shortcut: Shortcut("e", [.command, .shift]))
     static let recognizeText = Command(L("Recognize Text (OCR)…"), #selector(W.recognizeTextAction(_:)), symbol: "text.viewfinder",
                                        shortcut: Shortcut("t", [.command, .option]))
+    static let scannedCopy = Command(L("Make Scanned Copy…"), #selector(W.makeScannedCopyAction(_:)), symbol: "doc.viewfinder")
     static let reduceSize = Command(L("Reduce File Size…"), #selector(W.reduceSizeAction(_:)), symbol: "arrow.down.right.and.arrow.up.left")
     static let printSelected = Command(L("Print Selected Pages…"), #selector(W.printSelectedPagesAction(_:)), symbol: "printer",
                                        shortcut: Shortcut("p", [.command, .option]))
@@ -159,7 +160,7 @@ enum Cmd {
         var spec = MenuBarSpec(appName: "PDF42")
         spec.fileExtras = [.command(properties), .command(createLabels), .separator,
                            .command(importPrinterFile), .command(exportPrinterFile), .separator,
-                           .command(exportAs), .command(exportPDFA), .command(exportImages), .command(exportProtected), .command(reduceSize), .separator,
+                           .command(exportAs), .command(exportPDFA), .command(exportImages), .command(exportProtected), .command(scannedCopy), .command(reduceSize), .separator,
                            .command(createFromImages), .command(mergeFiles), .command(split), .separator,
                            .command(compare), .command(clearCompare), .separator,
                            .command(recognizeText), .separator, .command(printSelected)]
