@@ -169,7 +169,8 @@ jobs:
           XLSX/ODS/CSV and PPTX/ODP, export them to plain-layout PDF, print text, merge and extract PDF pages, make
           QR/Data Matrix/Code 128/Aztec barcodes and A4 label sheets, render 97 product and conformity marks, and
           generate handwritten signatures and stamps (\`off42 --help\`).
-          PDF42, DOC42, XLS42, PPT42, IMG42 and SCN42 include desktop windows for X11 and Wayland.
+          PDF42, DOC42, XLS42, PPT42, IMG42, SCN42 and LBL42 include desktop windows for X11 and Wayland.
+          LBL42 makes labels for A4 sheets and label printer rolls from 15 ready designs and table data.
           PDF42 renders pages with PDFium and extracts individual pages. DOC42 displays styled text, tables and images.
           SCN42 can recognize imported pages with an installed Tesseract language pack and export a searchable PDF.
           SCN42 acquires pages from flatbeds and document feeders through an installed SANE backend and scanimage.

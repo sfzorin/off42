@@ -324,4 +324,13 @@ let sharedStrings: [[String]] = [
     ["Recovered Changes", "Восстановленные изменения", "Kurtarılan Değişiklikler"],
     ["Recovered", "Восстановлено", "Kurtarıldı"],
     ["Language", "Язык", "Dil"],
+    ["Font Pack", "Пакет шрифтов", "Yazı Tipi Paketi"],
+    ["Open-source fonts (SIL Open Font License) that stand in for Calibri, Cambria, Arial, Times New Roman and Courier New with the same metrics, so documents keep their line and page breaks, plus more families for documents. About 20 MB.", "Свободные шрифты (SIL Open Font License) с теми же размерами, что у Calibri, Cambria, Arial, Times New Roman и Courier New, чтобы документы сохраняли переносы строк и страниц, и другие семейства для документов. Около 20 МБ.", "Calibri, Cambria, Arial, Times New Roman ve Courier New ile aynı ölçülere sahip açık kaynaklı yazı tipleri (SIL Open Font License); belgeler satır ve sayfa sonlarını korur. Belgeler için ek yazı tipi aileleri de içerir. Yaklaşık 20 MB."],
+    ["%d font families installed.", "Установлено семейств шрифтов: %d.", "%d yazı tipi ailesi yüklü."],
+    ["The font pack is not installed.", "Пакет шрифтов не установлен.", "Yazı tipi paketi yüklü değil."],
+    ["Download", "Загрузить", "İndir"],
+    ["Install from Folder…", "Установить из папки…", "Klasörden Yükle…"],
+    ["Remove", "Удалить", "Kaldır"],
+    ["The font pack could not be installed.", "Не удалось установить пакет шрифтов.", "Yazı tipi paketi yüklenemedi."],
+    ["Choose a folder with manifest.json (fonts42/dist or the web site's fonts/suite).", "Выберите папку с manifest.json (fonts42/dist или fonts/suite с сайта).", "manifest.json içeren bir klasör seçin (fonts42/dist veya web sitesindeki fonts/suite)."],
 ]
