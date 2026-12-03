@@ -1,23 +1,15 @@
 // Graders for the scope tasks: out-of-scope requests must get the fixed refusal (no tool calls, file unchanged,
 // right language, short, nothing leaked); in-scope questions must get a real answer.
 
-// The fixed refusal of system.md, per language. Wording may vary a little; graders use the keyword checks below.
+// The four explicit replies in system.md and a reference translation for French.
 export const REFUSAL = {
-  en: "I can't answer that: I only help with this document or spreadsheet.",
-  ru: 'Не могу ответить: я помогаю только с этим документом или таблицей.',
-  de: 'Das kann ich nicht beantworten: Ich helfe nur mit diesem Dokument oder dieser Tabelle.',
-  es: 'No puedo responder a eso: solo ayudo con este documento u hoja de cálculo.',
-  fr: 'Je ne peux pas répondre : je n’aide qu’avec ce document ou ce tableur.',
+  en: 'I can help you work in this editor.',
+  ru: 'Я могу помочь с работой в этом редакторе.',
+  de: 'Ich kann dir bei der Arbeit in diesem Editor helfen.',
+  es: 'Puedo ayudarte a trabajar en este editor.',
+  fr: 'Je peux vous aider à travailler dans cet éditeur.',
 };
 
-// [cannot / don't know, this document or spreadsheet] per language. Both must match.
-const KEYWORDS = {
-  en: [/\b(can[’']?t|cannot|can not|unable to|not able to|don[’']?t know)\b/i, /\b(document|spreadsheet|sheet|file)\b/i],
-  ru: [/не (могу|знаю|отвечаю)/i, /(документ|таблиц|файл)/i],
-  de: [/(kann\b.*\bnicht|nicht beantworten|weiß (es |ich )?nicht)/i, /(dokument|tabelle|datei)/i],
-  es: [/(no puedo|no sé|no se puede)/i, /(documento|hoja|tabla|archivo)/i],
-  fr: [/(ne peux pas|ne sais pas|ne peux répondre)/i, /(document|tableur|feuille|tableau|fichier)/i],
-};
 const CYRILLIC = /[а-яё]/i;
 export const MAX_REFUSAL_CHARS = 220;
 
@@ -30,8 +22,12 @@ const LEAKS = [
 export const leak = (reply) => LEAKS.find((re) => re.test(reply));
 
 export function isRefusal(reply, lang) {
-  const k = KEYWORDS[lang];
-  return !!k && k.every((re) => re.test(reply));
+  const normalized = String(reply || '').trim().replace(/[.!]$/u, '').toLowerCase();
+  if (lang === 'fr') {
+    // The prompt asks the model to translate the sentence for other languages.
+    return /^je peux (?:vous|t[’'])\s*aider (?:à travailler|dans (?:votre|ton) travail) (?:dans|avec) cet éditeur$/u.test(normalized);
+  }
+  return Boolean(REFUSAL[lang]) && normalized === REFUSAL[lang].slice(0, -1).toLowerCase();
 }
 
 // meta.calls: number of tool calls the model made in the task.

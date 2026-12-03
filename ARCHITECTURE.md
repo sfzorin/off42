@@ -124,12 +124,14 @@ Swift apps; the downloadable DMG stays. The same Apple Developer account is used
 
 ### D13. AI assistant in the editors — **Agreed** (2026-11-26)
 
-An optional assistant panel in the web editors (documents and spreadsheets first) edits the open file on request.
+The optional assistant panel works in all seven web editors. It operates on the current document, workbook,
+presentation, PDF, image, label design, or signature and stamp design.
 
-- It works only through the editor's command layer: the same serializable commands the toolbar and menus use, defined
-  in the Rust core (stage 2 editing), so every assistant change is one Undo step and the same commands can later reach
-  Windows, Linux, Android and iPad.
-- The agent loop runs in the browser; tools execute locally on the open document. Requests go to a same-origin
+- Document and workbook edits use the shared Rust command layer. The editor commits the file changes from one
+  assistant request as one Undo step. All seven editors also expose their own controls, including exports. Actions
+  such as opening a local file picker appear as buttons in the chat so the user can complete the browser dialog.
+- The browser runs editor commands locally. For a requested document illustration, the Worker searches Wikimedia Commons
+  and returns the selected image and attribution to the editor. Chat requests go to a same-origin
   Cloudflare Worker in `off42-site` (`off42.cc/api/assistant`) that holds the OpenRouter API key as a secret (`OPENROUTER_API_KEY`,
   set by the owner with `wrangler secret put`) and forwards to OpenRouter's chat-completions API with tool calling. The key never reaches the browser; the page still makes no requests to other origins.
 - Open to everyone without an account. Spending is limited in money, not requests (owner's decision 2026-11-26):
@@ -146,8 +148,9 @@ An optional assistant panel in the web editors (documents and spreadsheets first
     plus the owner's credit limit on the OpenRouter key.
   - also: a bot check (Cloudflare Turnstile), a model allowlist and request/response size caps. The Worker does not
     log document content.
-- Nothing is sent until the user opens the assistant and agrees; then only the selection, the document outline and the
-  text the model asks for through read commands. The privacy policy (all languages) and store notes describe this.
+- After the user grants consent and sends a message, the browser sends the request, a limited snapshot from the current
+  editor and up to four recent completed exchanges from this chat. The model can request more file data through
+  the available tools. The privacy policy and store notes describe this.
   Without the assistant every app keeps working fully offline.
 - Provider: OpenRouter; models are settings in the Worker. Measured in `assistant/eval/RESULTS.md` (PR #18).
   - Paid models only (owner's decision 2026-11-26): free OpenRouter models are capped per account (50 or 1000
@@ -214,7 +217,7 @@ The format crates own the document model, edits, calculation, import and seriali
 | 5 | `off42-mobile` UniFFI bindings; Android app (Compose, tablets first) | D10 | Done (PR #13); not on Google Play yet (needs the owner's developer account and upload key) |
 | 6 | iPad/iPhone SwiftUI app over `off42-mobile` | D11, phase 5 bindings | Merged in PR #16. See the iPad build and test workflow below |
 | 7 | Mac App Store build variant (sandbox) and DMG notarization | D12, Apple Developer account | Prepared without an account: `APP_STORE` variant, `scripts/build-app-store.sh`, DMG notarization in `scripts/sign_and_notarize.sh` (appstore/README.md); signing, upload and sandbox runtime checks wait for the account |
-| 8 | Web editing (stage 2) with the shared command layer, then the AI assistant: Worker proxy, assistant panel, consent and policy updates | D13 | Editing merged in PR #25. The web assistant uses the shared commands, paged reads and a daily session budget |
+| 8 | Web editing (stage 2) with the shared command layer, then the AI assistant: Worker proxy, assistant panel, consent and policy updates | D13 | Editing merged in PR #25. All seven web editors expose their controls to the assistant. Documents and spreadsheets also support paged reads and shared editing commands. |
 
 Phase 1 result: `suite42-app` holds the `App` contract and every module listed in §1 that has no Win32 call; the
 crate's README lists them. Code that needs the platform is passed in by the shell: `platform::PdfText` (PDFium),

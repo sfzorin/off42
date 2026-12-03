@@ -263,6 +263,8 @@
   "ai.title": "Assistente per i file",
   "ai.you": "Tu",
   "ai.cancelled": "Richiesta annullata.",
+  "ai.imagePrivacy": "L’assistente riceve anche le impostazioni correnti dell’editor. Per cercare illustrazioni, OFF42 invia i termini di ricerca a Wikimedia Commons.",
+  "ai.partial": "Alcune azioni sono state completate. Non è stato possibile completare l’ultima.",
   "ai.consent": "Per aiutarti con questo file, OFF42 invia la tua richiesta, la selezione, un breve schema e qualsiasi testo richiesto dall'assistente a OpenRouter e ai relativi fornitori di modelli. Cloudflare verifica le richieste automatizzate e conta l'utilizzo giornaliero usando un ID anonimo e un hash IP giornaliero. Vengono inclusi anche gli ultimi messaggi di questa chat.",
   "ai.agree": "Accetta e continua",
   "ai.send": "Invia",
@@ -274,5 +276,5 @@
   "ai.wait": "Elaborazione della richiesta in corso…",
   "ai.revoke": "Revoca consenso",
   "ai.stale": "Il file è cambiato. Invia di nuovo la richiesta.",
-  "ai.privacy": "Negli editor web di documenti e fogli di calcolo, puoi scegliere di usare l'assistente per i file. Dopo aver accettato, la tua richiesta, la selezione, lo schema e il testo richiesto per l'attività passano attraverso Cloudflare a OpenRouter e ai relativi fornitori di modelli. OFF42 memorizza i totali di utilizzo giornaliero con un ID anonimo del browser e un hash IP giornaliero. Puoi chiudere l'assistente o revocare il consenso in qualsiasi momento."
+  "ai.privacy": "Per aiutarti con questo file, OFF42 invia la tua richiesta, la selezione, un breve schema e qualsiasi testo richiesto dall'assistente a OpenRouter e ai relativi fornitori di modelli. Cloudflare verifica le richieste automatizzate e conta l'utilizzo giornaliero usando un ID anonimo e un hash IP giornaliero. Vengono inclusi anche gli ultimi messaggi di questa chat. L’assistente riceve anche le impostazioni correnti dell’editor. Per cercare illustrazioni, OFF42 invia i termini di ricerca a Wikimedia Commons. Puoi revocare il consenso nella chat."
 }

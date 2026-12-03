@@ -128,8 +128,8 @@ paints them.
 
 ## Web editing (`web/`, `crates/edit42`)
 
-The web editors (stage 2) follow the approved Document and Spreadsheet mockups and share one contract with the
-assistant planned in ARCHITECTURE.md D13.
+The document and spreadsheet editors follow the approved mockups. Their toolbars and the web assistant use the same
+editing commands. See [the assistant architecture](ARCHITECTURE.md#d13-ai-assistant-in-the-editors--agreed-2026-11-26).
 
 - **Commands, not DOM edits.** Every change is an `edit42` command (JSON) applied to the open file's edit session in
   the engine; the page is redrawn from the session's snapshot. The document page is `contenteditable` only to get a

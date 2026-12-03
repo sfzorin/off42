@@ -263,6 +263,8 @@
   "ai.title": "Pembantu fail",
   "ai.you": "Anda",
   "ai.cancelled": "Permintaan dibatalkan.",
+  "ai.imagePrivacy": "Pembantu turut menerima tetapan penyunting semasa. Untuk mencari ilustrasi, OFF42 menghantar istilah carian ke Wikimedia Commons.",
+  "ai.partial": "Beberapa tindakan telah selesai. Tindakan terakhir tidak dapat diselesaikan.",
   "ai.consent": "Untuk membantu dengan fail ini, OFF42 menghantar permintaan anda, kandungan yang dipilih, rangka ringkas dan sebarang teks yang diminta oleh pembantu kepada OpenRouter dan penyedia modelnya. Cloudflare menyemak permintaan automatik dan mengira penggunaan harian menggunakan ID tanpa nama dan cincangan IP harian. Mesej terkini dalam perbualan ini turut disertakan.",
   "ai.agree": "Setuju dan teruskan",
   "ai.send": "Hantar",
@@ -274,5 +276,5 @@
   "ai.wait": "Sedang memproses permintaan anda…",
   "ai.revoke": "Tarik balik persetujuan",
   "ai.stale": "Fail telah berubah. Hantar permintaan anda sekali lagi.",
-  "ai.privacy": "Dalam editor dokumen dan hamparan web, anda boleh memilih untuk menggunakan pembantu fail. Selepas anda bersetuju, permintaan, kandungan yang dipilih, rangka dan teks yang diminta untuk tugasan anda melalui Cloudflare ke OpenRouter dan penyedia modelnya. OFF42 menyimpan jumlah penggunaan harian dengan ID pelayar tanpa nama dan cincangan IP harian. Tutup pembantu atau tarik balik persetujuan anda pada bila-bila masa."
+  "ai.privacy": "Untuk membantu dengan fail ini, OFF42 menghantar permintaan anda, kandungan yang dipilih, rangka ringkas dan sebarang teks yang diminta oleh pembantu kepada OpenRouter dan penyedia modelnya. Cloudflare menyemak permintaan automatik dan mengira penggunaan harian menggunakan ID tanpa nama dan cincangan IP harian. Mesej terkini dalam perbualan ini turut disertakan. Pembantu turut menerima tetapan penyunting semasa. Untuk mencari ilustrasi, OFF42 menghantar istilah carian ke Wikimedia Commons. Anda boleh menarik balik persetujuan dalam sembang."
 }

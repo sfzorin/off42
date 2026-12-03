@@ -13,118 +13,7 @@ impl RichDocument {
         insert: bool,
         index: usize,
     ) -> Result<bool, Error> {
-        self.transact(|state| {
-            let table = state
-                .blocks
-                .iter_mut()
-                .find_map(|b| match b {
-                    Block::Table(t) if t.id == table_id => Some(t),
-                    _ => None,
-                })
-                .ok_or_else(|| Error::Invalid("table not found".into()))?;
-            let layout = table_layout(table)?;
-            let height = table.rows.len();
-            let width = table.rows[0].len();
-            let size = if row_axis { height } else { width };
-            if (insert && (index > size || size >= 256))
-                || (!insert && (index >= size || size <= 1))
-            {
-                return Err(Error::Invalid(
-                    "table position is outside the supported range".into(),
-                ));
-            }
-            let mut anchors = Vec::new();
-            for (row, owners) in layout.iter().enumerate() {
-                for (col, owner) in owners.iter().enumerate() {
-                    if *owner == (row, col) {
-                        let cell = &table.rows[row][col];
-                        anchors.push((row, col, cell.row_span as usize, cell.col_span as usize));
-                    }
-                }
-            }
-            if insert {
-                for &(row, col, h, w) in &anchors {
-                    if row_axis && row < index && index < row + h {
-                        table.rows[row][col].row_span = table.rows[row][col]
-                            .row_span
-                            .checked_add(1)
-                            .ok_or(Error::Limit)?;
-                    }
-                    if !row_axis && col < index && index < col + w {
-                        table.rows[row][col].col_span = table.rows[row][col]
-                            .col_span
-                            .checked_add(1)
-                            .ok_or(Error::Limit)?;
-                    }
-                }
-                let mut blank = || -> Result<Cell, Error> {
-                    let id = state.next_id;
-                    state.next_id = state.next_id.checked_add(1).ok_or(Error::Limit)?;
-                    Ok(Cell {
-                        paragraphs: vec![Paragraph {
-                            id,
-                            style: ParagraphStyle::default(),
-                            runs: vec![Run {
-                                text: String::new(),
-                                style: TextStyle::default(),
-                                link: None,
-                            }],
-                        }],
-                        row_span: 1,
-                        col_span: 1,
-                        border: None,
-                        fill: None,
-                    })
-                };
-                if row_axis {
-                    let mut row = Vec::with_capacity(width);
-                    for _ in 0..width {
-                        row.push(blank()?);
-                    }
-                    table.rows.insert(index, row);
-                } else {
-                    for row in &mut table.rows {
-                        row.insert(index, blank()?);
-                    }
-                    if !table.column_widths_twips.is_empty() {
-                        table.column_widths_twips.insert(index, 1440);
-                    }
-                }
-            } else {
-                for &(row, col, h, w) in &anchors {
-                    if row_axis && row <= index && index < row + h && h > 1 {
-                        if row == index {
-                            let (above, below) = table.rows.split_at_mut(row + 1);
-                            std::mem::swap(&mut above[row][col], &mut below[0][col]);
-                            table.rows[row + 1][col].row_span -= 1;
-                        } else {
-                            table.rows[row][col].row_span -= 1;
-                        }
-                    }
-                    if !row_axis && col <= index && index < col + w && w > 1 {
-                        if col == index {
-                            table.rows[row].swap(col, col + 1);
-                            table.rows[row][col + 1].col_span -= 1;
-                        } else {
-                            table.rows[row][col].col_span -= 1;
-                        }
-                    }
-                }
-                if row_axis {
-                    table.rows.remove(index);
-                } else {
-                    for row in &mut table.rows {
-                        row.remove(index);
-                    }
-                    if !table.column_widths_twips.is_empty() {
-                        table.column_widths_twips.remove(index);
-                    }
-                }
-                state.selection = Selection::default();
-            }
-            table_layout(table)?;
-            Ok(())
-        })
+        self.transact(|state| edit_table_structure(state, table_id, row_axis, insert, index))
     }
     pub fn merge_table_cells(
         &mut self,
@@ -143,68 +32,7 @@ impl RichDocument {
         bottom: usize,
         right: usize,
     ) -> Result<bool, Error> {
-        self.transact(|state| {
-            if top > bottom || left > right || (top == bottom && left == right) {
-                return Err(Error::Invalid("select at least two cells".into()));
-            }
-            let table = state
-                .blocks
-                .iter_mut()
-                .find_map(|block| match block {
-                    Block::Table(t) if t.id == table_id => Some(t),
-                    _ => None,
-                })
-                .ok_or_else(|| Error::Invalid("table not found".into()))?;
-            let layout = table_layout(table)?;
-            if bottom >= table.rows.len()
-                || right >= table.rows[0].len()
-                || bottom - top + 1 > 256
-                || right - left + 1 > 256
-            {
-                return Err(Error::Invalid("cell range outside table".into()));
-            }
-            for row in top..=bottom {
-                for col in left..=right {
-                    let cell = &table.rows[row][col];
-                    if layout[row][col] != (row, col) || cell.row_span != 1 || cell.col_span != 1 {
-                        return Err(Error::Unsupported("merge intersects a merged cell".into()));
-                    }
-                    if cell.paragraphs.is_empty() {
-                        return Err(Error::Invalid("empty cell structure".into()));
-                    }
-                }
-            }
-            // The merged cell adopts the first cell's cell-level style. Original
-            // paragraphs retain their formatting; Undo restores all source styles.
-            let mut moved = Vec::new();
-            for row in top..=bottom {
-                for col in left..=right {
-                    if row == top && col == left {
-                        continue;
-                    }
-                    let cell = &mut table.rows[row][col];
-                    moved.append(&mut cell.paragraphs);
-                    cell.fill = None;
-                    cell.border = None;
-                    let id = state.next_id;
-                    state.next_id = state.next_id.checked_add(1).ok_or(Error::Limit)?;
-                    cell.paragraphs = vec![Paragraph {
-                        id,
-                        style: ParagraphStyle::default(),
-                        runs: vec![Run {
-                            text: String::new(),
-                            style: TextStyle::default(),
-                            link: None,
-                        }],
-                    }];
-                }
-            }
-            let anchor = &mut table.rows[top][left];
-            anchor.paragraphs.extend(moved);
-            anchor.row_span = (bottom - top + 1) as u16;
-            anchor.col_span = (right - left + 1) as u16;
-            Ok(())
-        })
+        self.transact(|state| merge_table_rectangle(state, table_id, top, left, bottom, right))
     }
     pub fn table_cell_anchor(
         &self,
@@ -233,42 +61,238 @@ impl RichDocument {
         row: usize,
         col: usize,
     ) -> Result<bool, Error> {
-        self.transact(|state| {
-            let table = state
-                .blocks
-                .iter_mut()
-                .find_map(|block| match block {
-                    Block::Table(t) if t.id == table_id => Some(t),
-                    _ => None,
-                })
-                .ok_or_else(|| Error::Invalid("table not found".into()))?;
-            let layout = table_layout(table)?;
-            let &(top, left) = layout
-                .get(row)
-                .and_then(|r| r.get(col))
-                .ok_or_else(|| Error::Invalid("cell not found".into()))?;
-            let cell = &table.rows[top][left];
-            if cell.row_span == 1 && cell.col_span == 1 {
-                return Err(Error::Invalid("cell is not merged".into()));
+        self.transact(|state| split_table_cell(state, table_id, row, col))
+    }
+}
+
+pub fn edit_table_structure(
+    state: &mut State,
+    table_id: u64,
+    row_axis: bool,
+    insert: bool,
+    index: usize,
+) -> Result<(), Error> {
+    let table = state
+        .blocks
+        .iter_mut()
+        .find_map(|b| match b {
+            Block::Table(t) if t.id == table_id => Some(t),
+            _ => None,
+        })
+        .ok_or_else(|| Error::Invalid("table not found".into()))?;
+    let layout = table_layout(table)?;
+    let height = table.rows.len();
+    let width = table.rows[0].len();
+    let size = if row_axis { height } else { width };
+    if (insert && (index > size || size >= 256))
+        || (!insert && (index >= size || size <= 1))
+    {
+        return Err(Error::Invalid(
+            "table position is outside the supported range".into(),
+        ));
+    }
+    let mut anchors = Vec::new();
+    for (row, owners) in layout.iter().enumerate() {
+        for (col, owner) in owners.iter().enumerate() {
+            if *owner == (row, col) {
+                let cell = &table.rows[row][col];
+                anchors.push((row, col, cell.row_span as usize, cell.col_span as usize));
             }
-            let (height, width, fill, border) = (
-                cell.row_span as usize,
-                cell.col_span as usize,
-                cell.fill,
-                cell.border.clone(),
-            );
-            for row in top..top + height {
-                for col in left..left + width {
-                    let cell = &mut table.rows[row][col];
-                    cell.row_span = 1;
-                    cell.col_span = 1;
-                    cell.fill = fill;
-                    cell.border = border.clone();
+        }
+    }
+    if insert {
+        for &(row, col, h, w) in &anchors {
+            if row_axis && row < index && index < row + h {
+                table.rows[row][col].row_span = table.rows[row][col]
+                    .row_span
+                    .checked_add(1)
+                    .ok_or(Error::Limit)?;
+            }
+            if !row_axis && col < index && index < col + w {
+                table.rows[row][col].col_span = table.rows[row][col]
+                    .col_span
+                    .checked_add(1)
+                    .ok_or(Error::Limit)?;
+            }
+        }
+        let mut blank = || -> Result<Cell, Error> {
+            let id = state.next_id;
+            state.next_id = state.next_id.checked_add(1).ok_or(Error::Limit)?;
+            Ok(Cell {
+                paragraphs: vec![Paragraph {
+                    id,
+                    style: ParagraphStyle::default(),
+                    runs: vec![Run {
+                        text: String::new(),
+                        style: TextStyle::default(),
+                        link: None,
+                    }],
+                }],
+                row_span: 1,
+                col_span: 1,
+                border: None,
+                fill: None,
+            })
+        };
+        if row_axis {
+            let mut row = Vec::with_capacity(width);
+            for _ in 0..width {
+                row.push(blank()?);
+            }
+            table.rows.insert(index, row);
+        } else {
+            for row in &mut table.rows {
+                row.insert(index, blank()?);
+            }
+            if !table.column_widths_twips.is_empty() {
+                table.column_widths_twips.insert(index, 1440);
+            }
+        }
+    } else {
+        for &(row, col, h, w) in &anchors {
+            if row_axis && row <= index && index < row + h && h > 1 {
+                if row == index {
+                    let (above, below) = table.rows.split_at_mut(row + 1);
+                    std::mem::swap(&mut above[row][col], &mut below[0][col]);
+                    table.rows[row + 1][col].row_span -= 1;
+                } else {
+                    table.rows[row][col].row_span -= 1;
                 }
             }
-            Ok(())
-        })
+            if !row_axis && col <= index && index < col + w && w > 1 {
+                if col == index {
+                    table.rows[row].swap(col, col + 1);
+                    table.rows[row][col + 1].col_span -= 1;
+                } else {
+                    table.rows[row][col].col_span -= 1;
+                }
+            }
+        }
+        if row_axis {
+            table.rows.remove(index);
+        } else {
+            for row in &mut table.rows {
+                row.remove(index);
+            }
+            if !table.column_widths_twips.is_empty() {
+                table.column_widths_twips.remove(index);
+            }
+        }
+        state.selection = Selection::default();
     }
+    table_layout(table)?;
+    Ok(())
+}
+
+pub fn merge_table_rectangle(
+    state: &mut State,
+    table_id: u64,
+    top: usize,
+    left: usize,
+    bottom: usize,
+    right: usize,
+) -> Result<(), Error> {
+    if top > bottom || left > right || (top == bottom && left == right) {
+        return Err(Error::Invalid("select at least two cells".into()));
+    }
+    let table = state
+        .blocks
+        .iter_mut()
+        .find_map(|block| match block {
+            Block::Table(t) if t.id == table_id => Some(t),
+            _ => None,
+        })
+        .ok_or_else(|| Error::Invalid("table not found".into()))?;
+    let layout = table_layout(table)?;
+    if bottom >= table.rows.len()
+        || right >= table.rows[0].len()
+        || bottom - top + 1 > 256
+        || right - left + 1 > 256
+    {
+        return Err(Error::Invalid("cell range outside table".into()));
+    }
+    for row in top..=bottom {
+        for col in left..=right {
+            let cell = &table.rows[row][col];
+            if layout[row][col] != (row, col) || cell.row_span != 1 || cell.col_span != 1 {
+                return Err(Error::Unsupported("merge intersects a merged cell".into()));
+            }
+            if cell.paragraphs.is_empty() {
+                return Err(Error::Invalid("empty cell structure".into()));
+            }
+        }
+    }
+    // The merged cell adopts the first cell's cell-level style. Original
+    // paragraphs retain their formatting; Undo restores all source styles.
+    let mut moved = Vec::new();
+    for row in top..=bottom {
+        for col in left..=right {
+            if row == top && col == left {
+                continue;
+            }
+            let cell = &mut table.rows[row][col];
+            moved.append(&mut cell.paragraphs);
+            cell.fill = None;
+            cell.border = None;
+            let id = state.next_id;
+            state.next_id = state.next_id.checked_add(1).ok_or(Error::Limit)?;
+            cell.paragraphs = vec![Paragraph {
+                id,
+                style: ParagraphStyle::default(),
+                runs: vec![Run {
+                    text: String::new(),
+                    style: TextStyle::default(),
+                    link: None,
+                }],
+            }];
+        }
+    }
+    let anchor = &mut table.rows[top][left];
+    anchor.paragraphs.extend(moved);
+    anchor.row_span = (bottom - top + 1) as u16;
+    anchor.col_span = (right - left + 1) as u16;
+    Ok(())
+}
+
+pub fn split_table_cell(
+    state: &mut State,
+    table_id: u64,
+    row: usize,
+    col: usize,
+) -> Result<(), Error> {
+    let table = state
+        .blocks
+        .iter_mut()
+        .find_map(|block| match block {
+            Block::Table(t) if t.id == table_id => Some(t),
+            _ => None,
+        })
+        .ok_or_else(|| Error::Invalid("table not found".into()))?;
+    let layout = table_layout(table)?;
+    let &(top, left) = layout
+        .get(row)
+        .and_then(|r| r.get(col))
+        .ok_or_else(|| Error::Invalid("cell not found".into()))?;
+    let cell = &table.rows[top][left];
+    if cell.row_span == 1 && cell.col_span == 1 {
+        return Err(Error::Invalid("cell is not merged".into()));
+    }
+    let (height, width, fill, border) = (
+        cell.row_span as usize,
+        cell.col_span as usize,
+        cell.fill,
+        cell.border.clone(),
+    );
+    for row in top..top + height {
+        for col in left..left + width {
+            let cell = &mut table.rows[row][col];
+            cell.row_span = 1;
+            cell.col_span = 1;
+            cell.fill = fill;
+            cell.border = border.clone();
+        }
+    }
+    Ok(())
 }
 
 /// Map every grid position to its owning merge anchor.

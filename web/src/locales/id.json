@@ -263,6 +263,8 @@
   "ai.title": "Asisten file",
   "ai.you": "Anda",
   "ai.cancelled": "Permintaan dibatalkan.",
+  "ai.imagePrivacy": "Asisten juga menerima pengaturan editor saat ini. Untuk mencari ilustrasi, OFF42 mengirimkan kata kunci pencarian ke Wikimedia Commons.",
+  "ai.partial": "Beberapa tindakan selesai. Tindakan terakhir tidak dapat diselesaikan.",
   "ai.consent": "Untuk membantu file ini, OFF42 mengirim permintaan Anda, pilihan, kerangka singkat, dan teks yang diminta asisten ke OpenRouter dan penyedia modelnya. Cloudflare memeriksa permintaan otomatis dan menghitung penggunaan harian menggunakan ID anonim dan hash IP harian. Pesan terbaru dari percakapan ini juga disertakan.",
   "ai.agree": "Setuju dan lanjutkan",
   "ai.send": "Kirim",
@@ -274,5 +276,5 @@
   "ai.wait": "Memproses permintaan Anda…",
   "ai.revoke": "Tarik persetujuan",
   "ai.stale": "File telah berubah. Kirim ulang permintaan Anda.",
-  "ai.privacy": "Di editor dokumen dan spreadsheet web, Anda dapat memilih menggunakan asisten file. Setelah Anda setuju, permintaan, pilihan, kerangka, dan teks yang diminta untuk tugas dikirim melalui Cloudflare ke OpenRouter dan penyedia modelnya. OFF42 menyimpan total penggunaan harian dengan ID browser anonim dan hash IP harian. Tutup asisten atau tarik persetujuan Anda kapan saja."
+  "ai.privacy": "Untuk membantu file ini, OFF42 mengirim permintaan Anda, pilihan, kerangka singkat, dan teks yang diminta asisten ke OpenRouter dan penyedia modelnya. Cloudflare memeriksa permintaan otomatis dan menghitung penggunaan harian menggunakan ID anonim dan hash IP harian. Pesan terbaru dari percakapan ini juga disertakan. Asisten juga menerima pengaturan editor saat ini. Untuk mencari ilustrasi, OFF42 mengirimkan kata kunci pencarian ke Wikimedia Commons. Anda dapat menarik persetujuan di percakapan."
 }

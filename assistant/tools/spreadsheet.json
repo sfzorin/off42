@@ -3,10 +3,11 @@
     "type": "function",
     "function": {
       "name": "get_sheet_info",
-      "description": "Describe the active sheet and used range. Without focus, preview at most the first 5 rows and 6 columns. With focus, return row-one headers and a small addressed neighborhood around that range.",
+      "description": "List workbook sheet names in zero-based index order and describe the target sheet and used range. Without focus, preview at most the first 5 rows and 6 columns. With focus, return row-one headers and a small addressed neighborhood around that range.",
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "focus": {
             "type": "string",
             "description": "A1 cell or range to preview."
@@ -20,10 +21,11 @@
     "type": "function",
     "function": {
       "name": "aggregate_cells",
-      "description": "Calculate a range statistic locally on the active sheet. Returns a number without changing cells or sending all values. For a result to insert, write a formula.",
+      "description": "Calculate a range statistic locally on the target sheet. Returns a number without changing cells or sending all values. For a result to insert, write a formula.",
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "range": { "type": "string", "description": "A1 range." },
           "function": { "type": "string", "enum": ["SUM", "COUNT", "AVERAGE", "MIN", "MAX"] }
         },
@@ -36,10 +38,11 @@
     "type": "function",
     "function": {
       "name": "find_cells",
-      "description": "Find literal text inside displayed cell values on the active sheet, case-insensitive. Returns up to 12 matching addresses with previews in row order. Pass next_after as after for the next page.",
+      "description": "Find literal text inside displayed cell values on the target sheet, case-insensitive. Returns up to 12 matching addresses with previews in row order. Pass next_after as after for the next page.",
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "text": {
             "type": "string",
             "minLength": 1
@@ -68,6 +71,7 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "range": {
             "type": "string",
             "description": "For example A1:D20 or B3."
@@ -99,6 +103,7 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "range": { "type": "string", "description": "Top-left cell or target range, for example D2 or D2:D10." },
           "values": {
             "type": "array",
@@ -125,6 +130,7 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "row": { "type": "integer", "minimum": 1 },
           "count": { "type": "integer", "minimum": 1, "maximum": 1000 }
         },
@@ -141,6 +147,7 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "column": { "type": "string", "description": "Column letter, for example C." },
           "count": { "type": "integer", "minimum": 1, "maximum": 100 }
         },
@@ -157,6 +164,7 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "row": { "type": "integer", "minimum": 1 },
           "count": { "type": "integer", "minimum": 1, "maximum": 1000 }
         },
@@ -173,10 +181,146 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "column": { "type": "string" },
           "count": { "type": "integer", "minimum": 1, "maximum": 100 }
         },
         "required": ["column", "count"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "clear",
+      "description": "Clear contents of target cells and preserve their formatting.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
+          "range": {"type": "string", "description": "A1 reference or rectangle, e.g. B2:D20."}
+        },
+        "required": ["range"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "adjust_decimals",
+      "description": "Increase (1) or decrease (-1) the displayed decimal places, preserving values and the existing number format.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
+          "range": {"type": "string", "description": "A1 reference or rectangle, e.g. B2:D20."},
+          "delta": {
+            "type": "integer",
+            "enum": [-1, 1]
+          }
+        },
+        "required": ["range", "delta"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_text_style",
+      "description": "Set one or more font attributes, text colour or cell background in a range. Unspecified attributes stay unchanged.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
+          "range": {"type": "string", "description": "A1 reference or rectangle, e.g. B2:D20."},
+          "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "Text foreground RGB, e.g. #BF2121."},
+          "background": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "Cell fill RGB, e.g. #FFF2CC."},
+          "bold": {"type": "boolean"},
+          "italic": {"type": "boolean"},
+          "underline": {"type": "boolean"}
+        },
+        "required": ["range"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "add_sheet",
+      "description": "Add an empty worksheet and return its index and name. Specify that index on subsequent reads and writes.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "description": "Worksheet name."}
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "duplicate_sheet",
+      "description": "Copy a worksheet into a new tab. Returns the new sheet index and name.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
+          "name": {"type": "string", "minLength": 1, "description": "Worksheet name."}
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "rename_sheet",
+      "description": "Rename a worksheet, updating supported formula references.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
+          "name": {"type": "string", "minLength": 1, "description": "Worksheet name."}
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "reorder_sheet",
+      "description": "Move a worksheet to a zero-based position. Re-read sheet names and indexes after moving it.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
+          "index": {"type": "integer", "minimum": 0}
+        },
+        "required": ["index"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "delete_sheet",
+      "description": "Remove the worksheet the user requested. Re-read the remaining sheet indexes before further edits.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."}
+        },
+        "required": ["sheet"],
         "additionalProperties": false
       }
     }
@@ -189,6 +333,7 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "range": { "type": "string" },
           "format": { "type": "string" }
         },
@@ -205,6 +350,7 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "sheet": {"type": "integer", "minimum": 0, "description": "Zero-based sheet index from get_sheet_info. Omit for the open sheet."},
           "range": { "type": "string", "description": "The full table range, for example A1:D20." },
           "by_column": { "type": "string", "description": "Column letter of the sort key." },
           "descending": { "type": "boolean" },

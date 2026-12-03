@@ -7,10 +7,11 @@
 // file is open, then an editor: title row, menu bar, one toolbar and the content on a grey canvas. Menus and the
 // toolbar carry only operations that work today.
 import type { Selection as AssistantSelection } from './assistant-context';
-import { fileAssistant } from './assistant';
+import { fileAssistant, surfaceAssistant, type EditorAction } from './assistant';
 import { call, json, startEngine, type Progress } from './engine';
 import { appLogo, icon, placeIcons } from './icons';
 import { chooseLanguage, language, LANGUAGES, loadLanguage, switchLanguage, t, translatePage } from './i18n';
+import { mountUtilityAssistant, type UtilityField } from './utility-assistant';
 
 // MARK: - Helpers
 
@@ -227,6 +228,7 @@ const showAbout = () => $<HTMLDialogElement>('about').showModal();
 
 type Command = {
   label: string; icon?: string; hint?: string; shortcut?: string; run?: () => unknown; submenu?: () => MenuItem[];
+  gesture?: boolean; actionId?: string;
   checked?: boolean; radio?: boolean; disabled?: boolean; lang?: string;
 };
 type MenuItem = Command | { separator: true } | { heading: string };
@@ -624,6 +626,7 @@ function whenText(at: number): string {
 type OpenFile = { name: string; bytes: Uint8Array; blank?: boolean };
 type Context = {
   file: OpenFile; kind: string;
+  assistantActions: () => EditorAction[];
   /** The file name without extension as currently shown in the title row (Rename changes it). */
   stem: () => string;
   save: (data: Uint8Array | string, ext: string) => void;
@@ -634,6 +637,8 @@ type Context = {
 type Editor = {
   body: HTMLElement;
   assistant?: HTMLElement;
+  assistantActions?: () => EditorAction[];
+  assistantState?: () => unknown;
   toolbar: (HTMLElement | 'sep')[];
   /** Download as ▸ entries. */
   exports: { label: string; ext: string; run: () => Promise<void> }[];
@@ -794,6 +799,24 @@ async function closeEditor(app: FileApp) {
   app.renderRecent();
 }
 
+/** Both the menu and the chat resolve callbacks from the currently open editor. */
+function menuActions(specs: MenuSpec[]): EditorAction[] {
+  const result: EditorAction[] = [];
+  function visit(items: MenuItem[], path: string[]) {
+    for (const item of items) {
+      if (!('label' in item) || item.disabled) continue;
+      const parts = [...path, item.hint ? item.label + ' (' + item.hint + ')' : item.label];
+      if (item.submenu) visit(item.submenu(), parts);
+      else if (item.run) {
+        const label = parts.join(' › ');
+        result.push({id: item.actionId ?? label, label, gesture:item.gesture, run:item.run});
+      }
+    }
+  }
+  for (const menu of specs) visit(menu.items(), [menu.label]);
+  return result;
+}
+
 async function openEditor(app: FileApp, file: OpenFile) {
   app.editor?.editor?.dispose?.();
   const info = appInfo(app.id);
@@ -810,6 +833,17 @@ async function openEditor(app: FileApp, file: OpenFile) {
   const saveState = el('span', { className: 'save-state', role: 'status' });
   const ctx: Context = {
     file, kind,
+    assistantActions: () => {
+      if (app.editor !== state) return [];
+      return [
+        {id:'rename_file', label:t('menu.rename'), value:'New base name, without the extension', run:name => {
+          if (!name?.trim() || name.length>255 || /[\x00-\x1f/\\]/.test(name)) throw new Error('Invalid file name.');
+          nameInput.value=name.trim();
+          nameInput.dispatchEvent(new Event('input'));
+        }},
+        ...(state.editor?.assistantActions?.() ?? []), ...menuActions(specs())
+      ];
+    },
     stem: () => nameInput.value.trim() || stem(file.name),
     save: (data, ext) => download(data, `${ctx.stem()}.${ext}`, MIME[ext] ?? 'application/octet-stream'),
     print: () => printEditor(app),
@@ -844,26 +878,26 @@ async function openEditor(app: FileApp, file: OpenFile) {
 
   const fileMenu = (): MenuItem[] => {
     const editor = state.editor;
-    const exports: MenuItem[] = (editor?.exports ?? []).map((x) => ({ label: x.label, hint: `.${x.ext}`, run: x.run }));
+    const exports: MenuItem[] = (editor?.exports ?? []).map((x) => ({ label: x.label, hint: `.${x.ext}`, actionId:'export_'+x.ext, run: x.run }));
     const extra: MenuItem[] = (editor?.extraExports ?? []).map((x) => ({ label: x.label, run: x.run }));
     const downloadAs = [...exports, ...(exports.length && extra.length ? [SEP] : []), ...extra];
     return [
-      ...(app.blank ? [{ label: app.blank.menu(), icon: 'newFile', run: () => createBlank(app) }] : []),
-      { label: t('menu.open'), icon: 'folder', shortcut: shortcut('O'), run: pick },
+      ...(app.blank ? [{ label: app.blank.menu(), gesture: true, icon: 'newFile', run: () => createBlank(app) }] : []),
+      { label: t('menu.open'), gesture: true, icon: 'folder', shortcut: shortcut('O'), run: pick },
       SEP,
-      { label: t('menu.download', { format: `.${kind}` }), icon: 'download', shortcut: shortcut('S'), run: downloadCurrent, disabled: !editor },
+      { label: t('menu.download', { format: `.${kind}` }), icon: 'download', actionId:'download', shortcut: shortcut('S'), run: downloadCurrent, disabled: !editor },
       { label: t('menu.downloadAs'), submenu: () => downloadAs, disabled: !downloadAs.length },
       { label: t('menu.rename'), icon: 'rename', run: () => { nameInput.focus(); nameInput.select(); }, disabled: !editor },
       ...(editor?.fileItems?.length || editor?.printable ? [SEP] : []),
       ...(editor?.fileItems ?? []),
-      ...(editor?.printable ? [{ label: t('menu.print'), icon: 'print', shortcut: shortcut('P'), run: ctx.print }] : []),
+      ...(editor?.printable ? [{ label: t('menu.print'), icon: 'print', actionId:'print', shortcut: shortcut('P'), run: ctx.print }] : []),
       SEP,
-      { label: t('files.close'), icon: 'close', run: close },
+      { label: t('files.close'), gesture: true, icon: 'close', run: close },
     ];
   };
   const helpMenu = (): MenuItem[] => [
     { label: t('app.site'), icon: 'info', run: showAbout },
-    { label: t('menu.website'), icon: 'external', run: () => window.open(`/${language}/`, '_blank', 'noopener') },
+    { label: t('menu.website'), gesture: true, icon: 'external', run: () => window.open(`/${language}/`, '_blank', 'noopener') },
   ];
   const specs = (): MenuSpec[] => [
     { label: t('menu.file'), items: fileMenu },
@@ -906,6 +940,18 @@ async function openEditor(app: FileApp, file: OpenFile) {
     if (app.editor !== state) return editor.dispose?.();
     state.editor = editor;
     body.replaceChildren(editor.body);
+    if (!editor.assistant) {
+      const kinds = {documents:'document_view', spreadsheets:'spreadsheet_view', presentations:'presentation', images:'image', pdf:'pdf'} as const;
+      const kind = kinds[app.id as keyof typeof kinds];
+      if (kind) {
+        const panel = surfaceAssistant({kind, actions:ctx.assistantActions, snapshot:() => ({
+          filename:ctx.stem() + '.' + ctx.kind, view:editor.assistantState?.() ?? {badge:editor.badge?.text}
+        })});
+        const dispose = editor.dispose;
+        editor.dispose = () => { panel.dispose(); dispose?.(); };
+        editor.assistant = panel.element;
+      }
+    }
     if (editor.assistant) body.append(editor.assistant);
     render();
   } catch (error) {
@@ -958,6 +1004,12 @@ function zoomControl(levels: number[], initial: number, apply: (zoom: number) =>
   set(initial);
   return {
     button,
+    action: (): EditorAction => ({id:'set_zoom', label:t('menu.zoom'), value:[...(fit ? [0] : []), ...levels].join(', '),
+      run:input => {
+        const target=Number(input);
+        if (!(fit && target===0) && !levels.includes(target)) throw new Error('Unsupported zoom level.');
+        set(target);
+      }}),
     items: (): MenuItem[] => [
       { label: t('menu.zoomIn'), icon: 'zoomIn', run: () => step(1), disabled: value !== 0 && value >= levels.at(-1)! },
       { label: t('menu.zoomOut'), icon: 'zoomOut', run: () => step(-1), disabled: value !== 0 && value <= levels[0] },
@@ -969,7 +1021,7 @@ function zoomControl(levels: number[], initial: number, apply: (zoom: number) =>
 
 function fullScreenItem(): MenuItem[] {
   if (!document.fullscreenEnabled) return [];
-  return [{ label: t('menu.fullScreen'), icon: 'fullscreen', checked: !!document.fullscreenElement,
+  return [{ label: t('menu.fullScreen'), gesture: true, icon: 'fullscreen', checked: !!document.fullscreenElement,
     run: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()) }];
 }
 
@@ -1041,10 +1093,10 @@ class EditSession {
   }
 }
 
-function editorAssistant(kind: 'document' | 'spreadsheet', session: EditSession,
+function editorAssistant(kind: 'document' | 'spreadsheet', session: EditSession, ctx: Context,
   context: () => { selection: AssistantSelection; sheet?: number }, redraw: () => Promise<void>) {
   return fileAssistant({
-    kind,
+    kind, actions:ctx.assistantActions,
     start: () => {
       const target = context();
       return session.run(async () => ({
@@ -1054,8 +1106,10 @@ function editorAssistant(kind: 'document' | 'spreadsheet', session: EditSession,
     commit: (commands, version, signal) => session.run(async () => {
       signal.throwIfAborted();
       if (version !== session.revision) throw new Error('ai.stale');
-      await session.apply(commands);
-      await redraw();
+      if (commands.length) {
+        await session.apply(commands);
+        await redraw();
+      }
     }),
   });
 }
@@ -1214,6 +1268,8 @@ async function previewDocument(ctx: Context, session: EditSession, reason: strin
   ]);
   return {
     body: canvas,
+    assistantActions: () => [zoom.action()],
+    assistantState: () => ({reason,words:info.words,paragraphs:info.paragraphs}),
     toolbar: [tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, 'sep',
       tool('stats', t('stats.title'), stats, t('doc.words', { words: number(info.words) }))],
     exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => convert(ext) })),
@@ -1248,7 +1304,11 @@ async function viewDocument(ctx: Context): Promise<Editor> {
   surface.contentEditable = 'true';
   const pageWrap = el('div', { className: 'page-wrap' }, surface);
   const canvas = el('div', { className: 'canvas doc-canvas' }, pageWrap);
-  const images = new Map<number, string>();
+  const images = new Map<number, Promise<string>>();
+  function releaseImage(id: number, source: Promise<string>) {
+    images.delete(id);
+    void source.then(url => URL.revokeObjectURL(url), () => {});
+  }
   let blocks = new Map<number, DocParagraph>();
   let order: number[] = [];
   /** The last selection in the page (engine positions), kept when focus moves to the toolbar or a menu. */
@@ -1260,20 +1320,22 @@ async function viewDocument(ctx: Context): Promise<Editor> {
   const imageNode = (image: Extract<DocBlock, { type: 'image' }>) => {
     const img = el('img', { alt: image.alt, draggable: false });
     img.style.width = `${Math.min(image.width, 602)}px`;
-    const cached = images.get(image.id);
-    if (cached) img.src = cached;
-    else {
-      call<Uint8Array>('editImage', session.id, image.id).then((bytes) => {
-        const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: image.mime }));
-        images.set(image.id, url);
-        img.src = url;
-      }, () => img.replaceWith(el('span', { className: 'doc-missing', textContent: image.alt || t('slides.pictureLabel') })));
+    let source = images.get(image.id);
+    if (!source) {
+      source = call<Uint8Array>('editImage', session.id, image.id)
+        .then(bytes => URL.createObjectURL(new Blob([bytes as BlobPart], { type: image.mime })));
+      images.set(image.id, source);
     }
+    void source.then(url => { img.src = url; },
+      () => img.replaceWith(el('span', { className: 'doc-missing', textContent: image.alt || t('slides.pictureLabel') })));
     return el('figure', { className: 'doc-image', contentEditable: 'false' }, img);
   };
 
   const draw = (next: DocSnapshot) => {
     snap = next;
+    // Undo can release an id for the next picture. Its old bytes must not outlive that block.
+    const present = new Set(next.blocks.flatMap(block => block.type === 'image' ? [block.id] : []));
+    for (const [id, source] of images) if (!present.has(id)) releaseImage(id, source);
     blocks = new Map();
     order = [];
     const nodes: Node[] = [];
@@ -1300,11 +1362,14 @@ async function viewDocument(ctx: Context): Promise<Editor> {
       } else {
         list = null;
         if (block.type === 'table') {
-          nodes.push(el('table', { className: 'doc-table', contentEditable: 'false' }, el('tbody', {}, ...block.rows.map((row) =>
-            el('tr', {}, ...row.map((cell) => {
+          const occupiedThrough: number[] = [];
+          nodes.push(el('table', { className: 'doc-table', contentEditable: 'false' }, el('tbody', {}, ...block.rows.map((row, r) =>
+            el('tr', {}, ...row.flatMap((cell, c) => {
+              if ((occupiedThrough[c] ?? 0) > r) return [];
+              for (let i = c; i < Math.min(row.length, c + cell.colSpan); i++) occupiedThrough[i] = r + cell.rowSpan;
               const td = el('td', { rowSpan: cell.rowSpan, colSpan: cell.colSpan }, ...cell.paragraphs.map((p) => paragraphNode(p, 'p', false)));
               if (cell.fill) td.style.backgroundColor = cell.fill;
-              return td;
+              return [td];
             }))))));
         } else if (block.type === 'image') {
           nodes.push(imageNode(block));
@@ -1686,7 +1751,7 @@ async function viewDocument(ctx: Context): Promise<Editor> {
     }
   };
 
-  const assistant = editorAssistant('document', session, () => {
+  const assistant = editorAssistant('document', session, ctx, () => {
     const { start, end } = current();
     return { selection: { start, end } };
   }, async () => { draw(await session.snapshot<DocSnapshot>()); });
@@ -1695,15 +1760,25 @@ async function viewDocument(ctx: Context): Promise<Editor> {
   return {
     body: canvas,
     assistant: assistant.element,
+    assistantActions: () => [zoom.action(),{
+      id:'select_document_range', label:t('edit.selectAll'), value:'JSON {start:{id,offset},end:{id,offset}}, Unicode character offsets', run:value => {
+        const {start,end}=JSON.parse(value ?? '{}');
+        for(const point of [start,end]) {
+          if (!point || !blocks.has(point.id) || !Number.isInteger(point.offset) || point.offset<0 ||
+              point.offset > [...(surface.querySelector('[data-para][data-id="'+Number(point.id)+'"]')?.textContent || '')].length)
+            throw new Error('Invalid paragraph position.');
+        }
+        surface.focus(); select({anchor:start,focus:end});
+      }}],
     toolbar: [...history.buttons, tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, 'sep', styleButton, 'sep',
       boldButton, italicButton, underlineButton, 'sep', ...alignButtons, 'sep', bulletButton, numberedButton, 'sep', statsButton],
     exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => save(ext) })),
     fileItems: [{ label: t('stats.title'), icon: 'stats', run: stats }],
     menus: [
       { label: t('menu.edit'), items: () => [...history.items(), SEP,
-        { label: t('edit.cut'), icon: 'cut', shortcut: shortcut('X'), run: () => clipboardCommand('cut') },
-        { label: t('edit.copy'), icon: 'copy', shortcut: shortcut('C'), run: () => clipboardCommand('copy') },
-        { label: t('edit.paste'), icon: 'paste', shortcut: shortcut('V'), run: paste }, SEP,
+        { label: t('edit.cut'), gesture: true, icon: 'cut', shortcut: shortcut('X'), run: () => clipboardCommand('cut') },
+        { label: t('edit.copy'), gesture: true, icon: 'copy', shortcut: shortcut('C'), run: () => clipboardCommand('copy') },
+        { label: t('edit.paste'), gesture: true, icon: 'paste', shortcut: shortcut('V'), run: paste }, SEP,
         { label: t('edit.selectAll'), shortcut: shortcut('A'), run: () => { surface.focus(); document.getSelection()?.selectAllChildren(surface); } }] },
       { label: t('menu.view'), items: () => [...zoom.items(), SEP, ...fullScreenItem()] },
       { label: t('menu.insert'), items: () => [
@@ -1740,7 +1815,7 @@ async function viewDocument(ctx: Context): Promise<Editor> {
     dispose: () => {
       assistant.dispose();
       document.removeEventListener('selectionchange', onSelection);
-      images.forEach((url) => URL.revokeObjectURL(url));
+      images.forEach((source, id) => releaseImage(id, source));
       session.close();
     },
   };
@@ -1748,7 +1823,7 @@ async function viewDocument(ctx: Context): Promise<Editor> {
 
 // MARK: - Spreadsheets
 
-type CellStyleInfo = { bold: boolean; italic: boolean; underline: boolean; format: string };
+type CellStyleInfo = { bold: boolean; italic: boolean; underline: boolean; format: string; color?: string; background?: string };
 type SheetSnapshot = {
   editable: boolean; reason: string | null; readOnly: boolean; sheets: { name: string }[]; active: number;
   sheet: { index: number; name: string; rows: number; cols: number; truncated: boolean; cells: [number, number, string][];
@@ -1884,6 +1959,8 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const text = shown.get(key(r, c)) ?? '';
     const style = styles.get(key(r, c));
     td.textContent = text;
+    td.style.color = style?.color ?? '';
+    td.style.backgroundColor = style?.background ?? '';
     td.className = [NUMERIC.test(text.trim()) ? 'num' : '', style?.bold ? 'b' : '', style?.italic ? 'i' : '', style?.underline ? 'u' : '']
       .filter(Boolean).join(' ');
   };
@@ -2224,13 +2301,13 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     await markSaved();
   };
   const editMenu = (): MenuItem[] => [...history.items(), SEP,
-    { label: t('edit.cut'), icon: 'cut', shortcut: shortcut('X'), run: () => clipboard('cut') },
-    { label: t('edit.copy'), icon: 'copy', shortcut: shortcut('C'), run: () => clipboard('copy') },
-    { label: t('edit.paste'), icon: 'paste', shortcut: shortcut('V'), run: () => clipboard('paste') }, SEP,
+    { label: t('edit.cut'), gesture: true, icon: 'cut', shortcut: shortcut('X'), run: () => clipboard('cut') },
+    { label: t('edit.copy'), gesture: true, icon: 'copy', shortcut: shortcut('C'), run: () => clipboard('copy') },
+    { label: t('edit.paste'), gesture: true, icon: 'paste', shortcut: shortcut('V'), run: () => clipboard('paste') }, SEP,
     { label: t('edit.clear'), shortcut: 'Del', run: clear },
     { label: t('edit.deleteRows'), icon: 'deleteRow', run: () => rowsCommand('delete_rows') },
     { label: t('edit.deleteColumns'), icon: 'deleteColumn', run: () => columnsCommand('delete_columns') }];
-  const assistant = editable ? editorAssistant('spreadsheet', session,
+  const assistant = editable ? editorAssistant('spreadsheet', session, ctx,
     () => ({ sheet: sheetIndex, selection: rangeRef() }),
     async () => { apply(await load(sheetIndex), true); }) : null;
   return {
@@ -2239,6 +2316,20 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       scroll,
       el('footer', { className: 'sheet-bar' }, sheets, tabs, note, chip)),
     assistant: assistant?.element,
+    assistantState: () => ({sheet:sheetIndex,selection:rangeRef(),readOnly:!editable}),
+    assistantActions: () => [zoom.action(),{
+      id:'select_cells', label:t('nav.spreadsheets'), value:'A1 or A1:B5 in the displayed sheet', run:value=>{
+        const bounds = (value ?? '').toUpperCase().split(':').map(part=>{
+          const match=/^([A-Z]{1,3})([1-9][0-9]{0,6})$/.exec(part);
+          if (!match) throw new Error('Invalid cell address.');
+          const pos={r:Number(match[2])-1,c:[...match[1]].reduce((sum,ch)=>sum*26+ch.charCodeAt(0)-64,0)-1};
+          if (pos.r>=size.rows || pos.c>=size.cols) throw new Error('Cell lies outside the displayed grid.');
+          return pos;
+        });
+        if(bounds.length>2) throw new Error('Invalid range.');
+        select(bounds[0]); if(bounds[1]) select(bounds[1],true);
+        cell(bounds[0].r,bounds[0].c)?.scrollIntoView({block:'nearest'});
+      }}],
     toolbar: [...(editable ? history.buttons : []), tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, ...editTools],
     exports: snap.readOnly ? [] : [['xlsx', 'Microsoft Excel'], ['ods', t('format.ods')], ['csv', 'CSV']]
       .map(([ext, label]) => ({ label, ext, run: () => convert(ext) })),
@@ -2329,6 +2420,34 @@ function slideCard(slide: SlideOutline): HTMLElement {
 
 type DraftSlide = { title: string; body: string; notes: string };
 
+function pageNumber(value: string | undefined, count: number) {
+  const n=Number(value);
+  if (!Number.isInteger(n) || n<1 || n>count) throw new Error('Select an existing page from 1 to ' + count);
+  return n-1;
+}
+
+function slideFields(text: string | undefined, base: DraftSlide): DraftSlide {
+  const patch=JSON.parse(text ?? '{}');
+  if (!patch || typeof patch!=='object' || Array.isArray(patch) || !Object.keys(patch).length)
+    throw new Error('Supply title, body or notes as a JSON object.');
+  for(const [key,value] of Object.entries(patch)) {
+    if (!Object.hasOwn(base,key) || typeof value!=='string' || value.length>32768)
+      throw new Error('Invalid slide field: ' + key);
+  }
+  return {...base,...patch};
+}
+
+function slideActions(count:number, select:(index:number)=>void, read:()=>unknown,
+  write:(value:string|undefined,add:boolean)=>unknown):EditorAction[] {
+  const value='JSON with any of {"title":"…","body":"…","notes":"…"}; omitted fields are preserved.';
+  return [
+    {id:'select_slide',label:t('menu.slide'),value:'Slide number, starting at 1',run:v=>select(pageNumber(v,count))},
+    {id:'read_slide',readOnly:true,label:t('menu.slide'),run:read},
+    {id:'edit_slide',label:t('menu.edit'),value,run:v=>write(v,false)},
+    {id:'add_slide',label:t('slides.add'),value,disabled:count>=200,run:v=>write(v,true)}
+  ];
+}
+
 function newPresentation(ctx: Context): Editor {
   const empty = (): DraftSlide => ({ title: '', body: '', notes: '' });
   const slides = [empty()];
@@ -2382,6 +2501,13 @@ function newPresentation(ctx: Context): Editor {
     body: el('div', { className: 'slides-view' }, el('aside', { className: 'slide-strip' }, list),
       el('div', { className: 'draft-slide' }, el('div', { className: 'draft-paper' }, title, body),
         el('label', { className: 'draft-notes' }, t('slides.notesTitle'), notes))),
+    assistantState:()=>({slide:index+1, count:slides.length, title:slides[index].title.slice(0,400),
+      body:slides[index].body.slice(0,1500), notes:slides[index].notes.slice(0,600)}),
+    assistantActions:()=>slideActions(slides.length,i=>{index=i;redraw();},()=>({...slides[index]}),(value,append)=>{
+      const fields=slideFields(value,append?empty():slides[index]);
+      if(append) add();
+      slides[index]=fields; edited=true; redraw(); ctx.changed();
+    }),
     toolbar: [addButton],
     menus: [{ label: t('menu.slide'), items: () => [{ label: t('slides.add'), run: add, disabled: slides.length >= 200 }] }],
     download: () => save('pptx'),
@@ -2439,6 +2565,14 @@ async function viewImage(ctx: Context): Promise<Editor> {
   };
   try { await refresh('info'); } catch (error) { dispose(); throw error; }
   return {
+    assistantState:()=>({dimensions:dimensions.textContent, actualSize:stage.classList.contains('actual'), edited,dirty}),
+    assistantActions:()=>[
+      ...([['rotate','images.rotate'],['rotate_left','images.rotateLeft'],['flip','images.flip'],['flip_vertical','images.flipVertical']] as const)
+        .map(([id,key])=>({id,label:t(key),run:()=>edit(id)})),
+      {id:'undo',label:t('edit.undo'),disabled:undo.disabled,run:()=>edit('undo')},
+      {id:'redo',label:t('edit.redo'),disabled:redo.disabled,run:()=>edit('redo')},
+      {id:'actual_size',label:t('menu.actualSize'),run:()=>stage.classList.toggle('actual')}
+    ],
     body: stage, toolbar: [tool('refresh', t('images.rotate'), () => edit('rotate'), t('images.rotate')),
       tool('refresh', t('images.rotateLeft'), () => edit('rotate_left'), t('images.rotateLeft')),
       tool('flip', t('images.flip'), () => edit('flip'), t('images.flip')),
@@ -2522,8 +2656,9 @@ async function viewPresentation(ctx: Context): Promise<Editor> {
   ];
   show(0);
   const loadBytes = async (next: Uint8Array, selected: number) => {
+    const base=bytes;
     const result = await json<{ slides: SlideOutline[] }>('presentationOutline', next, kind);
-    if (disposed) return;
+    if (disposed || base!==bytes) throw new Error(t('ai.stale'));
     bytes = next;
     slides = result.slides;
     list.replaceChildren();
@@ -2539,6 +2674,13 @@ async function viewPresentation(ctx: Context): Promise<Editor> {
     previous = undo ? undefined : source;
     following = undo ? source : undefined;
     ctx.changed();
+  };
+  const storeSlide = async (source:Uint8Array, selected:number, change:DraftSlide, stillOpen=()=>true) => {
+    const next=await call<Uint8Array>('presentationWrite',source,kind,selected,JSON.stringify(change));
+    if(!stillOpen()) return;
+    if(disposed || bytes!==source) throw new Error(t('ai.stale'));
+    await loadBytes(next,selected);
+    previous=source; following=undefined; ctx.changed();
   };
   let dialog: HTMLDialogElement | undefined;
   const editSlide = async (add: boolean) => {
@@ -2569,11 +2711,7 @@ async function viewPresentation(ctx: Context): Promise<Editor> {
       try {
         const change = { title: title.value, body: body.value, notes: notes.value };
         if (add || JSON.stringify(change) !== JSON.stringify(values)) {
-          const next = await call<Uint8Array>('presentationWrite', source, kind, selected, JSON.stringify(change));
-          if (!modal.open || disposed) return;
-          await loadBytes(next, selected);
-          previous = source; following = undefined;
-          ctx.changed();
+          await storeSlide(source,selected,change,()=>modal.open);
         }
         modal.close();
       } catch (cause) { error.textContent = String(cause); }
@@ -2590,6 +2728,15 @@ async function viewPresentation(ctx: Context): Promise<Editor> {
     ctx.changed();
   };
   return {
+    assistantState:()=>({slide:index+1,count:slides.length,title:slides[index]?.title.slice(0,400),
+      body:slides[index]?.body.slice(0,1500),notes:slides[index]?.notes.slice(0,600)}),
+    assistantActions:()=>[zoom.action(), ...slideActions(slides.length,show,
+      ()=>json<DraftSlide>('presentationFields',bytes,kind,index),async(value,append)=>{
+        if(dialog) throw new Error('Close the open slide dialog first.');
+        const source=bytes, selected=append?slides.length:index;
+        const old=append ? {title:'',body:'',notes:''} : await json<DraftSlide>('presentationFields',source,kind,selected);
+        await storeSlide(source,selected,slideFields(value,old));
+      })],
     body: el('div', { className: 'slides-view' },
         el('aside', { className: 'slide-strip', aria: { label: t('nav.presentations') } }, list),
         el('div', { className: 'slide-main' }, stage, notes)),
@@ -2806,6 +2953,15 @@ async function viewPdf(ctx: Context): Promise<Editor> {
   next.onclick = () => render(page + 1);
   render(0);
   return {
+    assistantState:()=>({page:page+1,pages:info.pages,editable:info.editable,section:active,
+      metadata:Object.fromEntries(metaKeys.map(key=>[key,meta[key].slice(0,500)])), bookmarks:info.bookmarks.slice(0,20),
+      attachments:info.attachments.length, formFields:info.formFields.length}),
+    assistantActions:()=>[
+      {id:'go_to_page',label:t('pdf.pages'),value:'Page number, starting at 1',run:v=>render(pageNumber(v,info.pages))},
+      {id:'read_pdf_panel',readOnly:true,label:t('pdf.panel'),value:'document, bookmarks, attachments, or fields',
+        run:v=>{ if(v==='document')return meta; if(v==='bookmarks')return info.bookmarks;
+          if(v==='attachments')return info.attachments; if(v==='fields')return info.formFields; throw new Error('Unknown PDF panel.'); }}
+    ],
     body: el('div', { className: 'pdf-view' }, stage, panel),
     toolbar: [tool('folder', t('menu.open'), () => $<HTMLInputElement>('file-input-pdf').click()), 'sep',
       previous, progress, next, 'sep', ...(info.editable ? [tool('refresh', t('images.rotate'), rotate)] : []), ...sectionButtons],
@@ -2882,6 +3038,16 @@ type Stock = { id: string; name: string; width: number; height: number; columns:
   marginLeft: number; marginTop: number; gapX: number; gapY: number };
 type Mark = { id: string; name: string; category: string; purpose: string; warning?: string; unverified: boolean; needsNumber: boolean };
 
+function utilityField(control: string, label: string, options: Partial<UtilityField> = {}): UtilityField {
+  return {id:control.replaceAll('-', '_'), label:t(label), node:$(control), ...options};
+}
+
+function bindDownload(id: string, run: () => Promise<void>) {
+  const control = $<HTMLButtonElement>(id);
+  control.addEventListener('click', () => busy(control, run));
+  return run;
+}
+
 async function setupLabels() {
   const root = $('labels');
   setupTabs(root);
@@ -2907,10 +3073,10 @@ async function setupLabels() {
   setupChips(format, 'qr', renderCode);
   [value, width, caption].forEach((c) => c.addEventListener('input', renderCode));
   renderCode();
-  $('code-png').addEventListener('click', (e) => busy(e.currentTarget as HTMLButtonElement, async () =>
-    download(await call<Uint8Array>('barcodePng', format.dataset.value, value.value, Number(width.value)), `${format.dataset.value}.png`, MIME.png)));
-  $('code-svg').addEventListener('click', (e) => busy(e.currentTarget as HTMLButtonElement, async () =>
-    download(await call<string>('barcodeSvg', format.dataset.value, value.value, Number(width.value), caption.checked), `${format.dataset.value}.svg`, MIME.svg)));
+  const codePng = bindDownload('code-png', async () =>
+    download(await call<Uint8Array>('barcodePng', format.dataset.value, value.value, Number(width.value)), `${format.dataset.value}.png`, MIME.png));
+  const codeSvg = bindDownload('code-svg', async () =>
+    download(await call<string>('barcodeSvg', format.dataset.value, value.value, Number(width.value), caption.checked), `${format.dataset.value}.svg`, MIME.svg));
 
   // Label sheets: a schematic of the first sheet, drawn from the stock geometry.
   const stocks = await json<Stock[]>('labelStocks');
@@ -2966,7 +3132,7 @@ async function setupLabels() {
   root.querySelectorAll('#sheet-stock, #sheet-code, .pane[data-pane="sheets"] input, #sheet-lines')
     .forEach((c) => c.addEventListener('input', drawSheet));
   drawSheet();
-  $('sheet-pdf').addEventListener('click', (e) => busy(e.currentTarget as HTMLButtonElement, async () => {
+  const sheetPdf = bindDownload('sheet-pdf', async () => {
     const statusLine = $('sheet-status');
     statusLine.textContent = '';
     const labels = labelLines();
@@ -2983,7 +3149,7 @@ async function setupLabels() {
       statusLine.textContent = message(error);
       throw error;
     }
-  }));
+  });
 
   // Product marks: label42 has mark names in 11 of the 20 languages (English otherwise).
   const marks = await json<Mark[]>('productMarks', language);
@@ -3003,18 +3169,24 @@ async function setupLabels() {
       (svg) => art.append(imageFrom(svg, MIME.svg, '')),
       () => art.append(icon('warn')));
   }
+  let currentMark: {mark: Mark; width: HTMLInputElement} | undefined;
+  const exportMark = async (mark: Mark, width: number, format: 'svg' | 'png') => {
+    if (format === 'svg') download(await call<string>('productMarkSvg', mark.id, width), mark.id+'.svg', MIME.svg);
+    else download(await call<Uint8Array>('productMarkPng', mark.id, width), mark.id+'.png', MIME.png);
+  };
   const showMark = (mark: Mark, tile: HTMLElement) => {
     tiles.forEach((n) => n.removeAttribute('aria-current'));
     tile.setAttribute('aria-current', 'true');
     detail.hidden = false;
     const widthInput = el('input', { type: 'number', min: '3', max: '250', value: '20' });
+    currentMark = {mark, width:widthInput};
     const w = () => Number(widthInput.value) || 20;
     const art = el('div', { className: 'paper-stage mark-preview' });
     call<string>('productMarkSvg', mark.id, 40).then((svg) => art.replaceChildren(imageFrom(svg, MIME.svg, mark.name)), () => {});
     detail.replaceChildren(
       el('div', { className: 'panel-head' },
         el('div', {}, el('p', { className: 'eyebrow', textContent: mark.category }), el('h3', { textContent: mark.name, dir: 'auto' })),
-        button('', () => { detail.hidden = true; tile.removeAttribute('aria-current'); }, { icon: 'close', title: t('files.close'), className: 'icon-button' })),
+        button('', () => { detail.hidden = true; currentMark = undefined; tile.removeAttribute('aria-current'); }, { icon: 'close', title: t('files.close'), className: 'icon-button' })),
       art,
       el('p', { textContent: mark.purpose, dir: 'auto' }),
       mark.warning ? el('p', { className: 'note warning' }, icon('warn'), el('span', { textContent: mark.warning, dir: 'auto' })) : '',
@@ -3022,8 +3194,8 @@ async function setupLabels() {
       mark.needsNumber ? el('p', { className: 'note', textContent: t('marks.needsNumber') }) : '',
       el('label', { className: 'field' }, el('span', { className: 'field-label', textContent: t('common.widthMm') }), widthInput),
       el('div', { className: 'actions' },
-        button(t('common.downloadSvg'), async () => download(await call<string>('productMarkSvg', mark.id, w()), `${mark.id}.svg`, MIME.svg), { icon: 'download' }),
-        button(t('common.downloadPng'), async () => download(await call<Uint8Array>('productMarkPng', mark.id, w()), `${mark.id}.png`, MIME.png), { icon: 'download', className: 'pill-button' })));
+        button(t('common.downloadSvg'), () => exportMark(mark, w(), 'svg'), { icon: 'download' }),
+        button(t('common.downloadPng'), () => exportMark(mark, w(), 'png'), { icon: 'download', className: 'pill-button' })));
   };
   const filter = () => {
     const q = search.value.trim().toLowerCase();
@@ -3038,6 +3210,32 @@ async function setupLabels() {
   chips(categoryList, [{ value: '', label: t('marks.all') }, ...categories.map((c) => ({ value: c, label: c }))], '', filter);
   search.addEventListener('input', filter);
   filter();
+  const customSize = {before: () => { stock.value = 'custom'; }};
+  const markIds = marks.map(mark => mark.id);
+  mountUtilityAssistant('labels', () => [
+    utilityField('code-format','code.type'), utilityField('code-value','code.content'),
+    utilityField('code-width','common.widthMm'), utilityField('code-caption','code.caption'),
+    utilityField('sheet-stock','labels.stock'), utilityField('sheet-width','common.widthMm', customSize),
+    utilityField('sheet-height','common.heightMm', customSize), utilityField('sheet-gapx','labels.gapX', customSize),
+    utilityField('sheet-gapy','labels.gapY', customSize), utilityField('sheet-first','labels.first'),
+    utilityField('sheet-code','labels.code'), utilityField('sheet-lines','labels.lines', {hint:'One label per line: text | code | copies'}),
+    utilityField('marks-search','marks.search'), utilityField('marks-category','marks.title'),
+    ...(currentMark ? [{id:'mark_width',label:t('common.widthMm'),node:currentMark.width}] : []),
+  ], () => [
+    {id:'download_code_png',pane:'codes',label:t('common.downloadPng'),run:codePng},
+    {id:'download_code_svg',pane:'codes',label:t('common.downloadSvg'),run:codeSvg},
+    {id:'download_label_pdf',pane:'sheets',label:t('labels.downloadSheet'),run:sheetPdf},
+    {id:'select_product_mark',pane:'marks',label:t('marks.title'),value:markIds.join(' | '),run:id => {
+      const mark = marks.find(mark => mark.id === id);
+      if (!mark) throw new Error('Choose a product mark from the catalog.');
+      showMark(mark, tiles.get(mark.id)!);
+    }},
+    ...(['svg','png'] as const).map(format => ({id:'download_mark_'+format,pane:'marks',
+      label:t(format === 'svg' ? 'common.downloadSvg' : 'common.downloadPng'), disabled:!currentMark,
+      run:() => exportMark(currentMark!.mark, Number(currentMark!.width.value) || 20, format)})),
+  ], () => ({stock:geometry(), sheet:$('sheet-summary').textContent, selectedMark:currentMark?.mark,
+    visibleMarks:root.querySelector('.pane[data-pane="marks"]:not([hidden])')
+      ? [...grid.querySelectorAll<HTMLElement>('.mark-tile')].slice(0,12).map(tile => tile.title) : undefined}));
 }
 
 // MARK: - Signatures & stamps
@@ -3057,15 +3255,18 @@ async function setupSignatures() {
   const name = $<HTMLInputElement>('sig-name');
   const results = $('sig-results');
 
-  type Variant = { design: string; impression: string; frame: HTMLElement; png?: Uint8Array };
+  type Variant = { design: string; impression: string; frame: HTMLElement };
   let variants: Variant[] = [];
   let generation = 0;
+  let designRequest = 0;
+  const renderSignature = (variant: Variant) => call<Uint8Array>('signaturePng', name.value, variant.design,
+    variant.impression, ink.dataset.value, Number(pen.dataset.value), 130);
+  const saveSignature = async (variant: Variant, index: number) =>
+    download(await renderSignature(variant), `signature-${stem(name.value.trim().replace(/\s+/g, '-')) || 'off42'}-${index + 1}.png`, MIME.png);
   const draw = async (variant: Variant, mine = generation) => {
     try {
-      const png = await call<Uint8Array>('signaturePng', name.value, variant.design, variant.impression, ink.dataset.value,
-        Number(pen.dataset.value), 130);
+      const png = await renderSignature(variant);
       if (mine !== generation) return;
-      variant.png = png;
       variant.frame.replaceChildren(imageFrom(png, MIME.png, t('sig.alt', { name: name.value })));
     } catch (error) {
       if (mine === generation) variant.frame.replaceChildren(errorNote(message(error)));
@@ -3076,14 +3277,16 @@ async function setupSignatures() {
     return Promise.all(variants.map((v) => draw(v, mine)));
   };
   const generate = async () => {
+    const request = ++designRequest;
     const designs = await json<string[]>('signatureDesigns', 6, Number(formSelect.value), seed());
+    if (request !== designRequest) return;
     variants = designs.map((design) => ({ design, impression: seed(), frame: el('div', { className: 'signature-paper' }, el('span', { className: 'spinner' })) }));
     results.replaceChildren(...variants.map((variant, i) => el('article', { className: 'variant' },
       variant.frame,
       el('div', { className: 'variant-foot' },
         el('span', { className: 'variant-number', textContent: t('sig.variant', { number: i + 1 }) }),
         button('', async () => { variant.impression = seed(); await draw(variant); }, { icon: 'refresh', title: t('common.newImpression'), className: 'icon-button' }),
-        button('', () => variant.png && download(variant.png, `signature-${stem(name.value.trim().replace(/\s+/g, '-')) || 'off42'}-${i + 1}.png`, MIME.png),
+        button('', () => saveSignature(variant, i),
           { icon: 'download', title: t('common.downloadPng'), className: 'icon-button' })))));
     await redraw();
   };
@@ -3092,10 +3295,12 @@ async function setupSignatures() {
     dataset: { value: String(o.value) } }, el('span', { className: `ink-dot ink-${o.value}` }))));
   ink.querySelectorAll('button').forEach((b) => b.setAttribute('aria-label', b.title));
   setupChips(ink, 'blue', redraw);
-  formSelect.addEventListener('change', generate);
+  let designsPending: Promise<void>;
+  const regenerate = () => (designsPending = generate());
+  formSelect.addEventListener('change', regenerate);
   name.addEventListener('input', debounce(redraw, 250));
-  $('sig-generate').addEventListener('click', (e) => busy(e.currentTarget as HTMLButtonElement, generate));
-  generate();
+  $('sig-generate').addEventListener('click', (e) => busy(e.currentTarget as HTMLButtonElement, regenerate));
+  regenerate();
 
   // Stamps
   const templates = await json<Template[]>('stampTemplates', language);
@@ -3148,11 +3353,32 @@ async function setupSignatures() {
   };
   select.addEventListener('change', () => { showFields(); drawStamp(); });
   $('stamp-ink').addEventListener('change', drawStamp);
-  $('stamp-again').addEventListener('click', () => { impression = seed(); drawStamp(); });
-  $('stamp-download').addEventListener('click', (e) => busy(e.currentTarget as HTMLButtonElement, async () =>
-    download(await render(2), `stamp-${select.value}.png`, MIME.png)));
+  const newStampImpression = () => { impression = seed(); return drawStamp(); };
+  $('stamp-again').addEventListener('click', newStampImpression);
+  const stampPng = bindDownload('stamp-download', async () =>
+    download(await render(2), `stamp-${select.value}.png`, MIME.png));
   showFields();
   drawStamp();
+  const variantIndex = (value?: string) => {
+    const index = Number(value) - 1;
+    if (!Number.isInteger(index) || !variants[index]) throw new Error('Choose a visible signature variant by number.');
+    return index;
+  };
+  mountUtilityAssistant('signatures', () => [
+    utilityField('sig-name','sig.name'), utilityField('sig-form','sig.form',{event:'change',after:() => designsPending}),
+    utilityField('sig-pen','sig.pen'), utilityField('sig-ink','sig.ink'),
+    utilityField('stamp-template','stamp.template',{event:'change'}), utilityField('stamp-ink','sig.ink',{event:'change'}),
+    ...currentTemplate().fields.map(f => ({id:'stamp_field_'+f.key, label:f.label, node:inputs.get(f.key)!})),
+  ], () => [
+    {id:'generate_signature_variants',pane:'signature',label:t('sig.newVariants'),run:regenerate},
+    {id:'new_signature_impression',pane:'signature',label:t('common.newImpression'),value:'Variant number, 1 to '+variants.length,
+      run: async value => { await designsPending; const v = variants[variantIndex(value)]; v.impression = seed(); await draw(v); }},
+    {id:'download_signature_png',pane:'signature',label:t('common.downloadPng'),value:'Variant number, 1 to '+variants.length,
+      run: async value => { await designsPending; const n = variantIndex(value); await saveSignature(variants[n], n); }},
+    {id:'new_stamp_impression',pane:'stamp',label:t('common.newImpression'),run:newStampImpression},
+    {id:'download_stamp_png',pane:'stamp',label:t('common.downloadPng'),run:stampPng},
+  ], () => ({variantCount:variants.length, stampTemplate:currentTemplate().title,
+    stampFields:currentTemplate().fields.map(({key,label}) => ({key,label}))}));
 }
 
 // MARK: - Start

@@ -178,6 +178,7 @@ fn package(files: &std::collections::BTreeMap<String, Vec<u8>>) -> Result<Vec<u8
     Ok(out.finish().map_err(bad)?.into_inner())
 }
 pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
+    let media_slots = images::media_slots(s)?;
     if s.sections.len() != 1
         || s.blocks
             .iter()
@@ -471,7 +472,7 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                 }
                 body.push_str("</w:tbl>");
             }
-            Block::Image(image) => body.push_str(&images::paragraph(image)?),
+            Block::Image(image) => body.push_str(&images::paragraph(image, media_slots[&image.id])?),
             _ => return Err(Error::Unsupported("DOCX section break".into())),
         }
     }
@@ -497,7 +498,7 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
         .entry("_rels/.rels".into())
         .or_insert_with(|| rel.into_bytes());
     numbering::add_parts(&mut parts, &s.blocks)?;
-    images::add_parts(&mut parts, &s.blocks)?;
+    images::add_parts(&mut parts, &s.blocks, &media_slots)?;
     links::write_rels(&mut parts, s)?;
     comments::write(&mut parts, &s.comments)?;
     notes::write(&mut parts, &s.footnotes)?;

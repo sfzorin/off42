@@ -263,6 +263,8 @@
   "ai.title": "Asystent pliku",
   "ai.you": "Ty",
   "ai.cancelled": "Anulowano żądanie.",
+  "ai.imagePrivacy": "Asystent otrzymuje również bieżące ustawienia edytora. Aby znaleźć ilustracje, OFF42 wysyła hasło wyszukiwania do Wikimedia Commons.",
+  "ai.partial": "Część działań zakończyła się pomyślnie. Nie udało się wykonać ostatniego.",
   "ai.consent": "Aby pomóc w obsłudze tego pliku, OFF42 wysyła Twoje żądanie, zaznaczenie, krótki konspekt oraz wszelki tekst wymagany przez asystenta do OpenRouter i jego dostawców modeli. Cloudflare sprawdza automatyczne żądania i zlicza dzienne użycie przy użyciu anonimowego identyfikatora i dziennego skrótu IP. Dołączane są również ostatnie wiadomości z tej rozmowy.",
   "ai.agree": "Zgadzam się i kontynuuję",
   "ai.send": "Wyślij",
@@ -274,5 +276,5 @@
   "ai.wait": "Przetwarzanie żądania…",
   "ai.revoke": "Wycofaj zgodę",
   "ai.stale": "Plik uległ zmianie. Wyślij żądanie ponownie.",
-  "ai.privacy": "W internetowych edytorach dokumentów i arkuszy kalkulacyjnych możesz wybrać korzystanie z asystenta pliku. Po wyrażeniu zgody Twoje żądanie, zaznaczenie, konspekt i tekst wymagany do zadania przechodzą przez Cloudflare do OpenRouter i jego dostawców modeli. OFF42 przechowuje dzienne sumy użycia wraz z anonimowym identyfikatorem przeglądarki i dziennym skrótem IP. Możesz w każdej chwili zamknąć asystenta lub wycofać zgodę."
+  "ai.privacy": "Aby pomóc w obsłudze tego pliku, OFF42 wysyła Twoje żądanie, zaznaczenie, krótki konspekt oraz wszelki tekst wymagany przez asystenta do OpenRouter i jego dostawców modeli. Cloudflare sprawdza automatyczne żądania i zlicza dzienne użycie przy użyciu anonimowego identyfikatora i dziennego skrótu IP. Dołączane są również ostatnie wiadomości z tej rozmowy. Asystent otrzymuje również bieżące ustawienia edytora. Aby znaleźć ilustracje, OFF42 wysyła hasło wyszukiwania do Wikimedia Commons. Zgodę można wycofać na czacie."
 }

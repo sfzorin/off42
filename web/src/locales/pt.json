@@ -263,6 +263,8 @@
   "ai.title": "Assistente de ficheiro",
   "ai.you": "Você",
   "ai.cancelled": "Pedido cancelado.",
+  "ai.imagePrivacy": "O assistente recebe também as definições atuais do editor. Para procurar ilustrações, o OFF42 envia os termos da pesquisa ao Wikimedia Commons.",
+  "ai.partial": "Algumas ações foram concluídas. Não foi possível concluir a última.",
   "ai.consent": "Para ajudar com este ficheiro, o OFF42 envia o seu pedido, a seleção, um breve esquema e qualquer texto solicitado pelo assistente para a OpenRouter e os respetivos fornecedores de modelos. A Cloudflare verifica pedidos automatizados e conta a utilização diária através de um ID anónimo e de um hash diário do IP. As mensagens recentes desta conversa também são enviadas.",
   "ai.agree": "Aceitar e continuar",
   "ai.send": "Enviar",
@@ -274,5 +276,5 @@
   "ai.wait": "A processar o seu pedido…",
   "ai.revoke": "Retirar consentimento",
   "ai.stale": "O ficheiro foi alterado. Envie o seu pedido novamente.",
-  "ai.privacy": "Nos editores de documentos e folhas de cálculo web, pode optar por utilizar o assistente de ficheiro. Depois de aceitar, o seu pedido, a seleção, o esquema e o texto solicitado para a tarefa passam pela Cloudflare até à OpenRouter e aos respetivos fornecedores de modelos. O OFF42 armazena totais de utilização diária com um ID anónimo do navegador e um hash diário do IP. Feche o assistente ou retire o seu consentimento a qualquer momento."
+  "ai.privacy": "Para ajudar com este ficheiro, o OFF42 envia o seu pedido, a seleção, um breve esquema e qualquer texto solicitado pelo assistente para a OpenRouter e os respetivos fornecedores de modelos. A Cloudflare verifica pedidos automatizados e conta a utilização diária através de um ID anónimo e de um hash diário do IP. As mensagens recentes desta conversa também são enviadas. O assistente recebe também as definições atuais do editor. Para procurar ilustrações, o OFF42 envia os termos da pesquisa ao Wikimedia Commons. Pode retirar o seu consentimento na conversa."
 }

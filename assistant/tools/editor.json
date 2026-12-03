@@ -1,0 +1,18 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "list_editor_actions",
+      "description": "List the active editor's real menu and workspace actions, with current parameter options and exact IDs. Use an optional text filter to find commands in a long list. For file edits prefer the structured editing tools when available.",
+      "parameters": {"type":"object","properties":{"filter":{"type":"string"},"offset":{"type":"integer","minimum":0}},"additionalProperties":false}
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "run_editor_action",
+      "description": "Invoke an action listed for the active editor using its exact ID. Supply value in the form shown by the action. Use only for the user's request. An action marked user_click requires a click in the chat to open its browser dialog. Follow reported status. For documents and sheets queue file downloads, printing and other menu actions after the semantic edits.",
+      "parameters": {"type":"object","properties":{"action":{"type":"string","minLength":1},"value":{"type":"string"}},"required":["action"],"additionalProperties":false}
+    }
+  }
+]

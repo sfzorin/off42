@@ -17,6 +17,9 @@ import assert from 'node:assert/strict';
 import { serveApp } from './serve.mjs';
 import { chromium } from 'playwright';
 import { checkChatButton, checkDocumentChat } from './assistant-chat.mjs';
+import { checkUtilityChats } from './assistant-utilities.mjs';
+import { checkAssistantObjects } from './assistant-objects.mjs';
+import { checkImageChat, checkPdfChat, checkSlideChat } from './assistant-file-actions.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = join(root, 'test', 'fixtures');
@@ -807,10 +810,32 @@ try {
     assert.equal(png.bytes.subarray(1, 4).toString(), 'PNG');
   });
 
+  await step('utility assistants configure and export barcode, label sheet, product mark, signature and stamp files', async () => {
+    const utility = await newPage();
+    try { await checkUtilityChats(utility,{app, ready, driver}); }
+    finally { await utility.context().close(); }
+  });
+
   await step('document chat writes a poem, remembers a follow-up, and clears history for a new file or withdrawn consent', async () => {
     const doc = await newPage();
     try { await checkDocumentChat(doc, { app, ready, shoot }); }
     finally { await doc.context().close(); }
+  });
+
+  await step('assistant embeds a picture, credit and Word table, then Undo, Redo and reopening preserve the result', async () => {
+    const doc = await newPage();
+    try { await checkAssistantObjects(doc, {app, ready, fixtures, driver}); }
+    finally { await doc.context().close(); }
+  });
+
+  for (const [name, check] of [
+    ['image chat rotates and flips every pixel, exports PNG and reopens it', checkImageChat],
+    ['PDF chat rotates only the selected page and exports all three pages', checkPdfChat],
+    ['presentation chat edits slide text and notes, adds slides and preserves imported pictures in PPTX', checkSlideChat],
+  ]) await step(name, async () => {
+    const tab = await newPage();
+    try { await check(tab, {app,ready,driver,fixtures}); }
+    finally { await tab.context().close(); }
   });
 
   await step('assistant consent, local tools, formula export and one Undo for a multi-turn edit', async () => {

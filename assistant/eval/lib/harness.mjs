@@ -8,11 +8,13 @@ import { sheetTools, sheetSnapshot } from './sheet.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const SYSTEM = readFileSync(join(root, 'prompt', 'system.md'), 'utf8').trim();
-export const TOOLS = {
-  document: JSON.parse(readFileSync(join(root, 'tools', 'document.json'), 'utf8')),
-  spreadsheet: JSON.parse(readFileSync(join(root, 'tools', 'spreadsheet.json'), 'utf8')),
-};
 const IMPL = { document: docTools, spreadsheet: sheetTools };
+// The model benchmark has an in-memory paragraph / single-sheet fixture. Only offer
+// operations that fixture implements. Browser tests use the full production schemas and WASM.
+export const TOOLS = Object.fromEntries(Object.entries(IMPL).map(([kind, handlers]) => {
+  const definitions = JSON.parse(readFileSync(join(root, 'tools', kind + '.json'), 'utf8'));
+  return [kind, definitions.filter(tool => Object.hasOwn(handlers, tool.function.name))];
+}));
 export const snapshot = (state) => (state.kind === 'document' ? docSnapshot(state) : sheetSnapshot(state));
 
 // Deterministic JSON (sorted keys) for tool results, so identical states give identical bytes.

@@ -2,6 +2,158 @@
   {
     "type": "function",
     "function": {
+      "name": "search_images",
+      "description": "Search Wikimedia Commons for reusable photographs or illustrations to embed in this document. Pick relevant results, then call insert_image with their asset_id. Do not request a local file.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "description": "Concise place, landmark or subject; English search terms work well.", "minLength": 1, "maxLength": 180}
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "insert_image",
+      "description": "Embed a JPEG or PNG picture from search_images with its source and license as a visible caption in the document. Returns image id and caption_id. Insert following text after caption_id.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "after_id": { "type": "integer", "description": "Existing body paragraph, picture or table id after which to insert. 0 inserts at the beginning.", "minimum": 0},
+          "asset_id": { "type": "string", "description": "Numeric Wikimedia Commons page ID returned by search_images.", "minLength": 1, "maxLength": 16},
+          "alt": { "type": "string", "description": "Brief description of the picture, in the document language.", "minLength": 1, "maxLength": 512}
+        },
+        "required": ["after_id", "asset_id", "alt"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "insert_table",
+      "description": "Insert a rectangular Word table. Each row has the same number of plain-text cells. Use read_table for later cell edits.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "after_id": { "type": "integer", "description": "Existing body paragraph, picture or table id after which to insert. 0 inserts at the beginning.", "minimum": 0},
+          "rows": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "string", "maxLength": 2000}}}
+        },
+        "required": ["after_id", "rows"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "read_table",
+      "description": "Read part of a Word table by row and column. Returns stable paragraph IDs and previews of cell text; read_range or replace_text can target those IDs.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "description": "Stable object id from get_outline.", "minimum": 1},
+          "row": { "type": "integer", "description": "Zero-based row index.", "minimum": 0},
+          "col": { "type": "integer", "description": "Zero-based column index.", "minimum": 0},
+          "rows": { "type": "integer", "description": "Number of rows, default 8.", "minimum": 1, "maximum": 20},
+          "cols": { "type": "integer", "description": "Number of columns, default 8.", "minimum": 1, "maximum": 16}
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "resize_image",
+      "description": "Set the display width of a document picture in CSS pixels (96 dpi) while preserving its proportions.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "description": "Stable object id from get_outline.", "minimum": 1},
+          "width_px": { "type": "integer", "description": "Requested width; clipped to the page content area.", "minimum": 1, "maximum": 2400}
+        },
+        "required": ["id", "width_px"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "remove_object",
+      "description": "Remove a picture or a table by its id. Its surrounding text and source captions are separate paragraphs.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "description": "Stable object id from get_outline.", "minimum": 1}
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "edit_table_structure",
+      "description": "Insert or delete one row or column of a Word table; indices start at zero.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "description": "Stable object id from get_outline.", "minimum": 1},
+          "axis": { "type": "string", "enum": ["row", "column"]},
+          "operation": { "type": "string", "enum": ["insert", "delete"]},
+          "index": { "type": "integer", "description": "Zero-based insertion/deletion index. To append use the current axis length.", "minimum": 0}
+        },
+        "required": ["id", "axis", "operation", "index"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "merge_table_cells",
+      "description": "Merge a rectangle in a Word table, retaining its cell text. Coordinates are inclusive and start at zero.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "description": "Stable object id from get_outline.", "minimum": 1},
+          "top": { "type": "integer", "description": "Zero-based row index.", "minimum": 0},
+          "left": { "type": "integer", "description": "Zero-based column index.", "minimum": 0},
+          "bottom": { "type": "integer", "description": "Zero-based row index.", "minimum": 0},
+          "right": { "type": "integer", "description": "Zero-based column index.", "minimum": 0}
+        },
+        "required": ["id", "top", "left", "bottom", "right"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "split_table_cell",
+      "description": "Unmerge a cell of a Word table that was previously merged. Coordinates start at zero.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "description": "Stable object id from get_outline.", "minimum": 1},
+          "row": { "type": "integer", "description": "Zero-based row index.", "minimum": 0},
+          "col": { "type": "integer", "description": "Zero-based column index.", "minimum": 0}
+        },
+        "required": ["id", "row", "col"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "get_outline",
       "description": "Page through blocks in document order. Returns stable ids, styles, lengths and short previews. Continue at next_offset until null. Refresh after structural edits.",
       "parameters": {
@@ -78,6 +230,168 @@
   {
     "type": "function",
     "function": {
+      "name": "document_context",
+      "description": "Inspect the document map and a range using paragraph IDs and Unicode character offsets. The initial context already includes the editor selection.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "end": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "insert_text",
+      "description": "Type at a caret, or replace at..to (across paragraphs if needed). IDs and offsets count Unicode characters. Newlines create paragraphs. Returns the new caret.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "text": {"type": "string"},
+          "marks": {
+            "type": "object",
+            "properties": {
+              "bold": {"type": "boolean"},
+              "italic": {"type": "boolean"},
+              "underline": {"type": "boolean"},
+              "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "Text foreground RGB, e.g. #D04030."}
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": ["at", "text"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "delete",
+      "description": "Delete only the text between the two paragraph positions, joining paragraphs when needed. Returns the caret.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["from", "to"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "split_paragraph",
+      "description": "Press Enter at a Unicode character offset. With to, replace the selected range. Returns the new caret.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["at"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_alignment",
+      "description": "Set the horizontal alignment of the specified body paragraphs.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 1},
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "alignment": {
+            "type": "string",
+            "enum": ["left", "center", "right", "justify"]
+          }
+        },
+        "required": ["ids", "alignment"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "replace_text",
       "description": "Replace text within one line. With id and find: replace every exact, case-sensitive occurrence of find in that paragraph. With find only: replace it in the whole document. With id only: replace the paragraph's entire text. Use insert_paragraphs for additional lines. Formatting of the replaced text is kept where possible.",
       "parameters": {
@@ -141,10 +455,29 @@
     "type": "function",
     "function": {
       "name": "apply_text_style",
-      "description": "Turn bold, italic or underline on (true) or off (false). With find: applies to every occurrence of that text, in the given paragraphs or, if ids is omitted, in the whole document. Without find: applies to the whole text of the given paragraphs. Returns the number of spans changed.",
+      "description": "Set text colour and/or bold, italic or underline. With from and to, format a precise range of Unicode character positions including across paragraphs. With find: applies to every occurrence of that text, in the given paragraphs or, if ids is omitted, in the whole document. Without find: applies to the whole text of the given paragraphs. Returns the number of spans changed.",
       "parameters": {
         "type": "object",
         "properties": {
+          "from": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 1},
+              "offset": {"type": "integer", "minimum": 0}
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "Text foreground RGB, e.g. #D04030."},
           "ids": { "type": "array", "items": { "type": "integer" }, "minItems": 1, "maxItems": 200 },
           "find": { "type": "string", "minLength": 1 },
           "match_case": { "type": "boolean", "description": "For find. Default false." },
