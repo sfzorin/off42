@@ -35,3 +35,5 @@ rm -rf "$here/public/fonts/lbl42"
 mkdir -p "$here/public/fonts/lbl42"
 cp "$rust/crates/label42/fonts/"*.ttf "$rust/crates/label42/fonts/"*-OFL.txt "$here/public/fonts/lbl42/"
 sh "$here/scripts/fonts.sh"
+# Noto fallbacks for scripts the label fonts lack (Chinese, Arabic, Thai…), fetched by the page only when needed.
+python3 -E "$here/scripts/script-fonts.py"

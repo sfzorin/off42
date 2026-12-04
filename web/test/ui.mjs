@@ -1539,6 +1539,40 @@ try {
     await page.waitForSelector('#lbl42 .home:not([hidden])');
   });
 
+  await step('LBL42: Chinese, Korean, Arabic, Thai and Devanagari text fetches the Noto fallback per script; no missing-letter problem', async () => {
+    await go('lbl42');
+    await page.waitForSelector('#lbl42 .home:not([hidden])');
+    const fetched = [];
+    const listen = (response) => { if (response.url().includes('/fonts/scripts/')) fetched.push([response.url().split('/').pop(), response.status()]); };
+    page.on('response', listen);
+    await page.click('#lbl42 .lbl-home-target [role="radio"]:nth-child(1)');
+    await page.click('#lbl42 .lbl-card[data-template="names"]');
+    await page.waitForSelector('#lbl42 .lbl-canvas.big .lbl-art-image');
+    const text = await page.locator('#lbl42 .lbl-layer').evaluateAll((rows) => rows.map((r) => r.dataset.element));
+    let found = false;
+    for (const id of text) {
+      await page.click(`#lbl42 .lbl-layer[data-element="${id}"]`);
+      if (await page.locator('#lbl42 .lbl-content').count()) { found = true; break; }
+    }
+    assert.ok(found, 'the template has a text element');
+    const image = await page.getAttribute('#lbl42 .lbl-canvas.big .lbl-art-image', 'src');
+    await page.fill('#lbl42 .lbl-content', '東京 한국 عربي ไทย हिन्दी');
+    // The label is drawn again only after the fonts for its text are registered, so that drawing is final.
+    await page.waitForFunction((src) => document.querySelector('#lbl42 .lbl-canvas.big .lbl-art-image')?.getAttribute('src') !== src,
+      image, { timeout: 60_000 });
+    await page.click('#lbl42 .lbl-view [role="radio"]:nth-child(2)');
+    await page.waitForSelector('#lbl42 .lbl-sheet img');
+    assert.ok(await page.locator('#lbl42 .lbl-problems-button').isHidden(), await page.textContent('#lbl42 .lbl-check-box'));
+    assert.ok(!(await page.locator('#lbl42 .lbl-check-box').getAttribute('class')).includes('bad'), await page.textContent('#lbl42 .lbl-check-box'));
+    page.off('response', listen);
+    assert.deepEqual(fetched.map(([name]) => name).sort(), ['NotoSansArabic-Regular.ttf', 'NotoSansDevanagari-Regular.ttf',
+      'NotoSansKR-Regular.ttf', 'NotoSansSC-Regular.ttf', 'NotoSansThai-Regular.ttf']);
+    assert.ok(fetched.every(([, status]) => status === 200), JSON.stringify(fetched));
+    await menu('lbl42', ['File', 'Close']);
+    await page.click('#confirm-ok');
+    await page.waitForSelector('#lbl42 .home:not([hidden])');
+  });
+
   await step('PDF ▸ Sign: six handwritten variants, pen and ink, new variants, the live stamp editor; the old signatures path opens PDF', async () => {
     await page.goto(`${app}en/signatures/`);
     await ready(page);

@@ -120,6 +120,11 @@ duplicated and deleted; every change is one Undo step and typing in one field wi
 *Print…* saves a test sheet, keeps a per-browser shift (across/down in 0.5 mm steps) and saves the sheet PDF; for the
 label printer it saves a printer command file (ZPL, EZPL, TSPL, SBPL or Brother raster) and a roll PDF. Download saves the
 `.lbl42` file with the list, skipped places and shift. Physical printing was not tested.
+Label text in scripts the label fonts lack (Chinese and Japanese, Korean, Arabic, Hebrew, Thai, Indic, Georgian,
+Armenian, Ethiopic and others) is drawn with a Noto fallback the page fetches only for the scripts a label uses
+(`fonts/scripts/`, 50 KB to 10.6 MB per script, cached by the browser; built by `scripts/script-fonts.py` from
+google/fonts at a pinned commit and checked against `scripts/script-fonts.lock.json`). Offline before a script's file
+was ever fetched, those letters are reported as missing on the label.
 
 **Signatures & stamps** live in the editors (PDF ▸ Sign, and Insert in documents, slides and images): six generated
 handwritten signature variants at a time (form, pen, ink; new variants on request) and a stamp editor with a live
@@ -244,7 +249,9 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked   # must equal the cra
 cd web
 npm ci
 npm run build:wasm   # cargo rustc -p off42-wasm --profile wasm-release --target wasm32-unknown-unknown
-                     #   --crate-type cdylib, then wasm-bindgen --target web --out-dir src/wasm
+                     #   --crate-type cdylib, then wasm-bindgen --target web --out-dir src/wasm; also copies the
+                     #   label fonts and builds public/fonts/suite and public/fonts/scripts (needs Python with
+                     #   fontTools and network access on the first run; downloads are cached under rust/target)
 npm run build        # type-check and bundle into dist/
 npm test             # Node smoke test + self-contained build check
 npx playwright install --only-shell chromium && npm run test:ui   # headless browser test

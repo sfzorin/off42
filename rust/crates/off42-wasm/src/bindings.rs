@@ -208,6 +208,12 @@ pub fn label_register_font(id: &str, regular: Vec<u8>, bold: Option<Vec<u8>>) ->
     js(label42::fonts::register(id, regular, bold).map(|_| true))
 }
 
+/// Hands a fetched Noto file for a script the label fonts lack (`labelCall("neededScripts")` names script and file).
+#[wasm_bindgen(js_name = labelRegisterScriptFont)]
+pub fn label_register_script_font(script: &str, data: Vec<u8>) -> JsResult<bool> {
+    js(label42::scripts::register(script, data).map(|_| true))
+}
+
 #[wasm_bindgen(js_name = labelCall)]
 pub fn label_call(name: &str, request: &str) -> JsResult<String> {
     js(crate::label_call(name, request))
