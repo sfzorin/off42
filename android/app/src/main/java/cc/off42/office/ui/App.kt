@@ -568,14 +568,15 @@ fun SaveAsRow(formats: List<String>, extra: @Composable () -> Unit = {}, onSave:
 fun rememberShare(): (String, String, ByteArray) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    return remember(context, scope) { { name, mime, bytes ->
+    val writeError = stringResource(R.string.file_unwritable)
+    return remember(context, scope, writeError) { { name, mime, bytes ->
         scope.launch {
             try {
                 val intent = shareIntent(context, name, mime, bytes)
                 context.startActivity(Intent.createChooser(intent, null))
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                android.widget.Toast.makeText(context, context.getString(R.string.file_unwritable) + " " + e.localizedMessage,
+                android.widget.Toast.makeText(context, writeError + " " + e.localizedMessage,
                     android.widget.Toast.LENGTH_LONG).show()
             }
         }
