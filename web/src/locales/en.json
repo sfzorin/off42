@@ -294,8 +294,6 @@
   "pdf.chooseCertificate": "Choose a certificate file.",
   "pdf.certificatePassword": "The certificate password is not correct.",
   "pdf.certificateExpired": "This certificate is valid from {from} to {to}.",
-  "home.blankDocument": "Blank document",
-  "home.blankSpreadsheet": "Blank spreadsheet",
   "documents.untitled": "Untitled document",
   "spreadsheets.untitled": "Untitled spreadsheet",
   "doc.editor": "Document text",
@@ -411,7 +409,6 @@
   "sheet.cell": "Cell {cell}",
   "menu.newDocument": "New document",
   "menu.newSpreadsheet": "New spreadsheet",
-  "home.blankPresentation": "Blank presentation",
   "presentations.untitled": "Untitled presentation",
   "slides.add": "Add slide",
   "slides.title": "Slide title",
@@ -686,7 +683,6 @@
   "lbl.w": "W",
   "lbl.h": "H",
   "lbl.deleteElement": "Delete from the label",
-  "lbl.blankLabel": "Blank label",
   "lbl.newLabel": "New label",
   "lbl.untitled": "Label",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "View and edit pictures.",
   "home.about.pdf": "Annotate, sign and fill in PDFs.",
   "home.about.lbl42": "Labels for A4 sheets and label printers.",
-  "menu.newPresentation": "New presentation"
+  "menu.newPresentation": "New presentation",
+  "home.startEmpty": "Start with an empty file",
+  "home.theme": "Theme"
 }

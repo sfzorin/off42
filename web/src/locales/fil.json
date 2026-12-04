@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "Read-only",
   "pdf.panel": "Mga detalye ng dokumento",
   "pdf.contents": "Mga nilalaman",
-  "home.blankDocument": "Blangkong dokumento",
-  "home.blankSpreadsheet": "Blangkong spreadsheet",
   "documents.untitled": "Walang pamagat na dokumento",
   "spreadsheets.untitled": "Walang pamagat na spreadsheet",
   "doc.editor": "Teksto ng dokumento",
@@ -212,7 +210,6 @@
   "sheet.cell": "Cell {cell}",
   "menu.newDocument": "Bagong dokumento",
   "menu.newSpreadsheet": "Bagong spreadsheet",
-  "home.blankPresentation": "Blangkong presentasyon",
   "presentations.untitled": "Walang pamagat na presentasyon",
   "slides.add": "Magdagdag ng slide",
   "slides.title": "Pamagat ng slide",
@@ -382,7 +379,6 @@
   "lbl.w": "L",
   "lbl.h": "T",
   "lbl.deleteElement": "Alisin sa label",
-  "lbl.blankLabel": "Blangkong label",
   "lbl.newLabel": "Bagong label",
   "lbl.untitled": "Label",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "Tingnan at i-edit ang mga larawan.",
   "home.about.pdf": "Mag-annotate, pumirma at sumagot sa mga PDF.",
   "home.about.lbl42": "Mga label para sa A4 sheet at label printer.",
-  "menu.newPresentation": "Bagong presentasyon"
+  "menu.newPresentation": "Bagong presentasyon",
+  "home.startEmpty": "Magsimula sa blangkong file",
+  "home.theme": "Tema"
 }

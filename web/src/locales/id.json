@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "Hanya baca",
   "pdf.panel": "Detail dokumen",
   "pdf.contents": "Daftar isi",
-  "home.blankDocument": "Dokumen kosong",
-  "home.blankSpreadsheet": "Spreadsheet kosong",
   "documents.untitled": "Dokumen tanpa judul",
   "spreadsheets.untitled": "Spreadsheet tanpa judul",
   "doc.editor": "Teks dokumen",
@@ -212,7 +210,6 @@
   "sheet.cell": "Sel {cell}",
   "menu.newDocument": "Dokumen baru",
   "menu.newSpreadsheet": "Spreadsheet baru",
-  "home.blankPresentation": "Presentasi kosong",
   "presentations.untitled": "Presentasi tanpa judul",
   "slides.add": "Tambah slide",
   "slides.title": "Judul slide",
@@ -382,7 +379,6 @@
   "lbl.w": "L",
   "lbl.h": "T",
   "lbl.deleteElement": "Hapus dari label",
-  "lbl.blankLabel": "Label kosong",
   "lbl.newLabel": "Label baru",
   "lbl.untitled": "Label",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "Lihat dan edit gambar.",
   "home.about.pdf": "Anotasi, tanda tangani, dan isi PDF.",
   "home.about.lbl42": "Label untuk lembar A4 dan printer label.",
-  "menu.newPresentation": "Presentasi baru"
+  "menu.newPresentation": "Presentasi baru",
+  "home.startEmpty": "Mulai dengan file kosong",
+  "home.theme": "Tema"
 }

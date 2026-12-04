@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "唯讀",
   "pdf.panel": "文件詳細資訊",
   "pdf.contents": "目錄",
-  "home.blankDocument": "空白文件",
-  "home.blankSpreadsheet": "空白試算表",
   "documents.untitled": "未命名文件",
   "spreadsheets.untitled": "未命名試算表",
   "doc.editor": "文件內文",
@@ -212,7 +210,6 @@
   "sheet.cell": "儲存格 {cell}",
   "menu.newDocument": "新增文件",
   "menu.newSpreadsheet": "新增試算表",
-  "home.blankPresentation": "空白簡報",
   "presentations.untitled": "未命名簡報",
   "slides.add": "新增投影片",
   "slides.title": "投影片標題",
@@ -382,7 +379,6 @@
   "lbl.w": "寬",
   "lbl.h": "高",
   "lbl.deleteElement": "從標籤中刪除",
-  "lbl.blankLabel": "空白標籤",
   "lbl.newLabel": "新增標籤",
   "lbl.untitled": "標籤",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "檢視和編輯圖片。",
   "home.about.pdf": "註解、簽署和填寫 PDF。",
   "home.about.lbl42": "適用於 A4 標籤紙和標籤印表機的標籤。",
-  "menu.newPresentation": "新增簡報"
+  "menu.newPresentation": "新增簡報",
+  "home.startEmpty": "從空白檔案開始",
+  "home.theme": "主題"
 }

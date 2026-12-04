@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "อ่านอย่างเดียว",
   "pdf.panel": "รายละเอียดเอกสาร",
   "pdf.contents": "สารบัญ",
-  "home.blankDocument": "เอกสารเปล่า",
-  "home.blankSpreadsheet": "สเปรดชีตเปล่า",
   "documents.untitled": "เอกสารไม่มีชื่อ",
   "spreadsheets.untitled": "สเปรดชีตไม่มีชื่อ",
   "doc.editor": "ข้อความในเอกสาร",
@@ -212,7 +210,6 @@
   "sheet.cell": "เซลล์ {cell}",
   "menu.newDocument": "เอกสารใหม่",
   "menu.newSpreadsheet": "สเปรดชีตใหม่",
-  "home.blankPresentation": "งานนำเสนอเปล่า",
   "presentations.untitled": "งานนำเสนอไม่มีชื่อ",
   "slides.add": "เพิ่มสไลด์",
   "slides.title": "ชื่อสไลด์",
@@ -382,7 +379,6 @@
   "lbl.w": "กว้าง",
   "lbl.h": "สูง",
   "lbl.deleteElement": "ลบออกจากฉลาก",
-  "lbl.blankLabel": "ฉลากเปล่า",
   "lbl.newLabel": "ฉลากใหม่",
   "lbl.untitled": "ฉลาก",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "ดูและแก้ไขรูปภาพ",
   "home.about.pdf": "ใส่คำอธิบาย ลงนาม และกรอก PDF",
   "home.about.lbl42": "ฉลากสำหรับแผ่น A4 และเครื่องพิมพ์ฉลาก",
-  "menu.newPresentation": "งานนำเสนอใหม่"
+  "menu.newPresentation": "งานนำเสนอใหม่",
+  "home.startEmpty": "เริ่มด้วยไฟล์เปล่า",
+  "home.theme": "ธีม"
 }

@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "Chỉ đọc",
   "pdf.panel": "Chi tiết tài liệu",
   "pdf.contents": "Mục lục",
-  "home.blankDocument": "Tài liệu trống",
-  "home.blankSpreadsheet": "Bảng tính trống",
   "documents.untitled": "Tài liệu không tên",
   "spreadsheets.untitled": "Bảng tính không tên",
   "doc.editor": "Nội dung tài liệu",
@@ -212,7 +210,6 @@
   "sheet.cell": "Ô {cell}",
   "menu.newDocument": "Tài liệu mới",
   "menu.newSpreadsheet": "Bảng tính mới",
-  "home.blankPresentation": "Bản trình bày trống",
   "presentations.untitled": "Bản trình bày chưa đặt tên",
   "slides.add": "Thêm trang chiếu",
   "slides.title": "Tiêu đề trang chiếu",
@@ -382,7 +379,6 @@
   "lbl.w": "R",
   "lbl.h": "C",
   "lbl.deleteElement": "Xóa khỏi nhãn",
-  "lbl.blankLabel": "Nhãn trống",
   "lbl.newLabel": "Nhãn mới",
   "lbl.untitled": "Nhãn",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "Xem và chỉnh sửa hình ảnh.",
   "home.about.pdf": "Chú thích, ký và điền PDF.",
   "home.about.lbl42": "Nhãn cho tờ A4 và máy in nhãn.",
-  "menu.newPresentation": "Bản trình bày mới"
+  "menu.newPresentation": "Bản trình bày mới",
+  "home.startEmpty": "Bắt đầu với tệp trống",
+  "home.theme": "Chủ đề"
 }

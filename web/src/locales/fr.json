@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "Lecture seule",
   "pdf.panel": "Détails du document",
   "pdf.contents": "Sommaire",
-  "home.blankDocument": "Document vierge",
-  "home.blankSpreadsheet": "Feuille de calcul vierge",
   "documents.untitled": "Document sans titre",
   "spreadsheets.untitled": "Feuille de calcul sans titre",
   "doc.editor": "Texte du document",
@@ -212,7 +210,6 @@
   "sheet.cell": "Cellule {cell}",
   "menu.newDocument": "Nouveau document",
   "menu.newSpreadsheet": "Nouvelle feuille de calcul",
-  "home.blankPresentation": "Présentation vierge",
   "presentations.untitled": "Présentation sans titre",
   "slides.add": "Ajouter une diapositive",
   "slides.title": "Titre de la diapositive",
@@ -382,7 +379,6 @@
   "lbl.w": "L",
   "lbl.h": "H",
   "lbl.deleteElement": "Supprimer de l’étiquette",
-  "lbl.blankLabel": "Étiquette vierge",
   "lbl.newLabel": "Nouvelle étiquette",
   "lbl.untitled": "Étiquette",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "Affichez et retouchez des images.",
   "home.about.pdf": "Annotez, signez et remplissez des PDF.",
   "home.about.lbl42": "Étiquettes sur planches A4 et imprimantes d’étiquettes.",
-  "menu.newPresentation": "Nouvelle présentation"
+  "menu.newPresentation": "Nouvelle présentation",
+  "home.startEmpty": "Commencer avec un fichier vide",
+  "home.theme": "Thème"
 }

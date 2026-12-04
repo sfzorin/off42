@@ -161,7 +161,8 @@ try {
     // No recent files yet: the New tab is shown, the blank document is its only card and the search is not shown.
     assert.equal(await page.getAttribute('#documents .home-tab[data-tab="new"]', 'aria-selected'), 'true');
     assert.deepEqual(await page.locator('#documents .new-pane .new-card').evaluateAll((cards) => cards.map((c) => c.getAttribute('aria-label'))),
-      ['Blank document'], 'the blank document is the only card; no invented templates');
+      ['New document'], 'the blank document is the only card; no invented templates');
+    assert.equal(await page.textContent('#documents .new-pane .blank-tile .new-card-text'), 'Start with an empty file');
     assert.ok(await page.locator('#documents .recent-pane').isHidden());
     assert.ok(await page.locator('#documents .home-search').isHidden(), 'the search belongs to the Recent tab');
     await page.click('#documents .home-tab[data-tab="recent"]');
@@ -176,17 +177,17 @@ try {
   });
 
   await step('start screen in every app: left column (name, New…/Open…, language), New and Recent tabs, Recent when there are recent files; '
-    + 'Images and PDF only open files (Recent under a heading, picture thumbnails)', async () => {
+    + 'Images only opens files (Recent under a heading, picture thumbnails)', async () => {
     const fresh = await newPage();
     try {
-      // [name, New… button, first card of the New tab]; Images and PDF create nothing in the browser.
+      // [name, New… button, first card of the New tab, a recent file]; as on the Mac, only Images has no New tab.
       const apps = {
-        documents: ['Documents', 'New document', 'Blank document', 'notes.docx'],
-        spreadsheets: ['Spreadsheets', 'New spreadsheet', 'Blank spreadsheet', 'budget.xlsx'],
-        presentations: ['Presentations', 'New presentation', 'Blank presentation', 'talk.pptx'],
+        documents: ['Documents', 'New document', 'New document', 'notes.docx'],
+        spreadsheets: ['Spreadsheets', 'New spreadsheet', 'New spreadsheet', 'budget.xlsx'],
+        presentations: ['Presentations', 'New presentation', 'New presentation', 'talk.pptx'],
         lbl42: ['Labels', 'New label', null, 'jars.lbl42'],
         images: ['Images', null, null, 'photo.png'],
-        pdf: ['PDF', null, null, 'form.pdf'],
+        pdf: ['PDF', 'New document', 'New document', 'form.pdf'],
       };
       const fd = driver(fresh);
       await fresh.goto(`${app}en/documents/`);
@@ -250,6 +251,68 @@ try {
       await fresh.waitForFunction(() => document.querySelector('#images .recent-row .recent-thumb img:not(.app-logo)')?.naturalWidth > 0);
       assert.equal(await fresh.locator('#images .recent-row:has-text("photo.png") .recent-thumb .app-logo').count(), 1);
       await shoot(fresh, '04-images-recent');
+    } finally { await fresh.context().close(); }
+  });
+
+  await step('New as on the Mac: PDF makes a one-page A4 PDF that edits, downloads and reopens; Presentations offers the blank deck '
+    + 'and six theme cards drawn by the core, and a theme card opens a new deck in that theme', async () => {
+    const fresh = await newPage();
+    try {
+      const fd = driver(fresh);
+      await fresh.goto(`${app}en/pdf/`);
+      await ready(fresh);
+      // PDF: New document is the primary action and the blank card; it opens one empty A4 page in the editor.
+      assert.equal(await fresh.getAttribute('#pdf .home-tab[data-tab="new"]', 'aria-selected'), 'true');
+      assert.equal(await fresh.textContent('#pdf .home-new > span:not(.home-key)'), 'New document');
+      assert.equal(await fresh.textContent('#pdf .new-pane .blank-tile .new-card-text'), 'Start with an empty file');
+      await fresh.click('#pdf .new-pane .blank-tile');
+      await fd.opened('pdf', 'Untitled document.pdf');
+      const pages = (n) => fresh.waitForFunction((n) => document.querySelectorAll('#pdf .pdf-page').length === n
+        && document.querySelector('#pdf .pdf-page.ready'), n);
+      await pages(1);
+      const size = await fresh.locator('#pdf .pdf-page').first().boundingBox();
+      assert.ok(Math.abs(size.height / size.width - 297 / 210) < 0.01, `an A4 page ${JSON.stringify(size)}`);
+      const plain = await fd.downloadBytes(() => fresh.click('#pdf .download-pill'));
+      assert.equal(plain.name, 'Untitled document.pdf');
+      assert.equal(plain.bytes.subarray(0, 5).toString(), '%PDF-');
+      // The new file edits through the pdf42 core and downloads; both files reopen with their pages.
+      await fd.menu('pdf', ['Insert', 'Insert blank page']);
+      await pages(2);
+      const edited = await fd.downloadBytes(() => fresh.click('#pdf .download-pill'));
+      await fd.menu('pdf', ['File', 'Close']);
+      await fd.open('pdf', 'reopened.pdf', edited.bytes);
+      await fd.opened('pdf', 'reopened.pdf');
+      await pages(2);
+      await fd.menu('pdf', ['File', 'Close']);
+      await fd.open('pdf', 'plain.pdf', plain.bytes);
+      await fd.opened('pdf', 'plain.pdf');
+      await pages(1);
+      await fd.menu('pdf', ['File', 'Close']);
+
+      // Presentations: the blank deck, then one card per theme with its title slide drawn by the core.
+      await fd.go('presentations');
+      await fresh.click('#presentations .home-tab[data-tab="new"]');
+      const cards = fresh.locator('#presentations .new-pane .new-card');
+      await fresh.waitForFunction(() => document.querySelectorAll('#presentations .theme-card .new-card-slide svg').length === 6, null, { timeout: 30_000 });
+      assert.deepEqual(await cards.locator('.new-card-label').allTextContents(),
+        ['New presentation', 'Classic', 'Midnight', 'Sunrise', 'Forest', 'Slate', 'Paper']);
+      assert.deepEqual(await fresh.locator('#presentations .theme-card .new-card-text').allTextContents(), Array(6).fill('Theme'));
+      const midnight = '#presentations .theme-card[data-theme="Midnight"]';
+      assert.equal(await fresh.locator(`${midnight} .new-card-slide svg [fill="#141b2d"]`).count() > 0, true, 'the preview is drawn in the theme');
+      await fresh.click(midnight);
+      await fd.opened('presentations', 'Untitled presentation.pptx');
+      await fresh.waitForSelector('#presentations .slide-svg-host svg');
+      assert.ok(await fresh.locator('#presentations .slide-svg-host svg [fill="#141b2d"]').count() > 0, 'the slide has the theme background');
+      assert.equal(await fresh.getAttribute('#presentations .slide-theme[aria-checked="true"]', 'aria-label'), 'Midnight');
+      assert.equal(await fresh.locator('#presentations button[aria-label^="Undo"]:not([disabled])').count(), 0, 'the theme is not an Undo step');
+      await fd.menu('presentations', ['File', 'Close']);
+      if (await fresh.locator('#confirm[open]').count()) await fresh.click('#confirm-ok');
+      // The blank card opens a deck without a theme.
+      await fresh.click('#presentations .home-tab[data-tab="new"]');
+      await fresh.click('#presentations .new-pane .blank-tile');
+      await fd.opened('presentations', 'Untitled presentation.pptx');
+      assert.equal(await fresh.getAttribute('#presentations .slide-theme[aria-checked="true"]', 'aria-label'), 'No theme');
+      await shoot(fresh, '05-presentations-new');
     } finally { await fresh.context().close(); }
   });
 
@@ -2066,7 +2129,8 @@ try {
     assert.equal(await page.getAttribute('html', 'lang'), 'de');
     await page.waitForSelector('#pdf .menu-button');
     assert.notEqual(await page.textContent('#pdf .home-tagline'), 'Annotate, sign and fill in PDFs.');
-    assert.notEqual(await page.textContent('#pdf .home-heading'), 'Recent');
+    assert.notEqual(await page.textContent('#pdf .home-tab[data-tab="new"]'), 'New');
+    assert.equal(await page.textContent('#pdf .new-pane .blank-tile .new-card-text'), 'Mit einer leeren Datei beginnen');
     await page.click('#pdf .menu-button');
     assert.equal(await page.textContent('#drawer .drawer-app[data-app="documents"]'), 'Dokumente');
     assert.notEqual(await page.textContent('#drawer-download'), 'Download for Mac, Windows, Linux');

@@ -9,9 +9,9 @@ import { FONT_CATEGORIES, type FontPreview, type LibraryFont, fontLibrary, fontP
 import { t } from '../i18n';
 import { icon } from '../icons';
 import { chooseMark } from '../shared/marks';
-import { type Context, type Editor, fullScreenItem, isMod, toggleTool, zoomControl } from '../shell/app';
+import { type Context, type Editor, type FileApp, createBlank, fullScreenItem, isMod, toggleTool, zoomControl } from '../shell/app';
 import { colorButton, colorWell, numberField, pair, row, section, segmented, stepper, thumbRail, ObjectLayer, type Box, type Rail } from '../shell/kit';
-import { type MenuItem, SEP, attempt, dropdown, notify, openMenus, showMenu, tool } from '../shell/ui';
+import { type MenuItem, SEP, attempt, busy, dropdown, notify, openMenus, showMenu, tool } from '../shell/ui';
 import { message, rtl, shortcut } from '../shell/util';
 import { cssFont, fontPreviewNode, loadDocumentFonts } from './documents';
 
@@ -250,11 +250,51 @@ function readEditor(root: HTMLElement, points: (px: number) => number): Para[] {
   return paragraphs;
 }
 
+// MARK: - Start screen
+
+/**
+ * The start screen's theme cards, after the blank card (as on the Mac): one per built-in theme, named after it with
+ * "Theme" under it and its title slide drawn by the core. A card opens a new deck in that theme.
+ */
+export async function setupSlideThemes(app: FileApp) {
+  const cards = app.newPane?.querySelector('.new-cards');
+  if (!cards) return;
+  const probe = await call<number>('deckNew', '');
+  let names: string[];
+  try {
+    names = (await json<DeckState>('deckState', probe)).themes.map((th) => th.name);
+  } finally {
+    void call('deckClose', probe).catch(() => {});
+  }
+  cards.querySelectorAll('.theme-card').forEach((c) => c.remove());
+  for (const name of names) {
+    const art = el('span', { className: 'new-card-slide' });
+    const card = el('button', { type: 'button', className: 'new-card theme-card', dataset: { theme: name },
+      aria: { label: `${name}, ${t('home.theme')}` } },
+    el('span', { className: 'new-card-art' }, art), el('span', { className: 'new-card-label', textContent: name }),
+    el('span', { className: 'new-card-text', textContent: t('home.theme') }));
+    card.addEventListener('click', () => busy(card, () => createBlank(app, { theme: name })));
+    cards.append(card);
+    void (async () => {
+      const id = await call<number>('deckNew', name);
+      try {
+        // A title slide with the theme's name in its heading font, as the Mac draws its theme previews.
+        const applied = await json<{ current: number }>('deckApply', id,
+          JSON.stringify({ command: 'add_slide', layout: 'title', title: name, body: t('home.theme') }), null);
+        const view = await json<SlideView>('deckSlide', id, applied.current, '{}');
+        art.append(slideNode(id, view));
+      } finally {
+        void call('deckClose', id).catch(() => {});
+      }
+    })().catch(() => art.append(icon('warn')));
+  }
+}
+
 // MARK: - The editor
 
 export async function viewPresentation(ctx: Context): Promise<Editor> {
   const kind = ctx.file.blank ? 'pptx' : ctx.kind;
-  const id = ctx.file.blank ? await call<number>('deckNew') : await call<number>('deckOpen', ctx.file.bytes, ctx.kind);
+  const id = ctx.file.blank ? await call<number>('deckNew', ctx.file.theme ?? '') : await call<number>('deckOpen', ctx.file.bytes, ctx.kind);
   let deck = await json<DeckState>('deckState', id);
   let disposed = false;
   let edited = false;

@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "Schreibgeschützt",
   "pdf.panel": "Dokumentdetails",
   "pdf.contents": "Inhalt",
-  "home.blankDocument": "Leeres Dokument",
-  "home.blankSpreadsheet": "Leere Tabelle",
   "documents.untitled": "Unbenanntes Dokument",
   "spreadsheets.untitled": "Unbenannte Tabelle",
   "doc.editor": "Dokumenttext",
@@ -212,7 +210,6 @@
   "sheet.cell": "Zelle {cell}",
   "menu.newDocument": "Neues Dokument",
   "menu.newSpreadsheet": "Neue Tabelle",
-  "home.blankPresentation": "Leere Präsentation",
   "presentations.untitled": "Unbenannte Präsentation",
   "slides.add": "Folie hinzufügen",
   "slides.title": "Folientitel",
@@ -382,7 +379,6 @@
   "lbl.w": "B",
   "lbl.h": "H",
   "lbl.deleteElement": "Vom Etikett löschen",
-  "lbl.blankLabel": "Leeres Etikett",
   "lbl.newLabel": "Neues Etikett",
   "lbl.untitled": "Etikett",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "Bilder ansehen und bearbeiten.",
   "home.about.pdf": "PDFs kommentieren, unterschreiben und ausfüllen.",
   "home.about.lbl42": "Etiketten für A4-Bögen und Etikettendrucker.",
-  "menu.newPresentation": "Neue Präsentation"
+  "menu.newPresentation": "Neue Präsentation",
+  "home.startEmpty": "Mit einer leeren Datei beginnen",
+  "home.theme": "Design"
 }

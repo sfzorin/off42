@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "読み取り専用",
   "pdf.panel": "文書の詳細",
   "pdf.contents": "目次",
-  "home.blankDocument": "空白の文書",
-  "home.blankSpreadsheet": "空白のスプレッドシート",
   "documents.untitled": "無題の文書",
   "spreadsheets.untitled": "無題のスプレッドシート",
   "doc.editor": "文書の本文",
@@ -212,7 +210,6 @@
   "sheet.cell": "セル {cell}",
   "menu.newDocument": "新しい文書",
   "menu.newSpreadsheet": "新しいスプレッドシート",
-  "home.blankPresentation": "空白のプレゼンテーション",
   "presentations.untitled": "無題のプレゼンテーション",
   "slides.add": "スライドを追加",
   "slides.title": "スライドのタイトル",
@@ -382,7 +379,6 @@
   "lbl.w": "幅",
   "lbl.h": "高さ",
   "lbl.deleteElement": "ラベルから削除",
-  "lbl.blankLabel": "空のラベル",
   "lbl.newLabel": "新規ラベル",
   "lbl.untitled": "ラベル",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "画像を表示・編集します。",
   "home.about.pdf": "PDF に注釈、署名、入力。",
   "home.about.lbl42": "A4 シートとラベルプリンター用のラベル。",
-  "menu.newPresentation": "新規プレゼンテーション"
+  "menu.newPresentation": "新規プレゼンテーション",
+  "home.startEmpty": "空のファイルから始める",
+  "home.theme": "テーマ"
 }

@@ -294,8 +294,6 @@
   "pdf.chooseCertificate": "Выберите файл сертификата.",
   "pdf.certificatePassword": "Неверный пароль сертификата.",
   "pdf.certificateExpired": "Сертификат действует с {from} по {to}.",
-  "home.blankDocument": "Пустой документ",
-  "home.blankSpreadsheet": "Пустая таблица",
   "documents.untitled": "Новый документ",
   "spreadsheets.untitled": "Новая таблица",
   "doc.editor": "Текст документа",
@@ -411,7 +409,6 @@
   "sheet.cell": "Ячейка {cell}",
   "menu.newDocument": "Новый документ",
   "menu.newSpreadsheet": "Новая таблица",
-  "home.blankPresentation": "Пустая презентация",
   "presentations.untitled": "Новая презентация",
   "slides.add": "Добавить слайд",
   "slides.title": "Заголовок слайда",
@@ -686,7 +683,6 @@
   "lbl.w": "Ш",
   "lbl.h": "В",
   "lbl.deleteElement": "Убрать с этикетки",
-  "lbl.blankLabel": "Пустая этикетка",
   "lbl.newLabel": "Новая этикетка",
   "lbl.untitled": "Этикетка",
   "lbl.size": "{w} × {h} мм",
@@ -984,5 +980,7 @@
   "home.about.images": "Просмотр и правка изображений.",
   "home.about.pdf": "Пометки, подписи и формы в PDF.",
   "home.about.lbl42": "Этикетки на листах A4 и для принтеров этикеток.",
-  "menu.newPresentation": "Новая презентация"
+  "menu.newPresentation": "Новая презентация",
+  "home.startEmpty": "Начать с пустого файла",
+  "home.theme": "Тема"
 }

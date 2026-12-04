@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "Salt okunur",
   "pdf.panel": "Belge ayrıntıları",
   "pdf.contents": "İçindekiler",
-  "home.blankDocument": "Boş belge",
-  "home.blankSpreadsheet": "Boş tablo",
   "documents.untitled": "Adsız belge",
   "spreadsheets.untitled": "Adsız tablo",
   "doc.editor": "Belge metni",
@@ -212,7 +210,6 @@
   "sheet.cell": "{cell} hücresi",
   "menu.newDocument": "Yeni belge",
   "menu.newSpreadsheet": "Yeni tablo",
-  "home.blankPresentation": "Boş sunu",
   "presentations.untitled": "Adsız sunum",
   "slides.add": "Slayt ekle",
   "slides.title": "Slayt başlığı",
@@ -382,7 +379,6 @@
   "lbl.w": "G",
   "lbl.h": "Y",
   "lbl.deleteElement": "Etiketten sil",
-  "lbl.blankLabel": "Boş etiket",
   "lbl.newLabel": "Yeni etiket",
   "lbl.untitled": "Etiket",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "Resimleri görüntüleyin ve düzenleyin.",
   "home.about.pdf": "PDF’lere not ekleyin, imzalayın ve doldurun.",
   "home.about.lbl42": "A4 sayfalar ve etiket yazıcıları için etiketler.",
-  "menu.newPresentation": "Yeni sunu"
+  "menu.newPresentation": "Yeni sunu",
+  "home.startEmpty": "Boş bir dosyayla başlayın",
+  "home.theme": "Tema"
 }

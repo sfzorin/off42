@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "읽기 전용",
   "pdf.panel": "문서 세부 정보",
   "pdf.contents": "목차",
-  "home.blankDocument": "빈 문서",
-  "home.blankSpreadsheet": "빈 스프레드시트",
   "documents.untitled": "제목 없는 문서",
   "spreadsheets.untitled": "제목 없는 스프레드시트",
   "doc.editor": "문서 본문",
@@ -212,7 +210,6 @@
   "sheet.cell": "셀 {cell}",
   "menu.newDocument": "새 문서",
   "menu.newSpreadsheet": "새 스프레드시트",
-  "home.blankPresentation": "빈 프레젠테이션",
   "presentations.untitled": "제목 없는 프레젠테이션",
   "slides.add": "슬라이드 추가",
   "slides.title": "슬라이드 제목",
@@ -382,7 +379,6 @@
   "lbl.w": "너비",
   "lbl.h": "높이",
   "lbl.deleteElement": "라벨에서 삭제",
-  "lbl.blankLabel": "빈 라벨",
   "lbl.newLabel": "새 라벨",
   "lbl.untitled": "라벨",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "이미지를 보고 편집합니다.",
   "home.about.pdf": "PDF에 주석, 서명, 양식 입력.",
   "home.about.lbl42": "A4 용지와 라벨 프린터용 라벨.",
-  "menu.newPresentation": "새 프레젠테이션"
+  "menu.newPresentation": "새 프레젠테이션",
+  "home.startEmpty": "빈 파일로 시작",
+  "home.theme": "테마"
 }

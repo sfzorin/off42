@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "只读",
   "pdf.panel": "文档详情",
   "pdf.contents": "目录",
-  "home.blankDocument": "空白文档",
-  "home.blankSpreadsheet": "空白表格",
   "documents.untitled": "无标题文档",
   "spreadsheets.untitled": "无标题表格",
   "doc.editor": "文档正文",
@@ -212,7 +210,6 @@
   "sheet.cell": "单元格 {cell}",
   "menu.newDocument": "新建文档",
   "menu.newSpreadsheet": "新建表格",
-  "home.blankPresentation": "空白演示文稿",
   "presentations.untitled": "未命名演示文稿",
   "slides.add": "添加幻灯片",
   "slides.title": "幻灯片标题",
@@ -382,7 +379,6 @@
   "lbl.w": "宽",
   "lbl.h": "高",
   "lbl.deleteElement": "从标签中删除",
-  "lbl.blankLabel": "空白标签",
   "lbl.newLabel": "新建标签",
   "lbl.untitled": "标签",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "查看和编辑图片。",
   "home.about.pdf": "批注、签署和填写 PDF。",
   "home.about.lbl42": "适用于 A4 标签纸和标签打印机的标签。",
-  "menu.newPresentation": "新建演示文稿"
+  "menu.newPresentation": "新建演示文稿",
+  "home.startEmpty": "从空白文件开始",
+  "home.theme": "主题"
 }

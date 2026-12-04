@@ -203,11 +203,14 @@ alike. Apps compose these pieces; they do not style their own controls.
   top bar (☰ drawer, wordmark, Help) a 280 px left column (`.home-side`, `--chrome` tint, border on its inner edge) with
   the 64 px app icon, name, one line (`home.about.<app>`), *New …* (`pill-button`, primary) and *Open…*
   (`outline-button`, Ctrl/⌘+O shown), the formats and the language menu at the bottom. Right: a segmented tab list
-  (`role=tablist`, arrows/Home/End) with *New* (cards: the blank card first, then templates) and *Recent* (search field
-  at the top right, rows with icon, name, time opened, size). The tab follows the recent files each time the screen is
-  shown (Recent if any, else New) until the viewer picks one. Apps that create nothing in the browser (Images, PDF) have
-  *Open…* as the primary action and a "Recent" heading instead of tabs; Images draws pictures still in memory as a
-  thumbnail grid. Colours come from theme tokens (`--paper` keeps blank pages white); below 760 px the column stacks above
+  (`role=tablist`, arrows/Home/End) with *New* (cards: the blank card first, titled like the New action with "Start
+  with an empty file" under it, then templates) and *Recent* (search field at the top right, rows with icon, name, time
+  opened, size). The tab follows the recent files each time the screen is shown (Recent if any, else New) until the
+  viewer picks one. As on the Mac: PDF's New document makes a one-page A4 PDF (`blankPdf`); Presentations adds one
+  card per built-in theme (name, "Theme", its title slide drawn by the core) that opens a new deck in that theme
+  (`deckNew(theme)`, no Undo step); LBL42's New tab is its chooser. Only Images has no New tab: *Open…* is its primary
+  action, a "Recent" heading replaces the tabs and pictures still in memory form a thumbnail grid. Ctrl/⌘+N is not
+  shown on the web because browsers keep it. Colours come from theme tokens (`--paper` keeps blank pages white); below 760 px the column stacks above
   the tabs with no horizontal scroll.
 - **LBL42 (web)** — revised 2026-12-04 after the owner rejected wizard steps and tabs. Home: the start screen's New tab
   is one template chooser (blank label first) with "Print on: A4 sheets | Label printer" (printer and label size for rolls; Brother

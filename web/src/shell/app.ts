@@ -191,8 +191,8 @@ export function whenText(at: number): string {
 
 // MARK: - File apps: home screen and editor
 
-/** A file to show; `blank` is a new empty document or workbook (File ▸ New, the Blank tile). */
-export type OpenFile = { name: string; bytes: Uint8Array; blank?: boolean };
+/** A file to show; `blank` is a new file (File ▸ New, the start screen's New cards), `theme` the slide theme it starts in. */
+export type OpenFile = { name: string; bytes: Uint8Array; blank?: boolean; theme?: string };
 export type Context = {
   file: OpenFile; kind: string;
   assistantActions: () => EditorAction[];
@@ -245,7 +245,8 @@ export type FileApp = {
   newPane?: HTMLElement;
   editor?: { editor: Editor | null; ctx: Context; download: () => unknown; loadWhenReady?: () => Promise<void> };
   /** File ▸ New and the Blank tile (documents and spreadsheets). */
-  blank?: { label: () => string; menu: () => string; untitled: () => string; ext: string };
+  /** `menu` names File ▸ New, the start screen's New button and its blank card; `bytes` makes the new file (PDF). */
+  blank?: { menu: () => string; untitled: () => string; ext: string; bytes?: () => Uint8Array };
 };
 
 export const fileApps: FileApp[] = [];
@@ -263,12 +264,13 @@ export async function openFile(file: OpenFile, app = fileAppFor(file.name)) {
   await openEditor(app, file);
 }
 
-/** A new blank document or workbook (not added to the recent files: it has no bytes until downloaded). */
-export async function createBlank(app: FileApp) {
+/** A new file, empty or in a slide theme (not added to the recent files: it is not on the device until downloaded). */
+export async function createBlank(app: FileApp, options: { theme?: string } = {}) {
   if (!app.blank) return;
   navigate(app.id);
   if (!(await mayDiscard(app))) return;
-  await openEditor(app, { name: `${app.blank.untitled()}.${app.blank.ext}`, bytes: new Uint8Array(), blank: true });
+  await openEditor(app, { name: `${app.blank.untitled()}.${app.blank.ext}`, bytes: app.blank.bytes?.() ?? new Uint8Array(), blank: true,
+    ...options });
 }
 
 /** Before an editor with changes that were not downloaded is replaced or closed: asks whether to discard them. */
@@ -301,8 +303,8 @@ function homeAction(label: string, iconName: string, className: string, run: () 
 /**
  * The start screen, the same in every app (DESIGN.md, "Start screen"). Left column: the app's icon and name, one line
  * about it, New… (primary) and Open…, the language picker at the bottom. Right: the tabs New (the blank card, then the
- * app's templates) and Recent (search and the recent files); Recent is chosen when there are recent files. Apps that
- * create nothing in the browser (Images, PDF) have Open… as their primary action and only the recent files, under a heading.
+ * app's templates) and Recent (search and the recent files); Recent is chosen when there are recent files. The app that
+ * creates nothing (Images, as on the Mac) has Open… as its primary action and only the recent files, under a heading.
  */
 export function buildFileApp(app: FileApp) {
   const info = appInfo(app.id);
@@ -345,9 +347,11 @@ export function buildFileApp(app: FileApp) {
   /** The tab the viewer picked on this visit of the start screen; until then it follows the recent files. */
   let picked: HomeTab | null = null;
   if (blank) {
-    const blankCard = el('button', { type: 'button', className: 'new-card blank-tile', aria: { label: blank.label() } },
+    // As on the Mac: the blank card is named after the New action, with "Start with an empty file" under it.
+    const blankCard = el('button', { type: 'button', className: 'new-card blank-tile', aria: { label: blank.menu() } },
       el('span', { className: 'new-card-art' }, el('span', { className: 'blank-sheet' }, icon('plus', 'icon blank-plus'))),
-      el('span', { className: 'new-card-label', textContent: blank.label() }));
+      el('span', { className: 'new-card-label', textContent: blank.menu() }),
+      el('span', { className: 'new-card-text', textContent: t('home.startEmpty') }));
     blankCard.addEventListener('click', () => busy(blankCard, () => createBlank(app)));
     app.newPane = el('section', { id: `${app.id}-pane-new`, className: 'home-pane new-pane', dataset: { pane: 'new' } },
       el('div', { className: 'new-cards' }, blankCard));

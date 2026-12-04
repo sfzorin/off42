@@ -12,13 +12,16 @@ Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool name
   (primary; also File ▸ New in the editor; a new file is called "Untitled document.docx" and so on until renamed) and
   *Open…* (Ctrl/⌘+O, or drop a file anywhere on the page; a file opened in the wrong app goes to its own), the formats
   and the language menu (all 20 languages) at the bottom. On the right two tabs, *New* and *Recent*; the screen opens
-  on *Recent* when the app has recent files, otherwise on *New*. *New* shows the blank document, slide deck or workbook
-  card (LBL42: its template chooser, below). *Recent* has a search field and the list with name, time opened and size.
+  on *Recent* when the app has recent files, otherwise on *New*. *New* starts with the blank card, named after the New
+  action with "Start with an empty file" under it, as on the Mac. Presentations follows it with one card per built-in
+  theme (Classic, Midnight, Sunrise, Forest, Slate, Paper; its title slide drawn by the core), which opens a new deck in
+  that theme; PDF's *New document* makes a one-page A4 PDF that edits and downloads like any other; LBL42 shows its
+  template chooser (below). *Recent* has a search field and the list with name, time opened and size.
   Only those three are stored, in this browser's `localStorage`; the file contents are not. Files opened in this tab
   stay in memory and reopen at once; an older entry asks for the file again with the file picker. Entries can be
-  removed from the list. New files are not in the list (they have no bytes until downloaded). Images and PDF create
-  nothing in the browser: *Open…* is their primary action and they show only the recent files under a heading; Images
-  shows pictures still in memory as thumbnails. On a phone the left column stacks above the tabs.
+  removed from the list. New files are not in the list (they have no bytes until downloaded). Images, as on the Mac,
+  creates nothing: *Open…* is its primary action and it shows only the recent files under a heading, with pictures
+  still in memory as thumbnails. On a phone the left column stacks above the tabs.
   Ctrl/⌘+N is not offered: browsers keep that shortcut for a new window.
 - **Editor**: a title row (app logo back to the home screen, file name — renaming changes the name of downloads —,
   format badge, "On this device", "Edited"/"Saved" once something was edited, a *Download* pill), a menu bar (File,
@@ -211,7 +214,7 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
 - `web/test/ui.mjs` — headless Chromium (Playwright) drives the built page served at `/app/` with the hosting headers in
   `test/fixtures/hosting-headers` by default (`test/serve.mjs`, so the site's Content-Security-Policy applies as on off42.cc): the
   loading screen and the worker; the start screen in every app (left column with New…/Open… and the language menu, the New and Recent tabs and which one
-opens, the Images and PDF exception, picture thumbnails, light/dark and phone layout); the drawer (focus
+opens, the Images exception, picture thumbnails, a new PDF that edits, downloads and reopens, the six theme cards and a deck opened in a theme, light/dark and phone layout); the drawer (focus
   trap, Esc, scrim, switching apps); About and the language menu (20 languages, current one checked, keyboard);
   each editor through its menu bar, toolbar and keyboard — creating and editing a blank document (typing, Enter,
   Backspace, heading 1 from the style menu, bold with Ctrl/⌘+B, a bulleted list from the toolbar, Undo/Redo from the

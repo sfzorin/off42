@@ -197,7 +197,7 @@ input[type="range"] { padding: 0; border: 0; min-height: 24px; accent-color: var
 .topbar-end { display: flex; align-items: center; gap: 4px; justify-content: flex-end; flex: none; }
 
 /* MARK: Start screen — the same in every app (DESIGN.md "Start screen"): a tinted left column with the app's identity,
-   New… and Open… and the language; on the right the New / Recent tabs (Images and PDF: Recent only, under a heading). */
+   New… and Open… and the language; on the right the New / Recent tabs (Images: Recent only, under a heading). */
 .home-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); }
 .home-side { display: flex; flex-direction: column; gap: 20px; padding: 28px 24px 20px; background: var(--chrome);
   border-inline-end: 1px solid var(--line); overflow: auto; min-width: 0; }
@@ -226,6 +226,11 @@ input[type="range"] { padding: 0; border: 0; min-height: 24px; accent-color: var
 .new-card-art { height: 200px; display: grid; place-items: center; border-radius: 12px; background: var(--strip); padding: 16px; }
 .new-card:hover .new-card-art, .new-card:focus-visible .new-card-art { box-shadow: 0 0 0 2px var(--app); }
 .new-card-label { font-size: 14px; font-weight: 600; padding: 0 2px; }
+.new-card-text { font-size: 13px; color: var(--muted); padding: 0 2px; margin-top: -8px; }
+/* A theme card (Presentations): the theme's title slide drawn by the core, on its own background. */
+.new-card-slide { display: block; width: 100%; aspect-ratio: 16 / 9; background: var(--paper); box-shadow: var(--paper-shadow); overflow: hidden; }
+.new-card-slide > svg { display: block; width: 100%; height: 100%; }
+.new-card-slide > .icon { margin: 8px auto; color: var(--warn); }
 /* The blank card: an empty page (A4, a landscape sheet or a 16:9 slide) with a plus in the app colour. */
 .blank-sheet { display: grid; place-items: center; height: 168px; aspect-ratio: 210 / 297; background: var(--paper); box-shadow: var(--paper-shadow); }
 .app-xls .blank-sheet { height: auto; width: 100%; aspect-ratio: 297 / 210; }

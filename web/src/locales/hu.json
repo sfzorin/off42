@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "Csak olvasható",
   "pdf.panel": "Dokumentum részletei",
   "pdf.contents": "Tartalom",
-  "home.blankDocument": "Üres dokumentum",
-  "home.blankSpreadsheet": "Üres táblázat",
   "documents.untitled": "Névtelen dokumentum",
   "spreadsheets.untitled": "Névtelen táblázat",
   "doc.editor": "A dokumentum szövege",
@@ -212,7 +210,6 @@
   "sheet.cell": "{cell} cella",
   "menu.newDocument": "Új dokumentum",
   "menu.newSpreadsheet": "Új táblázat",
-  "home.blankPresentation": "Üres bemutató",
   "presentations.untitled": "Névtelen bemutató",
   "slides.add": "Dia hozzáadása",
   "slides.title": "Dia címe",
@@ -382,7 +379,6 @@
   "lbl.w": "Sz",
   "lbl.h": "M",
   "lbl.deleteElement": "Törlés a címkéről",
-  "lbl.blankLabel": "Üres címke",
   "lbl.newLabel": "Új címke",
   "lbl.untitled": "Címke",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "Képek megtekintése és szerkesztése.",
   "home.about.pdf": "PDF-ek jegyzetelése, aláírása és kitöltése.",
   "home.about.lbl42": "Címkék A4-es ívekre és címkenyomtatókra.",
-  "menu.newPresentation": "Új bemutató"
+  "menu.newPresentation": "Új bemutató",
+  "home.startEmpty": "Kezdés üres fájllal",
+  "home.theme": "Téma"
 }

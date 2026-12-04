@@ -20,6 +20,19 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 }
 
 #[test]
+fn a_new_deck_can_start_in_a_built_in_theme_with_nothing_to_undo() {
+    let d = Deck::blank_themed("Midnight").unwrap();
+    assert!(!d.is_dirty() && !d.can_undo());
+    assert_eq!(d.state()["theme"], "Midnight");
+    assert!(slide(&d, 0)["svg"].as_str().unwrap().contains("fill=\"#141b2d\""));
+    let saved = d.save("pptx").unwrap();
+    // The saved file keeps the theme's colours.
+    assert!(slide(&Deck::open(&saved, "pptx").unwrap(), 0)["svg"].as_str().unwrap().contains("fill=\"#141b2d\""));
+    assert!(Deck::blank_themed("").unwrap().state()["theme"].is_null());
+    assert!(Deck::blank_themed("Nonexistent").is_err());
+}
+
+#[test]
 fn a_new_deck_takes_layouts_objects_formatting_and_round_trips_through_pptx_and_odp() {
     let mut d = Deck::blank();
     assert!(!d.is_dirty() && !d.can_undo());

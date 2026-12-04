@@ -150,8 +150,6 @@
   "sheet.readOnlyBadge": "للقراءة فقط",
   "pdf.panel": "تفاصيل المستند",
   "pdf.contents": "المحتويات",
-  "home.blankDocument": "مستند فارغ",
-  "home.blankSpreadsheet": "جدول بيانات فارغ",
   "documents.untitled": "مستند بلا عنوان",
   "spreadsheets.untitled": "جدول بيانات بلا عنوان",
   "doc.editor": "نص المستند",
@@ -212,7 +210,6 @@
   "sheet.cell": "الخلية {cell}",
   "menu.newDocument": "مستند جديد",
   "menu.newSpreadsheet": "جدول بيانات جديد",
-  "home.blankPresentation": "عرض تقديمي فارغ",
   "presentations.untitled": "عرض تقديمي بلا عنوان",
   "slides.add": "إضافة شريحة",
   "slides.title": "عنوان الشريحة",
@@ -382,7 +379,6 @@
   "lbl.w": "ع",
   "lbl.h": "ا",
   "lbl.deleteElement": "حذف من الملصق",
-  "lbl.blankLabel": "ملصق فارغ",
   "lbl.newLabel": "ملصق جديد",
   "lbl.untitled": "ملصق",
   "lbl.size": "{w} × {h} mm",
@@ -984,5 +980,7 @@
   "home.about.images": "اعرض الصور وحرّرها.",
   "home.about.pdf": "أضف تعليقات إلى ملفات PDF ووقّعها واملأها.",
   "home.about.lbl42": "ملصقات لأوراق A4 وطابعات الملصقات.",
-  "menu.newPresentation": "عرض تقديمي جديد"
+  "menu.newPresentation": "عرض تقديمي جديد",
+  "home.startEmpty": "ابدأ بملف فارغ",
+  "home.theme": "نسق"
 }
