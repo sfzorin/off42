@@ -4652,7 +4652,11 @@ def audit_multiple_windows(bin_dir, output):
         process = subprocess.Popen([str(binary),"--language","de","--"] + ([str(source)] if app=="DOC42" else []),env=environment)
         owned = []
         try:
-            main = modal(process,native_class="Suite42Native")
+            if app in START_ACTIONS and app != "DOC42":
+                # Launched without a file, the parent goes through its German start window (SCN42 has none).
+                main = enter_editor(process,app,language="de",open_path=start_image(output) if app=="IMG42" else None)
+            else:
+                main = modal(process,native_class="Suite42Native")
             if app == "DOC42":
                 wait_for(lambda: source.name in text(main),"parent source opened",process)
                 replace_editor_text(u.GetDlgItem(main,101),"parent unsaved text")
