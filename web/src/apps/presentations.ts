@@ -346,12 +346,6 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     onOpen: (oid) => void open(Number(oid)),
     onBackground: () => { if (editing) void finishEdit(); return false; },
   });
-  // A double click after a press on a box reaches the layer itself (the press captured the pointer): find the box
-  // under the pointer here.
-  layer.element.addEventListener('dblclick', (e) => {
-    const box = document.elementsFromPoint(e.clientX, e.clientY).find((n) => n.classList.contains('kit-box')) as HTMLElement | undefined;
-    if (box?.dataset.id && !(e.target as HTMLElement).closest('.kit-box')) void open(Number(box.dataset.id));
-  });
   const surface = el('div', { className: 'slide-surface' }, svgHost, layer.element, editorHost);
   const stage = el('div', { className: 'slide-stage' }, surface);
   const position = el('span', { className: 'slide-position' });

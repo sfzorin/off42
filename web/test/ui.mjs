@@ -1359,6 +1359,12 @@ try {
     // Elements: select in the layer list, edit with a column chip.
     const canvasImage = () => page.getAttribute('#lbl42 .lbl-canvas.small .lbl-art-image', 'src');
     await page.click('#lbl42 .lbl-layer[data-element="e3"]');
+    // Double-clicking the text on the canvas opens it for typing. The press captures the pointer, so the dblclick lands
+    // on the layer rather than the box (regression for the shared ObjectLayer).
+    const textBox = await page.locator('#lbl42 .lbl-canvas.small .kit-box.selected').boundingBox();
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.mouse.dblclick(textBox.x + textBox.width / 2, textBox.y + textBox.height / 2);
+    await page.waitForFunction(() => document.activeElement?.classList.contains('lbl-content'), null, { timeout: 5000 });
     const before = await canvasImage();
     await page.fill('#lbl42 .lbl-content', 'Item ');
     await page.click('#lbl42 .lbl-columns .lbl-chip[data-column="Description"]');
