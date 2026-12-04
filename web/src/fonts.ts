@@ -52,7 +52,15 @@ export async function ensureLabelFonts(document: object): Promise<void> {
     const [regular, bold] = await Promise.all(font.files.map((file) => fontFile(`lbl42/${file}`)));
     await call<boolean>('labelRegisterFont', font.id, regular, bold);
   })));
+  // Letters the label fonts lack (Chinese, Arabic, Thai…): the core names one Noto file per script (fonts/scripts).
+  const scripts = JSON.parse(await call<string>('labelCall', 'neededScripts', JSON.stringify({ document }))) as NeededScript[];
+  // Without the file (offline before it was ever fetched) the label still draws; those letters stay missing until a
+  // later request fetches it.
+  await Promise.all(scripts.map((script) => once(`lbl42-script:${script.id}`, async () => {
+    await call<boolean>('labelRegisterScriptFont', script.id, await fontFile(`scripts/${script.file}`));
+  }).catch(() => undefined)));
 }
+type NeededScript = { id: string; name: string; file: string };
 
 // ---- The suite font library (fonts/suite/, rust/crates/fonts42) ----
 

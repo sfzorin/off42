@@ -100,15 +100,19 @@ same-format save can preserve; converting them to another format asks first and 
 doc42-core refuses digitally signed DOCX files rather than silently dropping the signature.
 
 **Labels (LBL42)** — an editor in the same frame as the other apps (home with Blank/Open tiles and recent files,
-menu bar, capsule toolbar, data pane on the left, inspector on the right). The home shows 15 templates on two shelves
-(home, warehouse and production), each with a sample drawn by the label42 core and the sheet to buy (labels per sheet,
-size, pack and packs with the same die-cut) or the label printer for roll labels. *Already have a sheet?* searches the
-catalogue by pack number, size (`70x37`) or labels per sheet and shows every template laid out for that sticker
-(the core picks a layout variant by the sticker's proportions). The editor shows the real A4 sheet: filled places,
-problems outlined in red, places marked as already peeled off (*Used*); the status bar counts labels, sheets, skipped
-and free places and lists problems. The data pane fills labels as all the same, from a list (paste from Excel, open
-CSV/TSV/XLSX/ODS — cells stay as written, `000742` stays `000742`; copies from a column) or numbered (prefix, start,
-step, digits). The inspector edits the selected element: text (fonts loaded on demand, size, bold, alignment, letter
+menu bar, capsule toolbar, canvas, inspector on the right). The home has one template chooser: *Print on* A4 sheets
+or a label printer (choose the printer and the label size; Brother QL offers its DK sizes), categories (all, home,
+warehouse and production) and the 15 templates drawn by the label42 core — on the whole sheet with the labels per
+sheet and size, or laid out for the chosen roll label (the core picks a layout variant by the label's proportions);
+templates that do not fit that label are named under the grid. There are no wizard steps: the toolbar switches the
+canvas between the label itself and the whole sheet (or roll), and toggles the data table under the canvas. The
+sheet view shows the real A4 sheet with filled places, problems outlined in red and skipped places hatched; its
+inspector holds *Print on*, the sheet (packs with the same die-cut, *Change sheet…*) or the printer, the check and the
+print buttons. The status bar counts labels, sheets, skipped and free places and lists problems. The data table
+takes a paste from Excel or an opened CSV/TSV/XLSX/ODS (cells stay as written, `000742` stays `000742`), added
+columns, copies (or copies from a column) and *Numbering* (prefix, start, step, digits); *Skip stickers* leaves the
+first places of a started sheet empty. Columns used on the label are outlined on the canvas with their name.
+The inspector edits the selected element: text (fonts loaded on demand, size, bold, alignment, letter
 spacing, line height, caps, text on an arc, column chips like `{SKU}`), codes in the core's formats (QR, Data Matrix, Code 128 and others) with an optional caption, product
 marks, icons from the library, pictures and shapes (line, rectangle, ellipse, polygon, star, seal, scallop, tag) with
 fill (colour, linear or radial gradient, pattern), outline (colour, width, dashes, dots, double), opacity and blend,
@@ -117,7 +121,12 @@ the label size and shape. Elements are moved and resized on the label canvas (ar
 duplicated and deleted; every change is one Undo step and typing in one field within a second is one step.
 *Print…* saves a test sheet, keeps a per-browser shift (across/down in 0.5 mm steps) and saves the sheet PDF; for the
 label printer it saves a printer command file (ZPL, EZPL, TSPL, SBPL or Brother raster) and a roll PDF. Download saves the
-`.lbl42` file with the list, used places and shift. Physical printing was not tested.
+`.lbl42` file with the list, skipped places and shift. Physical printing was not tested.
+Label text in scripts the label fonts lack (Chinese and Japanese, Korean, Arabic, Hebrew, Thai, Indic, Georgian,
+Armenian, Ethiopic and others) is drawn with a Noto fallback the page fetches only for the scripts a label uses
+(`fonts/scripts/`, 50 KB to 10.6 MB per script, cached by the browser; built by `scripts/script-fonts.py` from
+google/fonts at a pinned commit and checked against `scripts/script-fonts.lock.json`). Offline before a script's file
+was ever fetched, those letters are reported as missing on the label.
 
 **Signatures & stamps** live in the editors (PDF ▸ Sign, and Insert in documents, slides and images): six generated
 handwritten signature variants at a time (form, pen, ink; new variants on request) and a stamp editor with a live
@@ -135,7 +144,9 @@ If the engine cannot load, choose *Reload* to retry with the file already select
   store and timestamp servers (no CORS) are out of reach of a web page. A signed PDF opens read-only so its signatures
   stay valid. Annotations already in the file can be moved, restyled and deleted but not resized; an arrow is saved as an
   ink line. In-place text editing changes one text object at a time and refuses text inside form XObjects. Redaction turns
-  the page into an image. Any save that adds annotation appearances embeds the core's Noto Sans font in full (about
+  the page into an image and removes the file's accessibility tags (they can hold the hidden words); it works in files
+  with bookmarks, forms and fonts shared between pages, and is refused when the page's content is also drawn on another
+  page or when the page has annotations. Any save that adds annotation appearances embeds the core's Noto Sans font in full (about
   2 MB), the same as the desktop PDF42.
 - The image editor opens and exports PNG, JPEG, BMP, still WebP and single-frame GIF; animated images, TIFF/HEIC/RAW, metadata panels, Live Text, selections (lasso, Instant Alpha) and editable markup objects require the native app. Markup, text and signatures are drawn into the pixels when a gesture or placement is finished (one Undo step each), not kept as movable objects until saving as IMG42 does. Text uses the browser's system font. WebP is written lossless, so the quality choice applies to JPEG only.
 - Documents: one continuous page — no page breaks, headers/footers or footnotes are drawn (they are kept). Pictures,
@@ -220,8 +231,9 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   picture, print of every slide) and PDF (`test/fixtures/sample.pdf` and the five-page `multi-page.pdf`: page column, thumbnails, go to
   page, zoom, search hits, inspector; highlight, rectangle and pen with Undo/Redo; PDF ▸ Sign and Stamp with the
   signature moved; a form value; download and reopen with every annotation and the value; thumbnail menu rotation
-  with Undo/Redo, drag reorder, Insert pages from PDF, watermark and page numbers; redaction cancelled and then
-  confirmed, with the text gone after reopening; Protect with password, a wrong and the right password); one
+  with Undo/Redo, drag reorder, Insert pages from PDF, watermark and page numbers; redaction on the five-page file with bookmarks and a form and on a
+  file with a shared font, refused where two pages draw one content stream, cancelled and then confirmed, with the text
+  gone after reopening; Protect with password, a wrong and the right password); one
   snackbar replacing the previous message; codes, label sheets, marks, signature variants and the stamp editor (through PDF ▸ Sign);
   languages (language path with the catalog held back to show that no English appears, language menu, browser default,
   RTL drawer, bar and menus, localized names from the cores), the dark theme and the phone layout (bar sizes, ⋮
@@ -248,7 +260,9 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked   # must equal the cra
 cd web
 npm ci
 npm run build:wasm   # cargo rustc -p off42-wasm --profile wasm-release --target wasm32-unknown-unknown
-                     #   --crate-type cdylib, then wasm-bindgen --target web --out-dir src/wasm
+                     #   --crate-type cdylib, then wasm-bindgen --target web --out-dir src/wasm; also copies the
+                     #   label fonts and builds public/fonts/suite and public/fonts/scripts (needs Python with
+                     #   fontTools and network access on the first run; downloads are cached under rust/target)
 npm run build        # type-check and bundle into dist/
 npm test             # Node smoke test + self-contained build check
 npx playwright install --only-shell chromium && npm run test:ui   # headless browser test

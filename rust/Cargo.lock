@@ -2558,6 +2558,7 @@ dependencies = [
  "rxing",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "suite42-pdf-text",
  "ttf-parser 0.21.1",
  "unicode-bidi",
@@ -3548,6 +3549,7 @@ dependencies = [
  "lopdf",
  "suite42-core",
  "suite42-pdf-text",
+ "ttf-parser 0.21.1",
 ]
 
 [[package]]
@@ -5850,6 +5852,7 @@ name = "win42"
 version = "0.1.0"
 dependencies = [
  "doc42-core",
+ "fonts42",
  "image",
  "label42",
  "marks42",

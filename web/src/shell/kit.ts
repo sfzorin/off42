@@ -376,8 +376,13 @@ export class ObjectLayer {
     this.element.append(this.guides);
     this.element.addEventListener('pointerdown', (e) => this.press(e));
     this.element.addEventListener('keydown', (e) => this.key(e));
+    // A press on a box captures the pointer, so the double click that follows targets the layer itself: find the
+    // box under the pointer instead of trusting the event target.
     this.element.addEventListener('dblclick', (e) => {
-      const id = (e.target as HTMLElement).closest<HTMLElement>('.kit-box')?.dataset.id;
+      const hit = (e.target as HTMLElement).closest<HTMLElement>('.kit-box')
+        ?? document.elementsFromPoint(e.clientX, e.clientY).find((n): n is HTMLElement =>
+          n instanceof HTMLElement && n.classList.contains('kit-box') && this.element.contains(n));
+      const id = hit?.dataset.id;
       if (id) this.options.onOpen?.(id);
     });
   }

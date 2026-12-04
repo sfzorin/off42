@@ -199,6 +199,15 @@ alike. Apps compose these pieces; they do not style their own controls.
   PPT `#E5671A`, PDF `#D81E35`, IMG `#6A2BD9`, LBL `#E2522C`; lighter variants in the dark theme.
 - **App icons** come from `scripts/make_icon.swift` everywhere: `scripts/export-app-icons.sh` writes the PNGs and
   `.ico` files used by the web app, the website, Windows executables and windows, and Linux desktop entries.
+- **LBL42 (web)** — revised 2026-12-04 after the owner rejected wizard steps and tabs. Home: the shared open strip,
+  then one template chooser with "Print on: A4 sheets | Label printer" (printer and label size for rolls; Brother
+  offers only its DK sizes), categories on the left, cards drawn by the core on the whole sheet or on the roll label;
+  templates that do not fit the label are listed by name. Editor: the standard frame, no steps. The strip switches the
+  canvas between the label and the sheet/roll (`.lbl-view`) and toggles the data table under the canvas (paste, open
+  a table, add a column, numbering, copies, "skip stickers" for a started sheet). Columns a label uses are marked on
+  the canvas with a coloured outline and a name chip in the table's column colour. The inspector shows the selection
+  (or layouts, palettes, layers) in the label view, and "Print on", the sheet or printer, the check and print/save in
+  the sheet view. Used stickers are only set by the skip count; they show hatched on the sheet.
 
 ## Font library (`crates/fonts42`) — added 2026-12-03
 

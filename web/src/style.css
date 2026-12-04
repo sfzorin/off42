@@ -803,21 +803,34 @@ table.fields { border-collapse: collapse; font-size: 13px; width: 100%; }
 .variant-foot { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px 16px; border-top: 1px solid var(--line); }
 .variant-number { flex: 1; font-size: 13px; color: var(--muted); font-weight: 500; }
 
-/* MARK: LBL42 (apps/lbl42.ts) — a file app in the shared frame. Home: the gallery of finished labels under the open
-   strip, the pack search with the designs that fit it, the professional shelf as a dark band. Editor (as on the Mac and
-   in the approved prototype): data pane | the real A4 sheet or the roll | the label over the inspector. Controls are
+/* MARK: LBL42 (apps/lbl42.ts) — a file app in the shared frame. Home: the open strip, then one template chooser (where
+   the labels are printed, the shelves, uniform cards drawn by the core). Editor: the label (or the whole sheet/roll) on
+   the canvas, the data table under it, the inspector on the right — the same frame as every OFF42 editor. Controls are
    the kit's; the rules below only lay out what is specific to labels and keep the inspector's inputs compact. */
-.app-labels { --lbl-pro: #16232b; --lbl-pro-card: #1f2e37; --lbl-pro-line: #2f424d; --lbl-pro-text: #eef3f5;
-  --lbl-pro-muted: #a9bcc6; --lbl-pro-accent: #ff9b7a; --lbl-bad: #d93025; --lbl-ok: #1e8e4f; }
+.app-labels { --lbl-bad: #d93025; --lbl-ok: #1e8e4f; }
 @media (prefers-color-scheme: dark) {
-  .app-labels { --lbl-pro: #10191e; --lbl-pro-card: #1a262d; --lbl-pro-line: #29373f; --lbl-bad: #f28b82; --lbl-ok: #5cc28a; }
+  .app-labels { --lbl-bad: #f28b82; --lbl-ok: #5cc28a; }
 }
 
-.lbl-find { padding: 24px 0 8px; display: grid; gap: 12px; }
-.lbl-find-head h2, .lbl-shelf-head h2 { font-size: 16px; font-weight: 600; }
-.lbl-find-head p, .lbl-shelf-head p { font-size: 13px; margin-top: 2px; max-width: 72ch; }
-.lbl-find .search-field.large { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.lbl-find .search-field.large:focus-within { box-shadow: inset 0 0 0 2px var(--focus); }
+.lbl-choose { padding: 24px 0 32px; display: grid; gap: 16px; }
+.lbl-choose-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.lbl-choose-head h2 { font-size: 20px; font-weight: 600; }
+.lbl-choose-head p { font-size: 14px; margin-top: 4px; max-width: 68ch; }
+.lbl-print-on { display: grid; justify-items: end; gap: 4px; }
+.lbl-print-on .kit-segmented button { flex: none; white-space: nowrap; padding: 0 12px; }
+.lbl-printer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 14px; border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line); }
+.lbl-printer-row[hidden] { display: none; }
+.lbl-printer-row .kit-row { display: flex; align-items: center; gap: 8px; }
+.lbl-printer-row .kit-label, .lbl-amount .kit-label, .lbl-serial .kit-label { flex: none; overflow: visible; }
+.lbl-printer-row .lbl-select { min-width: 180px; }
+.lbl-choose-body { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: start; }
+.lbl-cats { display: grid; gap: 2px; position: sticky; top: 8px; }
+.lbl-cat { height: 32px; border: 0; border-radius: 7px; padding: 0 12px; background: none; color: var(--text); text-align: start; font-size: 14px; }
+.lbl-cat:hover { background: var(--hover); }
+.lbl-cat[aria-current="true"] { background: color-mix(in srgb, var(--text) 8%, transparent); font-weight: 600; }
+.lbl-nofit { margin-top: 16px; font-size: 13px; }
+.lbl-nofit:empty { display: none; }
 .lbl-stock-results { display: grid; gap: 4px; }
 .lbl-stock-results:empty { display: none; }
 .lbl-results-head, .lbl-empty { font-size: 12px; color: var(--muted); }
@@ -831,55 +844,34 @@ table.fields { border-collapse: collapse; font-size: 13px; width: 100%; }
 .lbl-stock-size { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lbl-mini { width: 20px; max-height: 20px; border: 1.5px solid var(--app); border-radius: 3px; justify-self: center; }
 .lbl-mini.shape-round, .lbl-mini.shape-oval { border-radius: 50%; }
-.lbl-fits { display: grid; gap: 12px; }
-.lbl-fits:empty { display: none; }
-.lbl-fits-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.lbl-fits-head h3 { font-size: 15px; font-weight: 600; }
-.lbl-fits-head p { font-size: 13px; }
-.lbl-fits-wait { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 
-.lbl-shelf { padding: 20px 0 28px; }
-.lbl-shelf-head { margin-bottom: 14px; display: grid; gap: 2px; }
-.lbl-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; }
-.lbl-card {
-  display: flex; flex-direction: column; text-align: start; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
-  padding: 0; overflow: hidden; color: var(--text);
-}
-.lbl-card:hover { border-color: var(--app); }
-.lbl-card-art { height: 148px; display: grid; place-items: center; background: var(--strip); padding: 16px; }
+.lbl-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 24px 20px; }
+.lbl-card { display: flex; flex-direction: column; gap: 10px; text-align: start; border: 0; padding: 0; background: none; color: var(--text); }
+.lbl-card-art { height: 200px; display: grid; place-items: center; border-radius: 12px; background: var(--strip); padding: 16px; }
+.lbl-cards.rolls .lbl-card-art { height: 150px; }
+.lbl-card:hover .lbl-card-art, .lbl-card:focus-visible .lbl-card-art { box-shadow: 0 0 0 2px var(--app); }
+.lbl-thumb.sheet { display: block; height: 168px; aspect-ratio: 210 / 297; background: #fff; box-shadow: var(--paper-shadow); }
+.lbl-thumb img { display: block; width: 100%; height: 100%; }
+.lbl-thumb > .icon { margin: 8px auto; color: var(--warn); }
 .lbl-sample { display: block; max-height: 116px; background: #fff; box-shadow: var(--paper-shadow); border-radius: 3px; overflow: hidden; }
 .lbl-sample.shape-round, .lbl-sample.shape-oval { border-radius: 50%; }
 .lbl-sample img { display: block; width: 100%; height: 100%; }
 .lbl-sample > .icon { margin: 8px auto; color: var(--warn); }
-.lbl-card-body { display: grid; align-content: start; gap: 4px; padding: 12px 14px 14px; }
+.lbl-card-body { display: grid; align-content: start; gap: 2px; padding: 0 2px; }
 .lbl-card-title { font-size: 14px; font-weight: 600; }
-.lbl-card-text { font-size: 13px; color: var(--muted); }
-.lbl-buy { justify-self: start; display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; padding: 2px 8px; border-radius: 6px;
-  background: var(--app-soft); color: var(--app-on); font-size: 12px; font-weight: 500; }
-.lbl-buy .icon.small { width: 14px; height: 14px; }
-.lbl-pack { font-size: 12px; color: var(--muted); }
-.lbl-pack strong { color: var(--text); font-weight: 600; }
-.lbl-shelf.lbl-pro { background: var(--lbl-pro); color: var(--lbl-pro-text); }
-.lbl-pro .lbl-shelf-head p, .lbl-pro .lbl-card-text, .lbl-pro .lbl-pack { color: var(--lbl-pro-muted); }
-.lbl-pro .lbl-pack strong { color: var(--lbl-pro-text); }
-.lbl-pro .lbl-card { background: var(--lbl-pro-card); border-color: var(--lbl-pro-line); color: var(--lbl-pro-text); }
-.lbl-pro .lbl-card:hover { border-color: var(--lbl-pro-accent); }
-.lbl-pro .lbl-card-art { background: color-mix(in srgb, #000 22%, var(--lbl-pro-card)); }
-.lbl-pro .lbl-buy { background: rgb(255 255 255 / 10%); color: var(--lbl-pro-text); }
-.lbl-eyebrow { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; letter-spacing: .06em;
-  text-transform: uppercase; color: var(--lbl-pro-accent); }
-.lbl-eyebrow .icon.small { width: 14px; height: 14px; }
+.lbl-card-text, .lbl-buy { font-size: 13px; color: var(--muted); }
 
-/* Editor: a wider data pane and inspector than the kit's defaults (the table and the label need the room). */
+/* Editor: the canvas over the data table; a wider inspector than the kit's default (fills, outlines and print settings). */
 @media (min-width: 761px) {
-  .app-labels .workspace.with-sidebar { grid-template-columns: 264px minmax(0, 1fr) 0; }
-  .app-labels .workspace.with-inspector { grid-template-columns: 0 minmax(0, 1fr) 312px; }
-  .app-labels .workspace.with-sidebar.with-inspector { grid-template-columns: 264px minmax(0, 1fr) 312px; }
+  .app-labels .workspace.with-inspector { grid-template-columns: 0 minmax(0, 1fr) 300px; }
 }
-.lbl-sheet-button .lbl-sheet-name { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
-.lbl-center { position: relative; display: flex; flex-direction: column; min-height: 0; }
+.toolbar .lbl-view button { white-space: nowrap; padding: 0 10px; }
+.lbl-center { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.lbl-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .lbl-desk { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px 20px 12px; }
+.lbl-label-view { flex: 1; min-height: 0; display: none; flex-direction: column; }
 .lbl-center[data-view="label"] .lbl-desk { display: none; }
+.lbl-center[data-view="label"] .lbl-label-view { display: flex; }
 .lbl-desk-hint { flex: none; max-width: 480px; font-size: 12px; color: var(--muted); text-align: center; }
 .lbl-sheet { position: relative; flex: 1 0 0; min-height: 360px; aspect-ratio: 210 / 297; background: #fff; box-shadow: var(--paper-shadow); }
 .lbl-sheet > img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -887,9 +879,7 @@ table.fields { border-collapse: collapse; font-size: 13px; width: 100%; }
 .lbl-place:hover { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--app) 55%, transparent); }
 .lbl-place.current { box-shadow: 0 0 0 2px var(--app); z-index: 1; }
 .lbl-place.problem { box-shadow: 0 0 0 2px var(--lbl-bad); background: color-mix(in srgb, var(--lbl-bad) 10%, transparent); z-index: 2; }
-.lbl-place.used { background: repeating-linear-gradient(-45deg, rgb(0 0 0 / 7%) 0 4px, transparent 4px 8px); }
-.lbl-sheet.marking .lbl-place { cursor: cell; }
-.lbl-sheet.marking .lbl-place:not(.used):hover { background: color-mix(in srgb, var(--app) 14%, transparent); }
+.lbl-place.used { background: repeating-linear-gradient(-45deg, rgb(0 0 0 / 7%) 0 4px, transparent 4px 8px); cursor: default; }
 .lbl-roll { display: flex; flex-direction: column; align-items: center; gap: var(--gap, 6px); padding: 14px 24px; border-radius: 8px;
   background: #fff; box-shadow: var(--paper-shadow); width: min(100%, 420px); }
 .lbl-roll-label { border: 0; padding: 0; background: #fff; box-shadow: 0 0 0 1px #d6d8dc; border-radius: 3px; overflow: hidden; }
@@ -899,14 +889,16 @@ table.fields { border-collapse: collapse; font-size: 13px; width: 100%; }
 .lbl-roll .lbl-desk-hint { margin-top: 4px; }
 
 .lbl-canvas { display: grid; place-items: center; min-width: 0; }
-.lbl-canvas.big { display: none; flex: 1; min-height: 0; overflow: auto; }
-.lbl-center[data-view="label"] .lbl-canvas.big { display: grid; }
+.lbl-canvas.big { flex: 1; min-height: 0; overflow: auto; }
 .lbl-art { position: relative; background: #fff; box-shadow: var(--paper-shadow); }
 .lbl-art.shape-round, .lbl-art.shape-oval { border-radius: 50%; }
 .lbl-art-image { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border-radius: inherit; pointer-events: none; }
 .lbl-art .kit-layer { z-index: 1; }
-.lbl-canvas.small { padding: 16px 12px 8px; }
-.lbl-label-head { border-bottom: 1px solid var(--line); }
+/* A text or code filled from the table: outlined and named in its column's colour. */
+.lbl-binds { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.lbl-bind { position: absolute; box-shadow: inset 0 -2px 0 var(--bind); background: color-mix(in srgb, var(--bind) 9%, transparent); border-radius: 2px; }
+.lbl-bind-chip { position: relative; top: -18px; display: inline-block; margin-inline-end: 3px; padding: 0 5px; border-radius: 4px; color: #fff;
+  font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; }
 .lbl-caption { padding: 0 12px 10px; font-size: 12px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 
 .lbl-status { flex: none; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 12px; border-top: 1px solid var(--line);
@@ -944,16 +936,39 @@ table.fields { border-collapse: collapse; font-size: 13px; width: 100%; }
 .lbl-action.primary { background: var(--app-soft); color: var(--app-on); font-weight: 600; }
 .lbl-action.primary .icon.small { color: inherit; }
 .lbl-action.danger, .lbl-action.danger .icon.small { color: var(--lbl-bad); }
-.lbl-modes { display: flex; width: 100%; }
-.lbl-modes button { flex: 1 1 0; height: auto; min-height: 26px; padding: 3px 4px; white-space: normal; line-height: 1.15; text-align: center; }
-.lbl-what .kit-section-body { gap: 10px; }
-.lbl-data .kit-row { grid-template-columns: 104px minmax(0, 1fr); }
 .app-labels .workspace-inspector .kit-row { grid-template-columns: 96px minmax(0, 1fr); }
-.toolbar .lbl-switch button { white-space: nowrap; }
-.lbl-list { display: grid; gap: 8px; }
-.lbl-paste-box { display: grid; gap: 6px; }
-.lbl-table-wrap { overflow: auto; max-height: 320px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); background: var(--surface); }
-.lbl-table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.app-labels .workspace-inspector .kit-row.wide { grid-template-columns: minmax(0, 1fr); }
+.lbl-switch { display: flex; }
+.lbl-switch button { flex: 1 1 0; white-space: nowrap; }
+.lbl-check-box { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.4;
+  white-space: pre-line; background: color-mix(in srgb, var(--lbl-ok) 12%, transparent); color: var(--text); }
+.lbl-check-box .icon.small { width: 16px; height: 16px; flex: none; color: var(--lbl-ok); }
+.lbl-check-box.bad { background: color-mix(in srgb, var(--lbl-bad) 10%, transparent); }
+.lbl-check-box.bad .icon.small { color: var(--lbl-bad); }
+.lbl-check-box:empty { display: none; }
+
+/* The data table under the canvas: a header strip of tool groups, then the table, as in Spreadsheets. */
+.lbl-data-panel { flex: none; max-height: 42%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.lbl-data-panel[hidden] { display: none; }
+.lbl-data-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.lbl-data-title { font-size: 13px; font-weight: 600; }
+.lbl-data-sum { font-size: 12px; color: var(--muted); }
+.lbl-data-gap { flex: 1; }
+.lbl-amount { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.lbl-amount .kit-row, .lbl-serial .kit-row { display: flex; align-items: center; gap: 6px; }
+.lbl-amount .kit-label, .lbl-serial .kit-label { white-space: nowrap; }
+.lbl-amount .lbl-select { max-width: 200px; }
+.lbl-amount .kit-number-field, .lbl-serial .kit-number-field { width: 84px; flex: none; }
+.lbl-amount .lbl-text, .lbl-serial .lbl-text { width: 110px; }
+.lbl-serial { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.lbl-data-panel > .lbl-note { padding: 10px 12px; }
+.lbl-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; margin-inline-end: 6px; }
+.lbl-paste-box { display: grid; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.lbl-paste-box[hidden] { display: none; }
+.lbl-table-wrap { flex: 1; min-height: 0; overflow: auto; background: var(--surface); }
+.lbl-table-wrap > .lbl-action { margin: 6px 12px 8px; }
+.lbl-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.lbl-table th, .lbl-table td { border-inline-end: 1px solid var(--line); }
 .lbl-table th { position: sticky; top: 0; z-index: 1; padding: 4px 6px; text-align: start; font-weight: 600; color: var(--muted);
   background: var(--chrome); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .lbl-table td { border-bottom: 1px solid var(--line); padding: 0; }
@@ -1016,8 +1031,12 @@ table.fields { border-collapse: collapse; font-size: 13px; width: 100%; }
 .lbl-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 760px) {
-  .lbl-cards { grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; }
-  .lbl-card-art { height: 120px; }
+  .lbl-choose-body { grid-template-columns: 1fr; }
+  .lbl-cats { position: static; display: flex; flex-wrap: wrap; }
+  .lbl-print-on { justify-items: start; }
+  .lbl-cards { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 12px; }
+  .lbl-card-art { height: 160px; }
+  .lbl-thumb.sheet { height: 132px; }
   .lbl-sheet { flex: none; width: 100%; height: auto; min-height: 0; }
   .lbl-action, .lbl-layer, .lbl-palette, .lbl-stock-row { min-height: 44px; }
   .lbl-icon-bar { grid-template-columns: 1fr; }

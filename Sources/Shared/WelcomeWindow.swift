@@ -269,15 +269,20 @@ private final class WelcomeActionButton: NSButton {
 
 // MARK: - Recent row
 
+/// The hover and press highlight fills the whole row, as on the action buttons. The `.accessoryBarAction` bezel it
+/// replaces kept the control's standard height and drew a short outline across the middle of the 48 pt row.
 private final class RecentRow: NSButton {
     private let onClick: () -> Void
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var pressed = false { didSet { needsDisplay = true } }
 
     init(url: URL, separator: Bool, onClick: @escaping () -> Void) {
         self.onClick = onClick
         super.init(frame: .zero)
         title = ""
-        bezelStyle = .accessoryBarAction
-        showsBorderOnlyWhileMouseInside = true
+        isBordered = false
+        wantsLayer = true
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         target = self
         action = #selector(clicked)
         toolTip = url.path
@@ -332,6 +337,29 @@ private final class RecentRow: NSButton {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     @objc private func clicked() { onClick() }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.cornerRadius = 8
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let alpha: CGFloat = pressed ? 0.14 : hovering ? 0.08 : 0
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(alpha).cgColor
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = true
+        super.mouseDown(with: event)   // tracks until mouse-up and sends the action
+        pressed = false
+    }
+
+    /// The keyboard focus ring follows the same rounded row.
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill() }
+    override var focusRingMaskBounds: NSRect { bounds }
 
     /// "Documents › Clients" under the home folder (localized Finder names), otherwise the abbreviated path.
     static func folderText(_ url: URL) -> String {

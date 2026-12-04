@@ -86,6 +86,43 @@ pub fn program(family: &str, bold: bool) -> Result<Vec<u8>, String> {
         Ok(bytes)
     }
 }
+/// Whether Windows has `family` itself: GDI reports the face it actually selected, which differs for a fallback.
+pub(crate) fn has(family: &str) -> bool {
+    if family.trim().is_empty() || family.encode_utf16().count() >= 32 || family.contains('\0') {
+        return false;
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+    #[cfg(windows)]
+    unsafe {
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Graphics::Gdi::*;
+        let dc = CreateCompatibleDC(null_mut());
+        if dc.is_null() {
+            return false;
+        }
+        let name = crate::wide(family);
+        let font = CreateFontW(-100, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_TT_PRECIS as u32,
+            CLIP_DEFAULT_PRECIS as u32, DEFAULT_QUALITY as u32, DEFAULT_PITCH as u32, name.as_ptr());
+        let mut found = false;
+        if !font.is_null() {
+            let previous = SelectObject(dc, font);
+            if !previous.is_null() && previous as isize != -1 {
+                let mut actual = [0u16; 64];
+                if GetTextFaceW(dc, actual.len() as i32, actual.as_mut_ptr()) > 0 {
+                    let n = actual.iter().position(|&v| v == 0).unwrap_or(actual.len());
+                    found = String::from_utf16_lossy(&actual[..n]).eq_ignore_ascii_case(family);
+                }
+                SelectObject(dc, previous);
+            }
+            DeleteObject(font);
+        }
+        DeleteDC(dc);
+        found
+    }
+}
 #[cfg(all(windows, test))]
 mod tests {
     use super::*;
@@ -101,5 +138,6 @@ mod tests {
             );
         }
         assert!(program("off42 nonexistent font", false).is_err());
+        assert!(has("Arial") && !has("off42 nonexistent font"));
     }
 }

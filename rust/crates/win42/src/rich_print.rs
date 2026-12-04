@@ -110,8 +110,7 @@ pub(super) unsafe fn font(f: &SceneFont, dpi: i32) -> Result<HFONT, String> {
     lf.lfWeight = if f.bold { 700 } else { 400 };
     lf.lfItalic = u8::from(f.italic);
     lf.lfUnderline = u8::from(f.underline);
-    for (i, c) in f
-        .family
+    for (i, c) in crate::font_pack::family(&f.family)
         .encode_utf16()
         .take(lf.lfFaceName.len() - 1)
         .enumerate()

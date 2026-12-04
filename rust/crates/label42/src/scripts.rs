@@ -34,14 +34,14 @@ pub static SCRIPTS: &[Script] = &[
     script!("cjk", "Chinese and Japanese", '漢',
         &[(0x2E80, 0x2FDF), (0x3000, 0x303F), (0x3040, 0x30FF), (0x3100, 0x312F), (0x31A0, 0x31FF), (0x3200, 0x33FF),
           (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFE30, 0xFE4F), (0xFF00, 0xFFEF), (0x20000, 0x3134F)],
-        false, "NotoSansSC-Regular.otf",
+        false, "NotoSansSC-Regular.ttf",
         ["Hiragino Sans GB.ttc", "ヒラギノ角ゴシック W3.ttc", "STHeiti Light.ttc", "Songti.ttc", "Arial Unicode.ttf",
          "msyh.ttc", "YuGothR.ttc", "msgothic.ttc", "simsun.ttc",
          "NotoSansCJK-Regular.ttc", "NotoSansCJKsc-Regular.otf", "NotoSansSC-Regular.otf", "NotoSansJP-Regular.otf",
          "wqy-microhei.ttc", "wqy-zenhei.ttc", "DroidSansFallbackFull.ttf"]),
     script!("hangul", "Korean", '한',
         &[(0x1100, 0x11FF), (0x3130, 0x318F), (0xA960, 0xA97F), (0xAC00, 0xD7AF), (0xD7B0, 0xD7FF)],
-        false, "NotoSansKR-Regular.otf",
+        false, "NotoSansKR-Regular.ttf",
         ["AppleSDGothicNeo.ttc", "AppleGothic.ttf", "malgun.ttf", "gulim.ttc",
          "NotoSansCJK-Regular.ttc", "NotoSansKR-Regular.otf", "NanumGothic.ttf"]),
     script!("arabic", "Arabic", 'ب',
@@ -176,9 +176,12 @@ pub fn needed(doc: &crate::design::LabelDocument) -> Vec<&'static Script> {
     let mut out: Vec<&'static Script> = vec![];
     for e in &doc.elements {
         if let crate::design::Kind::Text(t) = &e.kind {
+            // The face the text is drawn with (render.rs `Font::new`), not Noto Sans: Noto Sans has Devanagari, the
+            // template fonts do not.
+            let face = crate::fonts::face(if t.font.is_empty() { crate::fonts::DEFAULT } else { &t.font }, t.bold).0;
             for c in t.content.chars() {
                 if let Some(s) = script_of(c) {
-                    if !out.iter().any(|o| o.id == s.id) && crate::fonts::face(crate::fonts::DEFAULT, false).0.glyph_index(c).is_none() && lookup(c).is_none() {
+                    if !out.iter().any(|o| o.id == s.id) && face.glyph_index(c).is_none() && lookup(c).is_none() {
                         out.push(s);
                     }
                 }
@@ -404,6 +407,22 @@ mod tests {
         let found = is_available(find(id).unwrap());
         assert!(found || !cfg!(target_os = "macos"), "macOS has a {id} font");
         found
+    }
+
+    /// Regression (web LBL42, 2026-12-04): `needed` checked letters against Noto Sans, which has Devanagari, while the
+    /// text is drawn in the template font, which does not; the page never fetched the fallback and the label reported
+    /// "No font for Devanagari text". The answer must follow the element's font.
+    #[test]
+    fn needed_scripts_follow_the_font_the_text_is_drawn_in() {
+        let mut doc = LabelDocument::new(60.0, 20.0);
+        let t = Text { content: "हिन्दी".into(), font: "inter".into(), size: 12.0, min_size: 6.0, ..Text::default() };
+        doc.elements.push(Element::new("t", 2.0, 2.0, 56.0, 16.0, Kind::Text(t)));
+        assert!(crate::fonts::face("inter", false).0.glyph_index('ह').is_none(), "Inter has no Devanagari");
+        let listed = needed(&doc).iter().any(|s| s.id == "devanagari");
+        // Where the system has a Devanagari font (macOS) nothing needs fetching; elsewhere the script is listed.
+        assert_eq!(listed, lookup('ह').is_none());
+        let (_, issues) = render::picture(&doc, &render::Values { headers: &[], row: None, serial: "" });
+        assert_eq!(issues.iter().any(|i| i.kind == ProblemKind::MissingGlyph), listed, "{issues:?}");
     }
 
     #[test]

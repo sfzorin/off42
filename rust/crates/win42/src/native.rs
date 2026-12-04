@@ -4126,6 +4126,7 @@ pub fn run(app: Box<dyn App>) {
         let _apartment = ComApartment;
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         crate::theme::init();
+        crate::font_pack::register();
         let instance = GetModuleHandleW(null());
         let class = wide("Suite42Native");
         let wc = WNDCLASSW {
@@ -5586,7 +5587,7 @@ unsafe fn draw_scene_items(dc: HDC, viewport: crate::Viewport, items: &[crate::S
                 {
                     continue;
                 }
-                let family = wide(&font.family);
+                let family = wide(&crate::font_pack::family(&font.family));
                 let size = (font.points * viewport.zoom).round().clamp(1.0, 32767.0) as i32;
                 let handle = CreateFontW(
                     -size,
@@ -5834,7 +5835,7 @@ unsafe fn draw_rich_scene(
             if !run.font.points.is_finite() || run.font.points <= 0.0 {
                 continue;
             }
-            let family = wide(&run.font.family);
+            let family = wide(&crate::font_pack::family(&run.font.family));
             let size = (run.font.points * zoom).round().clamp(1.0, 32767.0) as i32;
             let font = CreateFontW(
                 -size,
