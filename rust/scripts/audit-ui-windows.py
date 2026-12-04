@@ -4023,8 +4023,9 @@ def audit_pdf_vector_print(process,main,binary,output,results):
     fill_prompt(process,main,84,'Go to Page',['2']);u.SendMessageW(main,WM_COMMAND,10,0)
     fill_prompt(process,main,21,'Crop page (PDF points)',['20','20','575','820'])
     # Crop drops the previous page image, so the on-screen green annotation reappears only after the new render.
-    canvas=next(h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas')
-    wait_for(lambda:canvas_shows(canvas,lambda r,g,b:g>r+50 and g>b+50),'rotated/cropped print page rendered',process)
+    # The canvas is hidden while no page image exists, so it is looked up again on every poll.
+    green=lambda r,g,b:g>r+50 and g>b+50
+    wait_for(lambda:any(classname(h)=='Suite42Canvas'and canvas_shows(h,green)for h in windows(process.pid,main)),'rotated/cropped print page rendered',process)
     command(main,18);wait_for(lambda:any('Tool: Rectangle'in text(h)for h in windows(process.pid,main)),'print annotation tool',process)
     canvas=next(h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas')
     u.SendMessageW(canvas,0x201,1,page_point(canvas,90,180));u.SendMessageW(canvas,0x200,1,page_point(canvas,190,260));u.SendMessageW(canvas,0x202,0,page_point(canvas,190,260))
