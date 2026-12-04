@@ -458,6 +458,13 @@ impl Presentation {
     }
     /// Independent current state for readonly exports, with no live history mutations.
     pub fn snapshot_copy(&self)->Self{Self{history:SnapshotHistory::new(self.history.snapshot(),HISTORY_LIMIT)}}
+    /// Apply a compound edit as a single undo step, discarding partial changes on error.
+    pub fn edit_together(&mut self, edit: impl FnOnce(&mut Self) -> Result<(), String>) -> Result<(), String> {
+        let mut draft = Self { history: SnapshotHistory::new(self.history.snapshot(), 0) };
+        edit(&mut draft)?;
+        self.history.apply(draft.history.snapshot());
+        Ok(())
+    }
     pub fn slides(&self) -> &[Slide] {
         &self.history.current().deck.slides
     }
