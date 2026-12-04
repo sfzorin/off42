@@ -4023,9 +4023,16 @@ def audit_pdf_vector_print(process,main,binary,output,results):
     fill_prompt(process,main,84,'Go to Page',['2']);u.SendMessageW(main,WM_COMMAND,10,0)
     fill_prompt(process,main,21,'Crop page (PDF points)',['20','20','575','820'])
     # Crop drops the previous page image, so the on-screen green annotation reappears only after the new render.
-    # The canvas is hidden while no page image exists, so it is looked up again on every poll.
-    green=lambda r,g,b:g>r+50 and g>b+50
-    wait_for(lambda:any(classname(h)=='Suite42Canvas'and canvas_shows(h,green)for h in windows(process.pid,main)),'rotated/cropped print page rendered',process)
+    # Crop drops the previous page image; until the new one arrives the canvas paints only its off-white backdrop
+    # (#F8F9FB), so a pure white page sheet on the repainted canvas means the cropped page has rendered.
+    u.RedrawWindow.argtypes=[w.HWND,c.c_void_p,w.HANDLE,w.UINT]
+    def page_painted():
+        canvas=next((h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas'),None)
+        if not canvas:return False
+        u.SetForegroundWindow(main);u.RedrawWindow(canvas,None,None,0x185)
+        shot=output/'PDF42-print-source-canvas.bmp';capture_window(canvas,shot);raster=shot.read_bytes()[54:]
+        return sum(raster[i]==255 and raster[i+1]==255 and raster[i+2]==255 for i in range(0,len(raster),16))>2000
+    wait_for(page_painted,'rotated/cropped print page rendered',process)
     command(main,18);wait_for(lambda:any('Tool: Rectangle'in text(h)for h in windows(process.pid,main)),'print annotation tool',process)
     canvas=next(h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas')
     u.SendMessageW(canvas,0x201,1,page_point(canvas,90,180));u.SendMessageW(canvas,0x200,1,page_point(canvas,190,260));u.SendMessageW(canvas,0x202,0,page_point(canvas,190,260))
@@ -4277,40 +4284,6 @@ def page_point(canvas, x, y):
     """Mouse lParam for page/slide pixel (x, y): the same document position as before the margin existed."""
     m = page_offset(canvas)
     return ((y + m) << 16) | (x + m)
-
-
-def canvas_shows(hwnd, matches, step=3):
-    """True when a PrintWindow capture of the control has a sampled pixel for which matches(r, g, b) holds."""
-    gdi = c.WinDLL("gdi32", use_last_error=True)
-    u.PrintWindow.argtypes = [w.HWND, w.HDC, w.UINT]
-    u.GetDC.argtypes, u.GetDC.restype = [w.HWND], w.HDC
-    u.ReleaseDC.argtypes = [w.HWND, w.HDC]
-    gdi.CreateCompatibleDC.argtypes, gdi.CreateCompatibleDC.restype = [w.HDC], w.HDC
-    gdi.CreateCompatibleBitmap.argtypes, gdi.CreateCompatibleBitmap.restype = [w.HDC, c.c_int, c.c_int], w.HBITMAP
-    gdi.SelectObject.argtypes, gdi.SelectObject.restype = [w.HDC, w.HANDLE], w.HANDLE
-    gdi.GetPixel.argtypes, gdi.GetPixel.restype = [w.HDC, c.c_int, c.c_int], w.DWORD
-    gdi.DeleteObject.argtypes, gdi.DeleteDC.argtypes = [w.HANDLE], [w.HDC]
-    box = w.RECT()
-    assert u.GetWindowRect(hwnd, c.byref(box))
-    width, height = box.right - box.left, box.bottom - box.top
-    screen = u.GetDC(None)
-    target = gdi.CreateCompatibleDC(screen)
-    bitmap = gdi.CreateCompatibleBitmap(screen, width, height)
-    previous = gdi.SelectObject(target, bitmap)
-    try:
-        if not u.PrintWindow(hwnd, target, 2):
-            return False
-        for y in range(0, height, step):
-            for x in range(0, width, step):
-                colour = gdi.GetPixel(target, x, y)
-                if colour != 0xFFFFFFFF and matches(colour & 0xFF, colour >> 8 & 0xFF, colour >> 16 & 0xFF):
-                    return True
-        return False
-    finally:
-        gdi.SelectObject(target, previous)
-        gdi.DeleteObject(bitmap)
-        gdi.DeleteDC(target)
-        u.ReleaseDC(None, screen)
 
 
 def capture_window(hwnd, path):
