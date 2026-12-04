@@ -597,6 +597,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       const th = target.closest('th');
       if (th) {
         if (editing || formulaEdited) commitEdit();
+        scroll.focus({ preventScroll: true });
         selectedChart = null;
         drawCharts();
         if (th.classList.contains('corner')) {
@@ -613,7 +614,6 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
           else { anchor = { r, c: 0 }; select({ r, c: size.cols - 1 }, true); }
           dragging = 'rows';
         }
-        scroll.focus({ preventScroll: true });
         return;
       }
       const pos = at(target);
@@ -628,11 +628,11 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
         return;
       }
       if (editing || formulaEdited) commitEdit();
+      scroll.focus({ preventScroll: true });
       selectedChart = null;
       drawCharts();
       select(pos, e.shiftKey);
       dragging = 'cells';
-      scroll.focus({ preventScroll: true });
     });
     // A click that points at a cell must not take the focus from the cell editor.
     table.addEventListener('mousedown', (e) => {

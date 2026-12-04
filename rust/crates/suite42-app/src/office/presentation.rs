@@ -201,20 +201,28 @@ fn text_slots(slide: &ppt42_core::Slide, source: &DeckSource) -> [Option<usize>;
     }
 }
 
-fn fields(slide: &ppt42_core::Slide, slots: [Option<usize>; 2]) -> SlideFields {
-    let text = |slot: Option<usize>, native: &str| {
-        if native.is_empty() {
-            slot.map(|i| slide.objects[i].text.clone())
-                .unwrap_or_default()
-        } else {
-            native.to_owned()
-        }
+fn title_and_body(slide: &ppt42_core::Slide, slots: [Option<usize>; 2]) -> (&str, &str) {
+    let title = if slide.title.is_empty() {
+        slots[0].map_or("", |i| slide.objects[i].text.as_str())
+    } else {
+        &slide.title
     };
-    SlideFields {
-        title: text(slots[0], &slide.title),
-        body: text(slots[1], &slide.body),
-        notes: slide.notes.clone(),
-    }
+    let body = if slide.body.is_empty() {
+        slots[1].map_or("", |i| slide.objects[i].text.as_str())
+    } else {
+        &slide.body
+    };
+    (title, body)
+}
+
+/// The two visible slide fields, including text held in imported Office placeholders.
+pub fn slide_text<'a>(slide: &'a ppt42_core::Slide, source: Option<&DeckSource>) -> (&'a str, &'a str) {
+    title_and_body(slide, source.map_or([None, None], |s| text_slots(slide, s)))
+}
+
+fn fields(slide: &ppt42_core::Slide, slots: [Option<usize>; 2]) -> SlideFields {
+    let (title, body) = title_and_body(slide, slots);
+    SlideFields { title: title.to_owned(), body: body.to_owned(), notes: slide.notes.clone() }
 }
 
 pub fn slide_fields(slide: &ppt42_core::Slide, source: Option<&DeckSource>) -> SlideFields {

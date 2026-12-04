@@ -6,7 +6,7 @@ OFF42 opens and saves files in the browser with its Rust cores compiled to WebAs
 
 Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool names are `documents`, `spreadsheets`, `presentations`, `pdf`, `images` and `lbl42`; the former `labels` and `signatures` paths open LBL42 and PDF. Each page includes the tool description, canonical URL, language alternates and navigation in its initial HTML. The drawer switches tools while preserving open files in the tab.
 
-- **Top bar** (home and tool screens): ☰ opens a slide-in drawer with the seven tools, a link to the site's download
+- **Top bar** (home and tool screens): ☰ opens a slide-in drawer with the six editors, a link to the site's download
   page, About/Privacy links and the engine version (scrim, Esc, focus kept inside); the app logo and name; a search
   over the recent files (on a phone it appears once there is a recent file); a language menu with all 20 languages; Help opens About.
 - **Home screen** of a file app: for documents, spreadsheets and presentations a *Blank document* / *Blank spreadsheet* tile first

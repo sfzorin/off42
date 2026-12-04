@@ -112,10 +112,10 @@ jobs:
           OFF42_SHOTS_DIR: ${{ github.workspace }}/rust/build/linux-ui-shots
         run: |
           set -euo pipefail
-          cargo test --locked -p egui42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p img42 -p scn42 \
+          cargo test --locked -p egui42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p img42 -p scn42 -p lbl42 \
             --features egui42/shots linux_window -- --test-threads=1
           ls -l "$OFF42_SHOTS_DIR"
-          for app in doc42 xls42 ppt42 pdf42 img42 scn42; do
+          for app in doc42 xls42 ppt42 pdf42 img42 scn42 lbl42; do
             ls "$OFF42_SHOTS_DIR"/$app-*.png > /dev/null || { echo "no screenshots for $app"; exit 1; }
           done
       - uses: actions/upload-artifact@v4

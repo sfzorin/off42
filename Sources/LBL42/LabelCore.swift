@@ -159,6 +159,7 @@ struct Problem: Decodable, Equatable {
 
 struct Report: Decodable, Equatable {
     let labels: Int
+    let firstLabelByRow: [Int?]?
     let pages: Int
     let perPage: Int
     let skipped: Int

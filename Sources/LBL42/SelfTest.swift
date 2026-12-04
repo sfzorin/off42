@@ -50,6 +50,36 @@ enum LabelSelfTest {
             check(PDFDocument(data: test) != nil, "test sheet PDF")
         } catch { failures.append("used stickers: \(error.localizedDescription)") }
 
+        // Selecting a data row uses the same copies and row filter as the printed sheet.
+        do {
+            _ = NSApplication.shared
+            var model = try LabelCore.template("stock-items", lang: "en")
+            let count = try LabelCore.check(model).perPage
+            model.output.used = Array(0..<(count - 1))
+            let file = LabelFile(model: model)
+            let controller = LabelWindowController(file: file)
+            defer { controller.close() }
+            func waitForPreview(_ condition: () -> Bool) -> Bool {
+                let deadline = Date().addingTimeInterval(30)
+                while !condition(), Date() < deadline {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                }
+                return condition()
+            }
+            controller.selectLabel(forRow: 1)
+            check(waitForPreview { controller.selectedLabel == 3 && controller.page == 1 }, "three copies of the first row put the second row on the next sheet")
+            let page = try LabelCore.preview(model, page: 1)
+            check(zip(page.slots, page.rows).contains { $0.0 == 3 && $0.1 == 1 }, "selected label matches the row on the printed sheet")
+
+            file.change("Filter rows") { $0.batch.rows = "2" }
+            check(waitForPreview { controller.selectedLabel == 0 && controller.page == 0 }, "filtering to the selected row moves its first label to index zero")
+            controller.selectLabel(forRow: 0)
+            file.change("Include the third row") { $0.batch.rows = "2,3" }
+            check(waitForPreview { controller.report?.labels == 3 }, "preview finished for the filtered-out row")
+            let export = NSMenuItem(title: "", action: #selector(LabelWindowController.exportLabelPNGAction(_:)), keyEquivalent: "")
+            check(controller.selectedLabel == nil && !controller.validateMenuItem(export), "a filtered-out row cannot export another row's label")
+        } catch { failures.append("data row preview: \(error.localizedDescription)") }
+
         // Pasted cells keep leading zeros; a hand-off table gets a starting layout with a barcode.
         do {
             let table = try LabelCore.importText("Name\tCode\nBolt M6\t000742\nNut M6\t4607012345677\n")

@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import time
 
 from PIL import Image, ImageDraw, ImageFont
@@ -100,17 +101,19 @@ def multipage():
 
 
 def separate_files():
-    base = out / 'numbered.png'
+    folder = Path(tempfile.mkdtemp(prefix='numbered-', dir=out))
+    base = folder / 'numbered.png'
     run('--pipeline', source, second, base, '--photo')
-    a, b = out / 'numbered 001.png', out / 'numbered 002.png'
+    a, b = folder / 'numbered 001.png', folder / 'numbered 002.png'
     assert Image.open(a).size == (120, 80) and Image.open(b).size == (90, 130)
-    run('--pipeline', second, source, base, '--photo')
-    assert Image.open(a).size == (90, 130) and Image.open(b).size == (120, 80)
-    assert not (out / 'numbered 001 2.png').exists()
-    per_page = out / 'separate.pdf'
+    before = [a.read_bytes(), b.read_bytes()]
+    run('--pipeline', second, source, base, '--photo', success=False)
+    assert [a.read_bytes(), b.read_bytes()] == before
+    assert not (folder / 'numbered 001 2.png').exists()
+    per_page = folder / 'separate.pdf'
     run('--pipeline', source, second, per_page, '--photo', '--format', 'pdf-per-page')
-    assert all(len(PdfReader(out / f'separate {i:03d}.pdf').pages) == 1 for i in [1, 2])
-    return 'One-file-per-page formats use deterministic destinations and explicit repeated export replaces them'
+    assert all(len(PdfReader(folder / f'separate {i:03d}.pdf').pages) == 1 for i in [1, 2])
+    return 'Numbered page files are deterministic; a repeated batch refuses to overwrite them and preserves their bytes'
 
 
 def orientation():

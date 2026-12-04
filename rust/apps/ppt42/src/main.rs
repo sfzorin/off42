@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use ppt42_core::Presentation;
-use suite42_app::office::{presentation_encode, presentation_open, DeckSource};
+use suite42_app::office::{presentation_encode, presentation_open, slide_text, DeckSource};
 use std::path::Path;
 use suite42_app::slides::{chart_ui, outline, rich, scene, show_markup, show_overview, show_settings};
 mod slide_images;
@@ -2179,13 +2179,14 @@ impl suite42_app::App for Ppt {
             .enumerate()
             .map(|(i, s)| {
                 let hidden = if s.hidden { " ⊘" } else { "" };
-                format!("{}{hidden}: {}", i + 1, s.title)
+                format!("{}{hidden}: {}", i + 1, slide_text(s, self.source.as_ref()).0)
             })
             .collect()
     }
     fn text(&self) -> String {
         let s = &self.deck.slides()[self.deck.current()];
-        format!("{}\r\n{}", s.title, suite42_app::to_native_text(&s.body))
+        let (title, body) = slide_text(s, self.source.as_ref());
+        format!("{title}\r\n{}", suite42_app::to_native_text(body))
     }
     fn status(&self) -> String {
         if self.presenting {
@@ -2709,6 +2710,21 @@ fn main() {
 mod tests {
     use super::*;
     use suite42_app::App;
+
+    #[test]
+    fn imported_title_and_body_are_visible_in_the_slide_list_and_text() {
+        let mut deck = Presentation::new();
+        deck.edit("Plan 42".into(), "Confirm dates".into()).unwrap();
+        for format in ["pptx", "odp"] {
+            let bytes = presentation_encode(&deck, None, format).unwrap();
+            let (opened, source) = presentation_open(&bytes, format).unwrap();
+            let mut app = Ppt::new(opened);
+            app.source = Some(source);
+            assert_eq!(app.items(), ["1: Plan 42"]);
+            assert_eq!(app.text(), "Plan 42\r\nConfirm dates");
+            assert!(!app.dirty());
+        }
+    }
 
     #[test]
     fn show_visibility_jump_blank_and_loop_keep_navigation_out_of_history() {

@@ -12,8 +12,9 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     /// Other selected elements (shift-click, or the rest of the selected element's group); they move together.
     private(set) var extraSelection: [String] = []
     var selection: [String] { (selectedElement.map { [$0] } ?? []) + extraSelection }
-    private var selectedLabel = 0
-    private var page = 0
+    private(set) var selectedLabel: Int? = 0
+    private var selectedTableRow: Int?
+    private(set) var page = 0
     private var markingUsed = false
 
     let banner = BannerView()
@@ -227,6 +228,8 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
 
     private func modelChanged() {
+        if file.model.batch.mode != "list" { selectedTableRow = nil }
+        if selectedTableRow != nil { selectedLabel = nil }
         if let id = selectedElement, file.model.element(id) == nil { selectedElement = nil }
         extraSelection.removeAll { file.model.element($0) == nil || selectedElement == nil }
         canvas.selected = selectedElement
@@ -274,7 +277,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
     private func render(_ token: Int) {
         let model = file.model
-        let page = self.page, label = selectedLabel
+        let page = self.page, label = selectedLabel, row = selectedTableRow
         let scale = window?.backingScaleFactor ?? 2
         let sheetWidth = Int(min(2600, max(600, sheet.pageRect.width * scale)))
         let labelDpi = min(1200, max(150, Double(canvas.scale * scale) * 25.4))
@@ -286,23 +289,36 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             var rollData: Data?
             var labelImage: NSImage?
             var failure: String?
+            var shownLabel: Int?
+            var shownPage = page
             do {
-                report = try LabelCore.check(model)
-                let lastPage = max(0, (report?.pages ?? 1) - 1)
-                let shownPage = min(page, lastPage)
+                let checked = try LabelCore.check(model)
+                report = checked
+                shownPage = min(page, max(0, checked.pages - 1))
+                if let row {
+                    if let labels = checked.firstLabelByRow, labels.indices.contains(row), let index = labels[row] {
+                        shownLabel = index
+                        shownPage = (index + checked.skipped) / max(1, checked.perPage)
+                    }
+                } else if checked.labels > 0 {
+                    shownLabel = min(label ?? 0, checked.labels - 1)
+                }
                 if wantRoll {
                     rollData = try? LabelCore.bytes("rollPdf", document: model)
                 } else {
                     preview = try LabelCore.preview(model, page: shownPage)
                     sheetImage = (try? LabelCore.bytes("sheetPng", document: model, ["index": shownPage, "width": sheetWidth])).flatMap(NSImage.init(data:))
                 }
-                let index = min(label, max(0, (report?.labels ?? 1) - 1))
-                labelImage = (try? LabelCore.bytes("labelPng", document: model, ["index": index, "dpi": labelDpi])).flatMap(NSImage.init(data:))
+                if let shownLabel {
+                    labelImage = (try? LabelCore.bytes("labelPng", document: model, ["index": shownLabel, "dpi": labelDpi])).flatMap(NSImage.init(data:))
+                }
             } catch {
                 failure = error.localizedDescription
             }
             DispatchQueue.main.async {
                 guard let self, token == self.generation else { return }
+                self.page = shownPage
+                self.selectedLabel = shownLabel
                 self.apply(report: report, preview: preview, sheetImage: sheetImage, rollData: rollData, labelImage: labelImage, failure: failure)
             }
         }
@@ -317,8 +333,6 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         let stockChanged = report?.stock != self.report?.stock
         self.report = report
         if let report {
-            page = min(page, max(0, report.pages - 1))
-            if selectedLabel >= report.labels { selectedLabel = max(0, report.labels - 1) }
             updateSummary(report)
             if stockChanged, selectedElement == nil, !inspector.form.isEditing { inspector.rebuild() }
         }
@@ -333,7 +347,13 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             roll.document = PDFDocument(data: rollData)
         }
         canvas.image = labelImage
-        canvas.problemElements = Set(report?.problems.filter { $0.label == selectedLabel || $0.labels > 1 && $0.label <= selectedLabel }.map(\.element) ?? [])
+        if rollData != nil, selectedTableRow != nil, let selectedLabel, let target = roll.document?.page(at: selectedLabel) {
+            roll.go(to: target)
+        }
+        canvas.problemElements = Set(report?.problems.filter { problem in
+            guard let selectedLabel else { return false }
+            return (problem.label..<(problem.label + problem.labels)).contains(selectedLabel)
+        }.map(\.element) ?? [])
     }
 
     private func updateSummary(_ r: Report) {
@@ -402,6 +422,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
 
     func selectLabel(_ label: Int) {
+        selectedTableRow = nil
         selectedLabel = label
         sheet.selectedLabel = label
         scheduleRender(delay: 0)
@@ -409,11 +430,12 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
     /// The first label printed from a table row.
     func selectLabel(forRow row: Int) {
-        let m = file.model
-        if m.batch.mode != "list" { return }
-        // Labels are in row order; with copies, each row has `copies` labels (a copies column is resolved by the core).
-        let copies = m.batch.copiesColumn == nil ? max(1, m.batch.copies) : 1
-        selectLabel(row * copies)
+        guard file.model.batch.mode == "list" else { return }
+        selectedTableRow = row
+        selectedLabel = nil
+        sheet.selectedLabel = nil
+        canvas.image = nil
+        scheduleRender(delay: 0)
     }
 
     // MARK: - Toolbar actions
@@ -464,8 +486,8 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         edit(L("Clear Used Stickers")) { $0.output.used = [] }
     }
 
-    @objc func previousPageAction(_ sender: Any?) { if page > 0 { page -= 1; scheduleRender(delay: 0) } }
-    @objc func nextPageAction(_ sender: Any?) { if page + 1 < (report?.pages ?? 1) { page += 1; scheduleRender(delay: 0) } }
+    @objc func previousPageAction(_ sender: Any?) { if page > 0 { selectedTableRow = nil; page -= 1; scheduleRender(delay: 0) } }
+    @objc func nextPageAction(_ sender: Any?) { if page + 1 < (report?.pages ?? 1) { selectedTableRow = nil; page += 1; scheduleRender(delay: 0) } }
 
     @objc func chooseSheetAction(_ sender: Any?) {
         let picker = StockPicker(current: file.model.output.stock) { [weak self] stock in self?.useStock(stock) }
@@ -853,11 +875,11 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
 
     @objc func exportLabelPNGAction(_ sender: Any?) {
-        guard let window else { return }
+        guard let window, let index = selectedLabel else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = file.displayName.replacingOccurrences(of: ".lbl42", with: "") + ".png"
-        let model = file.model, index = selectedLabel
+        let model = file.model
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             do { try LabelCore.bytes("labelPng", document: model, ["index": index, "dpi": 600]).write(to: url, options: .atomic) }
@@ -879,6 +901,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             return file.model.output.target == "sheet"
         case #selector(clearUsedAction(_:)): return !file.model.output.used.isEmpty
         case #selector(exportPrinterFileAction(_:)): return file.model.output.target == "roll"
+        case #selector(exportLabelPNGAction(_:)): return selectedLabel != nil
         case #selector(previousPageAction(_:)): return page > 0
         case #selector(nextPageAction(_:)): return page + 1 < (report?.pages ?? 1)
         case #selector(testSheetAction(_:)): return file.model.output.target == "sheet"

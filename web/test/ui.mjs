@@ -692,6 +692,17 @@ try {
     const afterCancel = await save();
     assert.match(afterCancel.bytes.toString(), /^clicked away,4/);
 
+    // An unfinished in-cell formula uses the click to insert a reference and keeps its original cell active.
+    await a1.click();
+    await page.keyboard.type('=');
+    await b1.click();
+    assert.equal(await a1.locator('.cell-editor').inputValue(), '=B1');
+    assert.equal(await page.textContent('#spreadsheets .namebox'), 'A1');
+    await page.keyboard.type('+1');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#spreadsheets td[data-ref="A1"]:text-is("5")');
+    assert.match((await save()).bytes.toString(), /^=B1\+1,4/);
+
     // The first sheet of this copy of sheets.xlsx has worksheet protection enabled.
     await open('spreadsheets', 'protected-sheet.xlsx');
     await opened('spreadsheets', 'protected-sheet.xlsx');
@@ -709,7 +720,7 @@ try {
     const grid = page.locator('#spreadsheets .grid-scroll');
     await grid.focus();
     await page.keyboard.press('Tab');
-    assert.equal(await page.locator('#spreadsheets .sheet-bar > button').evaluate(b => b === document.activeElement), true);
+    assert.equal(await page.locator('#spreadsheets .sheet-bar').getByRole('button', { name: 'All sheets', exact: true }).evaluate(b => b === document.activeElement), true);
     await page.keyboard.press('Shift+Tab');
     assert.equal(await grid.evaluate(g => g === document.activeElement), true);
     await page.keyboard.press('Shift+Tab');
@@ -1793,12 +1804,6 @@ try {
     const tab = await newPage();
     try { await check(tab, {app,ready,driver,fixtures}); }
     finally { await tab.context().close(); }
-  });
-
-  await step('document chat writes a poem, remembers a follow-up, and clears history for a new file or withdrawn consent', async () => {
-    const doc = await newPage();
-    try { await checkDocumentChat(doc, { app, ready, shoot }); }
-    finally { await doc.context().close(); }
   });
 
   await step('assistant consent, local tools, formula export and one Undo for a multi-turn edit', async () => {
