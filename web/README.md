@@ -98,15 +98,19 @@ same-format save can preserve; converting them to another format asks first and 
 doc42-core refuses digitally signed DOCX files rather than silently dropping the signature.
 
 **Labels (LBL42)** — an editor in the same frame as the other apps (home with Blank/Open tiles and recent files,
-menu bar, capsule toolbar, data pane on the left, inspector on the right). The home shows 15 templates on two shelves
-(home, warehouse and production), each with a sample drawn by the label42 core and the sheet to buy (labels per sheet,
-size, pack and packs with the same die-cut) or the label printer for roll labels. *Already have a sheet?* searches the
-catalogue by pack number, size (`70x37`) or labels per sheet and shows every template laid out for that sticker
-(the core picks a layout variant by the sticker's proportions). The editor shows the real A4 sheet: filled places,
-problems outlined in red, places marked as already peeled off (*Used*); the status bar counts labels, sheets, skipped
-and free places and lists problems. The data pane fills labels as all the same, from a list (paste from Excel, open
-CSV/TSV/XLSX/ODS — cells stay as written, `000742` stays `000742`; copies from a column) or numbered (prefix, start,
-step, digits). The inspector edits the selected element: text (fonts loaded on demand, size, bold, alignment, letter
+menu bar, capsule toolbar, canvas, inspector on the right). The home has one template chooser: *Print on* A4 sheets
+or a label printer (choose the printer and the label size; Brother QL offers its DK sizes), categories (all, home,
+warehouse and production) and the 15 templates drawn by the label42 core — on the whole sheet with the labels per
+sheet and size, or laid out for the chosen roll label (the core picks a layout variant by the label's proportions);
+templates that do not fit that label are named under the grid. There are no wizard steps: the toolbar switches the
+canvas between the label itself and the whole sheet (or roll), and toggles the data table under the canvas. The
+sheet view shows the real A4 sheet with filled places, problems outlined in red and skipped places hatched; its
+inspector holds *Print on*, the sheet (packs with the same die-cut, *Change sheet…*) or the printer, the check and the
+print buttons. The status bar counts labels, sheets, skipped and free places and lists problems. The data table
+takes a paste from Excel or an opened CSV/TSV/XLSX/ODS (cells stay as written, `000742` stays `000742`), added
+columns, copies (or copies from a column) and *Numbering* (prefix, start, step, digits); *Skip stickers* leaves the
+first places of a started sheet empty. Columns used on the label are outlined on the canvas with their name.
+The inspector edits the selected element: text (fonts loaded on demand, size, bold, alignment, letter
 spacing, line height, caps, text on an arc, column chips like `{SKU}`), codes in the core's formats (QR, Data Matrix, Code 128 and others) with an optional caption, product
 marks, icons from the library, pictures and shapes (line, rectangle, ellipse, polygon, star, seal, scallop, tag) with
 fill (colour, linear or radial gradient, pattern), outline (colour, width, dashes, dots, double), opacity and blend,
@@ -115,7 +119,7 @@ the label size and shape. Elements are moved and resized on the label canvas (ar
 duplicated and deleted; every change is one Undo step and typing in one field within a second is one step.
 *Print…* saves a test sheet, keeps a per-browser shift (across/down in 0.5 mm steps) and saves the sheet PDF; for the
 label printer it saves a printer command file (ZPL, EZPL, TSPL, SBPL or Brother raster) and a roll PDF. Download saves the
-`.lbl42` file with the list, used places and shift. Physical printing was not tested.
+`.lbl42` file with the list, skipped places and shift. Physical printing was not tested.
 
 **Signatures & stamps** live in the editors (PDF ▸ Sign, and Insert in documents, slides and images): six generated
 handwritten signature variants at a time (form, pen, ink; new variants on request) and a stamp editor with a live

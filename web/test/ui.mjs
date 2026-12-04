@@ -1293,75 +1293,86 @@ try {
     await page.waitForSelector('#pdf .recent-row:has-text("multi-page.pdf")');
   });
 
-  await step('LBL42: home gallery with both shelves and the sheet to buy, designs that fit a pack, a template on the real A4 sheet, used '
-    + 'stickers, text/fill/outline/shape editing, move and resize on the canvas with Undo/Redo, palette and layouts, list import keeping '
-    + '000742, problems in place, test sheet, calibration, PDF, printer file, .lbl42 round trip', async () => {
+  await step('LBL42: template chooser for A4 sheets and label printers, a template in the editor frame (label, data table, sheet), '
+    + 'skipped stickers, text/fill/outline/shape editing, move and resize on the canvas with Undo/Redo, column marks on the label, '
+    + 'palette and layouts, list import keeping 000742, problems in place, test sheet, calibration, PDF, another sheet, printer file, '
+    + '.lbl42 round trip', async () => {
     await go('lbl42');
     await page.waitForSelector('#lbl42 .topbar .app-title h1:text-is("Labels")');
+    await page.evaluate(() => localStorage.removeItem('off42.lbl42.home'));
     const summary = (pattern) => page.waitForFunction((source) => new RegExp(source).test(document.querySelector('#lbl42 .lbl-summary')?.textContent ?? ''),
       pattern.source);
-    // The shared home: Blank label and Open tiles, then two shelves, every card with a sample drawn by the core.
+    const view = (n) => page.click(`#lbl42 .lbl-view [role="radio"]:nth-child(${n})`);
+    // The shared home: Blank label and Open tiles, then one chooser: every template drawn by the core on its whole A4 sheet.
     assert.deepEqual(await page.locator('#lbl42 .home .tile-label').allTextContents(), ['Blank label', 'Open from device']);
-    await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-shelf .lbl-card .lbl-sample img').length === 15, null, { timeout: 30_000 });
-    assert.deepEqual(await page.locator('#lbl-shelf-home .lbl-card').evaluateAll((cards) => cards.map((c) => c.dataset.template)),
-      ['jars', 'moving', 'addresses', 'names', 'wifi', 'prices', 'blank']);
-    assert.deepEqual(await page.locator('#lbl-shelf-pro .lbl-card').evaluateAll((cards) => cards.map((c) => c.dataset.template)),
-      ['stock-items', 'location', 'component', 'reel', 'asset', 'cable-flag', 'serials', 'gs1']);
-    assert.equal(await page.textContent('#lbl-shelf-pro h2'), 'Warehouse and production');
-    // Which sheet to buy: labels per sheet, size, the pack and the same die-cut from other packs; roll labels name the printer.
-    const stockCard = '#lbl-shelf-pro .lbl-card[data-template="stock-items"]';
-    await page.waitForSelector(`${stockCard} .lbl-pack`);
+    assert.equal(await page.textContent('#lbl42 .lbl-choose h2'), 'Choose a label template');
+    assert.equal(await page.getAttribute('#lbl42 .lbl-home-target [role="radio"]:nth-child(1)', 'aria-checked'), 'true');
+    await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-choose .lbl-card :is(.lbl-thumb, .lbl-sample) img').length === 15, null, { timeout: 30_000 });
+    const shelf = async (name) => {
+      await page.click(`#lbl42 .lbl-cat[data-shelf="${name}"]`);
+      return page.locator('#lbl42 .lbl-choose .lbl-card').evaluateAll((cards) => cards.map((c) => c.dataset.template));
+    };
+    assert.deepEqual(await shelf('home'), ['jars', 'moving', 'addresses', 'names', 'wifi', 'prices', 'blank']);
+    assert.deepEqual(await shelf('pro'), ['stock-items', 'location', 'component', 'reel', 'asset', 'cable-flag', 'serials', 'gs1']);
+    assert.equal(await page.textContent('#lbl42 .lbl-cat[data-shelf="pro"]'), 'Warehouse and production');
+    await shelf('all');
+    // Labels per sheet and size; roll templates name the printer roll.
+    const stockCard = '#lbl42 .lbl-card[data-template="stock-items"]';
     assert.equal(await page.textContent(`${stockCard} .lbl-buy`), '24 per sheet · 70 × 37.03 mm');
-    assert.match(await page.textContent(`${stockCard} .lbl-pack`), /^APLI 01212 · also fits: APLI 01273, /);
-    assert.equal(await page.textContent('#lbl-shelf-pro .lbl-card[data-template="location"] .lbl-buy'), 'Label printer · 100 × 50 mm roll');
-    // A sheet the person already has: the pack search, then every design laid out for that sticker (core `gallery`).
-    const search = page.locator('#lbl42 .lbl-find input[type="search"]');
-    await search.fill('zzzz');
-    await page.waitForSelector('#lbl42 .lbl-find .lbl-empty');
-    await search.fill('70x37');
-    await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-find .lbl-stock-row').length >= 5);
-    await search.fill('01284');
-    await page.click('#lbl42 .lbl-stock-row[data-stock="apli-01284"]');
-    await page.waitForSelector('#lbl42 .lbl-fits h3:text-is("Fits APLI 01284")');
-    await page.waitForFunction(() => !document.querySelector('#lbl42 .lbl-fits-wait')
-      && document.querySelectorAll('#lbl42 .lbl-fits .lbl-card .lbl-sample img').length >= 6, null, { timeout: 60_000 });
-    assert.ok(await page.locator('#lbl42 .lbl-fits .lbl-card[data-template="moving"]').count() === 1, 'the moving label has a layout for 52.5 × 21.17 mm');
+    assert.equal(await page.textContent('#lbl42 .lbl-card[data-template="location"] .lbl-buy'), 'Label printer · 100 × 50 mm roll');
+    // A label printer: printer and label size, then every template laid out for that label; the ones that do not fit are named.
+    await page.click('#lbl42 .lbl-home-target [role="radio"]:nth-child(2)');
+    await page.selectOption('#lbl42 .lbl-home-printer', 'zebra-zd421-203');
+    await page.selectOption('#lbl42 .lbl-home-size', '100x50');
+    await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-cards.rolls .lbl-card .lbl-sample img').length >= 6, null, { timeout: 60_000 });
+    assert.equal(await page.locator('#lbl42 .lbl-cards.rolls .lbl-card[data-template="location"]').count(), 1);
+    await page.selectOption('#lbl42 .lbl-home-printer', 'brother-ql800-300');
+    assert.deepEqual(await page.locator('#lbl42 .lbl-home-size option').evaluateAll((o) => o.map((x) => x.value)), ['62x29', '62x100']);
     await shoot(page, '10-lbl42-gallery');
-    await page.click('#lbl42 .lbl-clear');
-    await page.waitForFunction(() => !document.querySelector('#lbl42 .lbl-fits .lbl-card'));
+    await page.click('#lbl42 .lbl-home-target [role="radio"]:nth-child(1)');
+    await page.waitForSelector(`${stockCard} .lbl-thumb img`);
 
-    // A template opens in the editor frame on its real sheet at A4 proportions.
+    // A template opens in the editor frame with the label itself on the canvas and its data table under it.
     await page.click(stockCard);
     await opened('lbl42', 'Stock items with Data Matrix.lbl42');
-    await page.waitForSelector('#lbl42 .lbl-sheet img');
+    await page.waitForSelector('#lbl42 .lbl-canvas.big .lbl-art-image');
     await summary(/^Labels: 6 · sheets: 1 · free left: 18$/);
+    assert.equal(await page.getAttribute('#lbl42 .lbl-view [role="radio"]:nth-child(1)', 'aria-checked'), 'true');
+    assert.ok(await page.isVisible('#lbl42 .lbl-data-panel .lbl-table'), 'the data table is under the canvas');
+    await page.click('#lbl42 .lbl-data-toggle');
+    assert.ok(await page.isHidden('#lbl42 .lbl-data-panel'));
+    await page.click('#lbl42 .lbl-data-toggle');
+    assert.ok(await page.isVisible('#lbl42 .lbl-data-panel'));
+    // The sheet view: the real A4 sheet, and the sheet itself in the inspector.
+    await view(2);
+    await page.waitForSelector('#lbl42 .lbl-sheet img');
     assert.equal(await page.locator('#lbl42 .lbl-place').count(), 24);
     assert.equal(await page.locator('#lbl42 .lbl-place.filled').count(), 6);
     const sheet = await page.locator('#lbl42 .lbl-sheet').boundingBox();
     assert.ok(Math.abs(sheet.width / sheet.height - 210 / 297) < 0.005, 'A4 proportions');
     await page.waitForFunction(() => /APLI 01212.*24 per sheet.*also fits: APLI 01273/.test(document.querySelector('#lbl42 .lbl-stock-info')?.textContent ?? ''));
-    assert.match(await page.textContent('#lbl42 .lbl-sheet-button'), /APLI 01212 · 24/);
-    // Each different: clicking a label selects its row and shows it on the canvas.
+    assert.match(await page.textContent('#lbl42 .lbl-check-box'), /no problems/);
+    // Each different: clicking a label selects its row.
     await page.click('#lbl42 .lbl-place[data-slot="3"]');
     await page.waitForSelector('#lbl42 .lbl-table tr.current[data-row="1"]');
     assert.equal(await page.textContent('#lbl42 .lbl-caption'), 'Label 4 of 6 · row 3 · 70 × 37.03 mm');
-    // Stickers already peeled off are skipped and counted.
-    await page.click('#lbl42 .lbl-used-toggle');
-    await page.click('#lbl42 .lbl-place[data-slot="0"]');
+    // Stickers already peeled off the first sheet are skipped (data strip) and shown hatched on the sheet.
+    const skip = async (n) => { await page.fill('#lbl42 .lbl-skip', String(n)); await page.press('#lbl42 .lbl-skip', 'Enter'); };
+    await skip(1);
     await summary(/skipped: 1 · free left: 17$/);
-    await page.click('#lbl42 .lbl-place[data-slot="1"]');
+    await skip(2);
     await summary(/skipped: 2 · free left: 16$/);
-    assert.equal(await page.locator('#lbl42 .lbl-place.used').count(), 2);
-    await page.click('#lbl42 .lbl-place[data-slot="1"]');
+    await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-place.used').length === 2);
+    await skip(1);
     await summary(/skipped: 1 · free left: 17$/);
-    await page.click('#lbl42 .lbl-used-toggle');
 
-    // Elements: select in the layer list, edit with a column chip.
-    const canvasImage = () => page.getAttribute('#lbl42 .lbl-canvas.small .lbl-art-image', 'src');
+    // Elements: back to the label, select in the layer list, edit with a column chip; the column is marked on the label.
+    await view(1);
+    const canvasImage = () => page.getAttribute('#lbl42 .lbl-canvas.big .lbl-art-image', 'src');
     await page.click('#lbl42 .lbl-layer[data-element="e3"]');
     // Double-clicking the text on the canvas opens it for typing. The press captures the pointer, so the dblclick lands
     // on the layer rather than the box (regression for the shared ObjectLayer).
-    const textBox = await page.locator('#lbl42 .lbl-canvas.small .kit-box.selected').boundingBox();
+    const textBox = await page.locator('#lbl42 .lbl-canvas.big .kit-box.selected').boundingBox();
     await page.evaluate(() => document.activeElement?.blur());
     await page.mouse.dblclick(textBox.x + textBox.width / 2, textBox.y + textBox.height / 2);
     await page.waitForFunction(() => document.activeElement?.classList.contains('lbl-content'), null, { timeout: 5000 });
@@ -1369,8 +1380,9 @@ try {
     await page.fill('#lbl42 .lbl-content', 'Item ');
     await page.click('#lbl42 .lbl-columns .lbl-chip[data-column="Description"]');
     assert.equal(await page.inputValue('#lbl42 .lbl-content'), 'Item {Description}');
-    await page.waitForFunction((src) => document.querySelector('#lbl42 .lbl-canvas.small .lbl-art-image')?.getAttribute('src') !== src, before);
+    await page.waitForFunction((src) => document.querySelector('#lbl42 .lbl-canvas.big .lbl-art-image')?.getAttribute('src') !== src, before);
     assert.equal(await page.getAttribute('#lbl42 .toolbar button[aria-label^="Undo"]', 'disabled'), null, 'typing is an Undo step');
+    await page.waitForFunction(() => [...document.querySelectorAll('#lbl42 .lbl-bind-chip')].some((c) => c.textContent === 'Description'));
 
     // Graphics: a star with a gradient fill and a dotted outline, then moved and resized on the label canvas.
     const layers = () => page.locator('#lbl42 .lbl-layer').count();
@@ -1390,14 +1402,14 @@ try {
     };
     const x0 = Number(await page.inputValue(xField));
     const w0 = Number(await page.inputValue(wField));
-    const box = await page.locator('#lbl42 .lbl-canvas.small .kit-box.selected').boundingBox();
+    const box = await page.locator('#lbl42 .lbl-canvas.big .kit-box.selected').boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 15, box.y + box.height / 2 + 4, { steps: 6 });
     await page.mouse.up();
     await until(async () => Number(await page.inputValue(xField)) > x0);
     const x1 = Number(await page.inputValue(xField));
-    const handle = await page.locator('#lbl42 .lbl-canvas.small .kit-box.selected .kit-handle.e').boundingBox();
+    const handle = await page.locator('#lbl42 .lbl-canvas.big .kit-box.selected .kit-handle.e').boundingBox();
     await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
     await page.mouse.down();
     await page.mouse.move(handle.x + 20, handle.y + handle.height / 2, { steps: 6 });
@@ -1421,29 +1433,32 @@ try {
     await page.waitForFunction((n) => document.querySelectorAll('#lbl42 .lbl-layer').length === n, count0);
 
     // Nothing selected: the template's layouts for this sticker and the palettes.
-    await page.keyboard.press('Escape');
-    await page.click('#lbl42 .lbl-sheet');
+    await page.click('#lbl42 .lbl-layer[data-element="e3"]');
+    await page.locator('#lbl42 .lbl-canvas.big .kit-layer').press('Escape');
     await page.waitForSelector('#lbl42 .lbl-variant img');
     await page.click('#lbl42 .kit-section-header:has-text("Palettes")');
-    const sheetBefore = await page.getAttribute('#lbl42 .lbl-sheet > img', 'src');
+    const labelBefore = await canvasImage();
     await page.click('#lbl42 .lbl-palette[data-palette="sea"]');
-    await page.waitForFunction((src) => document.querySelector('#lbl42 .lbl-sheet > img')?.getAttribute('src') !== src, sheetBefore);
+    await page.waitForFunction((src) => document.querySelector('#lbl42 .lbl-canvas.big .lbl-art-image')?.getAttribute('src') !== src, labelBefore);
     await undo();
 
-    // A CSV list keeps cells as written: 000742 stays 000742.
+    // A CSV list keeps cells as written: 000742 stays 000742; several rows make a list (copies per row, not numbering).
     await page.setInputFiles('#lbl42 input[type="file"][accept*=".csv"]', { name: 'parts.csv', mimeType: 'text/csv',
       buffer: Buffer.from('SKU;Description;Quantity\n000742;Bolt M6;2\n000099;Nut M6;1\n') });
     await summary(/^Labels: 3 · /);
     assert.equal(await page.inputValue('#lbl42 .lbl-table tbody tr[data-row="0"] input'), '000742');
     assert.equal(await page.inputValue('#lbl42 .lbl-table tbody tr[data-row="1"] input'), '000099');
-    assert.equal(await page.textContent('#lbl42 .lbl-modes [aria-checked="true"]'), 'From a list');
+    assert.equal(await page.getAttribute('#lbl42 .lbl-numbering', 'aria-pressed'), 'false');
+    await page.waitForSelector('#lbl42 .lbl-copies-column');
     // A pasted list with an empty code: the label is outlined on the sheet, the row is marked, the status names it.
     await page.click('#lbl42 .lbl-paste-toggle');
     await page.fill('#lbl42 .lbl-paste', 'SKU\tDescription\tQuantity\n000742\tBolt\t1\n\tNo code\t1\n');
     await page.click('#lbl42 .lbl-use-paste');
     await summary(/^Labels: 2 · /);
+    await view(2);
     await page.waitForSelector('#lbl42 .lbl-problems-button:not([hidden])');
     await page.waitForSelector('#lbl42 .lbl-table tr.problem[data-row="1"]');
+    await page.waitForSelector('#lbl42 .lbl-check-box.bad');
     assert.ok(await page.locator('#lbl42 .lbl-place.problem').count() >= 1, 'the problem label is outlined on the sheet');
     await page.click('#lbl42 .lbl-problems-button');
     assert.match(await page.textContent('.menu'), /Label 2, row 3: /);
@@ -1466,7 +1481,7 @@ try {
     assert.equal(pdf.name, 'Stock items with Data Matrix.pdf');
     assert.equal(pdf.bytes.subarray(0, 4).toString(), '%PDF');
     await page.keyboard.press('Escape');
-    // Download saves the .lbl42: the list as written, the used place, the correction and the edited text.
+    // Download saves the .lbl42: the list as written, the skipped place, the correction and the edited text.
     const saved = await downloadBytes(() => page.click('#lbl42 .download-pill'));
     assert.equal(saved.name, 'Stock items with Data Matrix.lbl42');
     const json = JSON.parse(saved.bytes.toString());
@@ -1477,10 +1492,21 @@ try {
     assert.ok(!json.elements.some((e) => e.type === 'star'), 'the deleted star is gone');
     await page.waitForSelector('#lbl42 .save-state:text-is("Saved")');
 
+    // Another sheet: the pack search in Change sheet… lays the template out for it (one Undo step).
+    await page.click('#lbl42 .lbl-change-sheet');
+    await page.fill('.lbl-sheet-dialog input[type="search"]', 'zzzz');
+    await page.waitForSelector('.lbl-sheet-dialog .lbl-empty');
+    await page.fill('.lbl-sheet-dialog input[type="search"]', '01284');
+    await page.click('.lbl-sheet-dialog .lbl-stock-row[data-stock="apli-01284"]');
+    await page.waitForFunction(() => /APLI 01284/.test(document.querySelector('#lbl42 .lbl-stock-info')?.textContent ?? ''));
+    await undo();
+    await page.waitForFunction(() => /APLI 01212/.test(document.querySelector('#lbl42 .lbl-stock-info')?.textContent ?? ''));
+
     // Label printer: the roll in feed order and a printer command file per printer language.
     await page.click('#lbl42 .lbl-switch button:nth-child(2)');
     await summary(/^Labels: 2 · on the roll$/);
     await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-roll-label img').length === 2);
+    assert.equal(await page.textContent('#lbl42 .lbl-view [role="radio"]:nth-child(2)'), 'Roll');
     assert.equal(await page.locator('#lbl42 .lbl-printer option').count(), 6);
     await page.click('#lbl42 .lbl-print-button');
     const zpl = await downloadBytes(() => page.click('.lbl-print-dialog .lbl-printer-file'));
@@ -1501,9 +1527,12 @@ try {
     await page.waitForSelector('#lbl42 .home:not([hidden])');
     await open('lbl42', 'shelf.lbl42', saved.bytes);
     await opened('lbl42', 'shelf.lbl42');
-    await page.waitForSelector('#lbl42 .lbl-sheet img');
     await summary(/^Labels: 2 · sheets: 1 · skipped: 1 · free left: 21$/);
+    await view(2);
+    await page.waitForSelector('#lbl42 .lbl-sheet img');
     assert.equal(await page.locator('#lbl42 .lbl-place.used').count(), 1);
+    assert.equal(await page.inputValue('#lbl42 .lbl-skip'), '1');
+    await view(1);
     await page.click('#lbl42 .lbl-layer[data-element="e3"]');
     assert.equal(await page.inputValue('#lbl42 .lbl-content'), 'Item {Description}');
     await menu('lbl42', ['File', 'Close']);
@@ -1786,9 +1815,9 @@ try {
     await page.goto(`${app}ru/labels/`);
     await ready(page);
     assert.equal(new URL(page.url()).pathname, '/app/ru/lbl42/');
-    await page.waitForSelector('#lbl-shelf-pro .lbl-card-title');
-    assert.equal(await page.textContent('#lbl-shelf-pro h2'), 'Склад и производство');
-    assert.equal(await page.textContent('#lbl-shelf-pro .lbl-card[data-template="stock-items"] .lbl-card-title'), 'Склад: артикул и Data Matrix');
+    await page.waitForSelector('#lbl42 .lbl-card[data-template="stock-items"] .lbl-card-title');
+    assert.equal(await page.textContent('#lbl42 .lbl-cat[data-shelf="pro"]'), 'Склад и производство');
+    assert.equal(await page.textContent('#lbl42 .lbl-card[data-template="stock-items"] .lbl-card-title'), 'Склад: артикул и Data Matrix');
     // Stamp templates in the PDF editor's Sign dialog come from the core in Russian.
     await page.goto(`${app}ru/pdf/`);
     await ready(page);
@@ -1892,6 +1921,12 @@ try {
     await phone.waitForSelector('#lbl42 .lbl-card[data-template="blank"]');
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
     await phone.click('#lbl42 .lbl-card[data-template="blank"]');
+    // The editor opens on the label; the sheet view fits the width too.
+    await phone.waitForSelector('#lbl42 .editor .lbl-canvas.big .lbl-art-image');
+    const phoneLabel = await phone.locator('#lbl42 .lbl-canvas.big').boundingBox();
+    assert.ok(phoneLabel.x >= 0 && phoneLabel.x + phoneLabel.width <= 391, `label ${JSON.stringify(phoneLabel)}`);
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
+    await phone.click('#lbl42 .lbl-view [role="radio"]:nth-child(2)');
     await phone.waitForSelector('#lbl42 .editor .lbl-sheet img');
     const phoneSheet = await phone.locator('#lbl42 .lbl-sheet').boundingBox();
     assert.ok(phoneSheet.x >= 0 && phoneSheet.x + phoneSheet.width <= 391, `sheet ${JSON.stringify(phoneSheet)}`);

@@ -2,12 +2,14 @@
 // (rust/crates/label42/src/api.rs) through one engine export, `labelCall(name, requestJson)`, in the engine worker.
 //
 // LBL42 is a file app (.lbl42, the core's LabelDocument as JSON) inside the shared editor frame (shell/app.ts):
-// - Home: the open strip (Blank label, Open), then the gallery of finished labels with the sheet to buy, the pack search
-//   ("I already have a sheet") that lists the templates whose layouts fit that sheet, and the label-printer shelf.
-// - Editor, as in the approved prototype and LBL42 on the Mac: the data pane on the left (what goes on the labels: the
-//   same text, a list, numbers), the real A4 sheet (or the roll) in the middle with used stickers and problems on it,
-//   and the label itself on the right over the inspector, where elements are moved and resized with the kit's
-//   ObjectLayer and styled (text, fill, outline, shape, icon, appearance). Every change is one Undo step.
+// - Home: the open strip (Blank label, Open), then one template chooser: "Print on" A4 sheets or a label printer (with
+//   printer and label size), categories on the left, and every template drawn by the core on its sheet or laid out for
+//   that roll label; templates that do not fit the chosen label are named under the grid.
+// - Editor, the suite's standard frame (no wizard steps): the toolbar switches the canvas between the label itself and
+//   the whole sheet (or roll); the data table sits under the canvas (paste, open a table, columns, numbering, copies,
+//   stickers to skip on a started sheet), and columns used by the label are marked on it. The inspector shows the
+//   selected element (moved and resized with the kit's ObjectLayer; text, fill, outline, shape, icon, appearance) in
+//   the label view, and the sheet or printer, the check and printing in the sheet view. Every change is one Undo step.
 import { call } from '../engine';
 import { ensureLabelFonts } from '../fonts';
 import { el, type Child } from '../dom';
@@ -71,6 +73,7 @@ type Preview = { svg: string; pages: number; slots: (number | null)[]; rows: (nu
   places: [number, number, number, number][] };
 
 const CALIBRATION_KEY = 'off42.lbl42.calibration';
+const DATA_KEY = 'off42.lbl42.data';
 const NUDGE = 0.5;
 const MAX_TABLE_ROWS = 300;
 const BROTHER_MEDIA = ['DK-22205', '62x29', '62x100'];
@@ -229,24 +232,6 @@ function stockInfo(id: string) {
 }
 const paletteName = (p: Palette) => (lang() === 'ru' ? p.ru : p.en);
 
-/** "24 per sheet · 70 × 37 mm" and the pack to buy with its analogs, or the label printer. */
-async function buyLines(info: { stock: string; perSheet: number; width: number; height: number }): Promise<HTMLElement[]> {
-  if (info.stock === 'roll') {
-    return [el('p', { className: 'lbl-buy' }, icon('print', 'icon small'), el('span', { textContent: t('lbl.rollBuy', { size: size(info.width, info.height) }) }))];
-  }
-  const lines = [el('p', { className: 'lbl-buy' }, icon('sheet', 'icon small'),
-    el('span', { textContent: t('lbl.perSheet', { count: count(info.perSheet), size: size(info.width, info.height) }) }))];
-  try {
-    const { stock, analogs } = await stockInfo(info.stock);
-    const also = analogs.slice(0, 3).map((a) => packName(a.name));
-    lines.push(el('p', { className: 'lbl-pack' }, el('strong', { textContent: packName(stock.name) }),
-      also.length ? el('span', { textContent: ' · ' + t('lbl.alsoFits', { list: also.join(', ') + (analogs.length > 3 ? ' …' : '') }) }) : null));
-  } catch {
-    // The size line is enough.
-  }
-  return lines;
-}
-
 /** A sample of a finished label, drawn by the core, in a fixed-height art box. */
 function labelArt(doc: Doc | Promise<Doc>, info: { width: number; height: number; shape: Shape }, alt: string): HTMLElement {
   const art = el('span', { className: `lbl-sample shape-${info.shape}` });
@@ -288,18 +273,42 @@ function fitToStock(d: Doc, s: StockRow) {
   d.output.used = [];
 }
 
-// MARK: - Home: the gallery under the open strip
+// MARK: - Home: the template chooser under the open strip
 
-/** Fills the LBL42 home screen: pack search with fitting templates, the home shelf and the professional shelf. */
+/** Where new labels go, remembered for this viewer: A4 sheets, or a roll in one label printer at one label size. */
+type HomePrefs = { target: 'sheet' | 'roll'; printer: string; size: string; shelf: 'all' | 'home' | 'pro' };
+const HOME_KEY = 'off42.lbl42.home';
+/** Common roll label sizes (width × length, mm); Brother QL takes its DK rolls only. */
+const ROLL_SIZES = ['62x29', '62x100', '50x30', '58x40', '100x50', '100x150'];
+const parseSize = (s: string) => s.split('x').map(Number) as [number, number];
+
+function loadHomePrefs(cat: Catalogue): HomePrefs {
+  let stored: Partial<HomePrefs> = {};
+  try { stored = JSON.parse(localStorage.getItem(HOME_KEY) ?? '{}') ?? {}; } catch { /* storage may be blocked */ }
+  const printer = cat.printers.find((p) => p.id === stored.printer) ?? cat.printers.find((p) => p.language === 'brother-raster') ?? cat.printers[0];
+  const prefs: HomePrefs = { target: stored.target === 'roll' ? 'roll' : 'sheet', printer: printer.id, size: stored.size ?? '62x29',
+    shelf: stored.shelf === 'home' || stored.shelf === 'pro' ? stored.shelf : 'all' };
+  if (!rollSizes(printer).includes(prefs.size)) prefs.size = rollSizes(printer)[0];
+  return prefs;
+}
+
+function saveHomePrefs(prefs: HomePrefs) {
+  try { localStorage.setItem(HOME_KEY, JSON.stringify(prefs)); } catch { /* the choice then lasts for this tab */ }
+}
+
+function rollSizes(printer: Printer): string[] {
+  if (printer.language === 'brother-raster') return ['62x29', '62x100'];
+  return ROLL_SIZES.filter((s) => { const [w] = parseSize(s); return w <= printer.maxWidthMm && w >= printer.minWidthMm; });
+}
+
+/** Fills the LBL42 home screen: one heading, where the labels are printed, and the templates for that sheet or roll. */
 export function setupLabelHome(app: FileApp) {
   const scroll = app.home.querySelector<HTMLElement>('.home-scroll')!;
-  const gallery = el('div', { className: 'lbl-gallery' });
+  const gallery = el('section', { className: 'lbl-choose wrap', aria: { label: t('lbl.chooseTitle') } });
   (scroll.querySelector('.tool-description') ?? scroll.querySelector('.open-strip'))?.after(gallery);
-  const run = async () => {
-    const cat = await catalogue();
-    gallery.replaceChildren(...buildGallery(app, cat));
-  };
-  run().catch((error) => gallery.replaceChildren(el('p', { className: 'wrap lbl-empty', textContent: message(error) })));
+  scroll.querySelector('.tool-description')?.remove();
+  catalogue().then((cat) => buildGallery(app, cat, gallery))
+    .catch((error) => gallery.replaceChildren(el('p', { className: 'lbl-empty', textContent: message(error) })));
   // Like the other apps' assistants, the label assistant exists once its screen has been shown.
   const mountWhenShown = () => {
     if (app.section.hidden) return false;
@@ -312,85 +321,100 @@ export function setupLabelHome(app: FileApp) {
   }
 }
 
-function templateCard(app: FileApp, info: TemplateInfo): HTMLElement {
-  const doc = api<Doc>('template', { id: info.id, lang: lang() });
-  const body = el('span', { className: 'lbl-card-body' }, el('span', { className: 'lbl-card-title', textContent: info.title }),
-    el('span', { className: 'lbl-card-text', textContent: info.description }));
-  const node = el('button', { type: 'button', className: 'lbl-card', dataset: { template: info.id } }, labelArt(doc, info, info.title), body);
-  node.addEventListener('click', () => busy(node, async () => openLabel(app, await doc, info.title, info.id)));
-  buyLines(info).then((lines) => body.append(...lines));
+/** A template card: the template drawn on its whole A4 sheet (or as one roll label), its name and what it is for. */
+function templateCard(info: TemplateInfo, art: HTMLElement, line: string, open: () => Promise<void>): HTMLElement {
+  const node = el('button', { type: 'button', className: 'lbl-card', dataset: { template: info.id } }, art,
+    el('span', { className: 'lbl-card-body' }, el('span', { className: 'lbl-card-title', textContent: info.title }),
+      el('span', { className: 'lbl-card-text', textContent: info.description }),
+      line ? el('span', { className: 'lbl-buy', textContent: line }) : null));
+  node.addEventListener('click', () => busy(node, open));
   return node;
 }
 
-function buildGallery(app: FileApp, cat: Catalogue): HTMLElement[] {
-  const search = el('input', { type: 'search', placeholder: t('lbl.searchPlaceholder'), aria: { label: t('lbl.searchPlaceholder') } });
-  const results = el('div', { className: 'lbl-stock-results', aria: { live: 'polite' } });
-  const fits = el('div', { className: 'lbl-fits' });
-  const shelves = { home: el('div', { className: 'lbl-cards' }), pro: el('div', { className: 'lbl-cards' }) };
-  for (const info of cat.templates) shelves[info.shelf].append(templateCard(app, info));
+/** The whole A4 sheet a template prints on, drawn by the core. */
+function sheetArt(doc: Promise<Doc>, alt: string): HTMLElement {
+  const art = el('span', { className: 'lbl-thumb sheet' });
+  doc.then((d) => api<Preview>('sheetPreview', { document: d, index: 0 }))
+    .then((p) => art.append(svgImage(p.svg, alt)), () => art.append(icon('warn')));
+  return el('span', { className: 'lbl-card-art' }, art);
+}
 
-  /** Templates whose layouts fit a sheet the person already has (core `gallery`), each drawn on that sheet. */
-  const showFits = async (s: StockRow) => {
-    results.replaceChildren();
-    const clear = el('button', { type: 'button', className: 'text-button lbl-clear' }, icon('close'), el('span', { textContent: t('lbl.otherSheet') }));
-    clear.addEventListener('click', () => { fits.replaceChildren(); search.value = ''; search.focus(); });
-    const cards = el('div', { className: 'lbl-cards' });
-    fits.replaceChildren(el('div', { className: 'lbl-fits-head' },
-      el('div', {}, el('h3', { textContent: t('lbl.fitsTitle', { pack: packName(s.name) }) }),
-        el('p', { className: 'muted', textContent: t('lbl.perSheet', { count: count(s.perSheet ?? s.columns * s.rows), size: size(s.width, s.height) }) })),
-      clear), cards, el('p', { className: 'muted lbl-fits-wait' }, el('span', { className: 'spinner' }), el('span', { textContent: t('lbl.fitsWait') })));
-    const blankDoc = api<Doc>('template', { id: 'blank', lang: lang() }).then((d) => { fitToStock(d, s); return d; });
-    const blank = el('button', { type: 'button', className: 'lbl-card', dataset: { template: 'blank' } },
-      labelArt(blankDoc, s, t('lbl.blankOn')), el('span', { className: 'lbl-card-body' },
-        el('span', { className: 'lbl-card-title', textContent: t('lbl.blankOn') }), el('span', { className: 'lbl-card-text', textContent: packName(s.name) })));
-    blank.addEventListener('click', () => busy(blank, async () => openLabel(app, await blankDoc, packName(s.name))));
-    try {
-      const found = await api<{ templates: { template: TemplateInfo; variants: Variant[] }[] }>('gallery', { lang: lang(), stock: s.id });
-      for (const { template, variants } of found.templates) {
-        if (!variants.length || template.id === 'blank') continue;
-        const doc = variants[0].document;
-        const node = el('button', { type: 'button', className: 'lbl-card', dataset: { template: template.id } },
-          labelArt(doc, s, template.title), el('span', { className: 'lbl-card-body' },
-            el('span', { className: 'lbl-card-title', textContent: template.title }),
-            el('span', { className: 'lbl-card-text', textContent: t('lbl.layouts', { count: count(variants.length) }) })));
-        node.addEventListener('click', () => busy(node, () => openLabel(app, doc, template.title, template.id)));
-        cards.append(node);
-      }
-    } catch (error) {
-      cards.append(el('p', { className: 'lbl-empty', textContent: message(error) }));
-    }
-    cards.append(blank);
-    fits.querySelector('.lbl-fits-wait')?.remove();
-  };
+function buildGallery(app: FileApp, cat: Catalogue, root: HTMLElement) {
+  const prefs = loadHomePrefs(cat);
+  const cards = el('div', { className: 'lbl-cards' });
+  const note = el('p', { className: 'lbl-nofit muted' });
+  const printerRow = el('div', { className: 'lbl-printer-row' });
+  const target = segmented<'sheet' | 'roll'>({ value: prefs.target, label: t('lbl.printOn'), items: [
+    { value: 'sheet', label: t('lbl.targetSheet') }, { value: 'roll', label: t('lbl.targetRoll') }],
+  onChange: (value) => { prefs.target = value; update(); } });
+  target.classList.add('lbl-home-target');
+  const shelves = (['all', 'home', 'pro'] as const).map((shelf) => {
+    const b = el('button', { type: 'button', className: 'lbl-cat', dataset: { shelf },
+      textContent: shelf === 'all' ? t('lbl.catAll') : shelf === 'home' ? t('lbl.shelfHome') : t('lbl.shelfPro') });
+    b.addEventListener('click', () => { prefs.shelf = shelf; update(); });
+    return b;
+  });
+  root.replaceChildren(
+    el('div', { className: 'lbl-choose-head' },
+      el('div', {}, el('h2', { textContent: t('lbl.chooseTitle') }), el('p', { className: 'muted', textContent: t('lbl.chooseText') })),
+      el('div', { className: 'lbl-print-on' }, el('span', { className: 'kit-label', textContent: t('lbl.printOn') }), target)),
+    printerRow,
+    el('div', { className: 'lbl-choose-body' }, el('nav', { className: 'lbl-cats', aria: { label: t('lbl.chooseTitle') } }, ...shelves),
+      el('div', {}, cards, note)));
 
   let generation = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const find = async () => {
+  const update = () => {
+    saveHomePrefs(prefs);
     const mine = ++generation;
-    const query = search.value.trim();
-    if (!query) { results.replaceChildren(); return; }
-    const found = await api<StockRow[]>('stocks', { query }).catch(() => []);
-    if (mine !== generation) return;
-    if (!found.length) { results.replaceChildren(el('p', { className: 'muted lbl-empty', textContent: t('lbl.noSheets', { query }) })); return; }
-    const shown = found.slice(0, 8);
-    results.replaceChildren(el('p', { className: 'lbl-results-head', textContent: t('lbl.sheetsFound', { count: count(found.length) }) }),
-      ...shown.map((s) => stockRow(s, () => showFits(s))),
-      ...present([found.length > shown.length ? el('p', { className: 'muted lbl-empty', textContent: t('lbl.moreSheets', { count: count(found.length - shown.length) }) }) : null]));
+    target.set(prefs.target);
+    shelves.forEach((b) => b.setAttribute('aria-current', String(b.dataset.shelf === prefs.shelf)));
+    const shown = cat.templates.filter((x) => prefs.shelf === 'all' || x.shelf === prefs.shelf);
+    note.textContent = '';
+    if (prefs.target === 'sheet') {
+      printerRow.replaceChildren();
+      printerRow.hidden = true;
+      cards.className = 'lbl-cards sheets';
+      cards.replaceChildren(...shown.map((info) => {
+        const doc = api<Doc>('template', { id: info.id, lang: lang() });
+        const art = info.stock === 'roll' ? labelArt(doc, info, info.title) : sheetArt(doc, info.title);
+        const line = info.stock === 'roll' ? t('lbl.rollBuy', { size: size(info.width, info.height) })
+          : t('lbl.perSheet', { count: count(info.perSheet), size: size(info.width, info.height) });
+        return templateCard(info, art, line, async () => openLabel(app, await doc, info.title, info.id));
+      }));
+      return;
+    }
+    // A label printer: the printer and the label size, then every template laid out for that label (core `gallery`).
+    const printer = cat.printers.find((p) => p.id === prefs.printer) ?? cat.printers[0];
+    const [width, height] = parseSize(prefs.size);
+    printerRow.hidden = false;
+    printerRow.replaceChildren(icon('print'),
+      row(t('lbl.printer'), choice(printer.id, t('lbl.printer'), cat.printers.map((p) => ({ value: p.id, label: p.name })), (value) => {
+        prefs.printer = value;
+        const sizes = rollSizes(cat.printers.find((p) => p.id === value)!);
+        if (!sizes.includes(prefs.size)) prefs.size = sizes[0];
+        update();
+      }, 'lbl-home-printer')),
+      row(t('lbl.rollSize'), choice(prefs.size, t('lbl.rollSize'), rollSizes(printer).map((s) => ({ value: s, label: size(...parseSize(s)) })),
+        (value) => { prefs.size = value; update(); }, 'lbl-home-size')));
+    cards.className = 'lbl-cards rolls';
+    cards.replaceChildren(el('p', { className: 'muted lbl-empty' }, el('span', { className: 'spinner' })));
+    api<{ templates: { template: TemplateInfo; variants: Variant[] }[] }>('gallery', { lang: lang(), width, height, shape: 'rectangle', printer: printer.id })
+      .then((found) => {
+        if (mine !== generation) return;
+        const fits = found.templates.filter((x) => x.variants.length && shown.some((s) => s.id === x.template.id));
+        const misses = found.templates.filter((x) => !x.variants.length && shown.some((s) => s.id === x.template.id));
+        cards.replaceChildren(...fits.map(({ template, variants }) => {
+          const doc = variants[0].document;
+          doc.output.target = 'roll';
+          doc.output.printer = printer.id;
+          if (printer.language === 'brother-raster') doc.output.media = prefs.size;
+          else delete doc.output.media;
+          return templateCard(template, labelArt(doc, doc.label, template.title), '', () => openLabel(app, doc, template.title, template.id));
+        }));
+        note.textContent = misses.length ? t('lbl.notFit', { size: size(width, height), list: misses.map((x) => x.template.title).join(', ') }) : '';
+      }, (error) => { if (mine === generation) cards.replaceChildren(el('p', { className: 'lbl-empty', textContent: message(error) })); });
   };
-  search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(find, 200); });
-
-  const homeCount = cat.templates.filter((x) => x.shelf === 'home').length;
-  return [
-    el('section', { className: 'lbl-find wrap', aria: { label: t('lbl.findTitle') } },
-      el('div', { className: 'lbl-find-head' }, el('h2', { textContent: t('lbl.findTitle') }), el('p', { className: 'muted', textContent: t('lbl.findText') })),
-      el('label', { className: 'search-field large' }, icon('search'), search), results, fits),
-    el('section', { className: 'lbl-shelf lbl-home', id: 'lbl-shelf-home', aria: { label: t('lbl.shelfHome') } }, el('div', { className: 'wrap' },
-      el('header', { className: 'lbl-shelf-head' }, el('h2', { textContent: t('lbl.shelfHome') }),
-        el('p', { className: 'muted', textContent: `${t('lbl.shelfHomeText')} · ${count(homeCount)}` })), shelves.home)),
-    el('section', { className: 'lbl-shelf lbl-pro', id: 'lbl-shelf-pro', aria: { label: t('lbl.shelfPro') } }, el('div', { className: 'wrap' },
-      el('header', { className: 'lbl-shelf-head' }, el('span', { className: 'lbl-eyebrow' }, icon('print', 'icon small'), el('span', { textContent: t('lbl.shelfProEyebrow') })),
-        el('h2', { textContent: t('lbl.shelfPro') }), el('p', { textContent: t('lbl.shelfProText') })), shelves.pro)),
-  ];
+  update();
 }
 
 function stockRow(s: StockRow, onPick: () => unknown): HTMLButtonElement {
@@ -448,8 +472,7 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
   let page = 0;
   let current = 0;
   let selected: string[] = [];
-  let markUsed = false;
-  let view: 'sheet' | 'label' = 'sheet';
+  let view: 'sheet' | 'label' = 'label';
   let variants: Variant[] | null = null;
   let variantsFor = '';
   let disposed = false;
@@ -503,7 +526,9 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
 
   // MARK: Layout pieces
 
-  const sidebar = el('div', { className: 'lbl-data' });
+  const dataPanel = el('div', { className: 'lbl-data-panel', aria: { label: t('lbl.data') } });
+  const dataSummary = el('span', { className: 'lbl-data-sum' });
+  const checkBox = el('div', { className: 'lbl-check-box', role: 'status' });
   const inspector = el('div', { className: 'lbl-inspector' });
   const desk = el('div', { className: 'lbl-desk' });
   const pager = el('div', { className: 'lbl-pager' });
@@ -511,9 +536,9 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
   const problemsButton = el('button', { type: 'button', className: 'lbl-problems-button', hidden: true });
   const status = el('div', { className: 'lbl-status' }, statusText, el('span', { className: 'lbl-status-gap' }), pager, problemsButton);
   const bigCanvas = labelCanvas('big');
-  const smallCanvas = labelCanvas('small');
-  const body = el('div', { className: 'lbl-center', dataset: { view } }, desk, bigCanvas.element, status);
   const caption = el('p', { className: 'lbl-caption' });
+  const stage = el('div', { className: 'lbl-stage' }, desk, el('div', { className: 'lbl-label-view' }, bigCanvas.element, caption));
+  const body = el('div', { className: 'lbl-center', dataset: { view } }, stage, status, dataPanel);
   const editPanels = el('div', { className: 'lbl-panels' });
 
   dropdown(problemsButton, () => (report?.problems ?? []).slice(0, 30).map((p) => ({
@@ -526,6 +551,14 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
   })), { label: t('lbl.problems') });
 
   // MARK: Label canvas: the label drawn by the core with the kit's object layer over it
+
+  /** Table columns get colours; a text or code that takes a column is marked on the label with the same colour. */
+  const COLUMN_COLOURS = ['#d9822b', '#3b6fd9', '#2e9e6a', '#b5479b', '#7a5af8', '#c2410c'];
+  const columnColour = (name: string) => (name === 'serial' ? '#6b7280'
+    : COLUMN_COLOURS[Math.max(0, headers().indexOf(name)) % COLUMN_COLOURS.length]);
+  /** The columns (and the serial number) an element's content takes. */
+  const columnsOf = (e: Element) => [...(e.content ?? '').matchAll(/\{\s*([^{}]+?)\s*\}/g)].map((m) => m[1])
+    .filter((name) => headers().includes(name) || (name === 'serial' && doc.batch.mode === 'numbered'));
 
   function labelCanvas(kind: 'big' | 'small') {
     const frame = el('div', { className: `lbl-art shape-${doc.label.shape}` });
@@ -541,7 +574,23 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
         inspector.querySelector<HTMLTextAreaElement>('.lbl-content')?.focus();
       },
     });
-    frame.append(layer.element);
+    const binds = el('div', { className: 'lbl-binds', aria: { hidden: 'true' } });
+    frame.append(layer.element, binds);
+    const placeBinds = () => {
+      binds.replaceChildren(...doc.elements.filter((e) => !e.hidden).flatMap((e) => {
+        const names = columnsOf(e);
+        if (!names.length) return [];
+        const box = el('span', { className: 'lbl-bind' });
+        Object.assign(box.style, { left: `${e.x * scale}px`, top: `${e.y * scale}px`, width: `${e.width * scale}px`, height: `${e.height * scale}px` });
+        box.style.setProperty('--bind', columnColour(names[0]));
+        box.append(...names.map((name) => {
+          const chip = el('span', { className: 'lbl-bind-chip', textContent: name === 'serial' ? t('lbl.numbering') : name, dir: 'auto' });
+          chip.style.background = columnColour(name);
+          return chip;
+        }));
+        return [box];
+      }));
+    };
     const fit = () => {
       const w = doc.label.width, h = doc.label.height;
       const pad = kind === 'big' ? 48 : 20;
@@ -553,6 +602,7 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
       frame.style.height = `${h * scale}px`;
       frame.className = `lbl-art shape-${doc.label.shape}`;
       layer.setSize(w, h);
+      placeBinds();
     };
     const observer = new ResizeObserver(() => fit());
     observer.observe(holder);
@@ -568,12 +618,13 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
       items(items: LayerItem[], ids: string[]) {
         layer.setItems(items);
         layer.select(ids, false);
+        placeBinds();
       },
       fit,
       dispose: () => observer.disconnect(),
     };
   }
-  const canvases = [smallCanvas, bigCanvas];
+  const canvases = [bigCanvas];
 
   const layerItems = (): LayerItem[] => doc.elements.filter((e) => !e.hidden).map((e) => ({
     id: e.id, x: e.x, y: e.y, w: e.width, h: e.height, rotation: e.rotation || 0, locked: !!e.locked,
@@ -726,6 +777,11 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     problemsButton.hidden = !n;
     problemsButton.replaceChildren(icon('warn', 'icon small'), el('span', { textContent: t('lbl.sumProblems', { count: count(n) }) }), icon('down', 'icon small'));
     statusText.title = n ? '' : t('lbl.sumOk');
+    dataSummary.textContent = t('lbl.sumLabels', { count: count(r.labels) });
+    checkBox.classList.toggle('bad', n > 0);
+    checkBox.replaceChildren(icon(n ? 'warn' : 'check', 'icon small'), el('span', { textContent: n
+      ? [t('lbl.sumProblems', { count: count(n) }), ...r.problems.slice(0, 3).map((p) => `${t('lbl.labelN', { n: p.label + 1 })}: ${p.message}`)].join('\n')
+      : `${t('lbl.sumOk')} · ${parts.join(' · ')}` }));
   }
 
   /** The sheet place (across pages) of label `index`, given the used places on the first sheet. */
@@ -751,7 +807,7 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     renderPager(p.pages);
     const used = new Set(page === 0 ? doc.output.used ?? [] : []);
     const problems = new Set(p.problems);
-    const sheet = el('div', { className: `lbl-sheet${markUsed ? ' marking' : ''}` }, svgImage(p.svg, t('lbl.sheet')));
+    const sheet = el('div', { className: 'lbl-sheet' }, svgImage(p.svg, t('lbl.sheet')));
     p.places.forEach(([x, y, w, h], slot) => {
       const label = p.slots[slot];
       const isUsed = used.has(slot);
@@ -766,33 +822,19 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
       place.classList.toggle('current', label !== null && label === current);
       Object.assign(place.style, { left: `${(x / 210) * 100}%`, top: `${(y / 297) * 100}%`, width: `${(w / 210) * 100}%`, height: `${(h / 297) * 100}%` });
       if (doc.label.shape !== 'rectangle') place.style.borderRadius = '50%';
-      place.addEventListener('click', () => clickPlace(slot, label, isUsed));
-      place.addEventListener('dblclick', () => { if (label !== null && !markUsed) setView('label'); });
+      place.addEventListener('click', () => { if (label !== null) selectLabel(label); });
+      place.addEventListener('dblclick', () => { if (label !== null) setView('label'); });
       sheet.append(place);
     });
-    const hint = el('p', { className: 'lbl-desk-hint', textContent: markUsed ? t('lbl.usedHint') : t('lbl.selectHint') });
+    const hint = el('p', { className: 'lbl-desk-hint', textContent: t('lbl.sheetHint') });
     desk.replaceChildren(sheet, hint);
-  }
-
-  function clickPlace(slot: number, label: number | null, isUsed: boolean) {
-    if (!markUsed) {
-      if (label !== null) selectLabel(label);
-      return;
-    }
-    if (page > 0) return;
-    edit((d) => {
-      const used = new Set(d.output.used ?? []);
-      if (isUsed) used.delete(slot);
-      else used.add(slot);
-      d.output.used = [...used].sort((a, b) => a - b);
-    }, { rebuild: false });
   }
 
   function selectLabel(index: number) {
     current = index;
     if (doc.output.target === 'sheet' && report) page = placeOf(index).page;
     const row = labelRow(index);
-    if (row !== null) sidebar.querySelector<HTMLElement>(`tr[data-row="${row}"]`)?.scrollIntoView({ block: 'nearest' });
+    if (row !== null) dataPanel.querySelector<HTMLElement>(`tr[data-row="${row}"]`)?.scrollIntoView({ block: 'nearest' });
     refresh();
   }
 
@@ -834,90 +876,116 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
   }
 
   function setView(next: 'sheet' | 'label') {
+    if (view === next) return;
     view = next;
     body.dataset.view = view;
     viewControl.set(view);
     bigCanvas.fit();
+    rebuildPanels();
   }
 
-  // MARK: Data pane (left): what goes on the labels
+  /** The data table under the canvas, shown or hidden; the choice is kept for this viewer. */
+  function showData(show: boolean) {
+    dataPanel.hidden = !show;
+    dataToggle.setAttribute('aria-pressed', String(show));
+    try { localStorage.setItem(DATA_KEY, show ? '1' : '0'); } catch { /* the choice then lasts for this editor */ }
+    requestAnimationFrame(() => bigCanvas.fit());
+  }
+
+  // MARK: Data panel (under the canvas): the table that fills the labels
+
+  /** Without numbering the table decides: one row is the same text on every label, more rows are a list. */
+  const fitMode = (d: Doc) => {
+    if (d.batch.mode !== 'numbered') d.batch.mode = (d.data?.rows.length ?? 0) > 1 ? 'list' : 'same';
+  };
+
+  function dataTool(iconName: string, label: string, run: () => unknown, className: string): HTMLButtonElement {
+    const b = tool(iconName, label, run, label);
+    b.classList.add(className);
+    return b;
+  }
 
   function rebuildData() {
     const mode = doc.batch.mode;
-    const modeControl = segmented<Mode>({ value: mode, label: t('lbl.fillTitle'), items: [
-      { value: 'same', label: t('lbl.modeSame') }, { value: 'list', label: t('lbl.modeList') }, { value: 'numbered', label: t('lbl.modeNumbered') },
-    ], onChange: (value) => edit((d) => {
-      d.batch.mode = value;
-      if (value === 'list' && !d.data?.rows.length) {
-        const h = d.data?.headers.length ? d.data.headers : [t('lbl.column', { n: 1 })];
-        d.data = { headers: h, rows: [h.map(() => '')], rowNumbers: [] };
-      }
-      current = 0;
-    }) });
-    modeControl.classList.add('lbl-modes');
-    const parts: Child[] = [modeControl];
-    if (mode === 'same') parts.push(...sameFields());
-    else if (mode === 'list') parts.push(listPanel());
-    else parts.push(...numberedFields());
-    const what = section(t('lbl.fillTitle'), parts);
-    what.classList.add('lbl-what');
-    sidebar.replaceChildren(what, outputSection());
-    markTableRows();
-  }
-
-  /** Same and Numbered labels take their column values from the first row: one input per column. */
-  function valueFields(): HTMLElement[] {
-    if (!headers().length) return [];
-    return [el('p', { className: 'lbl-note', textContent: t('lbl.sameValues') }), ...headers().map((name, i) =>
-      row(name, textField(doc.data?.rows[0]?.[i] ?? '', name, (value) => edit((d) => {
-        const data = d.data!;
-        if (!data.rows.length) data.rows.push(data.headers.map(() => ''));
-        data.rows[0][i] = value;
-      }, { key: `value-${i}`, delay: 220, rebuild: false }), 'lbl-value')))];
-  }
-
-  function copiesField(): HTMLElement {
-    const field = num({ value: doc.batch.copies, min: 1, max: 1000, label: t('lbl.copies'),
-      onChange: (n) => edit((d) => { d.batch.copies = n; }, { rebuild: false }) });
-    field.querySelector('input')!.classList.add('lbl-copies');
-    return row(t('lbl.copies'), field);
-  }
-
-  function sameFields(): Child[] {
-    const parts: Child[] = [...valueFields()];
-    if (!headers().length) parts.push(el('p', { className: 'lbl-note', textContent: t('lbl.sameNote') }));
-    if (doc.output.target === 'sheet') parts.push(check(doc.batch.fillSheet, t('lbl.fillSheet'), (v) => edit((d) => { d.batch.fillSheet = v; }), 'lbl-fill-sheet'));
-    if (!doc.batch.fillSheet || doc.output.target === 'roll') parts.push(copiesField());
-    return parts;
-  }
-
-  function listPanel(): HTMLElement {
-    const data = doc.data ?? { headers: [t('lbl.column', { n: 1 })], rows: [['']], rowNumbers: [] };
-    const paste = el('textarea', { rows: 5, className: 'lbl-paste', placeholder: t('lbl.pastePlaceholder'), aria: { label: t('lbl.paste') } });
+    const data = doc.data;
+    const paste = el('textarea', { rows: 4, className: 'lbl-paste', placeholder: t('lbl.pastePlaceholder'), aria: { label: t('lbl.paste') } });
     let firstHeaders = true;
     const pasteBox = el('div', { className: 'lbl-paste-box', hidden: true }, paste,
-      check(true, t('lbl.firstLineHeaders'), (v) => { firstHeaders = v; }),
-      el('div', { className: 'lbl-row-actions' }, actionButton(t('lbl.usePaste'), async () => {
-        if (!paste.value.trim()) return;
-        await setTable(await api<Table>('import', { text: paste.value, header: firstHeaders }));
-      }, { icon: 'check', className: 'primary lbl-use-paste' })));
-    const pasteToggle = actionButton(t('lbl.paste'), () => {
+      el('div', { className: 'lbl-row-actions' }, check(true, t('lbl.firstLineHeaders'), (v) => { firstHeaders = v; }),
+        actionButton(t('lbl.usePaste'), async () => {
+          if (!paste.value.trim()) return;
+          await setTable(await api<Table>('import', { text: paste.value, header: firstHeaders }));
+        }, { icon: 'check', className: 'primary lbl-use-paste' })));
+    const pasteToggle = dataTool('paste', t('lbl.paste'), () => {
       pasteBox.hidden = !pasteBox.hidden;
       if (!pasteBox.hidden) paste.focus();
-    }, { icon: 'paste', className: 'lbl-paste-toggle' });
-    const openTable = actionButton(t('lbl.openTable'), () => tableInput.click(), { icon: 'folder', className: 'lbl-open-table' });
-
-    const table = el('table', { className: 'lbl-table' });
-    const addColumn = el('button', { type: 'button', className: 'tool', title: t('lbl.addColumn'), aria: { label: t('lbl.addColumn') } }, icon('plus'));
-    addColumn.addEventListener('click', () => edit((d) => {
-      const tbl = d.data ?? (d.data = clone(data));
+    }, 'lbl-paste-toggle');
+    const openTable = dataTool('folder', t('lbl.openTable'), () => tableInput.click(), 'lbl-open-table');
+    const addColumn = dataTool('insertColumn', t('lbl.addColumn'), () => edit((d) => {
+      const tbl = d.data ?? (d.data = { headers: [], rows: [[]], rowNumbers: [] });
       let n = tbl.headers.length + 1;
       while (tbl.headers.includes(t('lbl.column', { n }))) n += 1;
       tbl.headers.push(t('lbl.column', { n }));
+      if (!tbl.rows.length) tbl.rows.push([]);
       tbl.rows.forEach((r) => r.push(''));
-    }));
+    }), 'lbl-add-column');
+    const numbering = dataTool('numberedList', t('lbl.numbering'), () => edit((d) => {
+      d.batch.mode = d.batch.mode === 'numbered' ? 'same' : 'numbered';
+      fitMode(d);
+      current = 0;
+    }), 'lbl-numbering');
+    numbering.setAttribute('aria-pressed', String(mode === 'numbered'));
+
+    // How many: copies of the one row, copies per row (or from a column), or how many numbers.
+    const amount: Child[] = [];
+    if (mode === 'numbered') {
+      amount.push(row(t('lbl.count'), serialField(t('lbl.count'), doc.batch.count, 1, 5000, (d, n) => { d.batch.count = n; }, 'lbl-count')));
+    } else if (mode === 'list' && data) {
+      const copies = choice(doc.batch.copiesColumn && data.headers.includes(doc.batch.copiesColumn) ? doc.batch.copiesColumn : '', t('lbl.copies'),
+        [{ value: '', label: t('lbl.copiesSame') }, ...data.headers.map((h) => ({ value: h, label: t('lbl.copiesFrom', { column: h }) }))],
+        (value) => edit((d) => { d.batch.copiesColumn = value || undefined; }), 'lbl-copies-column');
+      amount.push(row(t('lbl.copies'), copies));
+      if (!doc.batch.copiesColumn) amount.push(copiesField());
+      const rows = textField(doc.batch.rows ?? '', t('lbl.rowsToPrint'), (value) => edit((d) => { d.batch.rows = value.trim() || undefined; },
+        { key: 'rows', delay: 220, rebuild: false }), 'lbl-rows');
+      rows.placeholder = t('lbl.rowsAll');
+      amount.push(row(t('lbl.rowsToPrint'), rows));
+    } else {
+      if (doc.output.target === 'sheet') amount.push(check(doc.batch.fillSheet, t('lbl.fillSheet'), (v) => edit((d) => { d.batch.fillSheet = v; }), 'lbl-fill-sheet'));
+      if (!doc.batch.fillSheet || doc.output.target === 'roll') amount.push(copiesField());
+    }
+
+    // Stickers already peeled off the first sheet: printing starts after them.
+    if (doc.output.target === 'sheet') {
+      const skip = num({ value: doc.output.used?.length ?? 0, min: 0, max: 500, label: t('lbl.skip'),
+        onChange: (n) => edit((d) => { d.output.used = Array.from({ length: n }, (_, i) => i); }, { rebuild: false }) });
+      skip.querySelector('input')!.classList.add('lbl-skip');
+      amount.push(row(t('lbl.skip'), skip, { hint: t('lbl.skipHint') }));
+    }
+    const head = el('div', { className: 'lbl-data-head' },
+      el('span', { className: 'lbl-data-title', textContent: t('lbl.data') }), dataSummary,
+      el('span', { className: 'lbl-data-gap' }),
+      el('span', { className: 'tool-group' }, pasteToggle, openTable),
+      el('span', { className: 'tool-group' }, addColumn, numbering),
+      el('span', { className: 'lbl-amount' }, ...present(amount)));
+    const parts: Child[] = [head, pasteBox];
+    if (mode === 'numbered') parts.push(serialRow());
+    if (data?.source) parts.push(el('p', { className: 'lbl-note', textContent: t('lbl.source', { source: data.source }) }));
+    if (data?.headers.length) parts.push(tableView(data));
+    else parts.push(el('p', { className: 'lbl-note lbl-data-empty', textContent: t('lbl.dataEmpty') }));
+    dataPanel.replaceChildren(...present(parts));
+    markTableRows();
+  }
+
+  /** The table: coloured column names (the same colours mark them on the label), cells as written, one row per label. */
+  function tableView(data: Table): HTMLElement {
+    const table = el('table', { className: 'lbl-table' });
     const head = el('tr', {}, el('th', { className: 'lbl-rownum', textContent: '#' }),
-      ...data.headers.map((h) => el('th', { textContent: h, dir: 'auto' })), el('th', { className: 'lbl-row-tools' }, addColumn));
+      ...data.headers.map((h) => {
+        const dot = el('span', { className: 'lbl-dot' });
+        dot.style.background = columnColour(h);
+        return el('th', { dir: 'auto' }, dot, el('span', { textContent: h }));
+      }), el('th', { className: 'lbl-row-tools' }));
     const tbody = el('tbody');
     data.rows.slice(0, MAX_TABLE_ROWS).forEach((cells, r) => {
       const tr = el('tr', { dataset: { row: String(r) } }, el('td', { className: 'lbl-rownum', textContent: String(data.rowNumbers?.[r] ?? r + 1) }));
@@ -940,7 +1008,9 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
         tbl.rowNumbers?.splice(r, 1);
         if (!tbl.rows.length) tbl.rows.push(tbl.headers.map(() => ''));
         if (tbl.rowNumbers && tbl.rowNumbers.length !== tbl.rows.length) tbl.rowNumbers = [];
+        fitMode(d);
       }));
+      remove.hidden = data.rows.length < 2;
       tr.append(el('td', { className: 'lbl-row-tools' }, remove));
       tbody.append(tr);
     });
@@ -950,26 +1020,26 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
         const tbl = d.data ?? (d.data = clone(data));
         tbl.rows.push(tbl.headers.map(() => ''));
         if (tbl.rowNumbers?.length) tbl.rowNumbers.push(Math.max(...tbl.rowNumbers) + 1);
+        fitMode(d);
       });
-      sidebar.querySelector<HTMLInputElement>('tbody tr:last-child input')?.focus();
+      dataPanel.querySelector<HTMLInputElement>('tbody tr:last-child input')?.focus();
     }, { icon: 'plus', className: 'lbl-add-row' });
-
-    const copies = choice(doc.batch.copiesColumn && data.headers.includes(doc.batch.copiesColumn) ? doc.batch.copiesColumn : '', t('lbl.copies'),
-      [{ value: '', label: t('lbl.copiesSame') }, ...data.headers.map((h) => ({ value: h, label: t('lbl.copiesFrom', { column: h }) }))],
-      (value) => edit((d) => { d.batch.copiesColumn = value || undefined; }), 'lbl-copies-column');
-    const rows = textField(doc.batch.rows ?? '', t('lbl.rowsToPrint'), (value) => edit((d) => { d.batch.rows = value.trim() || undefined; },
-      { key: 'rows', delay: 220, rebuild: false }), 'lbl-rows');
-    rows.placeholder = t('lbl.rowsAll');
-    return el('div', { className: 'lbl-list' },
-      el('div', { className: 'lbl-row-actions' }, pasteToggle, openTable),
-      pasteBox,
-      data.source ? el('p', { className: 'lbl-note', textContent: t('lbl.source', { source: data.source }) }) : null,
-      el('div', { className: 'lbl-table-wrap' }, table),
+    return el('div', { className: 'lbl-table-wrap' }, table,
       data.rows.length > MAX_TABLE_ROWS ? el('p', { className: 'lbl-note', textContent: t('lbl.rowsHidden', { shown: count(MAX_TABLE_ROWS), count: count(data.rows.length) }) }) : null,
-      addRow,
-      row(t('lbl.copies'), copies),
-      doc.batch.copiesColumn ? null : copiesField(),
-      row(t('lbl.rowsToPrint'), rows));
+      doc.batch.mode === 'numbered' ? null : addRow);
+  }
+
+  function copiesField(): HTMLElement {
+    const field = num({ value: doc.batch.copies, min: 1, max: 1000, label: t('lbl.copies'),
+      onChange: (n) => edit((d) => { d.batch.copies = n; }, { rebuild: false }) });
+    field.querySelector('input')!.classList.add('lbl-copies');
+    return row(t('lbl.copies'), field);
+  }
+
+  function serialField(label: string, v: number, min: number, max: number, apply: (d: Doc, n: number) => void, className = '') {
+    const field = num({ value: v, min, max, label, onChange: (n) => edit((d) => apply(d, n)) });
+    if (className) field.querySelector('input')!.classList.add(className);
+    return field;
   }
 
   function firstLabelOfRow(r: number): number | null {
@@ -984,38 +1054,32 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     await edit((d) => {
       d.data = table;
       d.batch.mode = 'list';
+      fitMode(d);
       if (d.batch.copiesColumn && !table.headers.includes(d.batch.copiesColumn)) d.batch.copiesColumn = undefined;
     });
     current = 0;
     page = 0;
+    showData(true);
     rebuildPanels(true);
     notify(t('lbl.imported', { count: count(table.rows.length) }));
     await changed(0);
   }
 
-  function numberedFields(): Child[] {
+  /** Numbering: the number's text around it, where it starts and steps, and an example of the result. */
+  function serialRow(): HTMLElement {
     const s = doc.batch.serial;
-    const example = el('p', { className: 'lbl-serial-example' });
     const value = (i: number) => `${s.prefix}${String(s.start + i * s.step).padStart(s.digits, '0')}${s.suffix}`;
-    example.textContent = t('lbl.serialExample', { first: value(0), second: value(1), last: value(Math.max(doc.batch.count - 1, 0)) });
-    const serial = (label: string, v: number, min: number, max: number, apply: (d: Doc, n: number) => void, className = '') => {
-      const field = num({ value: v, min, max, label, onChange: (n) => edit((d) => apply(d, n)) });
-      if (className) field.querySelector('input')!.classList.add(className);
-      return field;
-    };
     const usesSerial = doc.elements.some((e) => /\{\s*serial\s*\}/i.test(e.content ?? ''));
-    return [
-      row(t('lbl.count'), serial(t('lbl.count'), doc.batch.count, 1, 5000, (d, n) => { d.batch.count = n; }, 'lbl-count')),
+    const dot = el('span', { className: 'lbl-dot' });
+    dot.style.background = columnColour('serial');
+    return el('div', { className: 'lbl-serial' }, dot,
       row(t('lbl.prefix'), textField(s.prefix, t('lbl.prefix'), (v) => edit((d) => { d.batch.serial.prefix = v; }, { key: 'prefix', delay: 220 }), 'lbl-prefix')),
+      row(t('lbl.start'), serialField(t('lbl.start'), s.start, 0, Number.MAX_SAFE_INTEGER, (d, n) => { d.batch.serial.start = n; })),
+      row(t('lbl.step'), serialField(t('lbl.step'), s.step, 1, 1_000_000, (d, n) => { d.batch.serial.step = n; })),
+      row(t('lbl.digits'), serialField(t('lbl.digits'), s.digits, 0, 32, (d, n) => { d.batch.serial.digits = n; })),
       row(t('lbl.suffix'), textField(s.suffix, t('lbl.suffix'), (v) => edit((d) => { d.batch.serial.suffix = v; }, { key: 'suffix', delay: 220 }))),
-      row(t('lbl.start'), serial(t('lbl.start'), s.start, 0, Number.MAX_SAFE_INTEGER, (d, n) => { d.batch.serial.start = n; })),
-      row(t('lbl.step'), serial(t('lbl.step'), s.step, 1, 1_000_000, (d, n) => { d.batch.serial.step = n; })),
-      row(t('lbl.digits'), serial(t('lbl.digits'), s.digits, 0, 32, (d, n) => { d.batch.serial.digits = n; })),
-      example,
-      usesSerial ? el('p', { className: 'lbl-note', textContent: t('lbl.serialNote') })
-        : actionButton(t('lbl.addSerial'), () => addElement('text', '{serial}'), { icon: 'plus' }),
-      ...valueFields(),
-    ];
+      el('span', { className: 'lbl-serial-example', textContent: t('lbl.serialExample', { first: value(0), second: value(1), last: value(Math.max(doc.batch.count - 1, 0)) }) }),
+      usesSerial ? null : actionButton(t('lbl.addSerial'), () => addElement('text', '{serial}'), { icon: 'plus' }));
   }
 
   /** Where the labels go: the sheet to buy (with analogs) or the label printer. */
@@ -1023,18 +1087,17 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     if (doc.output.target === 'roll') {
       const printer = cat.printers.find((p) => p.id === doc.output.printer) ?? cat.printers[0];
       const brother = printer?.language === 'brother-raster';
-      return section(t('lbl.targetRoll'), [
-        row(t('lbl.printer'), choice(doc.output.printer, t('lbl.printer'), cat.printers.map((p) => ({ value: p.id, label: p.name })),
-          (value) => edit((d) => {
-            d.output.printer = value;
-            if (cat.printers.find((p) => p.id === value)?.language === 'brother-raster') d.output.media ??= BROTHER_MEDIA[0];
-            else delete d.output.media;
-          }, { rebuild: false }).then(() => rebuildPanels(true)), 'lbl-printer')),
+      printerSelect.value = doc.output.printer;
+      return section(t('lbl.printer'), [
+        row(t('lbl.printer'), printerSelect),
         brother ? row(t('lbl.media'), choice(BROTHER_MEDIA.includes(doc.output.media ?? '') ? doc.output.media! : BROTHER_MEDIA[0], t('lbl.media'),
-          BROTHER_MEDIA.map((m) => ({ value: m, label: m })), (value) => edit((d) => { d.output.media = value; }), 'lbl-media')) : null,
+          BROTHER_MEDIA.map((m) => ({ value: m, label: m })), (value) => edit((d) => { d.output.media = value; }), 'lbl-media'), { wide: true }) : null,
         row(t('lbl.rollGap'), num({ value: doc.output.rollGap, min: 0, max: 50, step: 0.5, unit: t('lbl.mm'), label: t('lbl.rollGap'),
-          onChange: (n) => edit((d) => { d.output.rollGap = n; }) })),
+          onChange: (n) => edit((d) => { d.output.rollGap = n; }) }), { wide: true }),
         el('p', { className: 'lbl-note', textContent: t('lbl.labelSize', { size: size(doc.label.width, doc.label.height) }) }),
+        row(t('lbl.dither'), segmented<'off' | 'on'>({ value: doc.output.dither ? 'on' : 'off', label: t('lbl.dither'), items: [
+          { value: 'off', label: t('lbl.ditherThreshold') }, { value: 'on', label: t('lbl.ditherDots') }],
+        onChange: (v) => edit((d) => { d.output.dither = v === 'on' || undefined; }) }), { wide: true, hint: t('lbl.ditherNote') }),
       ]);
     }
     const info = el('div', { className: 'lbl-stock-info' });
@@ -1051,7 +1114,7 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
   function markTableRows() {
     const byRow = new Map<number, Problem[]>();
     for (const p of report?.problems ?? []) if (p.tableRow !== undefined) byRow.set(p.tableRow, [...(byRow.get(p.tableRow) ?? []), p]);
-    sidebar.querySelectorAll<HTMLTableRowElement>('tbody tr[data-row]').forEach((tr) => {
+    dataPanel.querySelectorAll<HTMLTableRowElement>('tbody tr[data-row]').forEach((tr) => {
       const r = Number(tr.dataset.row);
       const problems = byRow.get(r);
       tr.classList.toggle('problem', !!problems);
@@ -1345,10 +1408,13 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     if (all) rebuildData();
     const items = selection();
     const parts: HTMLElement[] = [];
-    if (items.length === 1) parts.push(...elementSections(items[0]));
-    else if (items.length > 1) parts.push(section(t('lbl.selectionCount', { count: count(items.length) }), [arrangeActions(true)]));
-    else parts.push(...designSections());
-    parts.push(layersSection());
+    if (view === 'sheet') parts.push(...printSections());
+    else {
+      if (items.length === 1) parts.push(...elementSections(items[0]));
+      else if (items.length > 1) parts.push(section(t('lbl.selectionCount', { count: count(items.length) }), [arrangeActions(true)]));
+      else parts.push(...designSections());
+      parts.push(layersSection());
+    }
     editPanels.replaceChildren(...parts);
     syncLayers();
     updateTools();
@@ -1623,8 +1689,13 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     page = 0;
   }, { rebuild: false }).then(() => rebuildPanels(true)) });
   targetControl.classList.add('lbl-switch');
-  const sheetButton = tool('sheet', t('lbl.changeSheet'), chooseSheet, el('span', { className: 'lbl-sheet-name' }));
-  sheetButton.classList.add('lbl-sheet-button');
+  /** The roll printer: one select kept across inspector rebuilds (the assistant sets it even while the label is shown). */
+  const printerSelect = choice(doc.output.printer, t('lbl.printer'), cat.printers.map((p) => ({ value: p.id, label: p.name })),
+    (value) => edit((d) => {
+      d.output.printer = value;
+      if (cat.printers.find((p) => p.id === value)?.language === 'brother-raster') d.output.media ??= BROTHER_MEDIA[0];
+      else delete d.output.media;
+    }, { rebuild: false }).then(() => rebuildPanels(true)), 'lbl-printer');
   const shapeButton = tool('frame', t('lbl.addShape'), () => {});
   shapeButton.append(icon('down', 'icon small'));
   dropdown(shapeButton, shapeItems, { label: t('lbl.addShape') });
@@ -1637,16 +1708,12 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     tool('mark', t('lbl.addMark'), () => addElement('mark')),
   ];
   insertTools.forEach((b, i) => { b.dataset.add = ['text', 'code', 'shape', 'icon', 'picture', 'mark'][i]; });
-  const usedButton = tool('check', t('lbl.markUsed'), () => {
-    markUsed = !markUsed;
-    usedButton.setAttribute('aria-pressed', String(markUsed));
-    setView('sheet');
-    if (preview) renderSheet(preview);
-  }, t('lbl.usedShort'));
-  usedButton.classList.add('lbl-used-toggle');
-  usedButton.setAttribute('aria-pressed', 'false');
+  // Label | Sheet (or Roll): the label to design, or the whole print with its sheet or printer settings in the inspector.
   const viewControl = segmented<'sheet' | 'label'>({ value: view, label: t('lbl.view'), items: [
-    { value: 'sheet', label: t('lbl.viewSheet'), icon: 'sheet' }, { value: 'label', label: t('lbl.viewLabel'), icon: 'zoomIn' }], onChange: setView });
+    { value: 'label', label: t('lbl.label') }, { value: 'sheet', label: t('lbl.sheet') }], onChange: setView });
+  viewControl.classList.add('lbl-view');
+  const dataToggle = tool('borderAll', t('lbl.data'), () => showData(dataPanel.hidden));
+  dataToggle.classList.add('lbl-data-toggle');
   const printButton = el('button', { type: 'button', className: 'outline-button lbl-print-button' }, icon('print'), el('span', { textContent: t('lbl.print') }));
   printButton.addEventListener('click', printDialog);
 
@@ -1654,12 +1721,23 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     undoButton.disabled = !undoStack.length;
     redoButton.disabled = !redoStack.length;
     targetControl.set(doc.output.target);
-    const roll = doc.output.target === 'roll';
-    sheetButton.hidden = roll;
-    usedButton.hidden = roll;
-    stockInfo(doc.output.stock).then(({ stock }) => {
-      sheetButton.querySelector('.lbl-sheet-name')!.textContent = `${packName(stock.name)} · ${count(stock.columns * stock.rows)}`;
-    }, () => { sheetButton.querySelector('.lbl-sheet-name')!.textContent = t('lbl.customSheet'); });
+    const printView = viewControl.querySelectorAll<HTMLButtonElement>('[role="radio"]')[1];
+    const name = doc.output.target === 'roll' ? t('lbl.roll') : t('lbl.sheet');
+    if (printView.textContent !== name) Object.assign(printView, { textContent: name, title: name }).setAttribute('aria-label', name);
+  }
+
+  /** View Sheet (or Roll): where the labels go, used stickers, the check and how to print. */
+  function printSections(): HTMLElement[] {
+    const out = [section(t('lbl.printOn'), [targetControl]), outputSection()];
+    out.push(section(t('lbl.check'), [checkBox]));
+    out.push(doc.output.target === 'sheet'
+      ? section(t('lbl.printTitle'), [el('div', { className: 'lbl-actions' },
+        actionButton(t('lbl.calibrate'), printDialog, { icon: 'print', className: 'lbl-calibrate' }),
+        actionButton(t('lbl.savePdf'), () => sheetPdf(false), { icon: 'download' }))])
+      : section(t('lbl.howToPrint'), [el('p', { className: 'lbl-note', textContent: t('lbl.rollHow') }), el('div', { className: 'lbl-actions' },
+        actionButton(t('lbl.rollPdf'), rollPdf, { icon: 'download' }),
+        actionButton(t('lbl.printerFile'), printerFile, { icon: 'download' }))]));
+    return out;
   }
 
   const editItems = (): MenuItem[] => [
@@ -1684,11 +1762,11 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     { label: t('lbl.targetRoll'), radio: true, checked: doc.output.target === 'roll', run: () => targetControl.querySelectorAll<HTMLButtonElement>('button')[1]?.click() },
     SEP,
     { label: t('lbl.changeSheet'), icon: 'sheet', run: chooseSheet, disabled: doc.output.target === 'roll' },
-    { label: t('lbl.markUsed'), icon: 'check', checked: markUsed, run: () => usedButton.click(), disabled: doc.output.target === 'roll' },
+    { label: t('lbl.data'), checked: !dataPanel.hidden, run: () => showData(dataPanel.hidden) },
     { label: t('lbl.palettes'), submenu: () => cat.palettes.map((p) => ({ label: paletteName(p), run: () => applyPalette(p.id) })) },
     SEP,
-    { label: t('lbl.viewSheet'), radio: true, checked: view === 'sheet', run: () => setView('sheet') },
-    { label: t('lbl.viewLabel'), radio: true, checked: view === 'label', run: () => setView('label') },
+    { label: t('lbl.label'), radio: true, checked: view === 'label', run: () => setView('label') },
+    { label: doc.output.target === 'roll' ? t('lbl.roll') : t('lbl.sheet'), radio: true, checked: view === 'sheet', run: () => setView('sheet') },
   ];
   const printItems = (): MenuItem[] => doc.output.target === 'sheet' ? [
     { label: t('lbl.testSheet'), icon: 'print', actionId: 'test_sheet', run: () => sheetPdf(true) },
@@ -1699,11 +1777,13 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     { label: t('lbl.rollPdf'), icon: 'download', run: rollPdf },
   ];
 
-  const sidebarHost = el('div', { className: 'lbl-sidebar' }, sidebar);
-  const inspectorHost = el('div', { className: 'lbl-inspector-host' }, el('div', { className: 'lbl-label-head' }, smallCanvas.element, caption), editPanels);
-  inspector.append(inspectorHost);
+  inspector.append(el('div', { className: 'lbl-inspector-host' }, editPanels));
+  let dataShown = true;
+  try { dataShown = localStorage.getItem(DATA_KEY) !== '0'; } catch { /* shown by default */ }
+  dataPanel.hidden = !dataShown;
+  dataToggle.setAttribute('aria-pressed', String(dataShown));
+  viewControl.set(view);
   rebuildPanels(true);
-  setView('sheet');
   void changed(0);
 
   const api_: EditorApi = {
@@ -1713,21 +1793,20 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     save: () => { ctx.save(JSON.stringify(doc, null, 2) + '\n', 'lbl42'); saved = JSON.stringify(doc); ctx.changed(); },
     fitStock,
     fields: () => [
-      ...field('fill_mode', t('lbl.fillTitle'), sidebar.querySelector('.lbl-modes')),
       ...field('target', t('lbl.printOn'), targetControl),
-      ...field('copies', t('lbl.copies'), sidebar.querySelector('.lbl-copies')),
-      ...field('fill_sheet', t('lbl.fillSheet'), sidebar.querySelector('.lbl-fill-sheet'), { event: 'change' }),
-      ...field('label_count', t('lbl.count'), sidebar.querySelector('.lbl-count'), { event: 'change' }),
-      ...field('serial_prefix', t('lbl.prefix'), sidebar.querySelector('.lbl-prefix')),
-      ...field('printer', t('lbl.printer'), sidebar.querySelector('.lbl-printer'), { event: 'change' }),
+      ...field('copies', t('lbl.copies'), dataPanel.querySelector('.lbl-copies')),
+      ...field('fill_sheet', t('lbl.fillSheet'), dataPanel.querySelector('.lbl-fill-sheet'), { event: 'change' }),
+      ...field('label_count', t('lbl.count'), dataPanel.querySelector('.lbl-count'), { event: 'change' }),
+      ...field('serial_prefix', t('lbl.prefix'), dataPanel.querySelector('.lbl-prefix')),
+      ...field('printer', t('lbl.printer'), printerSelect, { event: 'change' }),
       ...field('element_content', t('lbl.text'), inspector.querySelector('.lbl-content')),
     ],
   };
   active = { api: api_ };
 
   return {
-    body, sidebar: sidebarHost, inspector,
-    toolbar: [undoButton, redoButton, 'sep', targetControl, sheetButton, 'sep', ...insertTools, 'sep', usedButton, viewControl],
+    body, inspector,
+    toolbar: [undoButton, redoButton, 'sep', viewControl, 'sep', ...insertTools, 'sep', dataToggle],
     actions: [printButton],
     exports: [{ label: t('lbl.sheetPdfExport'), ext: 'pdf', run: () => (doc.output.target === 'roll' ? rollPdf() : sheetPdf(false)) }],
     extraExports: [
