@@ -5844,6 +5844,7 @@ name = "win42"
 version = "0.1.0"
 dependencies = [
  "doc42-core",
+ "fonts42",
  "image",
  "label42",
  "marks42",

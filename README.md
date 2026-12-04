@@ -51,8 +51,8 @@ The browser editor uses WebAssembly bindings. The Android and iOS apps use Kotli
 on computers without those fonts: the open-source [font library](rust/crates/fonts42/README.md) draws them with
 metric-compatible substitutes (Carlito, Caladea, Liberation) and adds more families to the font menus. The browser
 loads each font only when a document uses it. On the desktop the library is an optional font pack (Font Pack… in
-DOC42 on macOS, Help ▸ Font Pack… on Linux); it is not yet published at its download address, and the Windows apps
-do not use it yet.
+DOC42 on macOS, Help ▸ Font Pack… on Linux); it is not yet published at its download address. The Windows apps draw
+with a pack installed in `%LOCALAPPDATA%\off42\fonts` (or `OFF42_FONTS_DIR`) but have no menu to install it yet.
 
 The desktop apps are DOC42 for documents, XLS42 for spreadsheets, PPT42 for slides, PDF42 for PDFs, IMG42 for images and SCN42 for scanning and OCR.
 

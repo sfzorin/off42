@@ -4,6 +4,7 @@ pub use suite42_app::{GridAxis, GridRange, SparseTable};
 #[cfg(windows)]
 use suite42_app::grid_geometry;
 mod system_font;
+pub mod font_pack;
 pub use system_font::program as system_font_program;
 #[cfg(any(windows,test))]
 mod proofing;
