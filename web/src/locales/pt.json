@@ -92,6 +92,7 @@
   "bar.help": "Ajuda e sobre",
   "bar.home": "Início de {app}",
   "bar.back": "Voltar para {app}",
+  "bar.findCommand": "Procurar um comando",
   "bar.more": "Mais",
   "drawer.label": "Apps do OFF42",
   "drawer.download": "Baixar para Mac, Windows, Linux",

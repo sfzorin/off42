@@ -135,15 +135,17 @@ fun columnName(index: Int): String {
 /** Text that reads as a number is right-aligned in the grid, as in the web app. */
 fun looksNumeric(text: String): Boolean = text.isNotEmpty() && Regex("^-?[\\d.,\\s%]+$").matches(text)
 
-/** A grid of a sheet's displayed text, sized to its used range within the limits. */
-fun sheetGrid(sheet: cc.off42.mobile.Sheet): List<Array<String>> {
-    val rows = minOf(maxOf(sheet.rows.toInt(), (sheet.cells.maxOfOrNull { it.row.toInt() } ?: -1) + 1, 1), MAX_ROWS)
-    val cols = minOf(maxOf(sheet.cols.toInt(), (sheet.cells.maxOfOrNull { it.col.toInt() } ?: -1) + 1, 1), MAX_COLS)
+/** Editable sheets expose blank cells beyond the used range for tap-to-enter. */
+fun sheetGrid(sheet: cc.off42.mobile.Sheet, editable: Boolean = false): List<Array<String>> {
+    val usedRows = maxOf(sheet.rows.toLong(), (sheet.cells.maxOfOrNull { it.row.toLong() } ?: -1) + 1)
+    val usedCols = maxOf(sheet.cols.toLong(), (sheet.cells.maxOfOrNull { it.col.toLong() } ?: -1) + 1)
+    val rows = (if (editable) maxOf(8, usedRows + 1) else usedRows).coerceIn(1, MAX_ROWS.toLong()).toInt()
+    val cols = (if (editable) maxOf(4, usedCols + 1) else usedCols).coerceIn(1, MAX_COLS.toLong()).toInt()
     val grid = List(rows) { Array(cols) { "" } }
     for (cell in sheet.cells) {
         val r = cell.row.toInt()
         val c = cell.col.toInt()
-        if (r < rows && c < cols) grid[r][c] = cell.text
+        if (r in 0 until rows && c in 0 until cols) grid[r][c] = cell.text
     }
     return grid
 }

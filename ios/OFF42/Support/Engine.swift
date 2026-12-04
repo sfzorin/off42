@@ -149,12 +149,14 @@ enum Sheets {
         !text.isEmpty && text.range(of: #"^-?[\d.,\s%]+$"#, options: .regularExpression) != nil
     }
 
-    /// A grid of a sheet's displayed text, sized to its used range within the limits.
-    static func grid(_ sheet: Sheet) -> [[String]] {
+    /// Editable sheets expose blank cells beyond the used range for tap-to-enter.
+    static func grid(_ sheet: Sheet, editable: Bool = false) -> [[String]] {
         let maxRow = sheet.cells.map { Int($0.row) }.max() ?? -1
         let maxCol = sheet.cells.map { Int($0.col) }.max() ?? -1
-        let rows = min(max(Int(sheet.rows), maxRow + 1, 1), Engine.maxRows)
-        let cols = min(max(Int(sheet.cols), maxCol + 1, 1), Engine.maxCols)
+        let usedRows = max(Int(sheet.rows), maxRow + 1)
+        let usedCols = max(Int(sheet.cols), maxCol + 1)
+        let rows = min(editable ? max(8, usedRows + 1) : max(1, usedRows), Engine.maxRows)
+        let cols = min(editable ? max(4, usedCols + 1) : max(1, usedCols), Engine.maxCols)
         var grid = Array(repeating: Array(repeating: "", count: cols), count: rows)
         for cell in sheet.cells where Int(cell.row) < rows && Int(cell.col) < cols {
             grid[Int(cell.row)][Int(cell.col)] = cell.text

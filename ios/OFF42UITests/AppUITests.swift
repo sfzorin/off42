@@ -264,6 +264,24 @@ final class AppUITests: XCTestCase {
         screenshot("2-spreadsheet")
     }
 
+    func testFillAnEmptyCellInANewWorkbook() throws {
+        launch()
+        showSection("spreadsheets")
+        tapRow("new-file")
+        wait("editor_formula")
+        app.buttons["Cancel"].tap()
+        let cell = wait("cell-1-1")
+        XCTAssertEqual(cell.label, "B2")
+        XCTAssertEqual(cell.value as? String, "Empty")
+        cell.tap()
+        replaceText("editor_formula", with: "42")
+        wait("apply-edit").tap()
+        XCTAssertEqual(wait("cell-1-1").value as? String, "42")
+        saveAs("xlsx")
+        let (_, bytes) = written(prefix: "", ext: "xlsx")
+        XCTAssertEqual(try officeRead(bytes: bytes, ext: "xlsx", index: 0, address: "B2").text, "42")
+    }
+
     func testNewPresentationEditsAndSaves() throws {
         launch()
         showSection("presentations")

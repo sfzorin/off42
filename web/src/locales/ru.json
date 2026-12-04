@@ -92,6 +92,7 @@
   "bar.help": "Справка и о программе",
   "bar.home": "{app}: главная",
   "bar.back": "Назад в {app}",
+  "bar.findCommand": "Найти команду",
   "bar.more": "Ещё",
   "drawer.label": "Приложения OFF42",
   "drawer.download": "Скачать для Mac, Windows, Linux",

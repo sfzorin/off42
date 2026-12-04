@@ -92,6 +92,7 @@
   "bar.help": "Help and about",
   "bar.home": "{app} home",
   "bar.back": "Back to {app}",
+  "bar.findCommand": "Find a command",
   "bar.more": "More",
   "drawer.label": "OFF42 apps",
   "drawer.download": "Download for Mac, Windows, Linux",

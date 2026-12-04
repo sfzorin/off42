@@ -312,7 +312,7 @@ class AppTest {
 
     @Test
     fun gridAnnouncesCellAddressAndValue() {
-        runBlocking { activity.viewModel.openBytes("positions.csv", null, "Item,Qty,Flag\nA,7,yes\nB,,yes".toByteArray()) }
+        runBlocking { activity.viewModel.openBytes("positions.csv", null, "Item,Qty\nA,7".toByteArray()) }
         val b2 = target.getString(R.string.editor_cell, "B2")
         val b3 = target.getString(R.string.editor_cell, "B3")
         val empty = target.getString(R.string.sheet_empty_cell)

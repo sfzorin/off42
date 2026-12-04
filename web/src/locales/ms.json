@@ -92,6 +92,7 @@
   "bar.help": "Bantuan dan perihal",
   "bar.home": "Laman utama {app}",
   "bar.back": "Kembali ke {app}",
+  "bar.findCommand": "Cari perintah",
   "bar.more": "Lagi",
   "drawer.label": "Aplikasi OFF42",
   "drawer.download": "Muat turun untuk Mac, Windows, Linux",

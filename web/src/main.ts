@@ -15,7 +15,7 @@ import { chooseLanguage, loadLanguage, t, translatePage } from './i18n';
 import { placeIcons } from './icons';
 import { type FileApp, buildFileApp, current, fileAppFor, fileApps, openFile, route, setupDrawer } from './shell/app';
 import { attempt, button, setupDialog } from './shell/ui';
-import { $, bytesText, message } from './shell/util';
+import { $, MAC, bytesText, message } from './shell/util';
 
 // MARK: - Start
 
@@ -52,6 +52,13 @@ function setupKeys() {
     if (target.closest('.menu, [role="menubar"], .assistant-chat, dialog') || document.querySelector('dialog:modal')) return;
     const app = fileApps.find((a) => a.id === current);
     const open = app?.editor;
+    const findCommand = MAC ? e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && e.code === 'KeyK'
+      : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyQ';
+    if (findCommand && open?.editor && !e.isComposing) {
+      e.preventDefault();
+      app?.editorHost.querySelector<HTMLButtonElement>('.find-command')?.click();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && app) {
       const key = e.key.toLowerCase();
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable;

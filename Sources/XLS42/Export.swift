@@ -69,6 +69,7 @@ enum SheetExport {
     static func csv(_ sheet: Sheet, delimiter: Character, bom: Bool, date1904: Bool = false) throws -> Data {
         try validateCSVSize(sheet)
         guard let used = sheet.usedRange else { return Data() }
+        let quotingCharacters = CharacterSet(charactersIn: String(delimiter) + "\"\r\n")
         var lines: [String] = []
         for r in 0...used.end.row {
             var fields: [String] = []
@@ -81,7 +82,7 @@ enum SheetExport {
                 } else {
                     s = NumberFormat.format(cell.value, cell.style.numberFormat, date1904: date1904).text
                 }
-                if s.contains(where: { $0 == delimiter || $0 == "\"" || $0 == "\n" || $0 == "\r" }) {
+                if s.rangeOfCharacter(from: quotingCharacters) != nil {
                     s = "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
                 }
                 fields.append(s)

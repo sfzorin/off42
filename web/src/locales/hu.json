@@ -92,6 +92,7 @@
   "bar.help": "Súgó és névjegy",
   "bar.home": "{app} kezdőlap",
   "bar.back": "Vissza ide: {app}",
+  "bar.findCommand": "Parancs keresése",
   "bar.more": "Továbbiak",
   "drawer.label": "OFF42 alkalmazások",
   "drawer.download": "Letöltés Machez, Windowshoz, Linuxhoz",

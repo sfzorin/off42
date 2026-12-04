@@ -2051,7 +2051,7 @@ impl Host {
         };
         let custom = self.app.uses_custom_grid();
         let widths: Vec<f32> = (0..cols)
-            .map(|c| if custom { f32::from(self.app.grid_column_width(c)).max(24.0) } else { 100.0 } * zoom)
+            .map(|c| if custom { f32::from(self.app.grid_column_width(c)) } else { 100.0 } * zoom)
             .collect();
         let row_h = 24.0 * zoom;
         let head_w = 46.0;
@@ -2075,12 +2075,12 @@ impl Host {
                 x += w;
             }
             xs.push(x);
-            let first_col = xs.iter().position(|x| *x + 200.0 * zoom >= viewport.min.x).unwrap_or(0).min(cols);
+            let first_col = xs[1..].partition_point(|right| *right <= viewport.min.x);
             let last_col = xs.iter().position(|x| *x > viewport.max.x).unwrap_or(cols).min(cols);
             let in_range = |r: usize, c: usize| range.is_some_and(|g| r >= g.top && r <= g.bottom && c >= g.left && c <= g.right);
             for r in first_row..last_row {
                 let y = origin.y + row_h * (r + 1) as f32;
-                for c in first_col..last_col {
+                for c in (first_col..last_col).filter(|&c| widths[c] > 0.0) {
                     let cell_rect = Rect::from_min_max(Pos2::new(origin.x + xs[c], y), Pos2::new(origin.x + xs[c + 1], y + row_h));
                     if in_range(r, c) && range.is_some_and(|g| g.top != g.bottom || g.left != g.right) {
                         painter.rect_filled(cell_rect, 0.0, p.select_soft.gamma_multiply(0.6));
@@ -2102,7 +2102,7 @@ impl Host {
             }
             // Column headers, row headers and corner stay visible while scrolling.
             let top = viewport.min.y.max(0.0) + origin.y;
-            for c in first_col..last_col {
+            for c in (first_col..last_col).filter(|&c| widths[c] > 0.0) {
                 let head = Rect::from_min_max(Pos2::new(origin.x + xs[c], top), Pos2::new(origin.x + xs[c + 1], top + row_h));
                 let on = selected.is_some_and(|(_, sc)| sc == c) || in_range(usize::MAX, c) && false;
                 painter.rect_filled(head, 0.0, if on { p.select_soft } else { p.grid_head });
@@ -2130,7 +2130,7 @@ impl Host {
             painter.vline(corner.right(), corner.y_range(), line);
             painter.hline(corner.x_range(), corner.bottom(), line);
             // Focused cell.
-            if let Some((r, c)) = selected.filter(|(r, c)| *r < rows && *c < cols) {
+            if let Some((r, c)) = selected.filter(|(r, c)| *r < rows && *c < cols && widths[*c] > 0.0) {
                 let y = origin.y + row_h * (r + 1) as f32;
                 let focus = Rect::from_min_max(Pos2::new(origin.x + xs[c], y), Pos2::new(origin.x + xs[c + 1], y + row_h));
                 if focus.top() >= top + row_h - 1.0 && focus.left() >= left + head_w - 1.0 {
@@ -2168,7 +2168,7 @@ impl Host {
     fn sheet_tabs(&mut self, root: &mut Ui, p: &Palette) {
         let sheets = self.app.grid_sheets();
         let add = self.app_commands().into_iter().find(|c| c.2.replace('&', "").eq_ignore_ascii_case("Add sheet")).map(|c| c.1);
-        let sum = self.selection_sum();
+        let status = self.app.status();
         let ctx = root.ctx().clone();
         let mut select = None;
         let panel = egui::Panel::bottom("sheets")
@@ -2222,13 +2222,13 @@ impl Host {
                             }
                         }
                     }
-                    if let Some(sum) = &sum {
+                    if !status.is_empty() {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_space(8.0);
                             let chip = Frame::new().stroke(Stroke::new(1.0, p.separator)).corner_radius(4).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
-                                ui.label(RichText::new(sum).size(13.0).color(p.icon));
+                                ui.label(RichText::new(&status).size(13.0).color(p.icon));
                             });
-                            Self::landmark(ui, chip.response.rect, Role::Status, "Selection sum");
+                            Self::landmark(ui, chip.response.rect, Role::Status, "Workbook status");
                         });
                     }
                 });
@@ -2239,32 +2239,6 @@ impl Host {
             self.app.select_grid_sheet(i);
             self.reload();
         }
-    }
-
-    /// "Sum: …" for a selected range with at least two numeric cells.
-    fn selection_sum(&self) -> Option<String> {
-        let range = self.app.grid_selection()?;
-        if range.top == range.bottom && range.left == range.right {
-            return None;
-        }
-        let sparse = self.app.sparse_table();
-        let dense = if sparse.is_none() { self.app.table() } else { None };
-        let mut sum = 0.0;
-        let mut count = 0;
-        for r in range.top..=range.bottom.min(range.top + 10_000) {
-            for c in range.left..=range.right.min(range.left + 500) {
-                let v = match (&sparse, &dense) {
-                    (Some(s), _) if r < s.len() && c < s.columns() => s.cell(r, c).to_string(),
-                    (None, Some(d)) => d.get(r).and_then(|row| row.get(c)).cloned().unwrap_or_default(),
-                    _ => String::new(),
-                };
-                if let Ok(n) = v.trim().replace([' ', '\u{a0}'], "").parse::<f64>() {
-                    sum += n;
-                    count += 1;
-                }
-            }
-        }
-        (count >= 2).then(|| format!("{}: {}", tr("Sum"), format_number(sum)))
     }
 
     // ----- overlays -------------------------------------------------------------------
@@ -2678,14 +2652,6 @@ pub(crate) fn column_name(mut c: usize) -> String {
         c = c / 26 - 1;
     }
     name
-}
-
-fn format_number(n: f64) -> String {
-    if n.fract().abs() < 1e-9 && n.abs() < 1e15 {
-        format!("{}", n as i64)
-    } else {
-        format!("{:.2}", n)
-    }
 }
 
 fn format_size(bytes: u64) -> String {

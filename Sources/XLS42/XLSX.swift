@@ -694,16 +694,30 @@ enum XLSX {
         let text = decodeText(data)
         let delimiter = explicitDelimiter ?? detectDelimiter(text)
         var sheet = Sheet(name: "Sheet1")
-        var row = 0, col = 0, field = "", quoted = false, wasQuoted = false
+        var row = 0, col = 0, field = "", quoted = false
         func commit() {
             if !field.isEmpty {
                 var cell = Cell()
-                cell.input = field.hasPrefix("=") ? "'" + field : field
-                cell.value = constant(field)
+                let inferred = constant(field)
+                // A CSV field is file data. Keep literal apostrophes and integer identifiers
+                // whose zeros or digits would change when the numeric value is saved.
+                let digits = field.first == "-" || field.first == "+" ? field.dropFirst() : field[...]
+                let preserveInteger: Bool
+                if case .number(let number) = inferred, !digits.isEmpty,
+                   digits.utf8.allSatisfy({ (48...57).contains($0) }) {
+                    let literal = field.first == "+" ? digits : field[...]
+                    preserveInteger = Value.numberLiteral(number) != literal
+                } else { preserveInteger = false }
+                if preserveInteger || field.hasPrefix("'") || field.hasPrefix("=") {
+                    cell.input = "'" + field
+                    cell.value = .string(field)
+                } else {
+                    cell.input = field
+                    cell.value = inferred
+                }
                 sheet[CellRef(row: row, col: col)] = cell
             }
             field = ""
-            wasQuoted = false
         }
         var scalars = Array(text.unicodeScalars)
         if scalars.first == "\u{FEFF}" { scalars.removeFirst() }
@@ -716,7 +730,6 @@ enum XLSX {
                 } else { field.unicodeScalars.append(ch) }
             } else if ch == "\"", field.isEmpty {
                 quoted = true
-                wasQuoted = true
             } else if Character(ch) == delimiter {
                 commit(); col += 1
             } else if ch == "\n" || ch == "\r" {

@@ -224,7 +224,7 @@ struct SpreadsheetView: View {
             SheetTabs(names: workbook.sheets.map(\.name), current: $current)
         }
         .onChange(of: sheet, initial: true) { _, new in
-            grid = new.map(Sheets.grid) ?? []
+            grid = new.map { Sheets.grid($0, editable: !workbook.readOnly) } ?? []
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -258,10 +258,17 @@ struct SheetGrid: View {
                         HStack(spacing: 0) {
                             header(String(row + 1), width: headerWidth)
                             ForEach(0..<columns, id: \.self) { column in
-                                if let select {
-                                    Button { select(row, column) } label: { cell(grid[row][column], row: row, column: column).contentShape(Rectangle()) }
-                                        .buttonStyle(.plain)
-                                } else { cell(grid[row][column], row: row, column: column) }
+                                let text = grid[row][column]
+                                Group {
+                                    if let select {
+                                        Button { select(row, column) } label: { cell(text).contentShape(Rectangle()) }
+                                            .buttonStyle(.plain)
+                                    } else { cell(text) }
+                                }
+                                .accessibilityLabel("\(Sheets.columnName(column))\(row + 1)")
+                                .accessibilityValue(text.isEmpty ? tr("sheet_empty_cell") : text)
+                                .accessibilityIdentifier("cell-\(row)-\(column)")
+                                .accessibilityHidden(select == nil && text.isEmpty)
                             }
                         }
                     }
@@ -291,17 +298,13 @@ struct SheetGrid: View {
             .accessibilityHidden(true)
     }
 
-    private func cell(_ text: String, row: Int, column: Int) -> some View {
+    private func cell(_ text: String) -> some View {
         Text(text)
             .font(.footnote)
             .lineLimit(1)
             .padding(.horizontal, 6)
             .frame(width: cellWidth, height: rowHeight, alignment: Sheets.looksNumeric(text) ? .trailing : .leading)
             .overlay(Rectangle().stroke(Color(.separator).opacity(0.6), lineWidth: 0.5))
-            .accessibilityLabel("\(Sheets.columnName(column))\(row + 1)")
-            .accessibilityValue(text)
-            .accessibilityIdentifier("cell-\(row)-\(column)")
-            .accessibilityHidden(text.isEmpty)
     }
 }
 

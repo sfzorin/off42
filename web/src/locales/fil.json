@@ -92,6 +92,7 @@
   "bar.help": "Tulong at tungkol sa app",
   "bar.home": "Home ng {app}",
   "bar.back": "Bumalik sa {app}",
+  "bar.findCommand": "Maghanap ng utos",
   "bar.more": "Higit pa",
   "drawer.label": "Mga app ng OFF42",
   "drawer.download": "I-download para sa Mac, Windows, Linux",

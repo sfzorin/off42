@@ -320,25 +320,56 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     return figure;
   };
 
-  const tableNode = (block: DocTable) => {
-    tables.set(block.id, block);
+  // Merged cells have covered slots in the model. Only their visible paragraphs participate in navigation.
+  const visibleRows = (table: DocTable) => {
     const occupiedThrough: number[] = [];
-    return el('table', { className: 'doc-table', dataset: { id: String(block.id) } }, el('tbody', {}, ...block.rows.map((row, r) =>
-      el('tr', {}, ...row.flatMap((cell, c) => {
-        if ((occupiedThrough[c] ?? 0) > r) return [];
-        for (let i = c; i < Math.min(row.length, c + cell.colSpan); i++) occupiedThrough[i] = r + cell.rowSpan;
-        const td = el('td', { rowSpan: cell.rowSpan, colSpan: cell.colSpan, dataset: { row: String(r), col: String(c) } },
-          ...cell.paragraphs.map((p) => {
-            blocks.set(p.id, p);
-            order.push(p.id);
-            cells.set(p.id, { table: block.id, row: r, col: c });
-            return paragraphNode(p, 'p', true);
-          }));
-        if (cell.fill) td.style.backgroundColor = cell.fill;
-        return [td];
-      })))));
+    return table.rows.map((row, r) => row.flatMap((cell, col) => {
+      if ((occupiedThrough[col] ?? 0) > r) return [];
+      for (let i = col; i < Math.min(row.length, col + cell.colSpan); i++) occupiedThrough[i] = r + cell.rowSpan;
+      return [{ cell, col }];
+    }));
   };
+  const tableNode = (table: DocTable, rows: ReturnType<typeof visibleRows>) =>
+    el('table', { className: 'doc-table', dataset: { id: String(table.id) } }, el('tbody', {}, ...rows.map((row, r) =>
+      el('tr', {}, ...row.map(({ cell, col }) => {
+        const td = el('td', { rowSpan: cell.rowSpan, colSpan: cell.colSpan, dataset: { row: String(r), col: String(col) } },
+          ...cell.paragraphs.map(p => paragraphNode(p, 'p', true)));
+        if (cell.fill) td.style.backgroundColor = cell.fill;
+        return td;
+      })))));
 
+  // Removing stale nodes first preserves every unaffected sibling, including the browser's selection.
+  const reconcile = (parent: HTMLElement, children: HTMLElement[]) => {
+    // Typing usually changes one block in place. A prefix/suffix scan skips the Set and DOM moves for that case.
+    const existing = parent.childNodes;
+    if (existing.length === children.length) {
+      let first = 0;
+      while (first < children.length && existing[first] === children[first]) first++;
+      if (first === children.length) return;
+      let last = children.length - 1;
+      while (last > first && existing[last] === children[last]) last--;
+      if (first === last) {
+        parent.replaceChild(children[first], existing[first]);
+        return;
+      }
+    }
+    const keep = new Set<Node>(children);
+    for (const child of [...parent.childNodes]) if (!keep.has(child)) child.remove();
+    let cursor: ChildNode | null = parent.firstChild;
+    for (const child of children) {
+      if (child !== cursor) parent.insertBefore(child, cursor);
+      cursor = child.nextSibling;
+    }
+  };
+  let rendered = new Map<string, { contents: string; node: HTMLElement }>();
+  let listNodes = new Map<string, HTMLElement>();
+  let displayedEdited = session.edited, displayedDirty = session.status.dirty;
+  const updateSaveState = () => {
+    if (displayedEdited === session.edited && displayedDirty === session.status.dirty) return;
+    displayedEdited = session.edited;
+    displayedDirty = session.status.dirty;
+    ctx.changed();
+  };
   const draw = (next: DocSnapshot) => {
     snap = next;
     // Undo can release an id for the next picture. Its old bytes must not outlive that block.
@@ -350,40 +381,64 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     cells = new Map();
     tables = new Map();
     pictures = new Map();
-    const nodes: Node[] = [];
-    let list: HTMLElement | null = null;
-    let listKey = '';
-    for (const block of next.blocks) {
+    const nextRendered: typeof rendered = new Map();
+    const nextLists: typeof listNodes = new Map();
+    const nodes: HTMLElement[] = [];
+    let group: { list: HTMLElement; key: string; items: HTMLElement[] } | undefined;
+    const finishGroup = () => {
+      if (group) reconcile(group.list, group.items);
+      group = undefined;
+    };
+    for (const [position, block] of next.blocks.entries()) {
+      const key = block.type + ':' + ('id' in block ? block.id : position);
+      const contents = JSON.stringify(block);
+      const cached = rendered.get(key);
+      let node = cached?.contents === contents ? cached.node : undefined;
       if (block.type === 'paragraph') {
         blocks.set(block.id, block);
         order.push(block.id);
-        if (block.list && block.level === null) {
-          const key = `${block.list.id}:${block.list.numbered}`;
-          if (!list || key !== listKey) {
-            list = document.createElement(block.list.numbered ? 'ol' : 'ul');
-            listKey = key;
+        const tag = block.level !== null ? `h${Math.min(block.level + 1, 6)}` : block.list ? 'li' : 'p';
+        if (!node) {
+          node = paragraphNode(block, tag, true);
+          if (tag === 'li' && block.list?.level) node.style.marginInlineStart = `${block.list.level * 24}px`;
+        }
+        if (block.list && tag === 'li') {
+          const kind = block.list.id + ':' + block.list.numbered;
+          if (group?.key !== kind) {
+            finishGroup();
+            const listKey = kind + ':' + block.id;
+            const list = listNodes.get(listKey) ?? document.createElement(block.list.numbered ? 'ol' : 'ul');
+            group = { list, key: kind, items: [] };
+            nextLists.set(listKey, list);
             nodes.push(list);
           }
-          const item = paragraphNode(block, 'li', true);
-          if (block.list.level) item.style.marginInlineStart = `${block.list.level * 24}px`;
-          list.append(item);
+          group.items.push(node);
+          nextRendered.set(key, { contents, node });
           continue;
         }
-        list = null;
-        nodes.push(paragraphNode(block, block.level === null ? 'p' : `h${Math.min(block.level + 1, 6)}`, true));
+      } else if (block.type === 'table') {
+        tables.set(block.id, block);
+        const rows = visibleRows(block);
+        rows.forEach((row, r) => row.forEach(({ cell, col }) => cell.paragraphs.forEach(p => {
+          blocks.set(p.id, p);
+          order.push(p.id);
+          cells.set(p.id, { table: block.id, row: r, col });
+        })));
+        node ??= tableNode(block, rows);
+      } else if (block.type === 'image') {
+        pictures.set(block.id, block);
+        node ??= imageNode(block);
       } else {
-        list = null;
-        if (block.type === 'table') {
-          nodes.push(tableNode(block));
-        } else if (block.type === 'image') {
-          pictures.set(block.id, block);
-          nodes.push(imageNode(block));
-        } else {
-          nodes.push(el('hr', { className: 'doc-break', contentEditable: 'false' }));
-        }
+        node ??= el('hr', { className: 'doc-break', contentEditable: 'false' });
       }
+      finishGroup();
+      nextRendered.set(key, { contents, node });
+      nodes.push(node);
     }
-    surface.replaceChildren(...nodes);
+    finishGroup();
+    rendered = nextRendered;
+    listNodes = nextLists;
+    reconcile(surface, nodes);
     surface.contentEditable = String(next.editable);
     surface.classList.toggle('review', !next.editable);
     notice.hidden = next.editable;
@@ -407,7 +462,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     contextKey = null;
     showContext();
     if (!findBar.hidden && findInput.value) void runFind(true);
-    ctx.changed();
+    updateSaveState();
   };
 
   // Engine positions ↔ DOM positions. Offsets count Unicode characters (code points), as the engine does.
@@ -513,9 +568,14 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     return runAt(sel.collapsed ? sel.start : { id: sel.start.id, offset: sel.start.offset + 1 });
   };
 
+  let pendingEdits = 0;
+  const queueEdit = <T,>(task: () => Promise<T>) => {
+    pendingEdits++;
+    return session.run(task).finally(() => { pendingEdits--; });
+  };
   /** Sends a request and redraws; `caret` (a command result) or the previous selection is restored. Resolves with the
    *  command results, or undefined when nothing was sent or the engine refused it (reported). */
-  const send = (request: unknown | (() => unknown), keep?: { anchor: Pos; focus: Pos }) => session.run(async () => {
+  const send = (request: unknown | (() => unknown), keep?: { anchor: Pos; focus: Pos }) => queueEdit(async () => {
     const body = typeof request === 'function' ? request() : request;
     if (body === null || body === undefined) return undefined;
     const focused = document.activeElement === surface;
@@ -535,7 +595,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     else if (selection) select(selection);
     return results as Record<string, unknown>[];
   });
-  const historyStep = (redo: boolean) => session.run(async () => {
+  const historyStep = (redo: boolean) => queueEdit(async () => {
     const status = redo ? await session.redo() : await session.undo();
     if (!status.changed) return;
     pending = {};
@@ -989,6 +1049,15 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     const range = composing;
     composing = null;
     if (!range) return;
+    // The browser may have changed both paragraph and table-cell DOM during composition, even when it was cancelled.
+    for (const id of order.slice(index(range.anchor.id), index(range.focus.id) + 1)) {
+      const cell = cells.get(id);
+      rendered.delete(cell ? 'table:' + cell.table : 'paragraph:' + id);
+    }
+    if (!e.data) {
+      void session.run(async () => { draw(snap); select(range); });
+      return;
+    }
     send({ command: 'insert_text', at: range.anchor, ...(range.anchor.id === range.focus.id && range.anchor.offset === range.focus.offset
       ? {} : { to: range.focus }), text: e.data ?? '' });
   });
@@ -1344,7 +1413,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     ctx.save(output, to);
     if (session.edited) {
       await session.markSaved();
-      ctx.changed();
+      updateSaveState();
     }
   };
   const openPageSetup = () => {
@@ -1380,7 +1449,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     toolbar: [...history.buttons, tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, 'sep', styleButton, fontButton, sizeButton, 'sep',
       boldButton, italicButton, underlineButton, strikeButton, colorTool, highlightTool, 'sep', ...alignButtons, 'sep', bulletButton, numberedButton,
       'sep', tableButton, pictureButton, signButton, 'sep', findButton, 'sep', statsButton],
-    exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => save(ext) })),
+    exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => session.run(() => save(ext)) })),
     fileItems: [{ label: t('doc.pageSetup'), icon: 'file', run: openPageSetup }, { label: t('stats.title'), icon: 'stats', run: stats }],
     menus: [
       { label: t('menu.edit'), items: () => [...history.items(), SEP,
@@ -1412,7 +1481,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
         { label: t('doc.pageSetup'), icon: 'file', run: openPageSetup }] },
     ],
     keydown: (e) => { shortcuts(e); },
-    printable: () => {
+    printable: () => session.run(async () => {
       const host = el('div', { className: 'print-document' });
       const shadow = host.attachShadow({ mode: 'open' });
       const page = snap.page;
@@ -1422,12 +1491,14 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
       copy.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
       shadow.append(copy);
       return host;
-    },
-    download: async () => {
+    }),
+    download: () => session.run(async () => {
       // Unchanged files download exactly as opened.
       if (!session.edited && !file.blank) return ctx.save(file.bytes, kind);
       await save(kind);
-    },
+    }),
+    settle: () => session.run(async () => {}),
+    pendingEdits: () => pendingEdits > 0,
     dirty: () => session.status.dirty,
     edited: () => session.edited,
     undo, redo,

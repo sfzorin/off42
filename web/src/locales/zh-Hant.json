@@ -92,6 +92,7 @@
   "bar.help": "說明與關於",
   "bar.home": "{app} 首頁",
   "bar.back": "返回{app}",
+  "bar.findCommand": "尋找命令",
   "bar.more": "更多",
   "drawer.label": "OFF42 App",
   "drawer.download": "下載 Mac、Windows、Linux 版",

@@ -77,26 +77,7 @@ impl Xls {
         if self.preview.is_some() {
             return None;
         }
-        let r = self.selection_range();
-        if r.top == r.bottom && r.left == r.right {
-            return None;
-        }
-        let rows = self.visible_rows();
-        let cells = self.book.calculated_cells();
-        let (mut sum, mut numbers, mut filled) = (0.0, 0, 0);
-        for (&(row, col), value) in cells.range((r.top, 0)..=(r.bottom, usize::MAX)) {
-            if col < r.left || col > r.right || rows.binary_search(&row).is_err() || value.trim().is_empty() {
-                continue;
-            }
-            filled += 1;
-            if let Ok(n) = value.trim().parse::<f64>() {
-                if n.is_finite() {
-                    sum += n;
-                    numbers += 1;
-                }
-            }
-        }
-        (numbers >= 2).then_some((sum, numbers, filled))
+        self.book.visible_selection_summary(self.selection_range())
     }
     fn selection_range(&self) -> Range {
         let r = self.viewport.borrow().selection.filter(|(id,_)|*id==self.book.active_sheet()).map(|(_,r)|r).unwrap_or_else(||self.book.selection());

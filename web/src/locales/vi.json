@@ -92,6 +92,7 @@
   "bar.help": "Trợ giúp và giới thiệu",
   "bar.home": "Trang chủ {app}",
   "bar.back": "Quay lại {app}",
+  "bar.findCommand": "Tìm lệnh",
   "bar.more": "Thêm",
   "drawer.label": "Ứng dụng OFF42",
   "drawer.download": "Tải xuống cho Mac, Windows, Linux",

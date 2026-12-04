@@ -267,6 +267,35 @@ try {
     assert.ok(box.x < 60 && box.y + box.height > 820, `bottom-left ${JSON.stringify(box)}`);
   });
 
+  await step('Search editor commands by keyboard, cancel a rename and download with the original name', async () => {
+    const tab = await newPage();
+    try {
+      await tab.goto(app + 'en/documents/');
+      await ready(tab);
+      const doc = driver(tab);
+      await doc.open('documents', 'original.txt', Buffer.from('Hello'));
+      await doc.opened('documents', 'original.txt');
+      const trigger = tab.getByRole('button', { name: 'Find a command', exact: true });
+      await trigger.click();
+      const query = tab.getByRole('searchbox', { name: 'Find a command' });
+      await query.fill('no-such-command');
+      await tab.getByText('No matches', { exact: true }).waitFor();
+      await query.press('Escape');
+      assert.equal(await trigger.evaluate(button => document.activeElement === button), true);
+      const keys = await trigger.getAttribute('aria-keyshortcuts');
+      await tab.keyboard.press(keys);
+      await query.fill('rename');
+      await query.press('ArrowDown');
+      await tab.keyboard.press('Enter');
+      const name = tab.locator('#documents .file-name');
+      await name.fill('draft');
+      await name.press('Escape');
+      assert.equal(await name.inputValue(), 'original');
+      const saved = await doc.downloadBytes(() => tab.click('#documents .download-pill'));
+      assert.equal(saved.name, 'original.txt');
+    } finally { await tab.context().close(); }
+  });
+
   await step('Documents: statistics dialog, rename for downloads, print shows just the page, keyboard menus', async () => {
     const words = Number((await page.textContent('#documents .toolbar button[aria-label="Document statistics"]')).match(/\d+/)[0]);
     assert.ok(words > 10);
@@ -833,11 +862,12 @@ try {
     await page.selectOption('.xls-dialog select', 'A');
     await page.fill('.xls-dialog .xls-field:has-text("Contains") input', 'i');
     await page.click('.xls-dialog button[type="submit"]');
-    await page.waitForFunction(() => document.querySelectorAll('#spreadsheets .grid tbody tr')[1].hidden);
-    assert.equal(await page.$eval('#spreadsheets .grid tbody', (b) => b.rows[3].hidden), false, 'Fig stays');
+    await page.locator(td('A2')).waitFor({ state: 'hidden' });
+    await page.locator(td('A3')).waitFor({ state: 'hidden' });
+    await settled('A4', 'Fig');
     assert.match(await page.textContent('#spreadsheets .sheet-note'), /Filter: 2 rows hidden/);
     await menu('spreadsheets', ['Data', 'Clear filter']);
-    await page.waitForFunction(() => !document.querySelectorAll('#spreadsheets .grid tbody tr')[1].hidden);
+    await page.locator(td('A2')).waitFor({ state: 'visible' });
     // Conditional formatting: quantities above 25 get a red fill.
     await page.click(td('B2'));
     await page.click(td('B5'), { modifiers: ['Shift'] });

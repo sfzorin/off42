@@ -92,6 +92,7 @@
   "bar.help": "Yardım ve hakkında",
   "bar.home": "{app} ana sayfası",
   "bar.back": "{app} uygulamasına dön",
+  "bar.findCommand": "Komut ara",
   "bar.more": "Daha fazla",
   "drawer.label": "OFF42 uygulamaları",
   "drawer.download": "Mac, Windows, Linux için indir",

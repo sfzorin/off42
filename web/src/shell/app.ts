@@ -3,6 +3,7 @@
 import { type EditorAction, fileAssistant, surfaceAssistant } from '../assistant';
 import { type Selection as AssistantSelection } from '../assistant-context';
 import { el } from '../dom';
+import { searchCommands } from './command-search';
 import { call, json } from '../engine';
 import { LANGUAGES, language, switchLanguage, t } from '../i18n';
 import { appLogo, icon } from '../icons';
@@ -406,10 +407,18 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   const kind = extension(file.name);
   const nameInput = el('input', { className: 'file-name', value: stem(file.name), spellcheck: false, aria: { label: t('editor.fileName') } });
   nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1));
-  nameInput.addEventListener('input', () => (nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1))));
+  let previousName = nameInput.value;
+  const fitName = () => { nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1)); };
+  nameInput.addEventListener('focus', () => { previousName = nameInput.value; });
+  nameInput.addEventListener('input', fitName);
+  nameInput.addEventListener('blur', () => {
+    nameInput.value = nameInput.value.trim() || previousName;
+    fitName();
+  });
   nameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === 'Escape') {
-      if (e.key === 'Escape' || !nameInput.value.trim()) nameInput.value = state.ctx.stem() || stem(file.name);
+      if (e.isComposing) return;
+      if (e.key === 'Escape') nameInput.value = previousName;
       nameInput.blur();
     }
   });
@@ -450,6 +459,11 @@ export async function openEditor(app: FileApp, file: OpenFile) {
     icon('download'), el('span', { textContent: t('editor.download') }));
   downloadPill.addEventListener('click', () => busy(downloadPill, downloadCurrent));
   const more = el('button', { type: 'button', className: 'icon-button overflow-button', title: t('bar.more'), aria: { label: t('bar.more') } }, icon('more'));
+  const commandSearch = el('button', { type: 'button', className: 'icon-button find-command',
+    title: `${t('bar.findCommand')} (${MAC ? '⇧⌘K' : 'Alt+Q'})`,
+    aria: { label: t('bar.findCommand'), keyshortcuts: MAC ? 'Meta+Shift+K' : 'Alt+Q' } }, icon('search'));
+  const availableCommands = () => app.editor === state && current === app.id ? menuActions(specs()) : [];
+  commandSearch.onclick = () => searchCommands(availableCommands);
   const titleRow = el('div', { className: 'title-row' }, nameInput,
     el('span', { className: 'format-badge', textContent: `.${kind}`, dir: 'ltr' }));
   const privacy = el('span', { className: 'privacy-state' }, icon('lock'), el('span', { textContent: t('editor.onDevice') }));
@@ -494,7 +508,8 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   const render = () => {
     const editor = state.editor;
     bar.replaceChildren(menubar(specs()));
-    actions.replaceChildren(...(editor?.actions ?? []), downloadPill, more);
+    actions.replaceChildren(...(editor?.actions ?? []), commandSearch, downloadPill, more);
+    commandSearch.disabled = !editor;
     downloadPill.disabled = !editor;
     titleRow.querySelector('.read-only')?.remove();
     if (editor?.badge) titleRow.append(el('span', { className: 'read-only', textContent: editor.badge.text, title: editor.badge.title }));

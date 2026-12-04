@@ -72,7 +72,7 @@ fun SpreadsheetViewer(viewModel: Off42ViewModel, file: OpenedFile, workbook: Wor
                 }
             }
         }
-        val grid = remember(file.bytes, current) { sheetGrid(sheet) }
+        val grid = remember(file.bytes, current) { sheetGrid(sheet, editable = !workbook.readOnly) }
         SheetGrid(grid, Modifier.weight(1f), if (workbook.readOnly) null else { row, col -> viewModel.edit(file.id, current, columnName(col) + (row + 1)) })
     }
 }

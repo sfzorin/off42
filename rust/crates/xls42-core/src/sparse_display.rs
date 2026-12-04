@@ -30,6 +30,43 @@ impl Workbook {
         let calculation = formula::calculation_at(self, chrono::Local::now().naive_local());
         self.calculated_cells_with(&calculation)
     }
+    /// Sum, number count and nonempty count of visible cells in the physical selection.
+    pub fn visible_selection_summary(&self, range: Range) -> Option<(f64, usize, usize)> {
+        if range.top > range.bottom || range.left > range.right
+            || (range.top == range.bottom && range.left == range.right) {
+            return None;
+        }
+        let calculation = formula::calculation_at(self, chrono::Local::now().naive_local());
+        let cells = self.calculated_cells_with(&calculation);
+        let view = self.sheet_view();
+        let filtered = self.sheet_filter().map(|_| {
+            self.hidden_rows_from_cells(&self.display_cells_with(&calculation))
+        });
+        let hidden_rows = filtered.as_ref().unwrap_or(&view.hidden_rows);
+        let (mut sum, mut numbers, mut filled) = (0.0, 0, 0);
+        for (&(row, col), text) in cells.range((range.top, 0)..=(range.bottom, usize::MAX)) {
+            if col < range.left || col > range.right || hidden_rows.contains(&row)
+                || view.hidden_columns.contains(&col) || text.trim().is_empty() {
+                continue;
+            }
+            filled += 1;
+            let number = match calculation.values.get(&(row, col)) {
+                Some(formula::Value::Number(n)) => Some(*n),
+                Some(_) => None,
+                None => match self.content(row, col) {
+                    Some(CellContent::Number(value)) => value.raw().trim().parse().ok(),
+                    Some(CellContent::Date(value)) => display::workbook_parse_serial(self, value.raw())
+                        .or_else(|| value.raw().parse().ok()),
+                    _ => None,
+                },
+            };
+            if let Some(n) = number.filter(|n| n.is_finite()) {
+                sum += n;
+                numbers += 1;
+            }
+        }
+        (numbers >= 2 && sum.is_finite()).then_some((sum, numbers, filled))
+    }
     pub(super) fn calculated_cells_with(
         &self,
         calculation: &formula::Calculation,
@@ -116,6 +153,23 @@ impl Workbook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visible_summary_uses_typed_values_across_the_entire_selection() {
+        let mut book = Workbook::new(10_003, 510).unwrap();
+        for (row, col, value) in [
+            (0, 0, "1.125"), (0, 1, "=\"007\""), (1, 0, "=SEQUENCE(1,2,2,1)"),
+            (1, 7, "500"), (2, 0, "300"), (10_002, 509, "5"),
+        ] {
+            book.set_cell(row, col, value.into()).unwrap();
+        }
+        let mut view = book.sheet_view().clone();
+        view.hidden_rows.insert(2);
+        view.hidden_columns.insert(7);
+        book.set_sheet_view(view).unwrap();
+        let range = Range { top: 0, left: 0, bottom: 10_002, right: 509 };
+        assert_eq!(book.visible_selection_summary(range), Some((11.125, 4, 5)));
+    }
+
     #[test]
     fn sparse_projection_has_precise_formats_spills_booleans_errors_and_empty_area() {
         let mut b = Workbook::new(1000, 100).unwrap();

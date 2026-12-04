@@ -92,6 +92,7 @@
   "bar.help": "ヘルプと情報",
   "bar.home": "{app} ホーム",
   "bar.back": "{app} に戻る",
+  "bar.findCommand": "コマンドを検索",
   "bar.more": "その他",
   "drawer.label": "OFF42 アプリ",
   "drawer.download": "Mac、Windows、Linux 版をダウンロード",

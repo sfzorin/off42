@@ -92,6 +92,7 @@
   "bar.help": "도움말 및 정보",
   "bar.home": "{app} 홈",
   "bar.back": "{app}(으)로 돌아가기",
+  "bar.findCommand": "명령 검색",
   "bar.more": "더 보기",
   "drawer.label": "OFF42 앱",
   "drawer.download": "Mac, Windows, Linux용 다운로드",
