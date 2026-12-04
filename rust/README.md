@@ -109,8 +109,10 @@ Besides the CLI, the tarball has PDF42, DOC42, XLS42, PPT42, IMG42 and SCN42 as 
 each app runs in `crates/egui42`, an egui window (X11 or Wayland) laid out like the web app (see
 [DESIGN.md](../DESIGN.md#linux-window-cratesegui42)):
 
-- **Home** when started without a file: Blank document and Open tiles, the recent-files list with search, an app
-  drawer that starts the other apps from the same folder, a language picker (applies after restart) and About.
+- **Start window** when started without a file, the same as on the Mac: New and Open (IMG42: Open and Open
+  Folder…), the language picker (applies after restart), a "New" tab (blank card; PPT42's six themes; LBL42's
+  template chooser with shelf, A4 sheets or label printer, printer and label size) and a "Recent" tab with search.
+  It opens on Recent when there are recent files. IMG42 has only Recent; SCN42 opens its window directly.
 - **Document window**: file name, format badge and save state; a menu bar (File with New, Open, Open recent, Save,
   Save as ▸ formats and exports, Import, Close; Edit; View with zoom, Appearance and Language; one menu per command
   group; Help); one toolbar strip with Undo/Redo, zoom and the app's commands as icon buttons (label in the
@@ -430,8 +432,17 @@ The six apps share the layout of the web apps (see [DESIGN.md](../DESIGN.md#wind
 - **File → Save As** opens a submenu: **Save As…** (all formats, `Ctrl+Shift+S`) and one entry per format.
 - After saving, a message at the bottom left confirms the file name for a few seconds.
 
-There is no start screen with recent files as in the web app; use **File → Open Recent**. PPT42 speaker notes stay
+Started without a file, each app shows the suite's start window (the Mac's layout): New and Open (IMG42: Open and
+Open Folder…), the language, a "New" tab (blank card; PPT42 themes; LBL42's template chooser) and a "Recent" tab with
+search. **File → New** opens a blank document in a new window; **New Window** shows the start window. SCN42 opens its
+window directly. LBL42 uses the editor frame: Undo/Redo, Label | Sheet, insert tools and the accent **Print…** pill
+with the sheet or printer name before it. PPT42 speaker notes stay
 in **Edit Speaker Notes…** rather than a panel under the slide, and XLS42 has no selection-sum indicator.
+
+Start window and LBL42 editor frame, 2026-12-04 (development branch, not published): the start-window geometry
+(`win42::start_layout`), the egui start window and LBL42 chooser (kittest) and the app models pass `cargo test`;
+win42 and the seven apps compile for `x86_64-pc-windows-gnu`. The Win32 start window, its drawing, DPI and dark
+mode, and the toolbar primary pill have not been run on Windows.
 
 
 ### Independent barcode QA
