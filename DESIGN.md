@@ -104,8 +104,11 @@ paints them.
   options are push-like radio `BUTTON`s painted through `NM_CUSTOMDRAW`, so their check state tells screen readers
   which one is selected. The pane scrolls with the wheel, the scroll bar and to the focused card. While the app is
   still working its cards out (`App::templates_pending`, LBL42's roll gallery) the note says "Preparing preview…"
-  and a timer asks again. It is modal before the main window appears; closing it quits. File > New skips it and
-  opens a blank document. SCN42 (`StartLayout::Hidden`) opens straight into its window. Each Windows window is its
+  and a timer asks again. The version line is an owner-drawn `STATIC`, so screen readers and UI automation read it.
+  It is modal before the main window appears; closing it quits. Only a launch with nothing to open shows it
+  (`start_layout::launch`): a file on the command line (also a language restart from the menu or New Window with a
+  document) opens that file, crash-recovery data opens the document window with the recovery choice at once, and
+  File > New opens a blank document. SCN42 (`StartLayout::Hidden`) opens straight into its window. Each Windows window is its
   own process: closing the last document window ends the app instead of returning to the start window as on the
   Mac; New Window shows the start window again.
 - Title row: app mark in the app accent, file name, a format badge (the file's extension, or the app's native one

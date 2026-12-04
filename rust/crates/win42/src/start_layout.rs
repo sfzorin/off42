@@ -213,9 +213,51 @@ pub(crate) fn layout(m: &Model, width: i32, height: i32, scroll: i32, measure: &
     f
 }
 
+/// What a launch shows first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Launch {
+    /// The files on the command line (also a language restart or New Window with a document).
+    Files,
+    /// Crash-recovery data: the document window at once, with the recovery copies, as the Mac reopens them.
+    Recovery,
+    /// A new blank document: File > New (`OFF42_START_NEW`) or an app without a start window (SCN42).
+    Blank,
+    /// The start window.
+    Start,
+}
+
+/// Decides what a launch shows. Only a launch with nothing to open goes through the (modal) start window, so a
+/// file, recovery data or File > New is never held up behind it.
+pub(crate) fn launch(files: bool, recoverable: bool, blank: bool, layout: StartLayout) -> Launch {
+    if files {
+        Launch::Files
+    } else if recoverable {
+        Launch::Recovery
+    } else if blank || layout == StartLayout::Hidden {
+        Launch::Blank
+    } else {
+        Launch::Start
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression (Windows CI, PR #40): only a launch with nothing to open shows the start window.
+    #[test]
+    fn only_a_launch_with_nothing_to_open_shows_the_start_window() {
+        for layout in [StartLayout::Create, StartLayout::OpenOnly] {
+            assert_eq!(launch(true, false, false, layout), Launch::Files);
+            assert_eq!(launch(true, true, true, layout), Launch::Files, "a file wins over recovery and File > New");
+            assert_eq!(launch(false, true, false, layout), Launch::Recovery, "recovery data skips the start window");
+            assert_eq!(launch(false, true, true, layout), Launch::Recovery);
+            assert_eq!(launch(false, false, true, layout), Launch::Blank, "File > New opens a blank document");
+            assert_eq!(launch(false, false, false, layout), Launch::Start);
+        }
+        assert_eq!(launch(false, false, false, StartLayout::Hidden), Launch::Blank, "SCN42 has no start window");
+        assert_eq!(launch(false, true, false, StartLayout::Hidden), Launch::Recovery);
+    }
 
     fn measure(text: &str, _bold: bool) -> i32 {
         text.chars().count() as i32 * 7

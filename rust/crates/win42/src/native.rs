@@ -4926,25 +4926,28 @@ pub fn run(app: Box<dyn App>) {
         let no_files = matches!(&launch, Ok(arguments) if arguments.files.is_empty());
         let should_recover = no_files
             && STATE.with(|slot|{let slot=slot.borrow();let state=slot.as_ref().unwrap();state.app.supports_recovery()&&crate::recovery::directory().is_some_and(|root|!crate::recovery::copies(&root,state.app.name()).is_empty())});
-        if no_files && !should_recover {
-            // The suite's start window at launch without a file (not for SCN42, and not for File > New).
-            let blank = std::env::var_os(START_NEW).is_some();
-            std::env::remove_var(START_NEW);
-            let layout = with_app(|a| a.start_layout());
-            if blank || layout == suite42_app::start::StartLayout::Hidden {
+        // The suite's start window only at a launch with nothing to open (see `start_layout::launch`).
+        let blank = std::env::var_os(START_NEW).is_some();
+        std::env::remove_var(START_NEW);
+        match crate::start_layout::launch(!no_files, should_recover, blank, with_app(|a| a.start_layout())) {
+            crate::start_layout::Launch::Blank => {
                 if with_app(|a| a.supports_new()) {
                     if let Err(error) = with_app(|a| a.new_document()) {
                         msg(h, &crate::localization::text(&error), MB_OK | MB_ICONERROR);
                     }
                     refresh();
                 }
-            } else if !run_start_window(h) {
-                DestroyAcceleratorTable(a);
-                STATE.with(|slot| {
-                    slot.borrow_mut().take();
-                });
-                return;
             }
+            crate::start_layout::Launch::Start => {
+                if !run_start_window(h) {
+                    DestroyAcceleratorTable(a);
+                    STATE.with(|slot| {
+                        slot.borrow_mut().take();
+                    });
+                    return;
+                }
+            }
+            crate::start_layout::Launch::Files | crate::start_layout::Launch::Recovery => {}
         }
         restore_window_layout(h);
         DragAcceptFiles(h, 1);

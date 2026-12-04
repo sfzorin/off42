@@ -358,6 +358,138 @@ def png_pixels(path):
     return width, height, b"".join(rows)
 
 
+# The suite's start window (class Suite42Start): shown at launch without a file, for New Window and after a
+# language restart; not for SCN42, not for File > New, not with a file on the command line and not over recovery data.
+START_ACTIONS = {
+    "DOC42": ("New Document", "Open Document…", False),
+    "XLS42": ("New Spreadsheet", "Open Spreadsheet…", False),
+    "PPT42": ("New Presentation", "Open Presentation…", False),
+    "PDF42": ("New Document", "Open PDF…", False),
+    "IMG42": (None, "Open Image…", True),
+}
+RESOURCES = Path(__file__).resolve().parents[1] / "crates" / "suite42-app" / "resources"
+_START_CATALOGS = {}
+u.GetWindowRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
+
+
+def translated(language, source):
+    """The interface text the apps show for `source` in `language` (Windows overrides over the shared catalog)."""
+    if language == "en":
+        return source
+    if language not in _START_CATALOGS:
+        catalog = json.loads((RESOURCES / "translations" / (language + ".json")).read_text(encoding="utf-8"))
+        catalog.update(json.loads((RESOURCES / "windows-translations.json").read_text(encoding="utf-8")).get(language, {}))
+        _START_CATALOGS[language] = catalog
+    return _START_CATALOGS[language].get(source, source)
+
+
+def window_rect(hwnd):
+    value = w.RECT()
+    assert u.GetWindowRect(hwnd, c.byref(value))
+    return value
+
+
+def press(button):
+    """Click a start-window button the way the button itself reports a click: BN_CLICKED to its parent."""
+    assert u.PostMessageW(u.GetParent(button), WM_COMMAND, u.GetDlgCtrlID(button) & 0xFFFF, button)
+
+
+def start_or_main(process, timeout=25):
+    """(class, hwnd) of whichever comes first: the start window or the main window."""
+    return wait_for(lambda: next(((classname(h), h) for h in windows(process.pid)
+                                  if u.IsWindowEnabled(h) and classname(h) in ("Suite42Start", "Suite42Native")), None),
+                    "start window or main window", process, timeout)
+
+
+def start_image(output):
+    path = output / "start-window-image.png"
+    if not path.exists():
+        write_png(path, 64, 64, bytes([255] * (64 * 64 * 4)))
+    return path
+
+
+def recent_rows(start):
+    """Names on the Recent tab's rows, top to bottom (the rows live in the scrolling pane)."""
+    rows = [h for h in windows_for_dialog(start) if classname(h).lower() == "button" and u.GetParent(h) != start]
+    return [text(h) for h in sorted(rows, key=lambda h: window_rect(h).top)]
+
+
+def check_start_window(process, start, app, language="en", tab=None):
+    """Assert the start window's left column (actions, language, version line) and its tabs; return its controls."""
+    BS_TYPEMASK, BS_RADIOBUTTON, BS_PUSHLIKE, BM_GETCHECK = 0xF, 0x4, 0x1000, 0xF0
+    new_title, open_title, open_folder = START_ACTIONS[app]
+    assert text(start) == app, ("start window title", text(start))
+    own = lambda: [h for h in windows_for_dialog(start) if u.GetParent(h) == start]
+    def find(title):
+        name = translated(language, title)
+        return next((h for h in own() if classname(h).lower() == "button" and text(h) == name), None)
+    controls = {}
+    wanted = ([("new", new_title)] if new_title else []) + [("open", open_title)] + ([("folder", "Open Folder…")] if open_folder else []) + [("language", "Language")]
+    for key, title in wanted:
+        controls[key] = wait_for(lambda: find(title), f"start window {key} action '{translated(language, title)}'", process)
+    tab_names = (["Recent"] if new_title is None else ["New", "Recent"])
+    tabs = {}
+    for title in tab_names:
+        control = wait_for(lambda: find(title), f"start window tab '{translated(language, title)}'", process)
+        style = u.GetWindowLongW(control, -16)
+        assert style & BS_TYPEMASK == BS_RADIOBUTTON and style & BS_PUSHLIKE, (app, title, "tab is not a push-like radio button", hex(style))
+        tabs[title] = control
+    checked = [title for title, control in tabs.items() if u.SendMessageW(control, BM_GETCHECK, 0, 0) == 1]
+    assert len(checked) == 1, (app, "exactly one start-window tab reports the checked state", checked)
+    if tab is not None:
+        assert checked == [tab], (app, "selected tab", checked, tab)
+    template = translated(language, "Version %@")
+    pattern = re.compile(r"\d+\.\d+\.\d+".join(re.escape(part) for part in template.split("%@")))
+    version = wait_for(lambda: next((h for h in own() if classname(h).lower() == "static" and u.GetDlgCtrlID(h) == 998), None), "start window version line", process)
+    assert pattern.fullmatch(text(version)), (app, "version line", text(version), template)
+    # Left column: the actions top to bottom, the language at the bottom and the version under it, all left of the tabs.
+    order = [controls[key] for key, _ in wanted]
+    tops = [window_rect(h).top for h in order]
+    assert tops == sorted(tops) and len(set(tops)) == len(tops), (app, "left column order", tops)
+    first_tab = min(window_rect(h).left for h in tabs.values())
+    assert all(window_rect(h).right <= first_tab for h in order + [version]), (app, "left column overlaps the tabs")
+    assert window_rect(version).top >= window_rect(controls["language"]).bottom, (app, "version line is not under the language")
+    controls["version"] = version
+    controls.update({"tab:" + title: control for title, control in tabs.items()})
+    return controls
+
+
+def enter_editor(process, app, language="en", open_path=None, tab=None, start=None):
+    """Go through the start window to the editor: its New, or (IMG42) Open… with `open_path`."""
+    start = start or modal(process, native_class="Suite42Start")
+    assert not any(classname(h) == "Suite42Native" for h in windows(process.pid)), (app, "main window shown under the start window")
+    controls = check_start_window(process, start, app, language, tab)
+    if START_ACTIONS[app][0]:
+        press(controls["new"])
+    else:
+        assert open_path, app + " has no New: give a file to open"
+        press(controls["open"])
+        choose_file(process, open_path)
+    main = modal(process, native_class="Suite42Native")
+    wait_for(lambda: not any(classname(h) == "Suite42Start" for h in windows(process.pid)), app + " start window closed", process)
+    if open_path:
+        wait_for(lambda: open_path.name in text(main) and u.IsWindowEnabled(main), app + " start window Open reaches the editor", process)
+    return main
+
+
+def choose_menu_entry(popup, title, process):
+    """Pick `title` in a popup menu window (#32768): select it, then Enter, as the keyboard does."""
+    MN_GETHMENU, MN_SELECTITEM, WM_KEYDOWN, VK_RETURN = 0x1E1, 0x1E5, 0x100, 0x0D
+    u.GetMenuItemCount.argtypes = [w.HMENU]
+    u.GetMenuStringW.argtypes = [w.HMENU, w.UINT, w.LPWSTR, c.c_int, w.UINT]
+    menu = wait_for(lambda: u.SendMessageW(popup, MN_GETHMENU, 0, 0), "popup menu handle", process)
+    names = []
+    for index in range(u.GetMenuItemCount(menu)):
+        label = c.create_unicode_buffer(256)
+        u.GetMenuStringW(menu, index, label, len(label), 0x400)
+        names.append(label.value)
+    assert title in names, (title, names)
+    index = names.index(title)
+    u.SendMessageW(popup, MN_SELECTITEM, index, 0)
+    assert u.PostMessageW(popup, WM_KEYDOWN, VK_RETURN, 0)
+    return names
+
+
 def finish_prompt(process, title, values):
     dialog = modal(process, title=title, native_class="Suite42InputDialog")
     for index, value in enumerate(values):
@@ -4117,7 +4249,14 @@ def audit(binary, output, extended, pictures=False, technical=False, pages=False
     process = subprocess.Popen([str(binary)] + ([str(startup)] if startup else []), env=environment)
     results = {"app": binary.name, "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(), "checks": []}
     try:
-        main = modal(process, native_class="Suite42Native")
+        app_name = binary.stem.upper()
+        if startup is None and app_name in START_ACTIONS:
+            main = enter_editor(process, app_name, open_path=start_image(output) if app_name == "IMG42" else None)
+            results["checks"].append("start window at launch without a file: left column actions, language and version line, "
+                                     "New/Recent tabs with one checked; its New (IMG42: Open…) reaches the editor")
+        else:
+            main = modal(process, native_class="Suite42Native")
+            assert not any(classname(h) == "Suite42Start" for h in windows(process.pid)), "start window shown over a command-line file"
         results["checks"].append("native main window visible")
         if startup:
             if binary.stem.lower() == "scn42":
@@ -4420,9 +4559,20 @@ def audit_recents(binary, output):
         u.PostMessageW(main, WM_CLOSE, 0, 0)
         process.wait(timeout=5)
         process = subprocess.Popen([str(binary), "--language", "en"], env=environment)
+        # Without a file the app opens on its start window, on the Recent tab because recent files exist.
+        start = modal(process, native_class="Suite42Start")
+        check_start_window(process, start, "DOC42", tab="Recent")
+        stored = paths()
+        assert sorted(stored) == sorted([str(source_a), str(source_b)]), stored
+        rows = wait_for(lambda: recent_rows(start) if len(recent_rows(start)) == 2 else None, "start window Recent rows after restart", process)
+        assert rows == [Path(path).name for path in stored], ("start window Recent rows follow the recent list", rows, stored)
+        press(next(h for h in windows_for_dialog(start) if classname(h).lower() == "button" and u.GetParent(h) != start and text(h) == source_a.name))
         main = modal(process, native_class="Suite42Native")
+        wait_for(lambda: source_a.name in text(main) and u.IsWindowEnabled(main) and paths() == [str(source_a), str(source_b)],
+                 "start window Recent row opens the file and moves it first", process)
         command(main, 62001)
-        wait_for(lambda: source_a.name in text(main), "recent list restored after process restart", process)
+        wait_for(lambda: source_b.name in text(main) and paths() == [str(source_b), str(source_a)], "recent menu restored after process restart", process)
+        result["checks"].append("after a restart the start window opens on Recent with the stored rows in order; a row opens its file")
         command(main, 62010)
         wait_for(lambda: paths() == [], "recent menu cleared persistently", process)
         result["checks"].append("recent paths survive restart and Clear Menu persists without altering source files")
@@ -4512,7 +4662,12 @@ def audit_multiple_windows(bin_dir, output):
                 command(main,identifier)
                 pid = wait_for(lambda: next(iter(child_processes(process.pid,binary.name)),None),"owned child for " + app,process)
                 child = OwnedChildProcess(pid); owned.append(child)
-                window = modal(child,native_class="Suite42Native")
+                if identifier == 65506:
+                    # New Window shows the start window, in the inherited German; its New (IMG42: Open…) opens the editor.
+                    window = enter_editor(child,app,language="de",open_path=start_image(output) if app=="IMG42" else None)
+                else:
+                    window = modal(child,native_class="Suite42Native")
+                    assert not any(classname(h)=="Suite42Start" for h in windows(child.pid)),"File > New showed the start window"
                 assert u.GetMenuState(u.GetMenu(window),64009,0)&8,"Child did not inherit the current German language override"
                 assert u.IsWindowEnabled(main) and text(main)==caption and process.poll() is None
                 if app=="DOC42":
@@ -4537,7 +4692,8 @@ def audit_multiple_windows(bin_dir, output):
                     wait_for(lambda: u.IsWindowEnabled(window),"child still works after parent close",child)
                 u.PostMessageW(window,WM_CLOSE,0,0); child.wait(timeout=5); child.close_handle(); owned.remove(child)
                 if app!="PDF42": assert process.poll() is None and text(main)==caption
-            result["checks"].append(app + ": New/New Window opens an independent native session, inherits language and leaves the parent open")
+            result["checks"].append(app + ": New/New Window opens an independent native session, inherits language and leaves the parent open"
+                                    + ("; New Window goes through the German start window" if app in {"DOC42","PDF42","IMG42"} else ""))
         finally:
             for pid in child_processes(process.pid,binary.name):
                 if all(child.pid!=pid for child in owned): owned.append(OwnedChildProcess(pid))
@@ -4570,6 +4726,8 @@ def audit_window_layout(bin_dir,output):
         process=None
         def launch():
             process=subprocess.Popen([str(bin_dir/(app+".exe")),"--language","en"],env=environment)
+            if app in START_ACTIONS:
+                return process,enter_editor(process,app,open_path=start_image(output) if app=="IMG42" else None)
             return process,modal(process,native_class="Suite42Native")
         preferences=root/"off42"/"Window Layout"/(app+".json")
         try:
@@ -4900,7 +5058,37 @@ def audit_dark_mode(bin_dir, output):
             try:
                 set_mode(False)
                 process = subprocess.Popen([str(bin_dir / (app + ".exe")), "--language", "en"], env=environment)
-                main = modal(process, native_class="Suite42Native")
+                if app in START_ACTIONS:
+                    start = modal(process, native_class="Suite42Start")
+                    check_start_window(process, start, app)
+
+                    def start_state(dark):
+                        client = w.RECT()
+                        u.GetClientRect(start, c.byref(client))
+                        caption = caption_dark(start)
+                        # The left column below its actions' left edge, and the right side above the tabs.
+                        surfaces = [luminance_at(start, 8, client.bottom // 2), luminance_at(start, client.right - 40, 6)]
+                        ok = (caption is None or caption == dark) and all(v < 80 if dark else v > 170 for v in surfaces)
+                        return ok, (caption, [round(v) for v in surfaces])
+
+                    seen = {}
+                    def start_reached(dark):
+                        ok, observed = start_state(dark)
+                        seen["observed"] = observed
+                        return ok
+                    wait_for(lambda: start_reached(True), app + " dark start window at launch", process, timeout=10)
+                    capture_window(start, output / (app + "-start-dark.bmp"))
+                    set_mode(True)
+                    broadcast(start)
+                    wait_for(lambda: start_reached(False), app + " light start window after ImmersiveColorSet", process, timeout=10)
+                    set_mode(False)
+                    broadcast(start)
+                    wait_for(lambda: start_reached(True), app + " dark start window restored live", process, timeout=10)
+                    result["checks"].append(app + ": dark start window caption, left column and right side at launch, live switch to light and back"
+                                            + f"; last observed {seen['observed']}")
+                    main = enter_editor(process, app, open_path=start_image(output) if app == "IMG42" else None, start=start)
+                else:
+                    main = modal(process, native_class="Suite42Native")
                 # XLS42 has no status row: its bottom chrome is the sheet-tab bar (100), which holds the status chip.
                 status = wait_for(lambda: u.GetDlgItem(main, 100) if app == "XLS42" else max((h for h in windows(process.pid, main) if classname(h).lower() == "static"),
                                               key=lambda h: rect(h).bottom, default=None), "status bar " + app, process)
@@ -5014,7 +5202,10 @@ def audit_language_picker(bin_dir, output):
         for app in ["DOC42", "XLS42", "PDF42", "IMG42", "PPT42", "SCN42"]:
             next_process = subprocess.Popen([str(bin_dir / (app + ".exe"))], env=environment)
             try:
-                main = modal(next_process, native_class="Suite42Native")
+                if app in START_ACTIONS:
+                    main = enter_editor(next_process, app, language="ru", open_path=start_image(output) if app == "IMG42" else None)
+                else:
+                    main = modal(next_process, native_class="Suite42Native")
                 wait_for(lambda: bool(u.GetMenuState(u.GetMenu(main), 64008, 0) & 8), "shared language read on next app launch", next_process)
                 label = c.create_unicode_buffer(256)
                 assert u.GetMenuStringW(u.GetMenu(main), 0, label, len(label), 0x400)
@@ -5025,7 +5216,39 @@ def audit_language_picker(bin_dir, output):
                 if next_process.poll() is None:
                     next_process.terminate()
                     next_process.wait(timeout=5)
-        result["checks"].append("all six apps read the shared saved language on their next launch")
+        result["checks"].append("all six apps read the shared saved language on their next launch (start windows and menus in Russian)")
+        # The start window's own Language menu saves the shared language and restarts the app at its start window.
+        next_process = subprocess.Popen([str(bin_dir / "DOC42.exe")], env=environment)
+        restarted = None
+        try:
+            start = modal(next_process, native_class="Suite42Start")
+            controls = check_start_window(next_process, start, "DOC42", language="ru")
+            press(controls["language"])
+            popup = wait_for(lambda: next((h for h in windows(next_process.pid) if classname(h) == "#32768"), None), "start window language menu", next_process)
+            names = choose_menu_entry(popup, "English", next_process)
+            assert len(names) == 20 and "Русский" in names, names
+            until = time.monotonic() + 25
+            replacement = []
+            while time.monotonic() < until and not replacement:
+                replacement = child_processes(next_process.pid, "DOC42.exe")
+                time.sleep(0.05)
+            assert len(replacement) == 1, "start window language choice did not restart the app"
+            next_process.wait(timeout=10)
+            restarted = OwnedChildProcess(replacement[0])
+            start = modal(restarted, native_class="Suite42Start")
+            check_start_window(restarted, start, "DOC42", language="en")
+            assert json.loads(preferences.read_text(encoding="utf-8")) == {"version": 1, "language": "en"}
+            u.PostMessageW(start, WM_CLOSE, 0, 0)
+            restarted.wait(timeout=5)
+            result["checks"].append("start window Language menu lists 20 languages, saves the choice and restarts at the start window in it")
+        finally:
+            if next_process.poll() is None:
+                next_process.terminate()
+                next_process.wait(timeout=5)
+            if restarted is not None:
+                if restarted.poll() is None:
+                    restarted.terminate()
+                restarted.close_handle()
         assert source.read_bytes() == br"{\rtf1\ansi Language seed}"
         return result
     finally:
@@ -5118,9 +5341,14 @@ def audit_recovery(binary,output):
         source=output/'recovery-original.pdf';minimal_pdf(source,['ORIGINAL-PDF'])
     elif app in{'SCN42','IMG42'}:
         source=output/'recovery-original.png';rgba=b''.join(bytes([255,0,0,255]if x<32 else[0,0,255,255])for y in range(32)for x in range(64));write_png(source,64,32,rgba)
-    def launch(path=None):
+    def launch(path=None,recovering=False):
         process=subprocess.Popen([str(binary),'--language','en']+(['--',str(path)]if path else[]),env=environment)
+        if path is None and not recovering and app in START_ACTIONS:
+            return process,enter_editor(process,app)
         main=wait_for(lambda:next((h for h in windows(process.pid)if classname(h)=='Suite42Native'),None),'recovery main window (possibly behind startup dialog)',process)
+        # Recovery data (or a file) opens the document window directly: the start window never covers it.
+        assert not any(classname(h)=='Suite42Start'for h in windows(process.pid)),'start window shown instead of the document window'
+
         if path:
             if app=='SCN42':wait_for(lambda:any('1 pages |'in text(h)for h in windows(process.pid,main)),'scan recovery fixture imported',process)
             else:wait_for(lambda:path.name in text(main)and u.IsWindowEnabled(main),'recovery source opened',process)
@@ -5154,12 +5382,17 @@ def audit_recovery(binary,output):
         wait_for(lambda:' * - 'in text(main),'document edited before backup',process)
         backup=wait_for(complete_record,'atomic recovery backup written',process,timeout=15)
         assert source.read_bytes()==original,'Backup changed the source'
-        child,child_main=launch();time.sleep(0.25)
+        child=subprocess.Popen([str(binary),'--language','en'],env=environment);kind,child_main=start_or_main(child);time.sleep(0.25)
         assert u.IsWindowEnabled(child_main)and not any(classname(h)=='Suite42InputDialog'for h in windows(child.pid)),'Live session offered for recovery'
+        if app in START_ACTIONS:
+            # The live session's copy is locked, so there is nothing to recover: the launch shows the start window.
+            assert kind=='Suite42Start'and not any(classname(h)=='Suite42Native'for h in windows(child.pid)),'Live session copy treated as recovery data'
+            check_start_window(child,child_main,app)
+        else:assert kind=='Suite42Native'
         u.PostMessageW(child_main,WM_CLOSE,0,0);child.wait(timeout=10);child=None
         process.terminate();process.wait(timeout=5);assert backup.is_file()
         if app=='DOC42':source.write_bytes(br'{\rtf1\ansi EXTERNAL-CHANGE}');original=source.read_bytes()
-        process,main=launch();picker=modal(process,title='Recover Unsaved Document',native_class='Suite42InputDialog')
+        process,main=launch(recovering=True);picker=modal(process,title='Recover Unsaved Document',native_class='Suite42InputDialog')
         selected=text(u.GetDlgItem(picker,100));assert source.name in selected
         click(picker,2);wait_for(lambda:u.IsWindowEnabled(main),'recovery Cancel',process);assert backup.is_file()
         command(main,65505);finish_prompt(process,'Recover Unsaved Document',[selected,'Recover'])
@@ -5198,7 +5431,7 @@ def audit_recovery(binary,output):
             damaged=wait_for(complete_record,'second recovery copy',process,timeout=15)
             process.terminate();process.wait(timeout=5)
             payload=bytearray(damaged.read_bytes());payload[-1]^=1;damaged.write_bytes(payload)
-            process,main=launch();picker=modal(process,title='Recover Unsaved Document',native_class='Suite42InputDialog')
+            process,main=launch(recovering=True);picker=modal(process,title='Recover Unsaved Document',native_class='Suite42InputDialog')
             selected=text(u.GetDlgItem(picker,100));finish_prompt(process,'Recover Unsaved Document',[selected,'Delete Recovery Copy'])
             wait_for(lambda:not records()and u.IsWindowEnabled(main),'damaged recovery copy deleted',process)
             assert saved.read_bytes()==saved_bytes and source.read_bytes()==original

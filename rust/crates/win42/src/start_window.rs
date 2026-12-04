@@ -16,7 +16,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{SetScrollInfo, BST_CHECKED, NMHDR, CDDS_PREPAINT, CDIS_FOCUS, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NMCUSTOMDRAW, NM_CUSTOMDRAW, ODS_FOCUS, ODS_SELECTED},
+        Controls::{SetScrollInfo, BST_CHECKED, NMHDR, CDDS_PREPAINT, CDIS_FOCUS, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NMCUSTOMDRAW, NM_CUSTOMDRAW, ODS_FOCUS, ODS_SELECTED, ODT_STATIC},
         HiDpi::{GetDpiForSystem, GetDpiForWindow},
         Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_CONTROL},
         WindowsAndMessaging::*,
@@ -35,6 +35,8 @@ pub(crate) enum Outcome {
 
 const FIRST_ID: usize = 1000;
 const SEARCH_ID: usize = 999;
+/// The "Version …" line: an owner-drawn `STATIC`, so screen readers and UI automation read it.
+const VERSION_ID: usize = 998;
 const EM_SETCUEBANNER: u32 = 0x1501;
 /// Polls an app that works its cards out in the background (`App::templates_pending`).
 const PENDING_TIMER: usize = 7;
@@ -49,6 +51,7 @@ struct Start {
     hwnd: HWND,
     pane: HWND,
     search: HWND,
+    version: HWND,
     app: &'static str,
     layout: StartLayout,
     open_folder: bool,
@@ -128,6 +131,7 @@ pub(crate) unsafe fn show() -> Outcome {
     // WS_EX_CONTROLPARENT: Tab moves through the pane's cards and rows as if they were the window's own.
     let pane = CreateWindowExW(WS_EX_CONTROLPARENT, pane_class.as_ptr(), null(), WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, 0, 0, hwnd, null_mut(), instance, null());
     let search = CreateWindowExW(WS_EX_CLIENTEDGE, wide("EDIT").as_ptr(), null(), WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32, 0, 0, 0, 0, hwnd, SEARCH_ID as HMENU, instance, null());
+    let version = CreateWindowExW(0, wide("STATIC").as_ptr(), wide(&start::version_line(tr)).as_ptr(), WS_CHILD | WS_VISIBLE | windows_sys::Win32::System::SystemServices::SS_OWNERDRAW, 0, 0, 0, 0, hwnd, VERSION_ID as HMENU, instance, null());
     let cue = wide(&tr(words::SEARCH));
     SendMessageW(search, EM_SETCUEBANNER, 1, cue.as_ptr() as isize);
     crate::theme::chrome(&[search, pane]);
@@ -136,6 +140,7 @@ pub(crate) unsafe fn show() -> Outcome {
             hwnd,
             pane,
             search,
+            version,
             app,
             layout,
             open_folder,
@@ -329,10 +334,12 @@ unsafe fn rebuild(focus: Option<Item>) {
 
 /// Moves the controls to the current size and scroll position.
 unsafe fn place() {
-    let Some((hwnd, pane, search, tab, controls)) = with(|s| (s.hwnd, s.pane, s.search, s.tab, s.controls.clone())) else { return };
+    let Some((hwnd, pane, search, version, tab, controls)) = with(|s| (s.hwnd, s.pane, s.search, s.version, s.tab, s.controls.clone())) else { return };
     let Some(frame) = compute(hwnd) else { return };
     let d = dpi(hwnd);
     let px = |v: i32| scale(d, v);
+    let v = frame.version;
+    MoveWindow(version, px(v.x), px(v.y), px(v.w), px(v.h), 1);
     let pr = frame.pane;
     MoveWindow(pane, px(pr.x), px(pr.y), px(pr.w) + GetSystemMetrics(SM_CXVSCROLL), px(pr.h), 1);
     match frame.search {
@@ -699,7 +706,7 @@ unsafe fn buffered(h: HWND, draw: impl FnOnce(HDC, RECT)) {
 
 /// The window behind the controls: the tinted left column with the app mark, name and line, and the right side.
 unsafe fn paint_side(h: HWND) {
-    let Some((app, version)) = with(|s| (s.app, (s.frame.version.w > 0).then_some(s.frame.version))) else {
+    let Some(app) = with(|s| s.app) else {
         let mut ps: PAINTSTRUCT = zeroed();
         BeginPaint(h, &mut ps);
         EndPaint(h, &ps);
@@ -717,11 +724,6 @@ unsafe fn paint_side(h: HWND) {
         draw_app_mark(dc, RECT { left: px(22), top: px(20), right: px(22) + px(34), bottom: px(20) + px(38) }, accent, app);
         ui::text(dc, RECT { left: px(20), top: px(70), right: px(geo::SIDE - 20), bottom: px(100) }, &tr(start::app_title(app)), p.text, ui::font(px(22), 600), DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         ui::text(dc, RECT { left: px(20), top: px(104), right: px(geo::SIDE - 20), bottom: px(150) }, &tr(start::tagline(app)), p.secondary, ui::font(px(13), 400), DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
-        // The version under the language, as on the Mac.
-        if let Some(v) = version {
-            let area = RECT { left: px(v.x), top: px(v.y), right: px(v.x + v.w), bottom: px(v.y + v.h) };
-            ui::text(dc, area, &start::version_line(tr), ui::mix(p.secondary, side_colour(), 0.25), ui::font(px(11), 400), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        }
     });
 }
 
@@ -831,6 +833,14 @@ unsafe fn draw_preview(dc: HDC, id: &str, area: RECT) {
 }
 
 unsafe fn draw_item(dis: &DRAWITEMSTRUCT) {
+    if dis.CtlType == ODT_STATIC {
+        // The version under the language, as on the Mac.
+        let d = dpi(dis.hwndItem);
+        let p = ui::palette();
+        ui::fill(dis.hDC, &dis.rcItem, side_colour());
+        ui::text(dis.hDC, dis.rcItem, &start::version_line(tr), ui::mix(p.secondary, side_colour(), 0.25), ui::font(scale(d, 11), 400), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        return;
+    }
     draw_control(dis.hwndItem, dis.hDC, dis.rcItem, dis.itemState & ODS_FOCUS != 0, dis.itemState & ODS_SELECTED != 0);
 }
 
