@@ -1,4 +1,5 @@
 import AppKit
+import Kit42
 import PDFKit
 
 /// Headless modes for the document tools (testing without the UI); pages count from 1.
@@ -233,7 +234,12 @@ extension ToolsCLI {
                 let dir = URL(fileURLWithPath: a[1])
                 do {
                     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                    for f in box.x.files { _ = try AttachmentExport.write(f.data, name: f.name, to: dir) }
+                    let files = box.x.files
+                    if !files.isEmpty {
+                        let requested = files.map { dir.appendingPathComponent(AttachmentExport.fileName($0.name)) }
+                        let outputs = BatchExport.available(requested, suffix: { " (\($0))" })
+                        try BatchExport.write(outputs) { files[$0].data }
+                    }
                 } catch { fail("\(error)") }
             }
         case "--pdfa" where a.count >= 2:

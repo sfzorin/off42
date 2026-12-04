@@ -128,4 +128,5 @@
     <string name="marks_category">Kategori</string>
     <string name="save_as">Simpan sebagai</string>
     <string name="doc_stats">%1$s perkataan · %2$s aksara · %3$s perenggan</string>
+    <string name="sheet_empty_cell">Kosong</string>
 </resources>

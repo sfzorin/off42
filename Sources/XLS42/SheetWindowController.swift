@@ -1063,22 +1063,24 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     @objc func exportCSVAction(_ sender: Any?) {
         guard let window else { return }
         guard grid.commitEdit(move: nil) else { return }
-        let delimiter = NSPopUpButton(frame: .zero, pullsDown: false)
+        let panel = NSSavePanel()
+        let delimiter = SheetExportDelimiter(frame: .zero, pullsDown: false)
+        delimiter.panel = panel
         delimiter.addItems(withTitles: [L("Semicolon (;) — Excel with comma decimals"), L("Comma (,)"), L("Tab")])
-        delimiter.selectItem(at: NumberFormat.decimal == "," ? 0 : 1)
+        delimiter.selectItem(at: doc?.fileType.map(SpreadsheetFile.isTSV) == true ? 2 : (NumberFormat.decimal == "," ? 0 : 1))
+        delimiter.target = delimiter
+        delimiter.action = #selector(SheetExportDelimiter.updateFormat)
         let row = NSStackView(views: [NSTextField(labelWithString: L("Delimiter:")), delimiter])
         row.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 12, right: 20)
         row.frame.size = row.fittingSize
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = "\(sheet.name).csv"
+        panel.nameFieldStringValue = sheet.name + ".csv"
+        delimiter.updateFormat()
         panel.accessoryView = row
         let current = sheet
         let date1904 = doc?.workbook.date1904 ?? false
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
-            let d: Character = [";", ",", "\t"][max(0, delimiter.indexOfSelectedItem)]
-            do { try SheetExport.csv(current, delimiter: d, bom: true, date1904: date1904).write(to: url, options: .atomic) } catch { NSApp.presentError(error) }
+            do { try SheetExport.writeCSV(current, to: url, delimiter: delimiter.character, date1904: date1904) } catch { NSApp.presentError(error) }
         }
     }
 
@@ -1254,3 +1256,17 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 }
 
 extension SheetWindowController: PanelHiding {}
+
+private final class SheetExportDelimiter: NSPopUpButton {
+    weak var panel: NSSavePanel?
+    var character: Character { [";", ",", "\t"][indexOfSelectedItem] }
+
+    @objc func updateFormat() {
+        guard let panel else { return }
+        let name = panel.nameFieldStringValue as NSString
+        let stem = ["csv", "tsv"].contains(name.pathExtension.lowercased()) ? name.deletingPathExtension : name as String
+        let tab = character == "\t"
+        panel.allowedContentTypes = [tab ? .tabSeparatedText : .commaSeparatedText]
+        panel.nameFieldStringValue = stem + (tab ? ".tsv" : ".csv")
+    }
+}

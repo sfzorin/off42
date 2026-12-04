@@ -1,4 +1,5 @@
 import AppKit
+import Kit42
 import PDFKit
 import UniformTypeIdentifiers
 
@@ -40,12 +41,16 @@ enum PDFTools {
 
     // MARK: - Split and merge
 
-    /// One new document per group of page indices (pages copied, annotations included).
-    static func split(_ pdf: PDFDocument, groups: [[Int]]) -> [PDFDocument] {
-        groups.map { group in
+    static func writeParts(_ source: PDFDocument, groups: [[Int]], to urls: [URL]) throws {
+        guard groups.count == urls.count else { throw CocoaError(.fileWriteInvalidFileName) }
+        try BatchExport.write(urls) { index in
             let part = PDFDocument()
-            for i in group { if let p = pdf.page(at: i)?.copy() as? PDFPage { part.insert(p, at: part.pageCount) } }
-            return part
+            for number in groups[index] {
+                guard let page = source.page(at: number)?.copy() as? PDFPage else { throw CocoaError(.fileReadCorruptFile) }
+                part.insert(page, at: part.pageCount)
+            }
+            guard let data = part.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+            return AcroFormFixer.ensureFields(data)
         }
     }
 

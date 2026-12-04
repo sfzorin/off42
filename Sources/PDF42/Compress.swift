@@ -33,112 +33,192 @@ enum PDFCompressor {
             ]]],
             "FilterType": 1, "Name": "PDF42 \(level.dpi) dpi",
         ]
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("PDF42-\(level.dpi).qfilter")
-        guard (plist as NSDictionary).write(to: url, atomically: true) else { return nil }
-        return QuartzFilter(url: url)
+        return QuartzFilter(properties: plist)
     }
 
-    /// Compressed PDF data, or nil when it would not be smaller than `original`.
-    static func compress(_ doc: PDFDocument, level: Level, original: Int) -> Data? {
-        guard let filter = filter(level) else { return nil }
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("PDF42-\(UUID().uuidString).pdf")
+    /// A successful encode can produce no reduction. A failed encode must be reported to the caller.
+    static func compress(_ doc: PDFDocument, level: Level, original: Int,
+                         temporaryDirectory: URL = FileManager.default.temporaryDirectory) throws -> Data? {
+        guard let filter = filter(level) else { throw CocoaError(.fileWriteUnknown) }
+        let out = temporaryDirectory.appendingPathComponent("PDF42-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: out) }
-        guard doc.write(to: out, withOptions: [PDFDocumentWriteOption(rawValue: "QuartzFilter"): filter]),
-              let raw = try? Data(contentsOf: out), !raw.isEmpty else { return nil }
-        let data = AcroFormFixer.ensureFields(raw)   // form fields stay fillable elsewhere, as when saving
+        guard doc.write(to: out, withOptions: [PDFDocumentWriteOption(rawValue: "QuartzFilter"): filter]) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: out])
+        }
+        let raw = try Data(contentsOf: out)
+        guard !raw.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        let data = AcroFormFixer.ensureFields(raw)
         return data.count < original ? data : nil
     }
 
     static func sizeText(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
 }
 
-extension EditorWindowController {
-    /// Size of the document as it is now: the file on disk if unchanged, else what saving would write.
-    private var currentDocumentSize: Int {
-        if let doc = pdfDoc, !doc.isDocumentEdited, let url = doc.fileURL,
-           let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize { return size }
-        return pdf?.dataRepresentation()?.count ?? 0
+struct CompressedPDF {
+    let bytes: Data
+    let document: PDFDocument
+    let extras: DocumentExtras
+
+    init(_ bytes: Data) throws {
+        guard let document = PDFDocument(data: bytes) else { throw CocoaError(.fileReadCorruptFile) }
+        self.bytes = bytes
+        self.document = document
+        self.extras = DocumentExtras.read(bytes, pdf: document)
     }
+}
 
-    @objc func reduceSizeAction(_ sender: Any?) {
-        guard let pdf, let window else { return }
-        prepareForSave()
-        guard let doc = pdfDoc else { return }
-        let snapshotData: Data
-        do { snapshotData = try doc.data(ofType: "com.adobe.pdf") } catch { presentError(error); return }
-        guard let snapshot = PDFDocument(data: snapshotData) else { return }
-        let original = currentDocumentSize
-        let revision = doc.revision
-        let extras = DocumentExtras.read(snapshotData, pdf: snapshot)
+/// Only the worker writing a particular level touches its PDFKit document. The UI reads
+/// completed results on the main thread and remains cancellable while Quartz is writing.
+final class CompressionDialog: NSObject {
+    typealias Estimate = (PDFCompressor.Level, Operation) throws -> CompressedPDF?
+    private let estimate: Estimate
+    private let original: Int
+    let alert = NSAlert()
+    let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 330, height: 26), pullsDown: false)
+    private let workers = OperationQueue()
+    private var requested = Set<PDFCompressor.Level>()
+    private var results: [PDFCompressor.Level: Result<CompressedPDF?, Error>] = [:]
+    private var active = true
 
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 330, height: 26), pullsDown: false)
+    init(original: Int, signed: Bool, estimate: @escaping Estimate) {
+        self.original = original
+        self.estimate = estimate
+        super.init()
+        workers.qualityOfService = .userInitiated
         popup.addItems(withTitles: PDFCompressor.Level.allCases.map(\.title))
         popup.selectItem(at: PDFCompressor.Level.balanced.rawValue)
-        let alert = NSAlert()
+        popup.target = self
+        popup.action = #selector(selectionChanged)
         alert.messageText = L("Reduce File Size")
-        var info = L("Now: %@. Pictures are made smaller; text stays sharp and searchable.", PDFCompressor.sizeText(original))
-        if pdf.dataRepresentation().map({ $0.range(of: Data("/ByteRange".utf8)) != nil }) == true {
-            info += "\n" + L("The digital signature will be removed from the compressed file.")
-        }
-        alert.informativeText = info
+        alert.informativeText = L("Now: %@. Pictures are made smaller; text stays sharp and searchable.", PDFCompressor.sizeText(original))
+        if signed { alert.informativeText += "\n" + L("The digital signature will be removed from the compressed file.") }
         alert.accessoryView = popup
         alert.addButton(withTitle: L("Save Copy…"))
         alert.addButton(withTitle: L("Compress This Document"))
         alert.addButton(withTitle: L("Cancel"))
+    }
 
-        // Estimate every level in the background and show the result next to it.
-        var results: [PDFCompressor.Level: Data?] = [:]   // touched only on `queue`
-        let queue = DispatchQueue(label: "pdf42.compress", qos: .userInitiated)
-        for level in PDFCompressor.Level.allCases {
-            popup.item(at: level.rawValue)?.title = level.title + " — " + L("estimating…")
-            queue.async {
-                let compressed = PDFCompressor.compress(snapshot, level: level, original: original)
-                let data = compressed.map { DocumentWriter.apply($0, extras: extras, pdf: snapshot) }
-                results[level] = data.flatMap { $0.count < original ? $0 : nil }
-                DispatchQueue.main.async {
-                    let text: String
-                    if let data {
-                        let saved = 100 - Int((Double(data.count) / Double(max(1, original)) * 100).rounded())
-                        text = "\(PDFCompressor.sizeText(data.count)) (−\(saved)%)"
-                    } else {
-                        text = L("no gain")
-                    }
-                    popup.item(at: level.rawValue)?.title = level.title + " — " + text
-                }
-            }
-        }
+    private var selected: PDFCompressor.Level { PDFCompressor.Level(rawValue: popup.indexOfSelectedItem)! }
 
+    func present(for window: NSWindow, completion: @escaping (NSApplication.ModalResponse, Result<CompressedPDF?, Error>) -> Void) {
+        NotificationCenter.default.addObserver(self, selector: #selector(cancel), name: NSWindow.willCloseNotification, object: window)
+        selectionChanged()
         alert.beginSheetModal(for: window) { [self] response in
-            guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn,
-                  let level = PDFCompressor.Level(rawValue: popup.indexOfSelectedItem) else { return }
+            let result = results[selected]
+            let accepted = active && (response == .alertFirstButtonReturn || response == .alertSecondButtonReturn)
+            cancel()
+            if accepted, let result { completion(response, result) }
+        }
+    }
+
+    @objc private func cancel() {
+        active = false
+        workers.cancelAllOperations()
+        results.removeAll()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc func selectionChanged() {
+        let ready = results[selected] != nil
+        alert.buttons[0].isEnabled = ready
+        alert.buttons[1].isEnabled = ready
+        request(selected)
+    }
+
+    private func request(_ level: PDFCompressor.Level) {
+        guard active, requested.insert(level).inserted else { return }
+        popup.item(at: level.rawValue)?.title = level.title + " — " + L("estimating…")
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [weak self, weak operation, estimate] in
+            guard let operation, !operation.isCancelled else { return }
+            let result = Result { try autoreleasepool { try estimate(level, operation) } }
+            guard !operation.isCancelled else { return }
+            DispatchQueue.main.async { [weak self] in self?.didEstimate(level, result) }
+        }
+        workers.addOperation(operation)
+    }
+
+    private func didEstimate(_ level: PDFCompressor.Level, _ result: Result<CompressedPDF?, Error>) {
+        guard active else { return }
+        results[level] = result
+        let text: String
+        switch result {
+        case .success(.some(let copy)):
+            let data = copy.bytes
+            let saved = 100 - Int((Double(data.count) / Double(max(1, original)) * 100).rounded())
+            text = "\(PDFCompressor.sizeText(data.count)) (−\(saved)%)"
+        case .success(.none): text = L("no gain")
+        case .failure(let error): text = error.localizedDescription
+        }
+        popup.item(at: level.rawValue)?.title = level.title + " — " + text
+        selectionChanged()
+        // Estimate other choices one by one. Selecting a level starts it immediately.
+        if let next = PDFCompressor.Level.allCases.first(where: { !requested.contains($0) }) { request(next) }
+    }
+}
+
+extension EditorWindowController {
+    @objc func reduceSizeAction(_ sender: Any?) {
+        guard let doc = pdfDoc, let pdf, let window else { return }
+        prepareForSave()
+        // Untouched file bytes already form an immutable snapshot. User overlays and in-place
+        // editors must use the normal save path, which bakes redactions and pending changes.
+        let originalBytes = !doc.isDocumentEdited && !pdf.isEncrypted && !doc.keepCompareHighlights
+            && doc.extras.dirty.isEmpty && doc.undoManager?.canUndo != true ? doc.originalData : nil
+        let bytes: Data
+        do { bytes = try originalBytes ?? doc.data(ofType: "com.adobe.pdf") } catch { presentError(error); return }
+        let original = bytes.count
+        let revision = doc.revision
+        let dialog = CompressionDialog(original: original, signed: !doc.signatures.isEmpty) { level, operation in
+            guard var snapshot = PDFDocument(data: bytes) else { throw CocoaError(.fileReadCorruptFile) }
+            // Whiteout annotations may already be present in an opened file. Preserve Save's
+            // redaction semantics when working directly from that file's bytes.
+            if originalBytes != nil, (0..<snapshot.pageCount).contains(where: {
+                snapshot.page(at: $0)?.annotations.contains(where: \.isWhiteout) == true
+            }) {
+                guard let baked = PageOverlay.bakedData(snapshot), let redacted = PDFDocument(data: baked) else { throw CocoaError(.fileWriteUnknown) }
+                snapshot = redacted
+            }
+            guard !operation.isCancelled else { throw CocoaError(.userCancelled) }
+            guard let compressed = try PDFCompressor.compress(snapshot, level: level, original: original) else { return nil }
+            guard !operation.isCancelled else { throw CocoaError(.userCancelled) }
+            let data = DocumentWriter.apply(compressed, extras: DocumentExtras.read(bytes, pdf: snapshot), pdf: snapshot)
+            return data.count < original && !operation.isCancelled ? try CompressedPDF(data) : nil
+        }
+        func stillCurrent() -> Bool {
             guard pdfDoc === doc, self.pdf === pdf, doc.revision == revision, !pdfView.hasPendingTextEdit else {
-                presentError(NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
-                return
+                banner.show(.warning, L("The document changed. Run Reduce File Size again."))
+                return false
             }
-            // Waits for the chosen level if it is still being estimated.
-            let ready = queue.sync { results[level] }
-            guard let data = ready ?? nil else {
-                let a = NSAlert()
-                a.messageText = L("The file is already compact")
-                a.informativeText = L("Compression would not make it smaller. Try a lower quality level.")
-                a.beginSheetModal(for: window)
+            return true
+        }
+        dialog.present(for: window) { [self] response, result in
+            guard stillCurrent() else { return }
+            let copy: CompressedPDF
+            switch result {
+            case .failure(let error): presentError(error); return
+            case .success(.none):
+                let message = NSAlert()
+                message.messageText = L("The file is already compact")
+                message.informativeText = L("Compression would not make it smaller. Try a lower quality level.")
+                message.beginSheetModal(for: window)
                 return
+            case .success(.some(let compressed)): copy = compressed
             }
-            let summary = L("%@ → %@", PDFCompressor.sizeText(original), PDFCompressor.sizeText(data.count))
+            let summary = L("%@ → %@", PDFCompressor.sizeText(original), PDFCompressor.sizeText(copy.bytes.count))
             if response == .alertSecondButtonReturn {
-                guard let compressed = PDFDocument(data: data) else { return }
-                applyCompressedDocument(compressed, extras: DocumentExtras.read(data, pdf: compressed))
+                applyCompressedDocument(copy.document, extras: copy.extras)
                 banner.show(.success, L("Compressed: %@. Save to keep the change.", summary))
                 return
             }
             let panel = NSSavePanel()
             panel.allowedContentTypes = [.pdf]
-            let base = pdfDoc?.fileURL?.deletingPathExtension().lastPathComponent ?? pdfDoc?.displayName ?? L("Document")
+            let base = doc.fileURL?.deletingPathExtension().lastPathComponent ?? doc.displayName ?? L("Document")
             panel.nameFieldStringValue = L("%@ (compressed).pdf", base)
             panel.beginSheetModal(for: window) { r in
-                guard r == .OK, let url = panel.url else { return }
+                guard r == .OK, let url = panel.url, stillCurrent() else { return }
                 do {
-                    try data.write(to: url, options: .atomic)
+                    try copy.bytes.write(to: url, options: .atomic)
                     self.banner.show(.success, L("Saved: %@", summary))
                 } catch { self.presentError(error) }
             }

@@ -139,7 +139,7 @@ extension ScanWindowController {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var save = SaveOptions(); save.format = .pdf; save.ocr = false; save.compression = .balanced
-            let outputs = try Exporter.write([color.exportPage], folder: folder, baseName: "stamped", options: save, replaceExisting: true)
+            let outputs = try Exporter.write([color.exportPage], folder: folder, baseName: "stamped", options: save, explicitFile: folder.appendingPathComponent("stamped." + save.format.ext))
             if let url = outputs.first, let pdf = PDFDocument(url: url), let pdfPage = pdf.page(at: 0) {
                 let box = pdfPage.bounds(for: .mediaBox)
                 let rendered = pdfPage.thumbnail(of: NSSize(width: 400, height: 400 * box.height / box.width), for: .mediaBox)

@@ -260,6 +260,10 @@ pub trait App {
     fn file_actions(&self) -> &'static [FileAction] {
         &[]
     }
+    /// A batch uses the chosen stem to create numbered outputs; the chosen path is not itself written.
+    fn file_action_uses_prefix(&self, _id: u16) -> bool {
+        false
+    }
     fn supports_production(&self) -> bool {
         false
     }
@@ -522,6 +526,10 @@ pub trait App {
     }
     fn can_save(&self) -> bool {
         true
+    }
+    /// Whether the selected item has a raster preview. Image editors can answer without rendering it.
+    fn has_image(&self) -> bool {
+        self.image().is_some()
     }
     fn image(&self) -> Option<(u32, u32, Vec<u8>)> {
         None

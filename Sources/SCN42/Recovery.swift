@@ -90,13 +90,9 @@ extension AppDelegate {
     /// After an unexpected quit: offers the unsaved scans of the previous run, then restores or discards them.
     func offerRecovery(into first: ScanWindowController?) {
         guard let journal = ScanRecovery.journal else { return }
-        let (records, damaged) = journal.scan()
-        journal.discard(damaged)
-        guard !records.isEmpty else { return }
-        let restore = RecoveryJournal.askToRestore(appName: "SCN42", titles: records.map(\.payload.title))
         var target = first?.doc.isEmpty == true ? first : nil
-        for record in records {
-            guard restore, let pages = try? ScanRecovery.decode(record.payload) else { journal.clear(id: record.id); continue }
+        journal.offerRecovery(appName: "SCN42") { record in
+            let pages = try ScanRecovery.decode(record.payload)
             let w = target ?? newWindow()
             target = nil
             w.adoptRecovered(pages, recordID: record.id)

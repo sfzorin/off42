@@ -79,7 +79,7 @@
     "type": "function",
     "function": {
       "name": "replace_text",
-      "description": "Replace text. With id and find: replace every exact, case-sensitive occurrence of find in that paragraph. With find only: replace it in the whole document. With id only: replace the paragraph's entire text (use for rewriting or translating a paragraph). Formatting of the replaced text is kept where possible.",
+      "description": "Replace text within one line. With id and find: replace every exact, case-sensitive occurrence of find in that paragraph. With find only: replace it in the whole document. With id only: replace the paragraph's entire text. Use insert_paragraphs for additional lines. Formatting of the replaced text is kept where possible.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -96,7 +96,7 @@
     "type": "function",
     "function": {
       "name": "insert_paragraphs",
-      "description": "Insert new paragraphs after the paragraph with id after_id (0 inserts at the beginning of the document). Returns the new ids.",
+      "description": "Insert new paragraphs after the paragraph with id after_id (0 inserts at the beginning of the document). For a poem or other multiline text, pass one item per line, each with text and style (use normal for ordinary text). Returns the new ids.",
       "parameters": {
         "type": "object",
         "properties": {

@@ -7,7 +7,16 @@ import UniformTypeIdentifiers
 final class PDFDoc: NSDocument {
     var pdf: PDFDocument
     /// File bytes as read; needed to verify signatures and to add further signatures incrementally.
-    private(set) var originalData: Data?
+    private(set) var originalData: Data? {
+        didSet { cachedRasterCopyLimit = nil }
+    }
+    private var cachedRasterCopyLimit: Int?
+    var sourceRasterCopyLimit: Int {
+        if let cachedRasterCopyLimit { return cachedRasterCopyLimit }
+        let limit = originalData.flatMap(PDFFileStructure.rasterCopyLimit) ?? 150
+        cachedRasterCopyLimit = limit
+        return limit
+    }
     private(set) var signatures: [SignatureInfo] = []
     /// Save the "Compare With…" highlights into the file (off: they are only shown).
     var keepCompareHighlights = false
@@ -133,6 +142,30 @@ final class PDFDoc: NSDocument {
 
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
         let bytes = try data(ofType: "com.adobe.pdf")
-        return try ProductionPrint.operation(pdfData: bytes, printInfo: printInfo, autoFit: true)
+        return try printOperation(for: bytes, settings: printSettings)
+    }
+
+    func printOperation(for bytes: Data, settings: [NSPrintInfo.AttributeKey: Any] = [:]) throws -> NSPrintOperation {
+        // Keep the document's printer-specific PM settings. Reconstructing NSPrintInfo from
+        // dictionary() would retain only its AppKit attributes and discard the driver ticket.
+        let info: NSPrintInfo
+        if settings.isEmpty {
+            info = printInfo // ProductionPrint makes the operation's private copy.
+        } else {
+            info = printInfo.copy() as! NSPrintInfo
+            info.dictionary().addEntries(from: settings)
+            for (key, value) in settings {
+                let driverKey = key.rawValue.replacingOccurrences(of: ".", with: "_")
+                // IPP/PPD colour keys and PrintCore settings belong in the printer ticket.
+                if driverKey == "print-color-mode" || driverKey == "ColorModel" ||
+                    driverKey.hasPrefix("com_apple_print_") || info.printSettings[driverKey] != nil {
+                    info.printSettings[driverKey] = value
+                }
+            }
+        }
+        let operation = try ProductionPrint.operation(pdfData: bytes, printInfo: info, autoFit: true)
+        operation.jobTitle = displayName
+        operation.printPanel.options.insert(.showsCopies)
+        return operation
     }
 }

@@ -35,7 +35,12 @@ function spawn(onProgress: (progress: Progress) => void): Promise<string> {
 
 /** Starts the worker and resolves to the engine version once the wasm module is compiled. */
 export function startEngine(onProgress: (progress: Progress) => void): Promise<string> {
-  started = spawn(onProgress);
+  try {
+    worker?.terminate();
+    started = spawn(onProgress);
+  } catch (error) {
+    started = Promise.reject(error);
+  }
   return started;
 }
 

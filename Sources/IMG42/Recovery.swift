@@ -157,15 +157,11 @@ extension AppDelegate {
     /// After an unexpected quit: offers the unsaved images of the previous run, then restores or discards them.
     func offerRecovery() {
         guard let journal = ImageRecovery.journal else { return }
-        let (records, damaged) = journal.scan()
-        journal.discard(damaged)
-        guard !records.isEmpty else { return }
-        let restore = RecoveryJournal.askToRestore(appName: "IMG42", titles: records.map(\.payload.title))
-        for record in records {
-            guard restore, let restored = try? ImageRecovery.decode(record.payload) else { journal.clear(id: record.id); continue }
+        journal.offerRecovery(appName: "IMG42") { record in
+            let restored = try ImageRecovery.decode(record.payload)
             var target = restored
             if !FileManager.default.fileExists(atPath: restored.url.path) {
-                guard let copy = try? ImageRecovery.materialize(restored, in: journal) else { continue }
+                let copy = try ImageRecovery.materialize(restored, in: journal)
                 target.url = copy; target.page = 0
             }
             openRecovered(target, recordID: record.id)

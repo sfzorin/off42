@@ -131,4 +131,5 @@
     <string name="marks_category">Category</string>
     <string name="save_as">Save as</string>
     <string name="doc_stats">%1$s words · %2$s characters · %3$s paragraphs</string>
+    <string name="sheet_empty_cell">Empty</string>
 </resources>

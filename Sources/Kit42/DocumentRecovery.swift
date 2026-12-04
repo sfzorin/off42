@@ -178,15 +178,46 @@ public final class RecoveryJournal {
 
     // MARK: Launch prompt
 
-    /// Asks whether to restore `count` unsaved sessions after an unexpected quit. true = Restore, false = Discard.
+    /// Keeps every unreadable record on disk and lets the other records open independently.
+    public func offerRecovery(appName: String, restore: (RecoveryRecord) throws -> Void) {
+        let (records, damaged) = scan()
+        var kept = damaged.map { (name: $0.lastPathComponent, url: $0) }
+        if !records.isEmpty {
+            switch Self.recoveryChoice(appName: appName, titles: records.map(\.payload.title)) {
+            case .alertFirstButtonReturn:
+                for record in records {
+                    do { try restore(record) }
+                    catch { kept.append((record.payload.title, record.file)) }
+                }
+            case .alertThirdButtonReturn:
+                for record in records { clear(id: record.id) }
+            default: break
+            }
+        }
+        guard !kept.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = L("These recovery files could not be opened. Their copies are still on disk.")
+        alert.informativeText = kept.map(\.name).joined(separator: "\n")
+        alert.addButton(withTitle: L("OK"))
+        alert.addButton(withTitle: L("Show in Finder"))
+        if alert.runModal() == .alertSecondButtonReturn {
+            NSWorkspace.shared.activateFileViewerSelecting(kept.map(\.url))
+        }
+    }
+
     public static func askToRestore(appName: String, titles: [String]) -> Bool {
+        recoveryChoice(appName: appName, titles: titles, allowsCancel: false) == .alertFirstButtonReturn
+    }
+
+    private static func recoveryChoice(appName: String, titles: [String], allowsCancel: Bool = true) -> NSApplication.ModalResponse {
         let alert = NSAlert()
         alert.messageText = L("%@ quit while you had unsaved changes. Restore them?", appName)
         let list = titles.prefix(8).map { "• " + $0 }.joined(separator: "\n") + (titles.count > 8 ? "\n…" : "")
         alert.informativeText = L("Recovered work opens as unsaved. If you discard it, it cannot be recovered later.") + "\n\n" + list
         alert.addButton(withTitle: L("Restore"))
+        if allowsCancel { alert.addButton(withTitle: L("Cancel")) }
         alert.addButton(withTitle: L("Discard"))
-        return alert.runModal() == .alertFirstButtonReturn
+        return alert.runModal()
     }
 }
 

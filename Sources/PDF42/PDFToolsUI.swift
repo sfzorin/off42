@@ -301,14 +301,10 @@ extension EditorWindowController {
             guard response == .OK, let dir = panel.url else { return }
             prepareForSave()
             let base = pdfDoc?.fileURL?.deletingPathExtension().lastPathComponent ?? pdfDoc?.displayName ?? L("Document")
-            let source: PDFDocument
-            do { source = try exportSnapshot() } catch { presentError(error); return }
-            var written: [URL] = []
-            for (group, part) in zip(groups, PDFTools.split(source, groups: groups)) {
-                let url = dir.appendingPathComponent(PDFTools.partName(base, group))
-                guard let data = part.dataRepresentation().map(AcroFormFixer.ensureFields) else { continue }
-                do { try data.write(to: url, options: .atomic); written.append(url) } catch { presentError(error); return }
-            }
+            let requested = groups.map { dir.appendingPathComponent(PDFTools.partName(base, $0)) }
+            guard let written = BatchExport.chooseDestinations(requested) else { return }
+            do { try PDFTools.writeParts(exportSnapshot(), groups: groups, to: written) }
+            catch { presentError(error); return }
             banner.show(.success, L("Saved %d files", written.count))
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.updateSignatureBanner() }
             NSWorkspace.shared.activateFileViewerSelecting(written)

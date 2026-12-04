@@ -160,19 +160,23 @@ fn commands(app: &dyn App) -> Vec<(u16, String)> {
 
 /// Open synchronously, waiting for apps that prepare documents on a worker.
 pub fn open_blocking(app: &mut dyn App, path: &Path) -> Result<(), String> {
+    open_document(app, path, false).map(|_| ())
+}
+
+fn open_document(app: &mut dyn App, path: &Path, track_identity: bool) -> Result<Option<FileIdentity>, String> {
     if !path.exists() {
         return Err(format!("{}: file not found", path.display()));
     }
     if app.opens_as_import(path) {
-        return app.import_open(path);
+        return app.import_open(path).map(|_| None);
     }
-    if !app.open_is_add() && app.begin_async_open(path)? {
+    let identity = if !app.open_is_add() && app.begin_async_open(path)? {
         let deadline = Instant::now() + Duration::from_secs(300);
         loop {
             if let Some(result) = app.take_async_open_result() {
-                result?;
+                let identity = result?;
                 app.commit_async_open()?;
-                break;
+                break Some(identity);
             }
             if app.take_async_open_password_request().is_some() {
                 app.cancel_async_open();
@@ -185,10 +189,16 @@ pub fn open_blocking(app: &mut dyn App, path: &Path) -> Result<(), String> {
             std::thread::sleep(Duration::from_millis(10));
         }
     } else {
+        let identity = if track_identity && !app.open_is_add() {
+            Some(FileIdentity::read(path).map_err(|error| error.to_string())?)
+        } else {
+            None
+        };
         app.open(path)?;
-    }
+        identity
+    };
     finish_background(app);
-    Ok(())
+    Ok(identity)
 }
 
 /// Run an import/export command, accepting the default values of any settings prompt.
@@ -227,35 +237,48 @@ fn extension(path: &Path) -> String {
 
 /// Save through the same snapshot formats the Windows Save As dialog offers.
 pub fn save_as(app: &mut dyn App, path: &Path) -> Result<(), String> {
+    let expected = existing_identity(path)?;
+    save_to_version(app, path, expected.as_ref(), false).map(|_| ())
+}
+
+fn existing_identity(path: &Path) -> Result<Option<FileIdentity>, String> {
+    match FileIdentity::read(path) {
+        Ok(identity) => Ok(Some(identity)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn save_to_version(app: &mut dyn App, path: &Path, expected: Option<&FileIdentity>, is_current: bool) -> Result<Option<FileIdentity>, String> {
     let ext = extension(path);
     let format = app
         .save_formats()
         .into_iter()
         .find(|f| f.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)));
     if let Some(format) = format {
-        if let Some((revision, bundle)) = app.save_bundle_to(format.id, path, false)? {
-            let expected = if path.exists() {
-                Some(FileIdentity::read(path).map_err(|e| e.to_string())?)
-            } else {
-                None
-            };
-            publish_bundle(path, &bundle, expected.as_ref()).map_err(|e| e.to_string())?;
+        if let Some((revision, bundle)) = app.save_bundle_to(format.id, path, is_current)? {
+            let identity = publish_bundle(path, &bundle, expected).map_err(|e| e.to_string())?;
             app.saved_snapshot(revision);
-            return Ok(());
+            return Ok(Some(identity));
         }
     }
-    if ext == app.extension().to_ascii_lowercase() {
-        return app.save(path);
+    if existing_identity(path)?.as_ref() != expected {
+        return Err(suite42_app::localization::text("The file has changed on disk."));
     }
-    if let Some(action) = app
+    if ext == app.extension().to_ascii_lowercase() {
+        app.save(path)?;
+    } else if let Some(action) = app
         .file_actions()
         .iter()
         .find(|a| a.save && a.extension.eq_ignore_ascii_case(&ext))
         .copied()
     {
-        return run_file_action(app, action.id, path);
+        run_file_action(app, action.id, path)?;
+        return Ok(None);
+    } else {
+        return Err(format!("{} cannot save .{ext} files", app.name()));
     }
-    Err(format!("{} cannot save .{ext} files", app.name()))
+    FileIdentity::read(path).map(Some).map_err(|error| error.to_string())
 }
 
 fn gui(app: Box<dyn App>, file: Option<PathBuf>) -> Result<(), String> {

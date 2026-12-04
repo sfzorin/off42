@@ -1558,6 +1558,9 @@ impl suite42_app::App for Ppt {
             pattern: "*.pdf",
         }]
     }
+    fn file_action_uses_prefix(&self, id: u16) -> bool {
+        id == slide_images::COMMAND
+    }
     fn file_input_request(&self, id: u16) -> Option<suite42_app::InputRequest> {
         match id {
             76 => Some(suite42_app::InputRequest {

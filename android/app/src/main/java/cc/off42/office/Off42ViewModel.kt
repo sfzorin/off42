@@ -1,8 +1,11 @@
 package cc.off42.office
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.provider.OpenableColumns
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cc.off42.mobile.FileKind
@@ -14,6 +17,12 @@ import cc.off42.mobile.mimeType
 import cc.off42.mobile.presentationConvert
 import cc.off42.mobile.spreadsheetConvert
 import cc.off42.mobile.spreadsheetValuesCsv
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,11 +51,9 @@ fun Section.fileKind(): FileKind? = when (this) {
     else -> null
 }
 
-/** Bytes waiting for the user to pick a destination (ACTION_CREATE_DOCUMENT). */
-data class PendingOutput(val name: String, val mimeType: String, val bytes: ByteArray, val source: OpenedFile? = null) {
-    override fun equals(other: Any?) = other is PendingOutput && other.name == name && other.bytes.contentEquals(bytes)
-    override fun hashCode() = name.hashCode()
-}
+/** The private staged file and the current system picker request. */
+data class PendingOutput(val id: String, val name: String, val mimeType: String, val request: String = id,
+                         val fileId: Long? = null, val version: String? = null)
 
 /** A document conversion that would drop package parts, waiting for the user's consent. */
 data class ConversionQuestion(val fileId: Long, val to: String, val error: String)
@@ -63,7 +70,7 @@ data class UiState(
     val editingId: Long? = null,
     val editIndex: Int = 0,
     val editAddress: String = "A1",
-    val savedBytes: Map<Long, ByteArray> = emptyMap(),
+    val savedVersions: Map<Long, String> = emptyMap(),
     val closing: OpenedFile? = null,
     val previous: Map<Long, OpenedFile> = emptyMap(),
     val following: Map<Long, OpenedFile> = emptyMap(),
@@ -74,24 +81,60 @@ data class UiState(
     fun selectedFile(kind: FileKind): OpenedFile? = selected[kind]?.let { id -> files.firstOrNull { it.id == id } }
 }
 
-class Off42ViewModel(application: Application) : AndroidViewModel(application) {
-    private val _state = MutableStateFlow(UiState())
+class Off42ViewModel(application: Application, private val savedState: SavedStateHandle) : AndroidViewModel(application) {
+    private val restored = savedState.get<Bundle>("output")?.let {
+        PendingOutput(it.getString("id")!!, it.getString("name")!!, it.getString("mime")!!, it.getString("request")!!,
+            it.getLong("fileId").takeIf { id -> id != 0L }, it.getString("version"))
+    }
+    private val _state = MutableStateFlow(UiState(pendingOutput = restored, busy = savedState.contains("documentSession"),
+        section = savedState.get<String>("section")?.let(Section::valueOf) ?: Section.DOCUMENTS,
+        selected = FileKind.entries.mapNotNull { kind -> savedState.get<Long>("selected-$kind")?.let { kind to it } }.toMap()))
+    private var staging = false
+    private var writing = false
     val state: StateFlow<UiState> = _state.asStateFlow()
-    private var nextId = 1L
+    internal var labelSheet: cc.off42.office.ui.GeneratedLabelSheet? = null
+    private var nextId = System.currentTimeMillis()
 
     private val app get() = getApplication<Application>()
 
-    fun show(section: Section) = _state.update { it.copy(section = section) }
+    private val session = savedState.get<String>("documentSession") ?: UUID.randomUUID().toString().also { savedState["documentSession"] = it }
+    private val drafts = DocumentDrafts(File(app.noBackupFilesDir, "document-sessions/$session"))
+    private val changes = Mutex()
+    private val restore = viewModelScope.launch {
+        var failure: Exception? = null
+        val opened = withContext(Dispatchers.IO) { drafts.read { failure = it } }
+        if (opened.isNotEmpty()) {
+            nextId = maxOf(nextId, opened.maxOf { it.file.id } + 1)
+            _state.update { state -> opened.fold(state) { current, draft -> current.withDraft(draft) } }
+        }
+        busy(false)
+        failure?.let { notify(app.getString(R.string.file_unreadable) + " " + it.localizedMessage, true) }
+    }
 
-    fun select(kind: FileKind, id: Long?) = _state.update {
-        it.copy(selected = if (id == null) it.selected - kind else it.selected + (kind to id))
+    init {
+        if (restored != null) savedState.get<String>("outputDestination")?.let { writePending(Uri.parse(it)) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        CoroutineScope(Dispatchers.IO).launch { changes.withLock { drafts.clear() } }
+    }
+
+    fun show(section: Section) {
+        savedState["section"] = section.name
+        _state.update { it.copy(section = section) }
+    }
+
+    fun select(kind: FileKind, id: Long?) {
+        savedState["selected-$kind"] = id
+        _state.update { it.copy(selected = if (id == null) it.selected - kind else it.selected + (kind to id)) }
     }
 
     fun edit(id: Long?, index: Int = 0, address: String = "A1") =
         _state.update { it.copy(editingId = id, editIndex = index, editAddress = address) }
 
     fun requestClose(file: OpenedFile) {
-        if (_state.value.savedBytes[file.id] === file.bytes) close(file)
+        if (_state.value.savedVersions[file.id] == file.version) close(file)
         else _state.update { it.copy(closing = file) }
     }
 
@@ -108,7 +151,8 @@ class Off42ViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val bytes = engine { officeBlank(kind) }
                 openBytes(app.getString(label) + "." + extension, null, bytes)?.let { edit(it.id) }
-            } catch (e: Off42Exception) { notify(e.message ?: e.toString(), true) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(e.message ?: e.toString(), true) }
         }
     }
 
@@ -148,25 +192,49 @@ class Off42ViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun replace(file: OpenedFile, updated: OpenedFile) {
+    private fun UiState.withDraft(draft: DocumentDraft): UiState {
+        val id = draft.file.id
+        return copy(files = if (files.any { it.id == id }) files.map { if (it.id == id) draft.file else it } else files + draft.file,
+            savedVersions = savedVersions + (id to draft.savedVersion),
+            previous = previous - id + listOfNotNull(draft.previous?.let { id to it }),
+            following = following - id + listOfNotNull(draft.following?.let { id to it }))
+    }
+
+    private suspend fun persist(draft: DocumentDraft) {
+        withContext(Dispatchers.IO) { drafts.write(draft) }
+        _state.update { it.withDraft(draft) }
+    }
+
+    private suspend fun replace(file: OpenedFile, updated: OpenedFile) {
         updated.error?.let { error(it) }
-        _state.update { s ->
-            if (s.files.none { it.id == file.id && it.bytes === file.bytes }) s
-            else s.copy(files = s.files.map { if (it.id == file.id) updated else it }, previous = s.previous + (file.id to file),
-                following = s.following - file.id, editingId = null)
+        changes.withLock {
+            val state = _state.value
+            if (state.files.none { it.id == file.id && it.version == file.version }) return
+            persist(DocumentDraft(updated, state.savedVersions.getValue(file.id), previous = file))
+            _state.update { it.copy(editingId = null) }
         }
     }
 
-    fun history(file: OpenedFile, undo: Boolean) = _state.update { s ->
-        val restored = (if (undo) s.previous else s.following)[file.id] ?: return@update s
-        s.copy(files = s.files.map { if (it.id == file.id) restored else it },
-            previous = if (undo) s.previous - file.id else s.previous + (file.id to file),
-            following = if (undo) s.following + (file.id to file) else s.following - file.id)
+    private fun change(action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try { changes.withLock { action() } }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(app.getString(R.string.file_unwritable) + " " + e.localizedMessage, true) }
+        }
     }
 
-    fun close(file: OpenedFile) = _state.update { s ->
-        s.copy(files = s.files.filterNot { it.id == file.id }, savedBytes = s.savedBytes - file.id, closing = null, previous = s.previous - file.id, following = s.following - file.id,
-            editingId = s.editingId.takeUnless { it == file.id }, selected = if (s.selected[file.kind] == file.id) s.selected - file.kind else s.selected)
+    fun history(file: OpenedFile, undo: Boolean) = change {
+        val s = _state.value
+        if (s.files.none { it.id == file.id && it.version == file.version }) return@change
+        val version = (if (undo) s.previous else s.following)[file.id] ?: return@change
+        persist(DocumentDraft(version, s.savedVersions.getValue(file.id), previous = file.takeUnless { undo }, following = file.takeIf { undo }))
+    }
+
+    fun close(file: OpenedFile) = change {
+        withContext(Dispatchers.IO) { drafts.remove(file.id) }
+        if (_state.value.selected[file.kind] == file.id) select(file.kind, null)
+        _state.update { s -> s.copy(files = s.files.filterNot { it.id == file.id }, savedVersions = s.savedVersions - file.id,
+            closing = null, previous = s.previous - file.id, following = s.following - file.id, editingId = s.editingId.takeUnless { it == file.id }) }
     }
 
     fun notify(text: String, error: Boolean = false) = _state.update { it.copy(notice = Notice(text, error)) }
@@ -206,10 +274,17 @@ class Off42ViewModel(application: Application) : AndroidViewModel(application) {
         }
         busy(true)
         try {
-            val id = nextId++
-            val file = engine { load(id, name, extension, kind, bytes) }
-            _state.update { it.copy(files = it.files + file, savedBytes = it.savedBytes + (id to bytes), selected = it.selected + (kind to id), section = sectionFor(kind)) }
-            return file
+            restore.join()
+            return withContext(Dispatchers.Main.immediate) {
+                changes.withLock {
+                    val id = nextId++
+                    val file = engine { load(id, name, extension, kind, bytes) }
+                    persist(DocumentDraft(file, file.version))
+                    select(kind, id)
+                    show(sectionFor(kind))
+                    file
+                }
+            }
         } finally {
             busy(false)
         }
@@ -261,28 +336,93 @@ class Off42ViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Asks for a destination for generated bytes. */
-    fun output(name: String, bytes: ByteArray, source: OpenedFile? = null) = _state.update {
-        it.copy(pendingOutput = PendingOutput(name, mimeType(name.substringAfterLast('.')), bytes, source))
-    }
+    private val outputDirectory get() = File(app.noBackupFilesDir, "pending-exports")
 
-    /** Writes the pending output to the destination the user picked (null: cancelled). */
-    fun writePending(uri: Uri?) {
-        val pending = _state.value.pendingOutput ?: return
-        _state.update { it.copy(pendingOutput = null) }
-        if (uri == null) return
+    /** Finish staging the bytes before opening the picker. Only the ticket goes into saved instance state. */
+    fun output(name: String, bytes: ByteArray, source: OpenedFile? = null) {
+        if (staging || _state.value.pendingOutput != null) return
+        staging = true
+        val item = PendingOutput(UUID.randomUUID().toString(), name, mimeType(name.substringAfterLast('.')),
+            fileId = source?.id, version = source?.version)
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(pending.bytes) }
-                        ?: throw java.io.IOException(app.getString(R.string.file_unwritable))
+                    val directory = outputDirectory
+                    directory.mkdirs()
+                    val expiry = System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L
+                    directory.listFiles()?.filter { it.lastModified() < expiry }?.forEach { it.delete() }
+                    val file = File(directory, item.id)
+                    try {
+                        file.outputStream().use { it.write(bytes) }
+                    } catch (e: Exception) {
+                        file.delete()
+                        throw e
+                    }
                 }
-                pending.source?.let { file -> _state.update { state ->
-                    if (state.files.any { it.id == file.id }) state.copy(savedBytes = state.savedBytes + (file.id to file.bytes)) else state
-                } }
-                notify(app.getString(R.string.saved, pending.name))
-            } catch (e: Exception) {
-                notify(e.message ?: e.toString(), error = true)
+                setPending(item)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(app.getString(R.string.file_unwritable) + " " + e.localizedMessage, true) }
+            finally { staging = false }
+        }
+    }
+
+    private fun setPending(item: PendingOutput?) {
+        savedState["output"] = item?.let {
+            Bundle().apply {
+                putString("id", it.id)
+                putString("name", it.name)
+                putString("mime", it.mimeType)
+                putString("request", it.request)
+                it.fileId?.let { id -> putLong("fileId", id) }
+                putString("version", it.version)
+            }
+        }
+        _state.update { it.copy(pendingOutput = item) }
+    }
+
+    /** Resumes with the staged bytes even when Android recreated the process while the picker was open. */
+    fun writePending(uri: Uri?) {
+        val pending = _state.value.pendingOutput ?: return
+        if (writing) return
+        writing = true
+        val file = File(outputDirectory, pending.id)
+        savedState["outputDestination"] = uri?.toString()
+        viewModelScope.launch {
+            try {
+                if (uri != null) {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                        } catch (_: SecurityException) { /* Some providers grant only temporary access. */ }
+                        file.inputStream().use { input ->
+                            app.contentResolver.openOutputStream(uri, "wt")?.use { out -> input.copyTo(out) }
+                                ?: throw java.io.IOException(app.getString(R.string.file_unwritable))
+                        }
+                    }
+                    restore.join()
+                    changes.withLock {
+                        val state = _state.value
+                        val source = state.files.find { it.id == pending.fileId }
+                        if (source != null && pending.version != null) {
+                            persist(DocumentDraft(source, pending.version, state.previous[source.id], state.following[source.id]))
+                        }
+                    }
+                    notify(app.getString(R.string.saved, pending.name))
+                }
+                savedState.remove<String>("outputDestination")
+                setPending(null)
+                withContext(Dispatchers.IO) { file.delete() }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                savedState.remove<String>("outputDestination")
+                notify(app.getString(R.string.file_unwritable) + " " + e.localizedMessage, true)
+                setPending(if (file.exists()) pending.copy(request = UUID.randomUUID().toString()) else null)
+            } finally {
+                if (uri != null) {
+                    try { app.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+                    catch (_: SecurityException) { /* Temporary grants expire with the activity. */ }
+                }
+                writing = false
             }
         }
     }

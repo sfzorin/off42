@@ -30,6 +30,7 @@ struct Notice: Identifiable, Equatable {
 @MainActor
 @Observable
 final class AppModel {
+    let labelSheet = LabelSheetDraft()
     var section: AppSection?
     var files: [OpenedFile] = []
     var selectedFile: [AppSection: Int] = [:]

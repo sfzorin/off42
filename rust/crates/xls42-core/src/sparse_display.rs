@@ -93,23 +93,24 @@ impl Workbook {
         cells.retain(|_, text| !text.is_empty());
         cells
     }
-    pub fn visible_rows_from_cells(&self, cells: &BTreeMap<(usize, usize), String>) -> Vec<usize> {
+    /// Hidden physical rows, including the rows excluded by the current filter.
+    pub fn hidden_rows_from_cells(&self, cells: &BTreeMap<(usize, usize), String>) -> std::collections::BTreeSet<usize> {
         let sheet = self.history.current().sheet();
-        let needle = sheet.filter.as_ref().map(|f| f.contains.to_lowercase());
-        (0..sheet.rows)
-            .filter(|r| {
-                !sheet.view.hidden_rows.contains(r)
-                    && sheet.filter.as_ref().is_none_or(|f| {
-                        *r <= f.range.top
-                            || *r > f.range.bottom
-                            || cells
-                                .get(&(*r, f.column))
-                                .map_or("", String::as_str)
-                                .to_lowercase()
-                                .contains(needle.as_ref().unwrap())
-                    })
-            })
-            .collect()
+        let mut hidden = sheet.view.hidden_rows.clone();
+        if let Some(filter) = &sheet.filter {
+            let needle = filter.contains.to_lowercase();
+            for r in filter.range.top + 1..=filter.range.bottom {
+                if !cells.get(&(r, filter.column)).map_or("", String::as_str).to_lowercase().contains(&needle) {
+                    hidden.insert(r);
+                }
+            }
+        }
+        hidden
+    }
+
+    pub fn visible_rows_from_cells(&self, cells: &BTreeMap<(usize, usize), String>) -> Vec<usize> {
+        let hidden = self.hidden_rows_from_cells(cells);
+        (0..self.rows()).filter(|r| !hidden.contains(r)).collect()
     }
 }
 #[cfg(test)]

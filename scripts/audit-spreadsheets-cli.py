@@ -245,6 +245,20 @@ def main():
 
     check("CSV → XLSX → CSV text round trip", csv_roundtrip)
 
+    def tsv_roundtrip():
+        rows = [["comma,inside", "tab\tinside", 'two "quotes"'], ["two\r\nlines", "42", "Москва"]]
+        tsv, book, restored_tsv = output / "source.tsv", output / "tsv.xlsx", output / "restored.tsv"
+        with tsv.open("w", encoding="utf-8", newline="") as stream:
+            csv.writer(stream, delimiter="\t").writerows(rows)
+        command(binary, "--convert", tsv, book)
+        command(binary, "--convert", book, restored_tsv)
+        with restored_tsv.open(encoding="utf-8-sig", newline="") as stream:
+            result = list(csv.reader(stream, delimiter="\t"))
+        require(result == rows, f"TSV round trip changed fields: {result!r}")
+        return "tab-separated columns, quoted tabs, CRLF, commas and Unicode preserved"
+
+    check("TSV → XLSX → TSV text round trip", tsv_roundtrip)
+
     def date_csv():
         destination = output / "dates.csv"
         command(binary, "--convert", source, destination)

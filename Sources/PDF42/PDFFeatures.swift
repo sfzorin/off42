@@ -156,21 +156,23 @@ extension EditorWindowController {
     // MARK: - Print selected pages
 
     @objc func printSelectedPagesAction(_ sender: Any?) {
-        guard pdf != nil, let window else { return }
-        prepareForSave()
-        let chosen = targetIndices
-        let part = PDFDocument()
-        let source: PDFDocument
-        do { source = try exportSnapshot() } catch { presentError(error); return }
-        for i in chosen { if let p = source.page(at: i)?.copy() as? PDFPage { part.insert(p, at: part.pageCount) } }
-        guard part.pageCount > 0 else { return }
-        let op: NSPrintOperation
+        guard let window, !targetIndices.isEmpty else { return }
         do {
-            guard let bytes = part.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
-            op = try ProductionPrint.operation(pdfData: bytes, printInfo: pdfDoc?.printInfo ?? .shared, autoFit: true)
-        } catch { presentError(error); return }
-        op.jobTitle = pdfDoc?.displayName ?? "PDF42"
-        op.printPanel.options.formUnion([.showsPaperSize, .showsOrientation, .showsScaling, .showsPreview, .showsCopies])
-        op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+            let operation = try selectedPagesPrintOperation()
+            operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        } catch { presentError(error) }
+    }
+
+    func selectedPagesPrintOperation() throws -> NSPrintOperation {
+        guard let doc = pdfDoc else { throw CocoaError(.fileReadUnknown) }
+        let chosen = targetIndices
+        let source = try exportSnapshot() // Commits the same live edits as printing the full document.
+        let part = PDFDocument()
+        for index in chosen {
+            guard let page = source.page(at: index)?.copy() as? PDFPage else { throw CocoaError(.fileReadCorruptFile) }
+            part.insert(page, at: part.pageCount)
+        }
+        guard part.pageCount > 0, let bytes = part.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+        return try doc.printOperation(for: bytes)
     }
 }

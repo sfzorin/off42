@@ -6,6 +6,8 @@ struct FileDetailView: View {
     @Environment(AppModel.self) private var model
     let file: OpenedFile
 
+    @State private var selectedIndex = 0
+
     private var readOnlyWorkbook: Bool {
         if case let .spreadsheet(workbook)? = file.content { return workbook.readOnly }
         return false
@@ -15,8 +17,8 @@ struct FileDetailView: View {
         Group {
             switch file.content {
             case let .document(html, info)?: DocumentView(file: file, html: html, info: info)
-            case let .spreadsheet(workbook)?: SpreadsheetView(file: file, workbook: workbook)
-            case let .presentation(slides)?: PresentationView(file: file, slides: slides)
+            case let .spreadsheet(workbook)?: SpreadsheetView(file: file, workbook: workbook, current: $selectedIndex)
+            case let .presentation(slides)?: PresentationView(file: file, slides: slides, current: $selectedIndex)
             case let .image(data)?: RasterImageView(file: file, preview: data)
             case let .pdf(info)?: PDFDocumentView(file: file, info: info)
             case nil:
@@ -35,7 +37,7 @@ struct FileDetailView: View {
                         Button { model.history(file, undo: false) } label: { Label(tr("editor_redo"), systemImage: "arrow.uturn.forward") }
                     }
                     if file.kind != .image && file.kind != .pdf {
-                        Button { model.beginEdit(file) } label: { Label(tr("edit_office"), systemImage: "pencil") }
+                        Button { model.beginEdit(file, index: selectedIndex) } label: { Label(tr("edit_office"), systemImage: "pencil") }
                         .accessibilityIdentifier("edit-file")
                     }
                 }
@@ -197,7 +199,7 @@ struct SpreadsheetView: View {
     @Environment(AppModel.self) private var model
     let file: OpenedFile
     let workbook: Workbook
-    @State private var current = 0
+    @Binding var current: Int
     @State private var grid: [[String]] = []
 
     var body: some View {

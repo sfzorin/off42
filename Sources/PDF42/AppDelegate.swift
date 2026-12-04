@@ -135,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch audit {
                 case "markup": passed = await editor.auditMarkup()
                 case "pages": passed = await editor.auditPages()
+                case "scanned-copy": passed = await editor.auditScannedCopy()
                 case "printer": passed = await editor.auditPrinterFiles()
                 case "core": passed = editor.auditCore()
                 case "technical":
@@ -144,7 +145,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         let timer = Timer(timeInterval: 0, repeats: false) { _ in continuation.resume(returning: editor.auditTechnical()) }
                         RunLoop.main.add(timer, forMode: .common)
                     }
-                case "files": passed = PDFFilesAudit.runUI(owner: editor) == 0
+                case "files":
+                    let files = PDFFilesAudit.runUI(owner: editor) == 0
+                    let compression = await editor.auditCompression()
+                    passed = files && compression
                 default: print("FAIL PDF audit: unknown scenario"); exit(1)
                 }
                 if !passed { exit(1) }

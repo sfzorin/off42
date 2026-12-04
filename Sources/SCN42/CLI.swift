@@ -1,5 +1,6 @@
 import AppKit
 import ImageCaptureCore
+import Kit42
 import ImageIO
 import PDFKit
 
@@ -122,11 +123,11 @@ enum CLI {
             var options = SaveOptions()
             options.format = .tiff
             do {
-                _ = try Exporter.write([], folder: folder, baseName: "existing", options: options, replaceExisting: true)
+                _ = try Exporter.write([], folder: folder, baseName: "existing", options: options, explicitFile: target)
                 check(false, "empty TIFF export throws")
             } catch { check(true, "empty TIFF export throws") }
             check(try Data(contentsOf: target) == original, "failed export preserves existing file")
-            let outputs = try Exporter.write([first.exportPage], folder: folder, baseName: "existing", options: options, replaceExisting: true)
+            let outputs = try Exporter.write([first.exportPage], folder: folder, baseName: "existing", options: options, explicitFile: target)
             let replacement = try Data(contentsOf: target)
             check(outputs == [target] && replacement != original, "successful export replaces selected file")
         } catch {
@@ -192,9 +193,14 @@ enum CLI {
         check(scanFailed && !device.startedScan, "a feeder callback cannot start a scan while the glass is selected")
     }
 
-    static func load(_ path: String, index: Int = 0) -> RawScan? {
+    static func load(_ path: String) -> RawScan? {
         let url = URL(fileURLWithPath: path)
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), index >= 0, index < CGImageSourceGetCount(src),
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return load(source, index: 0)
+    }
+
+    private static func load(_ src: CGImageSource, index: Int) -> RawScan? {
+        guard index >= 0, index < CGImageSourceGetCount(src),
               let props = CGImageSourceCopyPropertiesAtIndex(src, index, nil) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Double, let height = props[kCGImagePropertyPixelHeight] as? Double,
               width.isFinite, height.isFinite, width > 0, height > 0, max(width, height) <= 32768, width * height <= 256_000_000 else { return nil }
@@ -205,18 +211,23 @@ enum CLI {
         return RawScan(image: image, dpi: dpi)
     }
 
-    static func loadPages(_ path: String) -> [RawScan]? {
+    static func visitPages(_ path: String, visit: (RawScan) throws -> Void) throws {
         let url = URL(fileURLWithPath: path)
         if url.pathExtension.lowercased() == "pdf" {
-            guard let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 else { return nil }
-            guard let pages = try? ContinuityImport.rasterizeChecked(document) else { return nil }
-            return pages.count == document.pageCount ? pages : nil
+            guard let document = PDFDocument(url: url) else { throw CocoaError(.fileReadCorruptFile) }
+            try ContinuityImport.pdfPages(document, check: {}, visit: visit)
+            return
         }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let count = CGImageSourceGetCount(source)
-        guard count > 0, count <= 2000 else { return nil }
-        let pages = (0..<count).compactMap { load(path, index: $0) }
-        return pages.count == count ? pages : nil
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), (1...2000).contains(CGImageSourceGetCount(source)) else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url])
+        }
+        for index in 0..<CGImageSourceGetCount(source) {
+            defer { CGImageSourceRemoveCacheAtIndex(source, index) }
+            try autoreleasepool {
+                guard let raw = load(source, index: index) else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url]) }
+                try visit(raw)
+            }
+        }
     }
 
     static func options(_ a: [String], defaults all: Bool) -> ProcessOptions {
@@ -251,7 +262,14 @@ enum CLI {
         let flags = Array(a.dropFirst(2))
         guard validFlags(flags, switches: processingFlags, values: ["--dpi"]) else { return }
         guard ["png", "jpg", "jpeg"].contains((a[1] as NSString).pathExtension.lowercased()) else { fail("process output must use .png or .jpg"); return }
-        guard let inputPages = loadPages(a[0]), inputPages.count == 1, let raw = inputPages.first else { fail("--process requires one readable image page; use --pipeline for documents", code: 1); return }
+        var onlyPage: RawScan?
+        do {
+            try visitPages(a[0]) { page in
+                guard onlyPage == nil else { throw CocoaError(.fileReadCorruptFile) }
+                onlyPage = page
+            }
+        } catch { fail("--process requires one readable image page; use --pipeline for documents", code: 1); return }
+        guard let raw = onlyPage else { fail("no readable image page", code: 1); return }
         var o = options(flags, defaults: false)
         o.dpi = value(flags, "--dpi").flatMap(Double.init) ?? raw.dpi
         let t = Date()
@@ -291,18 +309,19 @@ enum CLI {
         var removed = 0
         let start = Date()
         for path in inputs(Array(positional.dropLast())) {
-            guard let inputPages = loadPages(path) else { fail("cannot read: " + path, code: 1); return }
-            for var raw in inputPages {
-            if let dpi = value(flags, "--dpi").flatMap(Double.init) { raw.dpi = dpi }
-            let t = Date()
-            let page: ScanPage
-            do { page = try ScanPage.make(raw, options: o) } catch { fail(error.localizedDescription, code: 1); return }
-            print("\((path as NSString).lastPathComponent): \(page.report.summary) time=\(String(format: "%.2f", Date().timeIntervalSince(t)))s")
-            if removeBlank && page.report.blank { removed += 1; continue }
-            pages.append(page)
-            }
+            do {
+                try visitPages(path) { page in
+                    var raw = page
+                    if let dpi = value(flags, "--dpi").flatMap(Double.init) { raw.dpi = dpi }
+                    let t = Date()
+                    let page = try ScanPage.make(raw, options: o)
+                    print("\((path as NSString).lastPathComponent): \(page.report.summary) time=\(String(format: "%.2f", Date().timeIntervalSince(t)))s")
+                    if removeBlank && page.report.blank { removed += 1 } else { pages.append(page) }
+                }
+            } catch { fail("cannot process \(path): \(error.localizedDescription)", code: 1); return }
         }
         guard !pages.isEmpty else { fail("no pages to export", code: 1); return }
+        var textOutput: (URL, Data)?
         if flags.contains("--ocr") {
             for (i, p) in pages.enumerated() {
                 do { p.text = try OCR.recognizeChecked(p.image) } catch { fail(error.localizedDescription, code: 1); return }
@@ -311,9 +330,11 @@ enum CLI {
             }
             if let title = pages.first?.text.flatMap(OCR.title) { print("title: \(title)") }
             // --text out.txt|out.rtf: the recognised text as a file.
-            if let t = value(flags, "--text"), let data = Exporter.textData(pages.compactMap(\.text), rtf: t.lowercased().hasSuffix(".rtf")) {
-                do { try data.write(to: URL(fileURLWithPath: t), options: .atomic) } catch { fail(error.localizedDescription, code: 1); return }
-                print("text: \(t) \(data.count) bytes")
+            if let t = value(flags, "--text") {
+                guard let data = Exporter.textData(pages.compactMap(\.text), rtf: t.lowercased().hasSuffix(".rtf")) else {
+                    fail("cannot encode text", code: 1); return
+                }
+                textOutput = (URL(fileURLWithPath: t), data)
             }
         }
         var save = SaveOptions()
@@ -323,7 +344,8 @@ enum CLI {
         let url = URL(fileURLWithPath: out)
         do {
             let estimate = Exporter.estimate(pages.map(\.exportPage), save)
-            let urls = try Exporter.write(pages.map(\.exportPage), folder: url.deletingLastPathComponent(), baseName: url.deletingPathExtension().lastPathComponent, options: save, replaceExisting: true)
+            let urls = try Exporter.write(pages.map(\.exportPage), folder: url.deletingLastPathComponent(), baseName: url.deletingPathExtension().lastPathComponent, options: save, explicitFile: url, textOutput: textOutput)
+            if let textOutput { print("text: \(textOutput.0.path) \(textOutput.1.count) bytes") }
             for u in urls {
                 let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 print("wrote \(u.path): \(Exporter.sizeText(size)) (estimate \(Exporter.sizeText(estimate)))")
@@ -342,13 +364,18 @@ enum CLI {
         print("photos: \(found.quads.count) (glass outlines \(found.glassCount), vision rectangles \(found.visionCount))")
         for (i, q) in found.quads.enumerated() {
             print(String(format: "photo %d: angle %.2f° size %.0fx%.0f box %@", i + 1, q.angle, q.width, q.height, q.description))
-            if a.count > 1, let crop = Processor.perspectiveCrop(raw.image, q.inset(4)) {
-                do {
-                    try FileManager.default.createDirectory(atPath: a[1], withIntermediateDirectories: true)
-                    try writePNG(crop, (a[1] as NSString).appendingPathComponent("photo-\(i + 1).png"), dpi: raw.dpi)
-                } catch { fail(error.localizedDescription, code: 1); return }
-            }
         }
+        guard a.count > 1, !found.quads.isEmpty else { return }
+        let folder = URL(fileURLWithPath: a[1], isDirectory: true)
+        let urls = found.quads.indices.map { folder.appendingPathComponent("photo-\($0 + 1).png") }
+        do {
+            var options = SaveOptions()
+            options.format = .png
+            try BatchExport.write(urls) { index in
+                guard let crop = Processor.perspectiveCrop(raw.image, found.quads[index].inset(4)) else { throw CocoaError(.fileReadCorruptFile) }
+                return try Exporter.data([ExportPage(image: crop, dpi: raw.dpi)], options)
+            }
+        } catch { fail(error.localizedDescription, code: 1) }
     }
 
     /// Drives the virtual scanner like the window does (overview → areas → scan, or the feeder).
@@ -427,7 +454,7 @@ enum CLI {
         save.ocr = false
         let url = URL(fileURLWithPath: a[1])
         do {
-            let urls = try Exporter.write(pages.map(\.exportPage), folder: url.deletingLastPathComponent(), baseName: url.deletingPathExtension().lastPathComponent, options: save, replaceExisting: true)
+            let urls = try Exporter.write(pages.map(\.exportPage), folder: url.deletingLastPathComponent(), baseName: url.deletingPathExtension().lastPathComponent, options: save, explicitFile: url)
             for u in urls { print("wrote \(u.path) \(Exporter.sizeText((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)), \(pages.count) pages") }
         } catch { fail(error.localizedDescription, code: 1) }
     }

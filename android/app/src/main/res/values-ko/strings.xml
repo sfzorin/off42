@@ -128,4 +128,5 @@
     <string name="marks_category">카테고리</string>
     <string name="save_as">다른 형식으로 저장</string>
     <string name="doc_stats">단어 %1$s개 · 문자 %2$s자 · 단락 %3$s개</string>
+    <string name="sheet_empty_cell">비어 있음</string>
 </resources>

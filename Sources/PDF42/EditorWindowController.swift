@@ -154,6 +154,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     private func setupContent() {
         pdfView.editor = self
+        pdfView.enableStampPreviews()
         pdfView.autoScales = true
         pdfView.displayMode = .singlePageContinuous
         pdfView.displaysPageBreaks = true
@@ -881,15 +882,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             let name = pdfDoc?.displayName.map { ($0 as NSString).deletingPathExtension } ?? L("Page")
             let resolution = [72.0, 150, 200, 300][min(3, max(0, dpi.indexOfSelectedItem))]
             let jpeg = format.indexOfSelectedItem == 1
+            let requested = indices.map { dir.appendingPathComponent("\(name) — \($0 + 1).\(jpeg ? "jpg" : "png")") }
+            guard let outputs = BatchExport.chooseDestinations(requested) else { return }
             do {
-                let snapshot = try exportSnapshot()
-                for i in indices {
-                    guard let page = snapshot.page(at: i) else { continue }
-                    let data = try PDFOutput.imageData(page, dpi: resolution, jpeg: jpeg)
-                    try data.write(to: dir.appendingPathComponent("\(name) — \(i + 1).\(jpeg ? "jpg" : "png")"), options: .atomic)
-                }
+                try PDFOutput.writeImages(exportSnapshot(), pages: indices, dpi: resolution, jpeg: jpeg, to: outputs)
             } catch { presentError(error); return }
-            NSWorkspace.shared.activateFileViewerSelecting([dir])
+            banner.show(.success, L("Saved %d files", outputs.count))
+            NSWorkspace.shared.activateFileViewerSelecting(outputs)
         }
     }
 
@@ -1293,6 +1292,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         guard let pdf else { return false }
         guard !pdf.isLocked else { return action == #selector(propertiesAction(_:)) || action == #selector(verifySignaturesAction(_:)) }
         switch action {
+        case #selector(makeScannedCopyAction(_:)):
+            return pdfDoc.map(Self.canMakeScannedCopy) ?? false
         case #selector(editTechnicalElementAction(_:)):
             return pdfView.selectedAnnotation?.technicalElement != nil
         case #selector(insertTechnicalElementAction(_:)), #selector(createLabelsAction(_:)), #selector(selectLabelRegionAction(_:)):

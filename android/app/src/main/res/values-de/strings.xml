@@ -128,4 +128,5 @@
     <string name="marks_category">Kategorie</string>
     <string name="save_as">Speichern als</string>
     <string name="doc_stats">%1$s Wörter · %2$s Zeichen · %3$s Absätze</string>
+    <string name="sheet_empty_cell">Leer</string>
 </resources>

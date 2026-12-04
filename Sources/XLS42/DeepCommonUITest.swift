@@ -188,6 +188,22 @@ extension UITest {
             let reopened = try SpreadsheetFile.read(saved)
             check("Save commits the visible draft before serializing", reopened.sheets[0][ref("A1")].value == .string("unsaved draft") && !w.grid.isEditing)
         } catch { check("Save commits pending edit", false) }
+        clean()
+        do {
+            let tsv = "public.tab-separated-values-text"
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tsv")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try Data("first\tother, value\r\n".utf8).write(to: file)
+            try doc.read(from: file, ofType: tsv)
+            w.workbookDidChange(); select("A1")
+            w.grid.beginEdit(initial: "changed")
+            try doc.write(to: file, ofType: tsv)
+            let reopened = SheetDocument()
+            try reopened.read(from: file, ofType: tsv)
+            let sheet = reopened.workbook.sheets[0]
+            check("Save TSV commits the active cell and keeps the neighbouring column",
+                  sheet[ref("A1")].value == .string("changed") && sheet[ref("B1")].value == .string("other, value"))
+        } catch { check("open, edit, save and reopen TSV", false) }
         clean(); var validation = DataValidation(ranges: [CellRange("A1")!], kind: .whole)
         validation.formula1 = "1"; validation.formula2 = "10"
         w.setValidation(validation, for: CellRange("A1")!)

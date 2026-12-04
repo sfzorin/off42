@@ -1,5 +1,7 @@
 // SCN42 UI strings: [English, Русский, Türkçe].
 let scn42Strings: [[String]] = [
+    ["Importing…", "Импорт…", "İçe aktarılıyor…"],
+    ["Import cancelled.", "Импорт отменён.", "İçe aktarma iptal edildi."],
     // Signatures and stamps printed into the page
     ["Signature or Stamp…", "Подпись или печать…", "İmza veya Kaşe…"],
     ["Signature or Stamp", "Подпись или печать", "İmza veya Kaşe"],

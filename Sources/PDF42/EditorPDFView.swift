@@ -5,6 +5,27 @@ import PDFKit
 /// PDFView with annotation tools: drawing, shapes, markup, selection, moving and resizing.
 final class EditorPDFView: PDFView {
     weak var editor: EditorWindowController?
+    private let stampPreviews = NSMapTable<PDFPage, StampPreview>.weakToWeakObjects()
+
+    func enableStampPreviews() {
+        pageOverlayViewProvider = self
+        for name in [Notification.Name.PDFViewScaleChanged, .PDFViewSelectionChanged] {
+            NotificationCenter.default.addObserver(self, selector: #selector(refreshStampPreviews), name: name, object: self)
+        }
+    }
+
+    @objc private func refreshStampPreviews() {
+        for page in visiblePages { stampPreviews.object(forKey: page)?.needsDisplay = true }
+    }
+
+    override var highlightedSelections: [PDFSelection]? {
+        didSet { refreshStampPreviews() }
+    }
+
+    override func annotationsChanged(on page: PDFPage) {
+        super.annotationsChanged(on: page)
+        stampPreviews.object(forKey: page)?.refresh()
+    }
 
     var tool: Tool = .select {
         didSet {
@@ -463,5 +484,13 @@ final class EditorPDFView: PDFView {
 
     private func rect(from a: CGPoint, to b: CGPoint) -> CGRect {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+}
+
+extension EditorPDFView: PDFPageOverlayViewProvider {
+    func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> NSView? {
+        let preview = StampPreview(page: page, pdfView: self)
+        stampPreviews.setObject(preview, forKey: page)
+        return preview
     }
 }

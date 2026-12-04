@@ -502,8 +502,9 @@ extension ImageWindowController {
 
     /// Asks Save / Don't Save / Cancel when the image has unsaved changes.
     func confirmLeaving(_ done: @escaping (Bool) -> Void) {
-        guard isDirty, let window, let url else { done(true); return }
         canvas.markup.endTextEditing()
+        guard isDirty else { done(true); return }
+        guard let window, let url else { done(false); return }
         let alert = NSAlert()
         alert.messageText = L("Save changes to “%@”?", url.lastPathComponent)
         alert.informativeText = L("Your markup and adjustments will be lost if you don't save them.")
@@ -511,9 +512,9 @@ extension ImageWindowController {
         alert.addButton(withTitle: L("Cancel"))
         alert.addButton(withTitle: L("Don't Save"))
         alert.beginSheetModal(for: window) { [weak self] r in
-            guard let self else { return }
+            guard let self else { done(false); return }
             switch r {
-            case .alertFirstButtonReturn: self.save(confirmed: true) { ok in done(ok) }
+            case .alertFirstButtonReturn: self.save(confirmed: true) { ok in done(ok && !self.isDirty) }
             case .alertThirdButtonReturn:
                 self.resetEditing(base: self.originalBase)
                 done(true)

@@ -128,4 +128,5 @@
     <string name="marks_category">Kategória</string>
     <string name="save_as">Mentés másként</string>
     <string name="doc_stats">%1$s szó · %2$s karakter · %3$s bekezdés</string>
+    <string name="sheet_empty_cell">Üres</string>
 </resources>

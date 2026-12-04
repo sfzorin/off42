@@ -91,7 +91,7 @@ enum PDFMainCLI {
                 let level = args.count == 5 ? PDFCompressor.Level.named(args[4]) : .balanced
                 try require(level != nil, "Unknown compression level")
                 let (original, pdf) = try input(args[2])
-                let compressed = PDFCompressor.compress(pdf, level: level!, original: original.count)
+                let compressed = try PDFCompressor.compress(pdf, level: level!, original: original.count)
                 let data = compressed.map { DocumentWriter.apply($0, extras: DocumentExtras.read(original, pdf: pdf), pdf: pdf) } ?? original
                 let output = data.count < original.count ? data : original
                 try output.write(to: URL(fileURLWithPath: args[3]), options: .atomic)

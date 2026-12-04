@@ -128,4 +128,5 @@
     <string name="marks_category">カテゴリ</string>
     <string name="save_as">保存形式</string>
     <string name="doc_stats">%1$s 語 · %2$s 文字 · %3$s 段落</string>
+    <string name="sheet_empty_cell">空白</string>
 </resources>

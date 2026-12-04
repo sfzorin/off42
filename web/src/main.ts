@@ -6,6 +6,7 @@
 // switched with the ☰ drawer and the URL hash. A file app shows its home screen (open strip, recent files) until a
 // file is open, then an editor: title row, menu bar, one toolbar and the content on a grey canvas. Menus and the
 // toolbar carry only operations that work today.
+import { printableSheet, type PrintSheet } from './sheet-print';
 import type { Selection as AssistantSelection } from './assistant-context';
 import { fileAssistant } from './assistant';
 import { call, json, startEngine, type Progress } from './engine';
@@ -453,7 +454,16 @@ const APPS: { id: AppId; logo: string; name: () => string }[] = [
 const appInfo = (id: AppId) => APPS.find((a) => a.id === id)!;
 const toolSetup: Partial<Record<AppId, () => void>> = { labels: setupLabels, signatures: setupSignatures };
 const initialised = new Set<string>();
+let engineReady = false;
 let current: AppId = 'documents';
+
+function initialiseTool(id: AppId) {
+  const setup = toolSetup[id];
+  if (engineReady && setup && !initialised.has(id)) {
+    initialised.add(id);
+    setup();
+  }
+}
 
 function route() {
   const requested = location.pathname.split('/')[3] as AppId;
@@ -473,16 +483,18 @@ function route() {
   document.querySelectorAll<HTMLLinkElement>('link[hreflang]').forEach(link => {
     link.href = toolPath(id, link.hreflang === 'x-default' ? 'en' : link.hreflang);
   });
-  if (!initialised.has(id) && toolSetup[id]) {
-    initialised.add(id);
-    toolSetup[id]!();
-  }
+  initialiseTool(id);
 }
 
 function toolPath(id: AppId, lang = language) { return '/app/' + lang + '/' + id + '/'; }
 
 function navigate(id: AppId) {
-  if (location.pathname !== toolPath(id)) history.pushState(null, '', toolPath(id));
+  const path = toolPath(id);
+  if (location.pathname === path && current === id) {
+    closeMenus(0);
+    return;
+  }
+  if (location.pathname !== path) history.pushState(null, '', path);
   route();
 }
 
@@ -633,6 +645,7 @@ type Context = {
 };
 type Editor = {
   body: HTMLElement;
+  assistant?: HTMLElement;
   toolbar: (HTMLElement | 'sep')[];
   /** Download as ▸ entries. */
   exports: { label: string; ext: string; run: () => Promise<void> }[];
@@ -641,13 +654,15 @@ type Editor = {
   menus?: MenuSpec[];
   actions?: HTMLElement[];
   badge?: { text: string; title: string };
-  printable?: () => Node;
+  printable?: (current: () => boolean) => Node | Promise<Node | undefined>;
   keydown?: (e: KeyboardEvent) => void;
   dispose?: () => void;
   /** Download in the file's own format (the edited content); without it Download returns the file as opened. */
   download?: () => Promise<void>;
   /** Changes since the file was opened, created or last downloaded. */
   dirty?: () => boolean;
+  pendingEdits?: () => boolean;
+  settle?: () => Promise<void>;
   /** Whether anything was edited in this editor (shows the Edited/Saved state). */
   edited?: () => boolean;
   undo?: () => unknown;
@@ -658,7 +673,7 @@ type FileApp = {
   view: (ctx: Context) => Promise<Editor>;
   section: HTMLElement; home: HTMLElement; editorHost: HTMLElement; input: HTMLInputElement; search: HTMLInputElement;
   renderRecent: () => void;
-  editor?: { editor: Editor | null; ctx: Context; download: () => unknown };
+  editor?: { editor: Editor | null; ctx: Context; download: () => unknown; loadWhenReady?: () => Promise<void> };
   /** File ▸ New and the Blank tile (documents and spreadsheets). */
   blank?: { label: () => string; menu: () => string; untitled: () => string; ext: string };
 };
@@ -689,8 +704,10 @@ async function createBlank(app: FileApp) {
 /** Before an editor with changes that were not downloaded is replaced or closed: asks whether to discard them. */
 async function mayDiscard(app: FileApp): Promise<boolean> {
   const open = app.editor;
+  await open?.editor?.settle?.();
+  if (app.editor !== open) return false;
   if (!open?.editor?.dirty?.()) return true;
-  return ask(t('edit.discard', { name: `${open.ctx.stem()}.${open.ctx.kind}` }), t('edit.discardButton'));
+  return await ask(t('edit.discard', { name: `${open.ctx.stem()}.${open.ctx.kind}` }), t('edit.discardButton')) && app.editor === open;
 }
 
 async function openPicked(input: HTMLInputElement, app: FileApp) {
@@ -732,6 +749,7 @@ function buildFileApp(app: FileApp) {
   app.renderRecent = () => {
     const query = app.search.value.trim().toLocaleLowerCase();
     const mine = recentList().filter((r) => r.app === app.id);
+    app.home.classList.toggle('no-recent-files', mine.length === 0);
     const shown = query ? mine.filter((r) => r.name.toLocaleLowerCase().includes(query)) : mine;
     list.replaceChildren(...shown.map((entry) => recentRow(app, entry)));
     empty.textContent = mine.length === 0 ? t('home.noRecent') : shown.length === 0 ? t('home.noMatch', { query: app.search.value.trim() }) : '';
@@ -900,26 +918,42 @@ async function openEditor(app: FileApp, file: OpenFile) {
   app.editorHost.hidden = false;
   render();
 
-  try {
-    const editor = await app.view(ctx);
-    if (app.editor !== state) return editor.dispose?.();
-    state.editor = editor;
-    body.replaceChildren(editor.body);
-    render();
-  } catch (error) {
-    if (app.editor !== state) return;
-    body.replaceChildren(el('div', { className: 'canvas failed' }, el('div', { className: 'failed-box' },
-      icon('warn', 'icon big'), el('h2', { textContent: t('files.failed') }),
-      el('p', { className: 'error-text', textContent: message(error) }),
-      button(t('files.openFile'), pick, { icon: 'folder', className: 'pill-button' }))));
-  }
+  const load = async () => {
+    delete state.loadWhenReady;
+    try {
+      const editor = await app.view(ctx);
+      if (app.editor !== state) return editor.dispose?.();
+      state.editor = editor;
+      body.replaceChildren(editor.body);
+      if (editor.assistant) body.append(editor.assistant);
+      render();
+    } catch (error) {
+      if (app.editor !== state) return;
+      body.replaceChildren(el('div', { className: 'canvas failed' }, el('div', { className: 'failed-box' },
+        icon('warn', 'icon big'), el('h2', { textContent: t('files.failed') }),
+        el('p', { className: 'error-text', textContent: message(error) }),
+        button(t('files.openFile'), pick, { icon: 'folder', className: 'pill-button' }))));
+    }
+  };
+  if (engineReady) await load();
+  else state.loadWhenReady = load;
 }
 
 // MARK: - Printing: the editor puts printable content in #print-root, print CSS hides everything else.
 
-function printEditor(app: FileApp) {
-  const content = app.editor?.editor?.printable?.();
-  if (!content) return;
+let printRequest = 0;
+async function printEditor(app: FileApp) {
+  const state = app.editor;
+  const request = ++printRequest;
+  const stillCurrent = () => request === printRequest && app.editor === state && current === app.id;
+  let content;
+  try {
+    content = await state?.editor?.printable?.(stillCurrent);
+  } catch (error) {
+    notify(message(error), 'warn');
+    return;
+  }
+  if (!content || !stillCurrent()) return;
   $('print-root').className = `print-root app-${appInfo(app.id).logo}`;
   $('print-root').replaceChildren(content);
   document.documentElement.classList.add('printing');
@@ -1041,11 +1075,14 @@ class EditSession {
 
 function editorAssistant(kind: 'document' | 'spreadsheet', session: EditSession,
   context: () => { selection: AssistantSelection; sheet?: number }, redraw: () => Promise<void>) {
-  const panel = fileAssistant({
+  return fileAssistant({
     kind,
-    start: () => session.run(async () => ({
-      draft: await call<number>('editFork', session.id), version: session.revision, ...context(),
-    })),
+    start: () => {
+      const target = context();
+      return session.run(async () => ({
+        draft: await call<number>('editFork', session.id), version: session.revision, ...target,
+      }));
+    },
     commit: (commands, version, signal) => session.run(async () => {
       signal.throwIfAborted();
       if (version !== session.revision) throw new Error('ai.stale');
@@ -1053,7 +1090,6 @@ function editorAssistant(kind: 'document' | 'spreadsheet', session: EditSession,
       await redraw();
     }),
   });
-  return { button: tool('notes', t('ai.title'), panel.open, t('ai.title')), dispose: panel.dispose };
 }
 
 /** Undo and Redo toolbar buttons and Edit menu items that follow a session's state. */
@@ -1268,51 +1304,100 @@ async function viewDocument(ctx: Context): Promise<Editor> {
     return el('figure', { className: 'doc-image', contentEditable: 'false' }, img);
   };
 
+  const makeBlock = (block: DocBlock): HTMLElement => {
+    if (block.type === 'paragraph') {
+      const tag = block.level !== null ? `h${Math.min(block.level + 1, 6)}` : block.list ? 'li' : 'p';
+      const p = paragraphNode(block, tag, true);
+      if (tag === 'li' && block.list?.level) p.style.marginInlineStart = `${block.list.level * 24}px`;
+      return p;
+    }
+    if (block.type === 'image') return imageNode(block);
+    if (block.type === 'break') return el('hr', { className: 'doc-break', contentEditable: 'false' });
+    return el('table', { className: 'doc-table', contentEditable: 'false' }, el('tbody', {}, ...block.rows.map(row =>
+      el('tr', {}, ...row.map(cell => {
+        const td = el('td', { rowSpan: cell.rowSpan, colSpan: cell.colSpan }, ...cell.paragraphs.map(p => paragraphNode(p, 'p', false)));
+        if (cell.fill) td.style.backgroundColor = cell.fill;
+        return td;
+      })))));
+  };
+
+  // Removing stale nodes first preserves every unaffected sibling, including the browser's selection.
+  const reconcile = (parent: HTMLElement, children: HTMLElement[]) => {
+    // Typing usually changes one block in place. A prefix/suffix scan skips the Set and DOM moves for that case.
+    const existing = parent.childNodes;
+    if (existing.length === children.length) {
+      let first = 0;
+      while (first < children.length && existing[first] === children[first]) first++;
+      if (first === children.length) return;
+      let last = children.length - 1;
+      while (last > first && existing[last] === children[last]) last--;
+      if (first === last) {
+        parent.replaceChild(children[first], existing[first]);
+        return;
+      }
+    }
+    const keep = new Set<Node>(children);
+    for (const child of [...parent.childNodes]) if (!keep.has(child)) child.remove();
+    let cursor: ChildNode | null = parent.firstChild;
+    for (const child of children) {
+      if (child !== cursor) parent.insertBefore(child, cursor);
+      cursor = child.nextSibling;
+    }
+  };
+  let rendered = new Map<string, { contents: string; node: HTMLElement }>();
+  let listNodes = new Map<string, HTMLElement>();
+  let displayedEdited = session.edited, displayedDirty = session.status.dirty;
+  const updateSaveState = () => {
+    if (displayedEdited === session.edited && displayedDirty === session.status.dirty) return;
+    displayedEdited = session.edited;
+    displayedDirty = session.status.dirty;
+    ctx.changed();
+  };
   const draw = (next: DocSnapshot) => {
     snap = next;
     blocks = new Map();
     order = [];
-    const nodes: Node[] = [];
-    let list: HTMLElement | null = null;
-    let listKey = '';
-    for (const block of next.blocks) {
+    const nextRendered: typeof rendered = new Map();
+    const nextLists: typeof listNodes = new Map();
+    const nodes: HTMLElement[] = [];
+    let group: { list: HTMLElement; key: string; items: HTMLElement[] } | undefined;
+    const finishGroup = () => {
+      if (group) reconcile(group.list, group.items);
+      group = undefined;
+    };
+    for (const [position, block] of next.blocks.entries()) {
+      const key = block.type + ':' + ('id' in block ? block.id : position);
+      const contents = JSON.stringify(block);
+      const cached = rendered.get(key);
+      const entry = cached?.contents === contents ? cached : { contents, node: makeBlock(block) };
+      nextRendered.set(key, entry);
       if (block.type === 'paragraph') {
         blocks.set(block.id, block);
         order.push(block.id);
         if (block.list && block.level === null) {
-          const key = `${block.list.id}:${block.list.numbered}`;
-          if (!list || key !== listKey) {
-            list = document.createElement(block.list.numbered ? 'ol' : 'ul');
-            listKey = key;
+          const kind = block.list.id + ':' + block.list.numbered;
+          if (group?.key !== kind) {
+            finishGroup();
+            const listKey = kind + ':' + block.id;
+            const list = listNodes.get(listKey) ?? document.createElement(block.list.numbered ? 'ol' : 'ul');
+            group = { list, key: kind, items: [] };
+            nextLists.set(listKey, list);
             nodes.push(list);
           }
-          const item = paragraphNode(block, 'li', true);
-          if (block.list.level) item.style.marginInlineStart = `${block.list.level * 24}px`;
-          list.append(item);
+          group.items.push(entry.node);
           continue;
         }
-        list = null;
-        nodes.push(paragraphNode(block, block.level === null ? 'p' : `h${Math.min(block.level + 1, 6)}`, true));
-      } else {
-        list = null;
-        if (block.type === 'table') {
-          nodes.push(el('table', { className: 'doc-table', contentEditable: 'false' }, el('tbody', {}, ...block.rows.map((row) =>
-            el('tr', {}, ...row.map((cell) => {
-              const td = el('td', { rowSpan: cell.rowSpan, colSpan: cell.colSpan }, ...cell.paragraphs.map((p) => paragraphNode(p, 'p', false)));
-              if (cell.fill) td.style.backgroundColor = cell.fill;
-              return td;
-            }))))));
-        } else if (block.type === 'image') {
-          nodes.push(imageNode(block));
-        } else {
-          nodes.push(el('hr', { className: 'doc-break', contentEditable: 'false' }));
-        }
       }
+      finishGroup();
+      nodes.push(entry.node);
     }
-    surface.replaceChildren(...nodes);
+    finishGroup();
+    rendered = nextRendered;
+    listNodes = nextLists;
+    reconcile(surface, nodes);
     words.textContent = t('doc.words', { words: number(next.stats.words) });
     history.update();
-    ctx.changed();
+    updateSaveState();
   };
 
   // Engine positions ↔ DOM positions. Offsets count Unicode characters (code points), as the engine does.
@@ -1404,8 +1489,13 @@ async function viewDocument(ctx: Context): Promise<Editor> {
     return found;
   };
 
+  let pendingEdits = 0;
+  const queueEdit = (task: () => Promise<void>) => {
+    pendingEdits++;
+    return session.run(task).finally(() => { pendingEdits--; });
+  };
   /** Sends a request and redraws; `caret` (a command result) or the previous selection is restored. */
-  const send = (request: unknown | (() => unknown), keep?: { anchor: Pos; focus: Pos }) => session.run(async () => {
+  const send = (request: unknown | (() => unknown), keep?: { anchor: Pos; focus: Pos }) => queueEdit(async () => {
     const body = typeof request === 'function' ? request() : request;
     if (body === null || body === undefined) return;
     const focused = document.activeElement === surface;
@@ -1424,7 +1514,7 @@ async function viewDocument(ctx: Context): Promise<Editor> {
     if (caret) select({ anchor: caret.caret, focus: caret.caret });
     else if (selection) select(selection);
   });
-  const historyStep = (redo: boolean) => session.run(async () => {
+  const historyStep = (redo: boolean) => queueEdit(async () => {
     const status = redo ? await session.redo() : await session.undo();
     if (!status.changed) return;
     pending = {};
@@ -1571,6 +1661,12 @@ async function viewDocument(ctx: Context): Promise<Editor> {
     const range = composing;
     composing = null;
     if (!range) return;
+    // The IME can have touched these DOM nodes even when it cancelled without changing the model.
+    for (const id of order.slice(index(range.anchor.id), index(range.focus.id) + 1)) rendered.delete('paragraph:' + id);
+    if (!e.data) {
+      session.run(async () => { draw(snap); select(range); });
+      return;
+    }
     send({ command: 'insert_text', at: range.anchor, ...(range.anchor.id === range.focus.id && range.anchor.offset === range.focus.offset
       ? {} : { to: range.focus }), text: e.data ?? '' });
   });
@@ -1678,7 +1774,7 @@ async function viewDocument(ctx: Context): Promise<Editor> {
     ctx.save(output, to);
     if (session.edited) {
       await session.markSaved();
-      ctx.changed();
+      updateSaveState();
     }
   };
 
@@ -1690,9 +1786,10 @@ async function viewDocument(ctx: Context): Promise<Editor> {
   if (snap.selection) select(snap.selection);
   return {
     body: canvas,
+    assistant: assistant.element,
     toolbar: [...history.buttons, tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, 'sep', styleButton, 'sep',
-      boldButton, italicButton, underlineButton, 'sep', ...alignButtons, 'sep', bulletButton, numberedButton, 'sep', statsButton, assistant.button],
-    exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => save(ext) })),
+      boldButton, italicButton, underlineButton, 'sep', ...alignButtons, 'sep', bulletButton, numberedButton, 'sep', statsButton],
+    exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => session.run(() => save(ext)) })),
     fileItems: [{ label: t('stats.title'), icon: 'stats', run: stats }],
     menus: [
       { label: t('menu.edit'), items: () => [...history.items(), SEP,
@@ -1714,7 +1811,7 @@ async function viewDocument(ctx: Context): Promise<Editor> {
         { label: t('format.bulletList'), checked: now()?.style === 'bullet_list', run: () => toggleList('bullet_list') },
         { label: t('format.numberedList'), checked: now()?.style === 'numbered_list', run: () => toggleList('numbered_list') }] },
     ],
-    printable: () => {
+    printable: () => session.run(async () => {
       const host = el('div', { className: 'print-document' });
       const shadow = host.attachShadow({ mode: 'open' });
       shadow.innerHTML = '<style>.doc{font:12pt/1.5 Arial,"Helvetica Neue","Noto Sans",sans-serif;color:#000}img{max-width:100%;height:auto}table{border-collapse:collapse}td{border:1px solid #bbb;padding:4px 6px;vertical-align:top}a{color:inherit}</style>';
@@ -1723,12 +1820,14 @@ async function viewDocument(ctx: Context): Promise<Editor> {
       copy.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
       shadow.append(copy);
       return host;
-    },
-    download: async () => {
+    }),
+    download: () => session.run(async () => {
       // Unchanged files download exactly as opened.
       if (!session.edited && !file.blank) return ctx.save(file.bytes, kind);
       await save(kind);
-    },
+    }),
+    settle: () => session.run(async () => {}),
+    pendingEdits: () => pendingEdits > 0,
     dirty: () => session.status.dirty,
     edited: () => session.edited,
     undo, redo,
@@ -1746,7 +1845,7 @@ async function viewDocument(ctx: Context): Promise<Editor> {
 type CellStyleInfo = { bold: boolean; italic: boolean; underline: boolean; format: string };
 type SheetSnapshot = {
   editable: boolean; reason: string | null; readOnly: boolean; sheets: { name: string }[]; active: number;
-  sheet: { index: number; name: string; rows: number; cols: number; truncated: boolean; cells: [number, number, string][];
+  sheet: { index: number; name: string; rows: number; cols: number; hiddenRows: number[]; hiddenCols: number[]; truncated: boolean; cells: [number, number, string][];
     inputs: [number, number, string][]; styles: [number, number, CellStyleInfo][] };
   canUndo: boolean; canRedo: boolean; dirty: boolean;
 };
@@ -1786,7 +1885,9 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   const editable = snap.editable;
   let sheetIndex = snap.sheet.index;
   let table: HTMLTableElement;
-  let size = { rows: 0, cols: 0 };
+  let rows: number[] = [], cols: number[] = [];
+  let rowIndex = new Map<number, number>(), colIndex = new Map<number, number>();
+  let hiddenRows = new Set<number>(), hiddenCols = new Set<number>();
   let anchor = { r: 0, c: 0 };
   let focus = { r: 0, c: 0 };
   let marked: HTMLElement[] = [];
@@ -1813,7 +1914,7 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   const zoomTarget = el('div', { className: 'grid-zoom' });
   scroll.append(zoomTarget);
 
-  const cell = (r: number, c: number) => table.tBodies[0].rows[r]?.cells[c + 1];
+  const cell = (r: number, c: number) => table.tBodies[0].rows[rowIndex.get(r) ?? -1]?.cells[(colIndex.get(c) ?? -2) + 1];
   const inputOf = (r: number, c: number) => inputs.get(key(r, c)) ?? shown.get(key(r, c)) ?? '';
   const ref = (r: number, c: number) => `${columnName(c)}${r + 1}`;
   const bounds = () => ({ r0: Math.min(anchor.r, focus.r), r1: Math.max(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), c1: Math.max(anchor.c, focus.c) });
@@ -1822,7 +1923,8 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     return r1 > r0 || c1 > c0 ? `${ref(r0, c0)}:${ref(r1, c1)}` : ref(r0, c0);
   };
   const select = (to: { r: number; c: number }, extend = false) => {
-    focus = { r: Math.max(0, Math.min(size.rows - 1, to.r)), c: Math.max(0, Math.min(size.cols - 1, to.c)) };
+    focus = { r: rowIndex.has(to.r) ? to.r : rows.find(r => r >= to.r) ?? rows[rows.length - 1],
+      c: colIndex.has(to.c) ? to.c : cols.find(c => c >= to.c) ?? cols[cols.length - 1] };
     if (!extend) anchor = { ...focus };
     marked.forEach((n) => n.classList.remove('in-range', 'selected', 'hl'));
     marked = [];
@@ -1830,8 +1932,8 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     let sum = 0;
     let numbers = 0;
     let filled = 0;
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
+    for (const r of rows.filter(r => r >= r0 && r <= r1)) {
+      for (const c of cols.filter(c => c >= c0 && c <= c1)) {
         const td = cell(r, c);
         if (!td) continue;
         if (r1 > r0 || c1 > c0) {
@@ -1849,13 +1951,13 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const active = cell(focus.r, focus.c)!;
     active.classList.add('selected');
     marked.push(active);
-    for (let c = c0; c <= c1; c++) {
-      const th = table.tHead!.rows[0].cells[c + 1];
+    for (const c of cols.filter(c => c >= c0 && c <= c1)) {
+      const th = table.tHead!.rows[0].cells[colIndex.get(c)! + 1];
       th.classList.add('hl');
       marked.push(th);
     }
-    for (let r = r0; r <= r1; r++) {
-      const th = table.tBodies[0].rows[r].cells[0];
+    for (const r of rows.filter(r => r >= r0 && r <= r1)) {
+      const th = table.tBodies[0].rows[rowIndex.get(r)!].cells[0];
       th.classList.add('hl');
       marked.push(th);
     }
@@ -1892,14 +1994,20 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     styles = new Map(sheet.styles.map(([r, c, style]) => [key(r, c), style]));
     const used = sheet.cells.reduce(([r, c], [row, col]) => [Math.max(r, row + 1), Math.max(c, col + 1)], [0, 0]);
     const wanted = { rows: Math.min(Math.max(sheet.rows, used[0] + 20, 40), MAX_ROWS), cols: Math.min(Math.max(sheet.cols, used[1] + 4, 16), MAX_COLS) };
-    if (keepSelection && table && wanted.rows <= size.rows && wanted.cols <= size.cols) {
-      for (let r = 0; r < size.rows; r++) for (let c = 0; c < size.cols; c++) fillCell(cell(r, c)!, r, c);
+    hiddenRows = new Set(sheet.hiddenRows);
+    hiddenCols = new Set(sheet.hiddenCols);
+    const nextRows = visibleAxis(0, wanted.rows, hiddenRows, 1048576), nextCols = visibleAxis(0, wanted.cols, hiddenCols, 16384);
+    const same = (a: number[], b: number[]) => a.length === b.length && a.every((value, i) => value === b[i]);
+    if (keepSelection && table && same(rows, nextRows) && same(cols, nextCols)) {
+      for (const r of rows) for (const c of cols) fillCell(cell(r, c)!, r, c);
     } else {
-      size = keepSelection && table ? { rows: Math.max(size.rows, wanted.rows), cols: Math.max(size.cols, wanted.cols) } : wanted;
+      rows = nextRows; cols = nextCols;
+      rowIndex = new Map(rows.map((r, i) => [r, i]));
+      colIndex = new Map(cols.map((c, i) => [c, i]));
       buildTable();
     }
     if (keepSelection) {
-      anchor = { r: Math.min(anchor.r, size.rows - 1), c: Math.min(anchor.c, size.cols - 1) };
+      if (!rowIndex.has(anchor.r) || !colIndex.has(anchor.c)) anchor = { r: rows[0], c: cols[0] };
       select(focus, true);
     } else {
       scroll.scrollTo(0, 0);
@@ -1915,9 +2023,9 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   };
   const buildTable = () => {
     const head = el('tr', {}, el('th', { className: 'corner' }),
-      ...Array.from({ length: size.cols }, (_, c) => el('th', { textContent: columnName(c), scope: 'col' })));
-    const body = Array.from({ length: size.rows }, (_, r) => el('tr', {}, el('th', { textContent: String(r + 1), scope: 'row' }),
-      ...Array.from({ length: size.cols }, (_, c) => {
+      ...cols.map(c => el('th', { textContent: columnName(c), scope: 'col' })));
+    const body = rows.map(r => el('tr', {}, el('th', { textContent: String(r + 1), scope: 'row' }),
+      ...cols.map(c => {
         const td = el('td', { dataset: { ref: ref(r, c) } });
         fillCell(td, r, c);
         return td;
@@ -1925,16 +2033,16 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     table = el('table', { className: 'grid' }, el('thead', {}, head), el('tbody', {}, ...body));
     const at = (target: EventTarget | null) => {
       const td = (target as HTMLElement | null)?.closest?.('td');
-      return td ? { r: (td.parentElement as HTMLTableRowElement).sectionRowIndex, c: (td as HTMLTableCellElement).cellIndex - 1 } : null;
+      return td ? { r: rows[(td.parentElement as HTMLTableRowElement).sectionRowIndex], c: cols[(td as HTMLTableCellElement).cellIndex - 1] } : null;
     };
     let dragging = false;
     table.addEventListener('pointerdown', (e) => {
       const pos = at(e.target);
       if (!pos || e.button !== 0 || (e.target as HTMLElement).closest('.cell-editor')) return;
-      if (editing) commitEdit();
+      commitEdit();
+      scroll.focus({ preventScroll: true });
       select(pos, e.shiftKey);
       dragging = true;
-      scroll.focus({ preventScroll: true });
     });
     table.addEventListener('pointerover', (e) => {
       const pos = dragging && e.buttons === 1 ? at(e.target) : null;
@@ -1947,8 +2055,7 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     window.addEventListener('pointerup', () => (dragging = false));
     zoomTarget.replaceChildren(table);
   };
-  const showSheet = (i: number) => session.run(async () => {
-    if (editing) commitEdit();
+  const showSheet = (i: number) => afterEdit(async () => {
     apply(await load((i + snap.sheets.length) % snap.sheets.length), false);
   });
   const renderTabs = () => tabs.replaceChildren(...snap.sheets.map((sheet, i) => {
@@ -1960,18 +2067,18 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   // Commands: one request per action, sent with the shown sheet; the grid is redrawn from the new snapshot.
   const send = (request: unknown | (() => unknown)) => session.run(async () => {
     const body = typeof request === 'function' ? request() : request;
-    if (!body) return;
+    if (!body) return false;
     try {
       await session.apply(body);
     } catch (error) {
       notify(message(error), 'warn');
-      return;
+      return false;
     }
     apply(await load(sheetIndex), true);
+    return true;
   });
   const withSheet = (command: Record<string, unknown>) => ({ ...command, sheet: sheetIndex });
-  const historyStep = (redo: boolean) => session.run(async () => {
-    if (editing) commitEdit();
+  const historyStep = (redo: boolean) => afterEdit(async () => {
     const status = redo ? await session.redo() : await session.undo();
     if (status.changed) apply(await load(sheetIndex), true);
   });
@@ -1981,6 +2088,8 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
 
   // Cell editing: typing replaces the cell, F2 or a double click edits its input, the formula bar edits it too.
   let editing: { input: HTMLInputElement; td: HTMLTableCellElement; r: number; c: number; typed: boolean; original: string } | null = null;
+  let formulaEdited = false;
+  let pendingCommit: Promise<boolean> | null = null;
   const beginEdit = (text: string, typed: boolean) => {
     if (!editable) return;
     if (editing) commitEdit();
@@ -2006,22 +2115,45 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     fillCell(done.td, done.r, done.c);
     return done;
   };
-  const commitEdit = (value?: string) => {
+  const commitEdit = () => {
     const done = finishEdit();
-    if (!done) return;
-    const text = value ?? done.input.value;
-    if (text === done.original) return;
-    // The typed text goes to the engine and the cell shows it until the snapshot arrives.
-    done.td.textContent = text;
-    send(withSheet({ command: 'set_cells', range: ref(done.r, done.c), values: [[text]] }));
+    if (!done && !formulaEdited) return;
+    formulaEdited = false;
+    const { r, c } = done ?? focus;
+    const text = done ? done.input.value : valueBox.textContent ?? '';
+    if (text === (done ? done.original : inputOf(r, c))) return;
+    const target = cell(r, c)!;
+    target.textContent = text;
+    const write = send(withSheet({ command: 'set_cells', range: ref(r, c), values: [[text]] }));
+    pendingCommit = write;
+    const settled = (accepted: boolean) => {
+      if (pendingCommit === write) pendingCommit = null;
+      if (accepted || cell(r, c) !== target) return;
+      if (editing?.td !== target && target.textContent === text) target.textContent = shown.get(key(r, c)) ?? '';
+      if (focus.r === r && focus.c === c && !formulaEdited && !editing) valueBox.textContent = inputOf(r, c);
+      ctx.changed();
+    };
+    write.then(settled, (error) => { settled(false); notify(message(error), 'warn'); });
+  };
+  // A click may already have committed on blur. A shortcut can arrive while the input is still focused.
+  const afterEdit = <T>(action: () => Promise<T>) => {
+    const returnFocus = !!editing && document.activeElement === editing.input;
+    commitEdit();
+    if (returnFocus) scroll.focus({ preventScroll: true });
+    const write = pendingCommit;
+    return session.run(async () => {
+      if (!write || await write) return action();
+    });
   };
   const cancelEdit = () => {
+    formulaEdited = false;
     finishEdit();
     valueBox.textContent = inputOf(focus.r, focus.c);
     scroll.focus({ preventScroll: true });
   };
   const move = (dr: number, dc: number, extend = false) => {
-    select({ r: focus.r + dr, c: focus.c + dc }, extend);
+    select({ r: rows[Math.max(0, Math.min(rows.length - 1, rowIndex.get(focus.r)! + dr))],
+      c: cols[Math.max(0, Math.min(cols.length - 1, colIndex.get(focus.c)! + dc))] }, extend);
     reveal();
   };
   function editorKey(e: KeyboardEvent) {
@@ -2039,12 +2171,8 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   }
   valueBox.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
-      const text = valueBox.textContent ?? '';
-      finishEdit();
+      commitEdit();
       scroll.focus({ preventScroll: true });
-      if (text !== inputOf(focus.r, focus.c)) {
-        send(withSheet({ command: 'set_cells', range: ref(focus.r, focus.c), values: [[text]] }));
-      }
       move(1, 0);
     } else if (e.key === 'Escape') {
       cancelEdit();
@@ -2052,9 +2180,28 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     e.preventDefault();
   });
   valueBox.addEventListener('focus', () => editing && commitEdit());
-  valueBox.addEventListener('blur', () => (valueBox.textContent = inputOf(focus.r, focus.c)));
+  valueBox.addEventListener('input', () => { formulaEdited = true; });
+  valueBox.addEventListener('blur', commitEdit);
 
-  const selectionCommand = (name: string, extra: Record<string, unknown> = {}) => withSheet({ command: name, range: rangeRef(), ...extra });
+  function visibleAxis(start: number, count: number, hidden: Set<number>, limit: number) {
+    const values: number[] = [];
+    for (let i = start; i < limit && values.length < count; i++) if (!hidden.has(i)) values.push(i);
+    return values;
+  }
+  function contiguous(axis: number[]) {
+    const runs: { start: number; end: number; offset: number }[] = [];
+    for (const [i, n] of axis.entries()) {
+      const last = runs.at(-1);
+      if (last && n === last.end + 1) last.end = n;
+      else runs.push({ start: n, end: n, offset: i });
+    }
+    return runs;
+  }
+  const selectionCommand = (name: string, extra: Record<string, unknown> = {}) => {
+    const { r0,r1,c0,c1 } = bounds();
+    const rr = contiguous(rows.filter(r => r >= r0 && r <= r1)), cc = contiguous(cols.filter(c => c >= c0 && c <= c1));
+    return rr.flatMap(r => cc.map(c => withSheet({ command: name, range: ref(r.start,c.start) + ':' + ref(r.end,c.end), ...extra })));
+  };
   const clear = () => send(selectionCommand('clear'));
   const activeStyle = () => styles.get(key(focus.r, focus.c));
   const toggleBold = () => send(selectionCommand('set_text_style', { bold: !activeStyle()?.bold }));
@@ -2063,11 +2210,15 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   const decimals = (delta: number) => send(selectionCommand('adjust_decimals', { delta }));
   const rowsCommand = (name: 'insert_rows' | 'delete_rows', below = false) => {
     const { r0, r1 } = bounds();
-    return send(withSheet({ command: name, row: (below ? r1 + 1 : r0) + 1, count: r1 - r0 + 1 }));
+    const selected = rows.filter(r => r >= r0 && r <= r1);
+    if (name === 'delete_rows') return send(contiguous(selected).reverse().map(r => withSheet({ command: name, row: r.start + 1, count: r.end - r.start + 1 })));
+    return send(withSheet({ command: name, row: (below ? r1 + 1 : r0) + 1, count: selected.length }));
   };
   const columnsCommand = (name: 'insert_columns' | 'delete_columns', right = false) => {
     const { c0, c1 } = bounds();
-    return send(withSheet({ command: name, column: columnName(right ? c1 + 1 : c0), count: c1 - c0 + 1 }));
+    const selected = cols.filter(c => c >= c0 && c <= c1);
+    if (name === 'delete_columns') return send(contiguous(selected).reverse().map(c => withSheet({ command: name, column: columnName(c.start), count: c.end - c.start + 1 })));
+    return send(withSheet({ command: name, column: columnName(right ? c1 + 1 : c0), count: selected.length }));
   };
   /** Sorts the selection by the active column; a single cell sorts the whole table around it, keeping a text header. */
   const sort = (descending: boolean) => send(() => {
@@ -2085,19 +2236,30 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
         && Array.from({ length: r1 }, (_, r) => shown.get(key(r + 1, focus.c)) ?? '').some((text) => NUMERIC.test(text.trim()));
       if (!header) header = first.every((text) => text && !NUMERIC.test(text.trim())) && r1 > 0 && focus.r > 0;
     }
+    if ([...hiddenRows].some(r => r >= r0 && r <= r1) || [...hiddenCols].some(c => c >= c0 && c <= c1)) {
+      throw new Error('Sorting a selection that spans hidden rows or columns is not supported');
+    }
     return withSheet({ command: 'sort_range', range: `${ref(r0, c0)}:${ref(r1, c1)}`, by_column: columnName(focus.c), descending, has_header: header });
   });
 
   // Clipboard: displayed values as tab-separated text; pasted text fills from the active cell.
   const selectionText = () => {
     const { r0, r1, c0, c1 } = bounds();
-    return Array.from({ length: r1 - r0 + 1 }, (_, i) => Array.from({ length: c1 - c0 + 1 }, (_, j) =>
-      shown.get(key(r0 + i, c0 + j)) ?? '').join('\t')).join('\n');
+    const selectedCols = cols.filter(c => c >= c0 && c <= c1);
+    return rows.filter(r => r >= r0 && r <= r1).map(r =>
+      selectedCols.map(c => shown.get(key(r, c)) ?? '').join('\t')).join('\n');
   };
   const pasteText = (text: string) => {
-    const rows = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map((line) => line.split('\t'));
-    if (!rows.length) return;
-    return send(withSheet({ command: 'set_cells', range: ref(Math.min(anchor.r, focus.r), Math.min(anchor.c, focus.c)), values: rows }));
+    const values = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(line => line.split('\t'));
+    const height = values.length, width = values.reduce((max,row) => Math.max(max,row.length), 0);
+    const rr = visibleAxis(Math.min(anchor.r,focus.r), height, hiddenRows, 1048576);
+    const cc = visibleAxis(Math.min(anchor.c,focus.c), width, hiddenCols, 16384);
+    if (rr.length !== height || cc.length !== width) { notify('Paste exceeds the worksheet bounds', 'warn'); return; }
+    if (rr.at(-1)!-rr[0]+1 === height && cc.at(-1)!-cc[0]+1 === width)
+      return send(withSheet({command:'set_cells', range:ref(rr[0],cc[0]), values}));
+    const commands = values.flatMap((row,i) => contiguous(cc.slice(0,row.length)).map(c =>
+      withSheet({command:'set_cells', range:ref(rr[i],c.start), values:[row.slice(c.offset,c.offset+c.end-c.start+1)]})));
+    return send(commands);
   };
   scroll.addEventListener('copy', (e) => {
     if (editing) return;
@@ -2142,8 +2304,8 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     if (step && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === 'Enter' && e.shiftKey) move(-1, 0);
       else move(step[0], step[1], e.shiftKey && e.key !== 'Enter');
-    } else if (e.key === 'Tab' && editable) {
-      move(0, e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      sheets.focus();
     } else if (e.key === 'F2' && editable) {
       beginEdit(inputOf(focus.r, focus.c), false);
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && editable) {
@@ -2210,10 +2372,10 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     ctx.changed();
   };
   // Displayed values of the shown sheet: from the edited workbook once it was edited (saved as XLSX first).
-  const valuesCsv = async () => {
+  const valuesCsv = () => afterEdit(async () => {
     const [bytes, from] = session.edited ? [await session.save('xlsx'), 'xlsx'] : [file.bytes, kind];
     download(await call<Uint8Array>('spreadsheetValuesCsv', bytes, from, sheetIndex), `${ctx.stem()} - ${snap.sheets[sheetIndex].name}.csv`, MIME.csv);
-  };
+  });
   const convert = async (to: string) => {
     ctx.save(await session.save(to), to);
     await markSaved();
@@ -2233,9 +2395,10 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       el('div', { className: 'formula-bar' }, nameBox, el('span', { className: 'fx', textContent: 'fx', aria: { hidden: 'true' } }), valueBox),
       scroll,
       el('footer', { className: 'sheet-bar' }, sheets, tabs, note, chip)),
-    toolbar: [...(editable ? history.buttons : []), tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, ...editTools, ...(assistant ? [assistant.button] : [])],
+    assistant: assistant?.element,
+    toolbar: [...(editable ? history.buttons : []), tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, ...editTools],
     exports: snap.readOnly ? [] : [['xlsx', 'Microsoft Excel'], ['ods', t('format.ods')], ['csv', 'CSV']]
-      .map(([ext, label]) => ({ label, ext, run: () => convert(ext) })),
+      .map(([ext, label]) => ({ label, ext, run: () => afterEdit(() => convert(ext)) })),
     extraExports: [{ label: t('sheet.valuesCsv'), run: valuesCsv }],
     badge: snap.readOnly ? { text: t('sheet.readOnlyBadge'), title: t(kind === 'xls' ? 'sheet.readOnly' : 'sheet.signedReadOnly') } : undefined,
     menus: [
@@ -2258,19 +2421,22 @@ async function viewSpreadsheet(ctx: Context): Promise<Editor> {
         { label: t('menu.previousSheet'), icon: 'prev', disabled: snap.sheets.length < 2, run: () => showSheet(sheetIndex - 1) },
         { label: t('menu.nextSheet'), icon: 'next', disabled: snap.sheets.length < 2, run: () => showSheet(sheetIndex + 1) }] },
     ],
-    printable: () => el('div', { className: 'print-sheet' }, table.cloneNode(true)),
+    printable: async current => {
+      const sheet = await afterEdit(() => json<PrintSheet>('editSnapshot', session.id, JSON.stringify({ sheet: sheetIndex, print: true })));
+      if (sheet && current()) return printableSheet(sheet, current);
+    },
     keydown: (e) => {
       if (e.key === 'PageDown' && e.altKey) showSheet(sheetIndex + 1);
       else if (e.key === 'PageUp' && e.altKey) showSheet(sheetIndex - 1);
       else return;
       e.preventDefault();
     },
-    download: async () => {
+    download: () => afterEdit(async () => {
       // Unchanged files (and read-only XLS) download exactly as opened.
       if ((!session.edited && !file.blank) || snap.readOnly) return ctx.save(file.bytes, kind);
       await convert(kind);
-    },
-    dirty: () => session.status.dirty,
+    }),
+    dirty: () => session.status.dirty || !!pendingCommit || formulaEdited || (!!editing && editing.input.value !== editing.original),
     edited: () => session.edited,
     ...(editable ? { undo, redo } : {}),
     dispose: () => { assistant?.dispose(); session.close(); },
@@ -3181,7 +3347,7 @@ function setupKeys() {
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented) return;
     const target = e.target as HTMLElement;
-    if (target.closest('.menu, [role="menubar"], dialog') || document.querySelector('dialog[open]')) return;
+    if (target.closest('.menu, [role="menubar"], .assistant-chat, dialog') || document.querySelector('dialog:modal')) return;
     const app = fileApps.find((a) => a.id === current);
     const open = app?.editor;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && app) {
@@ -3207,44 +3373,54 @@ function setupKeys() {
   });
   // Changes that were not downloaded: the browser asks before the tab is closed or reloaded.
   window.addEventListener('beforeunload', (e) => {
-    if (fileApps.some((app) => app.editor?.editor?.dirty?.())) e.preventDefault();
+    if (fileApps.some(({ editor }) => editor?.editor?.dirty?.() || editor?.editor?.pendingEdits?.())) e.preventDefault();
   });
 }
 
-function splashProgress({ loaded, total }: Progress, translated: boolean) {
+function splashProgress({ loaded, total }: Progress) {
   const value = total ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
   $('splash-fill').style.width = `${value}%`;
   $('splash').setAttribute('aria-valuenow', String(value));
-  if (!translated) return;
   $('splash-text').textContent = t('app.loadingPercent', { percent: value });
   $('splash-note').textContent = total ? t('app.loadingBytes', { loaded: bytesText(loaded), total: bytesText(total) }) : '';
 }
 
-async function start() {
-  let translated = false;
-  let last: Progress = { loaded: 0, total: 0 };
-  // The engine download starts at once, in parallel with the interface catalog.
-  const engine = startEngine((progress) => {
-    last = progress;
-    splashProgress(progress, translated);
-  });
-  await loadLanguage(chooseLanguage());
-  translatePage();
-  translated = true;
-  splashProgress(last, true);
+let loadingProgress: Progress = { loaded: 0, total: 0 };
+function fetchEngine() {
+  loadingProgress = { loaded: 0, total: 0 };
+  return startEngine(progress => {
+    loadingProgress = progress;
+    if (document.body.dataset.shellReady) splashProgress(progress);
+  }).then(version => ({ version }), error => ({ error: message(error) }));
+}
 
-  let version: string;
-  try {
-    version = await engine;
-  } catch (error) {
-    $('splash').classList.add('failed');
-    $('splash-text').textContent = t('app.engineFailed', { error: message(error) });
-    $('splash-note').replaceChildren(button(t('app.reload'), () => location.reload(), { icon: 'refresh', className: 'pill-button' }));
+async function loadEngine(attempt = fetchEngine()) {
+  const splash = $('splash');
+  splash.classList.remove('failed');
+  splash.setAttribute('role', 'progressbar');
+  splashProgress(loadingProgress);
+  const result = await attempt;
+  if ('error' in result) {
+    splash.classList.add('failed');
+    splash.setAttribute('role', 'alert');
+    $('splash-text').textContent = t('app.engineFailed', { error: result.error });
+    $('splash-note').replaceChildren(button(t('app.reload'), () => loadEngine(), { icon: 'refresh', className: 'pill-button' }));
     return;
   }
-  $('engine-version').textContent = t('app.engine', { version });
-  $('about-version').textContent = t('app.engine', { version });
+  $('engine-version').textContent = t('app.engine', { version: result.version });
+  $('about-version').textContent = t('app.engine', { version: result.version });
+  engineReady = true;
+  initialiseTool(current);
+  for (const app of fileApps) app.editor?.loadWhenReady?.();
+  splash.classList.add('done');
+  setTimeout(() => splash.remove(), 400);
+  document.body.dataset.ready = 'true';
+}
 
+async function start() {
+  const engine = fetchEngine();
+  await loadLanguage(chooseLanguage());
+  translatePage();
   const apps: Pick<FileApp, 'id' | 'logo' | 'extensions' | 'formats' | 'view' | 'blank'>[] = [
     { id: 'documents', logo: 'doc', extensions: ['docx', 'odt', 'rtf', 'md', 'markdown', 'html', 'htm', 'txt'],
       formats: 'DOCX, ODT, RTF, Markdown, HTML, TXT', view: viewDocument,
@@ -3275,9 +3451,9 @@ async function start() {
   route();
   document.getElementById('tool-entry')?.remove();
   $('app').hidden = false;
-  $('splash').classList.add('done');
-  setTimeout(() => $('splash').remove(), 400);
-  document.body.dataset.ready = 'true';
+  $('splash').classList.add('compact');
+  document.body.dataset.shellReady = 'true';
+  await loadEngine(engine);
 }
 
 start();

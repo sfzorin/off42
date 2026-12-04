@@ -128,4 +128,5 @@
     <string name="marks_category">Catégorie</string>
     <string name="save_as">Enregistrer en</string>
     <string name="doc_stats">%1$s mots · %2$s caractères · %3$s paragraphes</string>
+    <string name="sheet_empty_cell">Vide</string>
 </resources>

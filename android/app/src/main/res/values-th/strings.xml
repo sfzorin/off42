@@ -128,4 +128,5 @@
     <string name="marks_category">หมวดหมู่</string>
     <string name="save_as">บันทึกเป็น</string>
     <string name="doc_stats">%1$s คำ · %2$s อักขระ · %3$s ย่อหน้า</string>
+    <string name="sheet_empty_cell">ว่าง</string>
 </resources>

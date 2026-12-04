@@ -50,6 +50,33 @@ public enum SignatureSelfTest {
         check(reopened.map { hasInk($0.render(impression: 11, ink: .black, pen: .gel)) } == true,
               "saved learned-signature recipe reopens and renders")
 
+        let shortDesign = SignatureGenerator.design(form: .initialsScribble, variant: 1, seed: 501)
+        let monogram = GeneratedMark.signature("Андрей", ink: .black, design: shortDesign)
+        let compactRecording = sample([[0, 0, 0], [40, 100, 0.2], [65, 10, 0.4], [115, 60, 0.7]])
+        let recordedMark = GeneratedMark.learned(LearnedSignature(samples: [compactRecording]), ink: .black, pen: .ballpoint)
+        for mark in [monogram, recordedMark] {
+            let copy = MarkInsertDialog.image(.mark(mark), seed: 99, widthPoints: 170, dpi: 1200)
+            check(hasInk(copy) && abs((copy?.width ?? 0) - 2833) < 60,
+                  "compact \(mark.kind) renders at 1200 dpi across the standard PDF placement")
+        }
+
+        // A scan taller than the 300-pixel preview used to ignore part of the insertion scale.
+        if let ctx = InkDraw.context(750, 450) {
+            ctx.setLineWidth(6)
+            ctx.move(to: CGPoint(x: 50, y: 60))
+            ctx.addCurve(to: CGPoint(x: 700, y: 300), control1: CGPoint(x: 300, y: 560), control2: CGPoint(x: 50, y: 90))
+            ctx.strokePath()
+            if let photo = ctx.makeImage().flatMap(SignatureWarp.encode) {
+                let learned = LearnedSignature(samples: [SignatureSample(strokes: [], picture: photo)])
+                let mark = GeneratedMark.learned(learned, ink: .black, pen: .ballpoint)
+                for dpi in [300, 1200] {
+                    let copy = MarkInsertDialog.image(.mark(mark), seed: 27, widthPoints: 72, dpi: CGFloat(dpi))
+                    check(hasInk(copy) && abs((copy?.width ?? 0) - dpi) <= 5,
+                          "a signature learned from a photo placed one inch wide has \(dpi) pixels at \(dpi) dpi")
+                }
+            } else { check(false, "encode photo signature for the insertion resolution check") }
+        } else { check(false, "create photo signature for the insertion resolution check") }
+
         var measured = ordinary; measured.penWidth = 0.04
         check(SignatureLearning.normalizedSample(measured)?.penWidth == 0.04,
               "normalization preserves measured pen width at the ordinary cap-height scale")

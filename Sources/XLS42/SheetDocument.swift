@@ -45,6 +45,45 @@ final class SheetDocument: NSDocument {
         super.save(sender)
     }
 
+    private static let workbookType = "org.openxmlformats.spreadsheetml.sheet"
+
+    private var needsWorkbookFormat: Bool {
+        workbook.sheets.count > 1 && fileType.map(Self.isCSV) == true
+    }
+
+    private static var multipleSheetsMessage: String {
+        L("CSV and TSV store one sheet. Save the workbook as XLSX or ODS to keep all sheets, or export the current sheet from the File menu.")
+    }
+
+    // Close and Quit use this entry point as well as the Save command. Keep AppKit's
+    // completion delegate so cancelling Save As also cancels the pending close.
+    override func save(withDelegate delegate: Any?, didSave didSaveSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        if needsWorkbookFormat {
+            runModalSavePanel(for: .saveAsOperation, delegate: delegate, didSave: didSaveSelector, contextInfo: contextInfo)
+        } else {
+            super.save(withDelegate: delegate, didSave: didSaveSelector, contextInfo: contextInfo)
+        }
+    }
+
+    override func writableTypes(for saveOperation: NSDocument.SaveOperationType) -> [String] {
+        let types = super.writableTypes(for: saveOperation)
+        if needsWorkbookFormat { return [Self.workbookType, "org.oasis-open.opendocument.spreadsheet"] }
+        return workbook.sheets.count > 1 ? types.filter { !Self.isCSV($0) } : types
+    }
+
+    override func prepareSavePanel(_ savePanel: NSSavePanel) -> Bool {
+        guard super.prepareSavePanel(savePanel) else { return false }
+        if needsWorkbookFormat {
+            savePanel.message = Self.multipleSheetsMessage
+            savePanel.isExtensionHidden = false
+        }
+        return true
+    }
+
+    override var autosavingFileType: String? {
+        needsWorkbookFormat ? Self.workbookType : super.autosavingFileType
+    }
+
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
@@ -81,7 +120,11 @@ final class SheetDocument: NSDocument {
         editor?.storeSplit()
         if typeName.lowercased() == "public.xml" || typeName.lowercased() == "excel 2003 xml spreadsheet" { return try SpreadsheetML.write(workbook) }
         if Self.isCSV(typeName) {
-            return try XLSX.writeCSV(workbook.sheets[editor?.sheetIndex ?? 0], date1904: workbook.date1904)
+            guard workbook.sheets.count == 1 else {
+                throw NSError(domain: "XLS42", code: 2, userInfo: [NSLocalizedDescriptionKey: Self.multipleSheetsMessage])
+            }
+            let delimiter: Character = SpreadsheetFile.isTSV(typeName) ? "\t" : ","
+            return try XLSX.writeCSV(workbook.sheets[0], delimiter: delimiter, date1904: workbook.date1904)
         }
         return try SpreadsheetFile.writePackage(workbook, ods: typeName.contains("opendocument") || typeName.lowercased().hasSuffix("ods"))
     }

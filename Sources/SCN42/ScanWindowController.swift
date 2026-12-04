@@ -87,6 +87,7 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var areaQuads: [Quad?] = []
     var showingGlass = false
     var isScanning = false
+    var importProgress: Progress?
     var pendingProcessing = 0
     let processQueue = DispatchQueue(label: "scn42.process", qos: .userInitiated)
     var pageWorkGeneration = UUID()
@@ -430,11 +431,17 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { doc.undo }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard !isScanning, pendingProcessing == 0, busyText == nil, !preparingSource else {
+        guard !hasPendingWork else {
             banner.show(.info, L("Wait for scanning and processing to finish before closing."))
             return false
         }
         guard doc.isDirty, !pages.isEmpty, ProcessInfo.processInfo.environment["K42_SNAPSHOT"] == nil else { return true }
+        confirmLeaving { approved in if approved { sender.close() } }
+        return false
+    }
+
+    func confirmLeaving(_ done: @escaping (Bool) -> Void) {
+        guard let sender = window, !hasPendingWork else { done(false); return }
         let alert = NSAlert()
         alert.messageText = L("Save the scanned pages?")
         alert.informativeText = L("%@ will be lost if you close the window without saving.", pagesText(pages.count))
@@ -443,19 +450,18 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         alert.addButton(withTitle: L("Cancel"))
         alert.beginSheetModal(for: sender) { [weak self] r in
             if r == .alertFirstButtonReturn {
-                self?.presentSaveSheet { [weak self] url in
-                    guard url != nil, let self, !self.doc.isDirty, !self.isScanning, self.pendingProcessing == 0 else { return }
-                    sender.close()
-                }
+                guard let self else { done(false); return }
+                self.presentSaveSheet { url in done(url != nil && !self.doc.isDirty && !self.hasPendingWork) }
             }
-            else if r == .alertSecondButtonReturn { self?.doc.isDirty = false; sender.close() }
+            else if r == .alertSecondButtonReturn { self?.doc.isDirty = false; done(true) }
+            else { done(false) }
         }
-        return false
     }
 
     func windowWillClose(_ notification: Notification) {
         cancelMarkPlacement()
         windowIsClosed = true
+        importProgress?.cancel()
         pageWorkGeneration = UUID(); acquisitionGeneration = UUID(); scanGeneration = UUID(); overviewGeneration = UUID()
         if isScanning { scanner?.cancel() }
         // Closing means saved or discarded (Don't Save); the record must not come back at the next launch.
@@ -504,7 +510,7 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         switch action {
         case #selector(scanAction(_:)): return canScan
         case #selector(overviewAction(_:)), #selector(detectPhotosAction(_:)): return canOverview
-        case #selector(cancelScanAction(_:)): return isScanning
+        case #selector(cancelScanAction(_:)): return isScanning || importProgress != nil
         case #selector(importAction(_:)), #selector(openDocument(_:)), #selector(scanWithPhoneAction(_:)), #selector(selectScannerAction(_:)):
             return !hasPendingWork
         case #selector(clearAreasAction(_:)): return !areas.isEmpty

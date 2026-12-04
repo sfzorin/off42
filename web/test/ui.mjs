@@ -16,6 +16,9 @@ import { dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { serveApp } from './serve.mjs';
 import { chromium } from 'playwright';
+import { checkDocumentSaveQueue } from './document-save.mjs';
+import { checkChatButton, checkDocumentChat } from './assistant-chat.mjs';
+import { documentComposition, fullSheetPrint, printWorkbookLayout, pickBeforeEngine } from './editor-regressions.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = join(root, 'test', 'fixtures');
@@ -406,9 +409,9 @@ try {
     await page.waitForSelector('#snackbar:not([hidden])');
     await clearOf(page, '#snackbar', '#spreadsheets .sheet-bar');
     await shoot(page, '07-spreadsheet-snackbar');
-    await page.evaluate(() => (window.print = () => (window.__printed = document.querySelector('#print-root table.grid')?.textContent ?? '')));
+    await page.evaluate(() => (window.print = () => (window.__printed = document.querySelector('#print-root .print-sheet-page')?.textContent ?? '')));
     await page.click('#spreadsheets .toolbar button[aria-label="Print"]');
-    assert.match(await page.evaluate(() => window.__printed), /North120/);
+    await page.waitForFunction(() => typeof window.__printed === 'string' && window.__printed.includes('North120'));
     await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   });
 
@@ -596,6 +599,77 @@ try {
     assert.equal(await page.locator('#spreadsheets td[data-ref="A1"].b').count(), 1);
     const csv = await downloadAs('spreadsheets', 'Sheet values as CSV');
     assert.match(csv.bytes.toString(), /\$155\.00/);
+  });
+
+  await step('Spreadsheets: save an active cell or formula, commit on focus change, cancel with Escape', async () => {
+    await open('spreadsheets', 'input.csv', Buffer.from('old,4\n'));
+    await opened('spreadsheets', 'input.csv');
+    const a1 = page.locator('#spreadsheets td[data-ref="A1"]');
+    const b1 = page.locator('#spreadsheets td[data-ref="B1"]');
+    const formula = page.locator('#spreadsheets .valuebox');
+    const save = () => downloadBytes(() => page.keyboard.press('ControlOrMeta+s'));
+    await a1.click();
+    await page.keyboard.type('updated');
+    const fromCell = await save();
+    assert.match(fromCell.bytes.toString(), /^updated,4/);
+    await formula.fill('=B1*2');
+    const fromFormula = await save();
+    await open('spreadsheets', 'reopened.csv', fromFormula.bytes);
+    await opened('spreadsheets', 'reopened.csv');
+    assert.equal(await a1.textContent(), '8');
+    assert.equal(await formula.textContent(), '=B1*2');
+    await formula.fill('clicked away');
+    await b1.click();
+    assert.equal(await formula.textContent(), '4');
+    await page.waitForSelector('#spreadsheets td[data-ref="A1"]:text-is("clicked away")');
+    await formula.fill('cancel formula');
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('cancel in cell');
+    await page.keyboard.press('Escape');
+    const afterCancel = await save();
+    assert.match(afterCancel.bytes.toString(), /^clicked away,4/);
+
+    // The first sheet of this copy of sheets.xlsx has worksheet protection enabled.
+    await open('spreadsheets', 'protected-sheet.xlsx');
+    await opened('spreadsheets', 'protected-sheet.xlsx');
+    assert.equal(await a1.textContent(), 'Item');
+    await formula.fill('forbidden');
+    await page.keyboard.press('ControlOrMeta+s');
+    await page.waitForSelector('#snackbar:has-text("sheet is protected")');
+    assert.equal(await a1.textContent(), 'Item');
+    assert.equal(await formula.textContent(), 'Item');
+    const original = await save();
+    assert.deepEqual(original.bytes, readFileSync(join(fixtures, 'protected-sheet.xlsx')));
+  });
+
+  await step('Spreadsheet grid: Tab exits in both directions; an active cell uses Tab to commit', async () => {
+    const grid = page.locator('#spreadsheets .grid-scroll');
+    await grid.focus();
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator('#spreadsheets .sheet-bar > button').evaluate(b => b === document.activeElement), true);
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await grid.evaluate(g => g === document.activeElement), true);
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.locator('#spreadsheets .valuebox').evaluate(b => b === document.activeElement), true);
+  });
+
+  await step('Print the complete large sheet and reopen the PDF across both screen limits', () => fullSheetPrint(page));
+  await step('Print visible ranges, pictures and updated chart values from the audit workbooks', async () => {
+    const tab = await newPage();
+    try {
+      await tab.goto(app + 'en/spreadsheets/'); await ready(tab);
+      await printWorkbookLayout(tab);
+    } finally { await tab.context().close(); }
+  });
+  await step('Pick a file during startup, fail the first engine load, retry with the picked file', () => pickBeforeEngine(browser, app));
+  await step('The first document download includes all the edits typed before Save', () => checkDocumentSaveQueue(page));
+  await step('Native IME commit and Undo preserve 999 unaffected document paragraphs', async () => {
+    const tab = await newPage();
+    try {
+      await tab.goto(app + 'en/documents/');
+      await ready(tab);
+      await documentComposition(tab);
+    } finally { await tab.context().close(); }
   });
 
   await step('Presentations: slide strip with selection ring, 16:9 slide, notes, arrow keys; PPTX → ODP → reopened', async () => {
@@ -806,6 +880,12 @@ try {
     assert.equal(png.bytes.subarray(1, 4).toString(), 'PNG');
   });
 
+  await step('document chat writes a poem, remembers a follow-up, and clears history for a new file or withdrawn consent', async () => {
+    const doc = await newPage();
+    try { await checkDocumentChat(doc, { app, ready, shoot }); }
+    finally { await doc.context().close(); }
+  });
+
   await step('assistant consent, local tools, formula export and one Undo for a multi-turn edit', async () => {
     await page.goto(app+'en/spreadsheets/');
     await ready(page);
@@ -830,6 +910,7 @@ try {
     });
     await page.route('**/app/challenge/?*',route=>route.fulfill({contentType:'text/html',body:'<script>parent.postMessage({off42Challenge:"fixture-token"},location.origin)</script>'}));
     await page.click('#spreadsheets .blank-tile');
+    await checkChatButton(page, 'spreadsheets');
     await page.getByRole('button',{name:'File assistant',exact:true}).click();
     assert.equal(apiCalls,0,'no assistant requests before consent');
     await page.getByRole('button',{name:'Agree and continue'}).click();
@@ -1024,6 +1105,8 @@ try {
     await phone.goto(`${app}en/documents/`);
     await ready(phone);
     const bar = await phone.locator('#documents .topbar').boundingBox();
+    assert.ok(await phone.locator('#documents .topbar input[type="search"]').isHidden());
+    const emptyTile = await phone.locator('#documents .open-tile').boundingBox();
     assert.ok(bar.width >= 380 && bar.height <= 56, `top bar ${JSON.stringify(bar)}`);
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
     for (const selector of ['#documents .menu-button', '#documents .language-button', '#documents .help-button']) {
@@ -1034,11 +1117,29 @@ try {
     await d.open('documents', 'sample.md');
     await d.opened('documents', 'sample.md');
     await phone.waitForSelector('#documents .doc-page');
+    await phone.click('#documents .back-button');
+    const search = phone.locator('#documents .topbar input[type="search"]');
+    assert.ok(await search.isVisible());
+    const withRecent = await phone.locator('#documents .open-tile').boundingBox();
+    assert.equal(withRecent.y - emptyTile.y, 60);
+    await search.fill('no matching file');
+    assert.ok(await search.isVisible());
+    assert.equal(await phone.locator('#documents .recent-open').count(), 0);
+    await search.fill('');
+    await phone.click('#documents .recent-open');
+    await phone.waitForSelector('#documents .doc-page');
     assert.ok(await phone.locator('#documents .menubar').isHidden(), 'no menu bar');
     const more = await phone.locator('#documents .overflow-button').boundingBox();
     assert.ok(more.width >= 44 && more.height >= 44);
     const toolbar = await phone.locator('#documents .toolbar').boundingBox();
     assert.ok(toolbar.y + toolbar.height >= 843 && toolbar.height >= 56, `toolbar at the bottom ${JSON.stringify(toolbar)}`);
+    const chatButton = await checkChatButton(phone, 'documents');
+    await clearOf(phone, '#documents .assistant-launcher', '#documents .toolbar');
+    await chatButton.tap();
+    await phone.getByRole('dialog', {name:'File assistant'}).waitFor();
+    const panel = await phone.locator('#documents .assistant-dialog').boundingBox();
+    assert.ok(panel.x >= 0 && panel.y >= 0 && panel.x + panel.width <= 391 && panel.y + panel.height <= toolbar.y + 1);
+    await phone.getByRole('button', {name:'Close assistant'}).tap();
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
     await shoot(phone, '18-phone-document');
     await phone.click('#documents .overflow-button');

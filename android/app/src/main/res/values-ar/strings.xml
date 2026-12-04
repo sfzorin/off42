@@ -128,4 +128,5 @@
     <string name="marks_category">الفئة</string>
     <string name="save_as">حفظ باسم</string>
     <string name="doc_stats">الكلمات: %1$s · الأحرف: %2$s · الفقرات: %3$s</string>
+    <string name="sheet_empty_cell">فارغة</string>
 </resources>

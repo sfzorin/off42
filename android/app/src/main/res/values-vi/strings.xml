@@ -128,4 +128,5 @@
     <string name="marks_category">Danh mục</string>
     <string name="save_as">Lưu thành</string>
     <string name="doc_stats">%1$s từ · %2$s ký tự · %3$s đoạn</string>
+    <string name="sheet_empty_cell">Trống</string>
 </resources>

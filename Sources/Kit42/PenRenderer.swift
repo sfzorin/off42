@@ -33,7 +33,10 @@ enum PenRenderer {
         let minX = all.map(\.p.x).min()! - reach, maxX = all.map(\.p.x).max()! + reach
         let minY = all.map(\.p.y).min()! - reach, maxY = all.map(\.p.y).max()! + reach
         let w = Int((maxX - minX).rounded(.up)), h = Int((maxY - minY).rounded(.up))
-        guard w > 0, h > 0, CGFloat(w) < 6000 * scale, CGFloat(h) < 4000 * scale, let out = InkDraw.context(w, h) else { return nil }
+        let dimensionScale = min(scale, SignatureGenerator.maximumSamplingScale)
+        guard w > 0, h > 0, CGFloat(w) < 6000 * dimensionScale, CGFloat(h) < 4000 * dimensionScale,
+              scale <= SignatureGenerator.maximumSamplingScale || w <= 24_000_000 / h,
+              let out = InkDraw.context(w, h) else { return nil }
         // Speeds normalised over the whole signature (robust to outliers).
         let speeds = all.map(\.speed).sorted()
         let lo = speeds[Int(Double(speeds.count - 1) * 0.08)], hi = max(lo + 1e-6, speeds[Int(Double(speeds.count - 1) * 0.92)])

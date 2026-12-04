@@ -62,7 +62,8 @@ struct OpenedFile: Identifiable {
             let content: FileContent
             switch kind {
             case .document:
-                content = .document(html: try documentHtml(bytes: bytes, from: ext), info: try documentInfo(bytes: bytes, from: ext))
+                let preview = try documentPreview(bytes: bytes, from: ext)
+                content = .document(html: preview.html, info: preview.info)
             case .spreadsheet:
                 content = .spreadsheet(try spreadsheetOpen(bytes: bytes, kind: ext, maxRows: UInt32(Engine.maxRows),
                                                            maxCols: UInt32(Engine.maxCols)))

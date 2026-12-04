@@ -18,7 +18,9 @@ import cc.off42.office.Off42ViewModel
 import cc.off42.office.R
 import cc.off42.office.engine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,24 +40,26 @@ fun OfficeEditor(model: Off42ViewModel, file: OpenedFile, start: Int, cell: Stri
     val slides = file.kind == FileKind.PRESENTATION
     val sheet = file.kind == FileKind.SPREADSHEET
     val scope = rememberCoroutineScope()
-    LaunchedEffect(file.id, key) {
-        if (ready == key) return@LaunchedEffect
-        dirty = false
-        error = ""
-        try {
-            val value = if (slides && count > 0 && index == count) OfficeField(count.toUInt(), "", "", "")
-                else engine { officeRead(file.bytes, file.extension, index.toUInt(), target) }
-            title = value.title
-            text = value.text
-            notes = value.notes
-            count = value.count.toInt()
-            dirty = slides && index == count
-            ready = key
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = e.message.orEmpty() }
-    }
     ModalBottomSheet(onDismissRequest = { if (!dirty && !busy) model.edit(null) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LaunchedEffect(file.id, key) {
+            if (ready == key) return@LaunchedEffect
+            dirty = false
+            error = ""
+            try {
+                val value = if (slides && count > 0 && index == count) OfficeField(count.toUInt(), "", "", "")
+                    else engine { officeRead(file.bytes, file.extension, index.toUInt(), target) }
+                withContext(Dispatchers.Main.immediate) {
+                    title = value.title
+                    text = value.text
+                    notes = value.notes
+                    count = value.count.toInt()
+                    dirty = slides && index == count
+                    ready = key
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message.orEmpty() }
+        }
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(file.name, style = MaterialTheme.typography.titleLarge)

@@ -282,6 +282,47 @@ final class AppUITests: XCTestCase {
         XCTAssertEqual(field.notes, "Discuss totals")
     }
 
+    func testEditsTheSelectedSlideAndSheet() throws {
+        launch(open: ["sample.pptx", "two-sheets.xlsx"])
+        select(file: "two-sheets.xlsx")
+        wait("sheet-tab-1").tap()
+        wait("edit-file").tap()
+        XCTAssertEqual(wait("editor_formula").value as? String, "Second value")
+        replaceText("editor_formula", with: "Updated second sheet")
+        wait("apply-edit").tap()
+        saveAs("xlsx")
+        let workbook = written("two-sheets.xlsx")
+        XCTAssertEqual(try officeRead(bytes: workbook, ext: "xlsx", index: 0, address: "A1").text, "Item")
+        XCTAssertEqual(try officeRead(bytes: workbook, ext: "xlsx", index: 1, address: "A1").text, "Updated second sheet")
+
+        showSection("presentations")
+        select(file: "sample.pptx")
+        wait("slide-1").tap()
+        wait("edit-file").tap()
+        XCTAssertEqual(wait("editor_title").value as? String, "Next steps")
+        replaceText("editor_title", with: "Follow-up")
+        wait("apply-edit").tap()
+        saveAs("pptx")
+        let deck = written("sample.pptx")
+        XCTAssertEqual(try officeRead(bytes: deck, ext: "pptx", index: 0, address: "").title, "Quarterly review")
+        XCTAssertEqual(try officeRead(bytes: deck, ext: "pptx", index: 1, address: "").title, "Follow-up")
+    }
+
+    func testBookmarkedDocumentOpensAndSaves() throws {
+        launch(open: ["bookmarked.docx"])
+        wait("doc-preview")
+        wait("edit-file").tap()
+        XCTAssertEqual(wait("editor_body").value as? String, "Quarterly notes")
+        replaceText("editor_body", with: "Quarterly notes updated")
+        wait("apply-edit").tap()
+        saveAs("docx")
+        let bytes = written("bookmarked.docx")
+        let preview = try documentPreview(bytes: bytes, from: "docx")
+        XCTAssertEqual(preview.info.paragraphs, 6)
+        XCTAssertTrue(preview.html.contains("updated"))
+        XCTAssertEqual(try officeRead(bytes: bytes, ext: "docx", index: 0, address: "").text, "Quarterly notes updated")
+    }
+
     func testPresentationsShowTheirSlides() {
         launch(open: ["sample.odp", "sample.pptx"])
         for name in ["sample.odp", "sample.pptx"] {
@@ -354,6 +395,29 @@ final class AppUITests: XCTestCase {
         let (name, csv) = written(prefix: "sample - ", ext: "csv")
         XCTAssertTrue(String(decoding: csv, as: UTF8.self).hasPrefix("Item,"), name)
         wait("notice")
+    }
+
+    func testChangingLabelInputsInvalidatesExport() throws {
+        launch(start: "labels/labelSheet")
+        reveal("make-sheet", from: "stock-picker").tap()
+        wait("sheet-status")
+        reveal("label-lines", from: "make-sheet")
+        replaceText("label-lines", with: "New batch | BATCH-2 | 200")
+        dismissKeyboard()
+        XCTAssertFalse(element("sheet-save").exists)
+        tapRow("tool-codes")
+        wait("code-value")
+        tapRow("tool-labelSheet")
+        XCTAssertEqual(wait("label-lines").value as? String, "New batch | BATCH-2 | 200")
+        reveal("make-sheet", from: "label-lines").tap()
+        wait("sheet-status")
+        tapRow("tool-codes")
+        tapRow("tool-labelSheet")
+        reveal("sheet-save", from: "make-sheet").tap()
+        let data = written("labels.pdf")
+        let pdf = try XCTUnwrap(PDFDocument(data: data))
+        XCTAssertGreaterThan(pdf.pageCount, 1)
+        XCTAssertTrue(try XCTUnwrap(pdf.page(at: 0)?.string).contains("New batch"))
     }
 
     func testCodesLabelSheetsAndMarks() {

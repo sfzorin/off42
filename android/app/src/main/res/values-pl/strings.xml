@@ -128,4 +128,5 @@
     <string name="marks_category">Kategoria</string>
     <string name="save_as">Zapisz jako</string>
     <string name="doc_stats">Słowa: %1$s · znaki: %2$s · akapity: %3$s</string>
+    <string name="sheet_empty_cell">Pusta</string>
 </resources>

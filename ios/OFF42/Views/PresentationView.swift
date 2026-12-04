@@ -6,7 +6,7 @@ struct PresentationView: View {
     let file: OpenedFile
     let slides: [Slide]
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var current = 0
+    @Binding var current: Int
 
     var body: some View {
         Group {
@@ -28,6 +28,7 @@ struct PresentationView: View {
                 }
             }
         }
+        .onChange(of: slides.count) { _, count in current = min(current, max(0, count - 1)) }
         .background(Color(.systemGray5))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

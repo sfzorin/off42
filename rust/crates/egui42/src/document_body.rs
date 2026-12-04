@@ -7,18 +7,33 @@ use std::io::Cursor;
 #[derive(Default)]
 pub(crate) struct Body {
     draft: Option<(u64, String)>,
+    modified: bool,
     pictures: HashMap<u64, Option<egui::TextureHandle>>,
     commit: bool,
 }
 
 impl Body {
+    pub(crate) fn invalidate_pictures(&mut self) {
+        self.pictures.clear();
+    }
+
     pub(crate) fn take_edit(&mut self) -> Option<(u64, String)> {
         self.commit = false;
+        self.modified = false;
         self.draft.take()
     }
 
     pub(crate) fn commit_requested(&self) -> bool {
         self.commit
+    }
+
+    pub(crate) fn restore_edit(&mut self, id: u64, text: String) {
+        self.draft = Some((id, text));
+        self.modified = true;
+    }
+
+    pub(crate) fn modified(&self) -> bool {
+        self.modified
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui, state: &State, zoom: f32, ink: Color32) {
@@ -83,8 +98,11 @@ impl Body {
                         .id(focus_id)
                         .desired_width(f32::INFINITY),
                 );
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.draft = None;
+                self.modified |= response.changed();
+                if ui.memory(|m| m.is_above_modal_layer(ui.layer_id()))
+                    && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
+                    self.take_edit();
                 } else if response.lost_focus() {
                     self.commit = true;
                 }

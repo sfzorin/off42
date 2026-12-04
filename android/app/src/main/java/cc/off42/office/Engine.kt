@@ -9,8 +9,7 @@ import cc.off42.mobile.Workbook
 import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import cc.off42.mobile.documentHtml as coreDocumentHtml
-import cc.off42.mobile.documentInfo as coreDocumentInfo
+import cc.off42.mobile.documentPreview
 import cc.off42.mobile.fileKind as coreFileKind
 import cc.off42.mobile.normalizedExtension as coreExtension
 import cc.off42.mobile.pdfInfo as corePdfInfo
@@ -46,7 +45,7 @@ sealed interface FileContent {
     data class Pdf(val info: PdfInfo) : FileContent
 }
 
-/** A file opened in this session. Bytes stay in memory; nothing is written unless the user saves or shares. */
+/** One immutable version of a file in this editing session. */
 data class OpenedFile(
     val id: Long,
     val name: String,
@@ -55,6 +54,7 @@ data class OpenedFile(
     val bytes: ByteArray,
     val content: FileContent?,
     val error: String?,
+    val version: String = java.util.UUID.randomUUID().toString(),
 ) {
     val stem: String get() = name.substringBeforeLast('.', name)
 
@@ -96,7 +96,7 @@ fun load(id: Long, name: String, extension: String, kind: FileKind, bytes: ByteA
     var error: String? = null
     content = try {
         when (kind) {
-            FileKind.DOCUMENT -> FileContent.Document(coreDocumentHtml(bytes, extension), coreDocumentInfo(bytes, extension))
+            FileKind.DOCUMENT -> documentPreview(bytes, extension).let { FileContent.Document(it.html, it.info) }
             FileKind.SPREADSHEET ->
                 FileContent.Spreadsheet(coreSpreadsheetOpen(bytes, extension, MAX_ROWS.toUInt(), MAX_COLS.toUInt()))
             FileKind.PRESENTATION -> FileContent.Presentation(coreOutline(bytes, extension))

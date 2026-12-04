@@ -128,4 +128,5 @@
     <string name="marks_category">Категория</string>
     <string name="save_as">Сохранить как</string>
     <string name="doc_stats">Слов: %1$s · символов: %2$s · абзацев: %3$s</string>
+    <string name="sheet_empty_cell">Пусто</string>
 </resources>

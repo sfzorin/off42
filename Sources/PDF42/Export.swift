@@ -41,6 +41,14 @@ enum PDFOutput {
         return CGSize(width: width, height: height)
     }
 
+    static func writeImages(_ pdf: PDFDocument, pages: [Int], dpi: CGFloat, jpeg: Bool, to urls: [URL]) throws {
+        guard urls.count == pages.count else { throw CocoaError(.fileWriteInvalidFileName) }
+        try BatchExport.write(urls) { index in
+            guard (0..<pdf.pageCount).contains(pages[index]), let page = pdf.page(at: pages[index]) else { throw CocoaError(.fileReadCorruptFile) }
+            return try imageData(page, dpi: dpi, jpeg: jpeg)
+        }
+    }
+
     static func imageData(_ page: PDFPage, dpi: CGFloat, jpeg: Bool) throws -> Data {
         guard let size = imageSize(page, dpi: dpi) else {
             throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,

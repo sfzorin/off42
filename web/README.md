@@ -1,6 +1,6 @@
 # off42 web
 
-OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. Documents and spreadsheets also have an optional file assistant. After consent, the editor sends the request and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files without the assistant works offline once the editor has loaded.
+OFF42 opens and saves files in the browser with its Rust cores compiled to WebAssembly. In an open document or editable spreadsheet, the round chat button at the bottom right opens the file assistant. It can draft text, edit the file and answer follow-up questions. The conversation stays in memory while that file is open. After consent, the editor sends each request, recent messages from the same chat and limited file context to its same-origin Worker. Turnstile runs in a separate verification frame. Editing files offline works once the editor has loaded.
 
 ## What it does
 
@@ -8,7 +8,7 @@ Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool name
 
 - **Top bar** (home and tool screens): ☰ opens a slide-in drawer with the seven tools, a link to the site's download
   page, About/Privacy links and the engine version (scrim, Esc, focus kept inside); the app logo and name; a search
-  over the recent files; a language menu with all 20 languages; Help opens About.
+  over the recent files (on a phone it appears once there is a recent file); a language menu with all 20 languages; Help opens About.
 - **Home screen** of a file app: for documents, spreadsheets and presentations a *Blank document* / *Blank spreadsheet* tile first
   (also File ▸ New in the editor; a new file is called "Untitled document.docx" / "Untitled spreadsheet.xlsx" until
   renamed), an *Open from device* tile (or drop a file anywhere on the page; a file opened in the wrong app goes to
@@ -38,7 +38,7 @@ Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool name
 ### Editing
 
 Every change is a command of the editing layer (`rust/crates/edit42`, ARCHITECTURE.md D13), sent to an edit session
-in the engine; the page is then redrawn from the session's snapshot. One user action (or one paste, one toolbar
+in the engine. The document editor updates changed blocks from the snapshot and keeps unaffected paragraphs in place. One user action (or one paste, one toolbar
 click) is one request and one Undo step; consecutive typing at the caret is one step until the caret moves or another
 command runs. Sessions keep 100 steps. The same JSON commands are meant for the AI assistant.
 
@@ -80,10 +80,9 @@ per variant, new variants on request) and a stamp editor with a live preview, al
 comes from Web Crypto; the date in date stamps comes from the browser. The first stamp template depends on the
 interface language.
 
-**Loading** — the engine runs in a Web Worker (`src/engine.worker.ts`), so opening or converting a large file does
-not freeze the page. The worker streams the wasm download and compiles it while it arrives; the loading screen
-shows the percentage and the downloaded size. The interface catalog is loaded before anything is shown, so no
-English text appears before another language.
+**Loading** — the browser loads the interface language and the engine in parallel. The home screen accepts a file as soon
+as the interface appears. The progress indicator shows the engine download while a Web Worker compiles it.
+If the engine cannot load, choose *Reload* to retry with the file already selected.
 
 ### Limitations
 
@@ -103,7 +102,9 @@ English text appears before another language.
 - Presentations use an outline layout with text, tables and previews of embedded raster pictures.
 - Stamps use only the bundled Noto Sans font (Latin, Cyrillic, Greek); stamp templates for Chinese, Japanese,
   Korean, Arabic or Hebrew text need fonts that a browser does not expose to WebAssembly.
-- Large spreadsheets show their first 1000 rows and 100 columns (conversions include everything).
+- Large spreadsheets show their first 1000 rows and 100 columns. Conversion and printing use the complete sheet.
+  Print divides populated regions into page-sized bands with their original row and column headings.
+  When the grid has focus, Tab and Shift+Tab move to the surrounding controls. While editing a cell, Tab commits the value and moves to the adjacent cell.
 - Messages from the engine (conversion refusals, parse errors) are in English. Stamp template names exist in English,
   Russian and Turkish only, stamp categories and field names in English only; product mark names and descriptions
   exist in 11 languages (other languages show English).
@@ -160,6 +161,11 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   `--dir /path/to/site/dist/app --headers /path/to/site/public/_headers` tests a site build; `--url <app URL>` tests an app served elsewhere, for
   example by `npx wrangler dev` in the site repository; `--screenshots <dir>` saves screenshots of the main screens.
 - `web/scripts/package.sh` and `web/scripts/site-build.mjs` build and verify the website distribution.
+
+To measure picker readiness and visible document content in Chromium, run `node test/performance.mjs dist` from
+`web/` with a production build. The local server shares 4 Mbit/s between responses and adds 80 ms of latency per
+response. For four alternating pairs of warm opens and 160 individual keystrokes per document size and build,
+run `node test/performance.mjs --compare /path/to/baseline/dist dist`. Keystroke timing ends at the DOM mutation.
 
 ## Build
 

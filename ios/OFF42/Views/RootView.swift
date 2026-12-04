@@ -263,12 +263,13 @@ private struct DetailColumn: View {
 }
 
 private struct ToolView: View {
+    @Environment(AppModel.self) private var model
     let tool: Tool
 
     var body: some View {
         switch tool {
         case .codes: CodesView()
-        case .labelSheet: LabelSheetView()
+        case .labelSheet: LabelSheetView(draft: model.labelSheet)
         case .marks: MarksView()
         case .signature: SignatureView()
         case .stamp: StampView()

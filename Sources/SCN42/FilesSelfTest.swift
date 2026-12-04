@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import Kit42
 import PDFKit
 import UniformTypeIdentifiers
 
@@ -101,9 +102,46 @@ enum ScannerFileAudit {
             check(urls.map(\.lastPathComponent) == ["pages 001.png", "pages 002.png"], "single-image export produces one numbered file per page")
             let again = try Exporter.write([first, second], folder: folder, baseName: "pages", options: options)
             check(again.map(\.lastPathComponent) == ["pages 001 2.png", "pages 002 2.png"], "ordinary Save keeps existing numbered files")
-            let replaced = try Exporter.write([second, first], folder: folder, baseName: "pages", options: options, replaceExisting: true)
-            check(replaced == urls && CGImageSourceCreateWithURL(urls[0] as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.width == 60,
-                  "explicit numbered export replaces the intended destinations")
+            let originals = try urls.map { try Data(contentsOf: $0) }
+            do {
+                _ = try Exporter.write([second, first], folder: folder, baseName: "pages", options: options, explicitFile: folder.appendingPathComponent("pages.png"))
+                check(false, "an existing numbered destination must refuse the batch")
+            } catch {
+                check(try urls.map { try Data(contentsOf: $0) } == originals, "a numbered export preserves every existing file")
+            }
+            let attempt = try Exporter.destinations(pageCount: 2, folder: folder, baseName: "retry", format: .png)
+            let prior = Data("existing page".utf8)
+            try prior.write(to: attempt[0])
+            try FileManager.default.createDirectory(at: attempt[1], withIntermediateDirectories: false)
+            do { _ = try Exporter.write([first, second], folder: folder, baseName: "retry", options: options, explicitFile: folder.appendingPathComponent("retry.png"))
+                check(false, "a file and a directory collision must refuse the batch")
+            } catch {
+                check((try? Data(contentsOf: attempt[0])) == prior && (try? attempt[1].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                      "preflight preserves existing bytes and directories")
+            }
+            let chosen = BatchExport.available(attempt)
+            _ = try Exporter.write([first, second], folder: folder, baseName: "retry", options: options, explicitFile: folder.appendingPathComponent("retry.png"), selectedDestinations: chosen)
+            check(chosen.count == 2 && chosen.allSatisfy { CGImageSourceCreateWithURL($0 as CFURL, nil) != nil }
+                  && (try? Data(contentsOf: attempt[0])) == prior, "retry writes both pages under free names")
+            let fresh = folder.appendingPathComponent("first.new"), raced = folder.appendingPathComponent("second.new")
+            let sidecar = folder.appendingPathComponent("keep.txt")
+            try prior.write(to: sidecar)
+            do { try BatchExport.write([fresh, sidecar, raced], replacing: [sidecar]) { i in
+                if i == 2 { try prior.write(to: raced) }
+                return Data([UInt8(i)])
+            }; check(false, "a competing writer wins its chosen filename")
+            } catch {
+                check(!FileManager.default.fileExists(atPath: fresh.path) && (try? Data(contentsOf: raced)) == prior
+                      && (try? Data(contentsOf: sidecar)) == prior, "rollback restores the named sidecar and removes only published copies")
+            }
+            do { try BatchExport.write([fresh, fresh]) { _ in Data() }; check(false, "duplicate destinations must fail") }
+            catch { check(!FileManager.default.fileExists(atPath: fresh.path), "duplicate destinations write nothing") }
+            let secondNew = folder.appendingPathComponent("second-output.new")
+            do { try BatchExport.write([fresh, secondNew]) { i in
+                if i == 1 { throw CocoaError(.userCancelled) }; return prior
+            }; check(false, "cancelled encoding must fail") }
+            catch { check(!FileManager.default.fileExists(atPath: fresh.path) && !FileManager.default.fileExists(atPath: secondNew.path),
+                          "late cancellation during staging publishes no files") }
             options.format = .pdfPerPage
             let pdfs = try Exporter.write([first, second], folder: folder, baseName: "separate", options: options)
             check(pdfs.count == 2 && pdfs.allSatisfy { PDFDocument(url: $0)?.pageCount == 1 }, "PDF per page creates two independent one-page documents")
@@ -111,12 +149,12 @@ enum ScannerFileAudit {
             try bytes.write(to: sentinel)
             options.format = .pdf
             for badPages in [[], [page(dpi: 0)], [page(dpi: -.infinity)], [page(dpi: .nan)]] as [[ExportPage]] {
-                do { _ = try Exporter.write(badPages, folder: folder, baseName: "keep", options: options, replaceExisting: true); check(false, "invalid pages must fail") }
+                do { _ = try Exporter.write(badPages, folder: folder, baseName: "keep", options: options, explicitFile: sentinel); check(false, "invalid pages must fail") }
                 catch { check((try? Data(contentsOf: sentinel)) == bytes, "invalid/empty export preserves an existing destination") }
             }
             for quality in [Double.nan, .infinity, -0.1, 1.1] {
                 options.quality = quality
-                do { _ = try Exporter.write([first], folder: folder, baseName: "keep", options: options, replaceExisting: true); check(false, "invalid quality must fail") }
+                do { _ = try Exporter.write([first], folder: folder, baseName: "keep", options: options, explicitFile: sentinel); check(false, "invalid quality must fail") }
                 catch { check((try? Data(contentsOf: sentinel)) == bytes, "invalid quality cannot replace an existing file") }
             }
             options.quality = 0.85

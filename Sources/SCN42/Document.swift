@@ -61,10 +61,10 @@ final class ScanPage {
 
     var thumbnail: NSImage {
         if let cachedThumbnail { return cachedThumbnail }
-        let side = 260
-        let s = Double(side) / Double(max(image.width, image.height))
-        let bmp = Bitmap(image, gray: image.colorSpace?.model == .monochrome).resized(width: max(1, Int(Double(image.width) * s)), height: max(1, Int(Double(image.height) * s)))
-        let t = NSImage(cgImage: bmp.cgImage() ?? image, size: NSSize(width: bmp.width, height: bmp.height))
+        let side = 260, scale = Double(side) / Double(max(image.width, image.height))
+        let size = NSSize(width: max(1, Int(Double(image.width) * scale)), height: max(1, Int(Double(image.height) * scale)))
+        let bmp = Bitmap(image, maxSide: side, gray: image.colorSpace?.model == .monochrome)
+        let t = NSImage(cgImage: bmp.cgImage() ?? image, size: size)
         cachedThumbnail = t
         return t
     }

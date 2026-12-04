@@ -106,14 +106,22 @@ extension PDFPage {
 }
 
 extension PDFAnnotation {
-    /// PDFKit draws a custom annotation either in its appearance space (PDFView and saving: the CTM takes the bounds'
-    /// origin to the origin) or straight into a page render (`thumbnail(of:for:)`), where a rotated page gives the
-    /// annotation displayed, unrotated coordinates. Turns the second case back into page space.
-    func compensatePageRotation(_ context: CGContext) {
-        guard let page, ((page.rotation % 360) + 360) % 360 != 0 else { return }
-        let origin = bounds.origin.applying(context.ctm)
+    /// PDFKit draws an appearance relative to the annotation, but draws direct page renders relative to
+    /// the display box. Account for page origins and rotation while keeping the saved appearance local.
+    func enterPageSpace(_ context: CGContext, box: PDFDisplayBox) {
+        guard let page else { return }
+        let pageBox = page.bounds(for: box)
+        guard page.rotation % 360 != 0 || pageBox.origin != .zero else { return }
+        let transform = context.ctm
+        let origin = bounds.origin.applying(transform)
         if abs(origin.x) < 0.5, abs(origin.y) < 0.5 { return }
-        context.concatenate(PageOverlay.displayTransform(box: page.bounds(for: .cropBox), rotation: page.rotation).0.inverted())
+        // With an offset page, PDFKit can leave the box origin in its appearance recording context.
+        if transform == CGAffineTransform(translationX: transform.tx, y: transform.ty),
+           abs(origin.x - pageBox.minX) < 0.5, abs(origin.y - pageBox.minY) < 0.5 {
+            context.translateBy(x: -pageBox.minX, y: -pageBox.minY)
+            return
+        }
+        context.concatenate(PageOverlay.displayTransform(box: pageBox, rotation: page.rotation).0.inverted())
     }
 }
 
@@ -139,7 +147,7 @@ final class ImageStampAnnotation: PDFAnnotation {
         // Ink on paper multiplies with what is under it: text stays dark, overlapping inks darken each other.
         // Quartz writes this as /BM /Multiply in the saved appearance stream.
         context.setBlendMode(blendMode)
-        compensatePageRotation(context)
+        enterPageSpace(context, box: box)
         let turn = ((rotation % 360) + 360) % 360
         if turn == 0 {
             context.draw(image, in: bounds)

@@ -128,4 +128,5 @@
     <string name="marks_category">Kategori</string>
     <string name="save_as">Farklı kaydet</string>
     <string name="doc_stats">%1$s sözcük · %2$s karakter · %3$s paragraf</string>
+    <string name="sheet_empty_cell">Boş</string>
 </resources>

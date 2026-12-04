@@ -62,6 +62,10 @@ enum SheetExport {
         }
     }
 
+    static func writeCSV(_ sheet: Sheet, to url: URL, delimiter: Character, date1904: Bool) throws {
+        try csv(sheet, delimiter: delimiter, bom: true, date1904: date1904).write(to: url, options: .atomic)
+    }
+
     static func csv(_ sheet: Sheet, delimiter: Character, bom: Bool, date1904: Bool = false) throws -> Data {
         try validateCSVSize(sheet)
         guard let used = sheet.usedRange else { return Data() }

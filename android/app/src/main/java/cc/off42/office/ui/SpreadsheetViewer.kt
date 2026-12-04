@@ -21,15 +21,16 @@ import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,8 +53,7 @@ private val HeaderWidth = 52.dp
 private val RowHeight = 32.dp
 
 @Composable
-fun SpreadsheetViewer(viewModel: Off42ViewModel, file: OpenedFile, workbook: Workbook) {
-    var current by rememberSaveable(file.id) { mutableIntStateOf(0) }
+fun SpreadsheetViewer(viewModel: Off42ViewModel, file: OpenedFile, workbook: Workbook, current: Int, selectSheet: (Int) -> Unit) {
     val sheet = workbook.sheets.getOrNull(current) ?: return
     Column(Modifier.fillMaxSize()) {
         // Read-only workbooks (XLS) export their values as CSV only, as in the web app.
@@ -67,7 +67,7 @@ fun SpreadsheetViewer(viewModel: Off42ViewModel, file: OpenedFile, workbook: Wor
         if (workbook.sheets.size > 1) {
             PrimaryScrollableTabRow(selectedTabIndex = current, edgePadding = 8.dp) {
                 workbook.sheets.forEachIndexed { index, s ->
-                    Tab(selected = index == current, onClick = { current = index }, text = { Text(s.name) },
+                    Tab(selected = index == current, onClick = { selectSheet(index) }, text = { Text(s.name) },
                         modifier = Modifier.testTag("sheet-tab-$index"))
                 }
             }
@@ -90,6 +90,7 @@ private fun Note(text: String) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SheetGrid(grid: List<Array<String>>, modifier: Modifier, select: ((Int, Int) -> Unit)?) {
+    val blank = stringResource(R.string.sheet_empty_cell)
     val horizontal = rememberScrollState()
     val columns = grid.firstOrNull()?.size ?: 0
     val headerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -107,9 +108,15 @@ private fun SheetGrid(grid: List<Array<String>>, modifier: Modifier, select: ((I
             Row {
                 Box(Modifier.background(headerColor)) { GridCell((r + 1).toString(), HeaderWidth, header = true, line = line, center = true) }
                 Row(Modifier.horizontalScroll(horizontal)) {
-                    row.forEachIndexed { c, text ->
-                        GridCell(text, CellWidth, header = false, line = line, end = looksNumeric(text),
-                            modifier = Modifier.testTag("cell-$r-$c").then(if (select == null) Modifier else Modifier.clickable { select(r, c) }))
+                    row.forEachIndexed { c, value ->
+                        val address = stringResource(R.string.editor_cell, columnName(c) + (r + 1))
+                        val description = "$address, ${value.ifEmpty { blank }}"
+                        val action = if (select == null) Modifier else Modifier.clickable(role = Role.Button) { select(r, c) }
+                        GridCell(value, CellWidth, header = false, line = line, end = looksNumeric(value),
+                            modifier = Modifier.testTag("cell-$r-$c").then(action).clearAndSetSemantics {
+                                contentDescription = description
+                                text = AnnotatedString(value)
+                            })
                     }
                 }
             }

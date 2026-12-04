@@ -128,4 +128,5 @@
     <string name="marks_category">Kategorya</string>
     <string name="save_as">I-save bilang</string>
     <string name="doc_stats">%1$s salita · %2$s character · %3$s talata</string>
+    <string name="sheet_empty_cell">Walang laman</string>
 </resources>
