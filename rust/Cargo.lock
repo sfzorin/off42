@@ -3546,6 +3546,7 @@ dependencies = [
  "lopdf",
  "suite42-core",
  "suite42-pdf-text",
+ "ttf-parser 0.21.1",
 ]
 
 [[package]]

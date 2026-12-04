@@ -3804,7 +3804,9 @@ impl PdfDocument {
         {
             None
         } else {
-            Some(suite42_pdf_text::PdfFont::embed(
+            // Only the appearance streams use this font and they draw exactly `appearance_text`, so the glyphs it
+            // needs are enough; the full Noto Sans would add 2 MB to every saved file.
+            Some(suite42_pdf_text::PdfFont::embed_subset(
                 &mut doc,
                 &appearance_text,
             )?)
@@ -5920,12 +5922,13 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
-    fn reopened_annotations_reuse_verified_font_file() {
-        let dir = std::env::temp_dir().join(format!("pdf42-font-reuse-{}", std::process::id()));
+    fn annotation_saves_embed_only_the_glyphs_they_draw() {
+        let dir = std::env::temp_dir().join(format!("pdf42-font-subset-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let input = dir.join("in.pdf");
         let mid = dir.join("mid.pdf");
         sample(&input, false);
+        let base = fs::metadata(&input).unwrap().len();
         let mut p = PdfDocument::open(&input).unwrap();
         p.add_annotation(0, AnnotationKind::FreeText, [10., 10., 100., 60.], "Привет")
             .unwrap();
@@ -5935,18 +5938,43 @@ mod tests {
         p.add_annotation(0, AnnotationKind::Note, [10., 70., 100., 120.], "Мир")
             .unwrap();
         let (bytes, _) = p.save_snapshot().unwrap();
+        // Two saves add well under the 2 MB of the full font.
+        assert!((bytes.len() as u64) < base + 200_000, "saved {} bytes", bytes.len());
         let d = Document::load_mem(&bytes).unwrap();
-        let font_size =
-            include_bytes!("../../doc42-layout-probe/fixtures/NotoSans.ttf").len() as i64;
-        let count = d
-            .objects
-            .values()
-            .filter_map(|o| o.as_stream().ok())
-            .filter(|s| {
-                s.dict.get(b"Length1").ok().and_then(|v| v.as_i64().ok()) == Some(font_size)
-            })
-            .count();
-        assert_eq!(count, 1);
+        let full = include_bytes!("../../doc42-layout-probe/fixtures/NotoSans.ttf");
+        let full_face = ttf_parser::Face::parse(full, 0).unwrap();
+        // Every Type0 font: each CID's glyph is in its embedded subset with the full font's outline.
+        let mut fonts = 0;
+        let mut drawn = String::new();
+        for object in d.objects.values() {
+            let Ok(font) = object.as_dict() else { continue };
+            if font.get(b"Subtype").ok().and_then(|v| v.as_name().ok()) != Some(b"Type0".as_slice()) {
+                continue;
+            }
+            fonts += 1;
+            let cid = font.get(b"DescendantFonts").unwrap().as_array().unwrap()[0].as_reference().unwrap();
+            let cid = d.get_dictionary(cid).unwrap();
+            let map = d.get_object(cid.get(b"CIDToGIDMap").unwrap().as_reference().unwrap()).unwrap();
+            let map = map.as_stream().unwrap().decompressed_content().unwrap_or_else(|_| map.as_stream().unwrap().content.clone());
+            let descriptor = d.get_dictionary(cid.get(b"FontDescriptor").unwrap().as_reference().unwrap()).unwrap();
+            let file = d.get_object(descriptor.get(b"FontFile2").unwrap().as_reference().unwrap()).unwrap().as_stream().unwrap();
+            let program = file.decompressed_content().unwrap_or_else(|_| file.content.clone());
+            assert!(program.len() < 100_000, "embedded font program of {} bytes", program.len());
+            let face = ttf_parser::Face::parse(&program, 0).unwrap();
+            for gid in map.chunks_exact(2).skip(1).map(|v| ttf_parser::GlyphId(u16::from_be_bytes([v[0], v[1]]))) {
+                let bounds = |f: &ttf_parser::Face| f.glyph_bounding_box(gid);
+                assert_eq!(bounds(&face), bounds(&full_face), "glyph {gid:?} differs from Noto Sans");
+                for (ch, g) in "ПриветМир".chars().map(|c| (c, full_face.glyph_index(c).unwrap())) {
+                    if g == gid {
+                        drawn.push(ch);
+                    }
+                }
+            }
+        }
+        assert_eq!(fonts, 2, "one subset per save");
+        for ch in "ПриветМир".chars() {
+            assert!(drawn.contains(ch), "{ch} has no embedded glyph");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
