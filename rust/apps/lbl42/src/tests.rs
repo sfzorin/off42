@@ -40,7 +40,7 @@ fn start_window_templates_are_the_finished_labels() {
     // Cards say which sheet to buy.
     let names = cards.iter().find(|c| c.id == "names").unwrap();
     let sheet = &Stock::catalog().unwrap().iter().find(|s| s.id == "apli-01285").unwrap().name;
-    assert!(names.description.contains(sheet.as_str()), "{} names {sheet}", names.description);
+    assert_eq!(names.detail, format!("Buy: {sheet} · 44 per sheet"), "the card says which sheet to buy");
     // A rendered sample for each card.
     let preview = app.template_preview("names").expect("a preview");
     assert!(preview.width > 40 && preview.height > 20);
@@ -64,6 +64,72 @@ fn start_window_templates_are_the_finished_labels() {
         assert!(regions.iter().all(|r| !r.label.trim().is_empty()), "{:?}", regions.iter().filter(|r| r.label.trim().is_empty()).map(|r| &r.hit).collect::<Vec<_>>());
         assert!(app.canvas_scene().unwrap().items.len() > 50);
     }
+}
+
+/// The New tab's choices, as on the Mac: the shelf, A4 sheets or a label printer, and for a printer its model and
+/// label size. Cards follow the choice; templates that cannot be laid out on the chosen roll label are named in the
+/// note under the grid; a card opens the template laid out for that printer and label.
+#[test]
+fn start_window_chooser_shelves_target_printer_and_label_size() {
+    use label42::templates::Shelf;
+    let mut app = Lbl::default();
+    let filters = app.template_filters();
+    assert_eq!(filters.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["shelf", "target"], "A4 sheets: no printer row");
+    assert_eq!(filters[0].options, ["All Templates", "Home and Office", "Warehouse and Production"]);
+    assert_eq!(filters[1].options, ["A4 Sheets", "Label Printer"]);
+    assert!(app.template_note().is_none());
+    let all = app.templates().len();
+    app.set_template_filter("shelf", 1);
+    let home: Vec<String> = app.templates().into_iter().map(|c| c.id).collect();
+    let info = label42::templates::templates("en");
+    assert!(!home.is_empty() && home.len() < all);
+    assert!(home.iter().all(|id| info.iter().any(|t| t.id == id && t.shelf == Shelf::Home)), "{home:?}");
+    app.set_template_filter("shelf", 2);
+    assert!(app.templates().iter().all(|c| info.iter().any(|t| t.id == c.id && t.shelf == Shelf::Pro)));
+    app.set_template_filter("shelf", 0);
+    assert_eq!(app.templates().len(), all);
+
+    // A label printer: printer and label size appear; Brother QL takes its DK sizes.
+    app.set_template_filter("target", 1);
+    let filters = app.template_filters();
+    assert_eq!(filters.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["shelf", "target", "printer", "size"]);
+    let brother = label42::printers::printers().iter().position(|p| p.id == "brother-ql800-300").unwrap();
+    app.set_template_filter("printer", brother);
+    let size = app.template_filters().into_iter().find(|f| f.id == "size").unwrap();
+    assert_eq!(size.options, ["62 × 29 mm", "62 × 100 mm"]);
+    app.set_template_filter("size", 1);
+    let cards = app.templates();
+    assert!(!cards.is_empty(), "some templates fit 62 × 100 mm");
+    assert!(cards.iter().all(|c| c.detail == "Label printer · 62 × 100 mm"));
+    let missing = all - cards.len();
+    match app.template_note() {
+        Some(note) => {
+            assert!(missing > 0 && note.starts_with("Do not fit 62 × 100 mm: "), "{note}");
+            assert_eq!(note.matches(", ").count() + 1, missing, "{note}");
+        }
+        None => assert_eq!(missing, 0),
+    }
+    // A card opens its layout for that printer and label, unchanged.
+    let first = cards[0].id.clone();
+    assert!(app.template_preview(&first).is_some());
+    app.new_from_template(&first).unwrap();
+    let doc = app.document().unwrap();
+    assert_eq!((doc.label.width, doc.label.height), (62.0, 100.0));
+    assert_eq!((doc.output.target, doc.output.printer.as_str(), doc.output.media.as_str()), (Target::Roll, "brother-ql800-300", "62x100"));
+    assert!(!app.dirty() && !app.can_undo());
+    assert!(app.report().unwrap().unwrap().problems.is_empty(), "the layout passes the check");
+    // The blank card and New make a blank label of that size too.
+    app.new_document().unwrap();
+    let doc = app.document().unwrap();
+    assert_eq!((doc.label.width, doc.label.height, doc.output.target), (62.0, 100.0, Target::Roll));
+    // Another printer keeps the label size when it takes it, otherwise starts at its first size.
+    let zebra = label42::printers::printers().iter().position(|p| p.id == "zebra-zd421-203").unwrap();
+    app.set_template_filter("printer", zebra);
+    let size = app.template_filters().into_iter().find(|f| f.id == "size").unwrap();
+    assert_eq!(size.options[size.selected], "62 × 100 mm");
+    app.set_template_filter("target", 0);
+    app.new_document().unwrap();
+    assert_eq!(app.document().unwrap().output.target, Target::Sheet);
 }
 
 /// New makes the blank label at once: the editor frame opens without a gallery step.

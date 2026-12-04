@@ -794,10 +794,11 @@ impl suite42_app::App for Ppt {
     fn templates(&self) -> Vec<suite42_app::start::TemplateCard> {
         ppt42_core::theme::BUILT_IN
             .iter()
-            .map(|(name, _, major, minor)| suite42_app::start::TemplateCard {
+            .map(|(name, ..)| suite42_app::start::TemplateCard {
                 id: (*name).into(),
-                title: (*name).into(),
-                description: if major == minor { (*major).into() } else { format!("{major} · {minor}") },
+                title: suite42_app::localization::text(name),
+                description: suite42_app::localization::text("Theme"),
+                detail: String::new(),
             })
             .collect()
     }
@@ -3627,6 +3628,7 @@ mod chart_ui_tests {
         let mut app = Ppt::new(Presentation::new());
         let cards = app.templates();
         assert_eq!(cards.iter().map(|c| c.title.clone()).collect::<Vec<_>>(), ppt42_core::theme::Theme::names());
+        assert!(cards.iter().all(|c| c.description == "Theme" && c.detail.is_empty()), "every theme card says Theme, as on the Mac");
         let preview = app.template_preview("Midnight").unwrap();
         assert_eq!((preview.width, preview.height, preview.rgba.len()), (160, 90, 160 * 90 * 4));
         let midnight = ppt42_core::theme::Theme::built_in("Midnight").unwrap();

@@ -4,7 +4,7 @@ mod pdf_view;
 mod live_text;
 mod recovery;
 use img42_core::ImageDocument;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 const EXPORT_SELECTION: u16 = 51;
 #[derive(Default)]
 struct Img {
@@ -419,6 +419,13 @@ impl suite42_app::App for Img {
             .into_iter().map(|(id,title,accelerator)|suite42_app::CommandSpec{id,title,accelerator,group:"Live Text"}).collect()
     }
     fn toolbar_command_visible(&self,id:u16)->bool {matches!(id,44|49)}
+    /// "Open Folder…" on the start window, as on the Mac: the folder's first image, then Previous/Next walk it.
+    fn start_open_folder(&self) -> bool {
+        true
+    }
+    fn folder_open_target(&self, dir: &Path) -> Result<PathBuf, String> {
+        folder_images(dir)?.into_iter().next().ok_or_else(|| "This folder has no images".into())
+    }
     fn toolbar_actions(&self)->&'static [u16]{&[37,38,10,11,12,13,14]}
     fn command_state(&self,id:u16)->suite42_app::CommandState {suite42_app::CommandState{enabled:self.enabled(id),checked:id==49&&self.tool==0}}
     fn clipboard_request(&self,id:u16)->Option<suite42_app::ClipboardRequest> {
@@ -1017,23 +1024,7 @@ impl suite42_app::App for Img {
         if id == 37 || id == 38 {
             let source = self.source_path.as_ref().ok_or("Open an image first")?;
             let folder = source.parent().ok_or("Image has no folder")?;
-            let mut paths: Vec<_> = std::fs::read_dir(folder)
-                .map_err(|e| e.to_string())?
-                .filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.is_file()
-                        && p.extension().and_then(|v| v.to_str()).is_some_and(|e| {
-                            [
-                                "png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif", "webp", "svg",
-                                "pdf",
-                            ]
-                            .iter()
-                            .any(|x| e.eq_ignore_ascii_case(x))
-                        })
-                })
-                .collect();
-            paths.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+            let paths = folder_images(folder)?;
             let index = paths
                 .iter()
                 .position(|p| p == source)
@@ -1273,6 +1264,23 @@ fn shape_points(
 use win42::run as run_host;
 #[cfg(not(windows))]
 use egui42::run as run_host;
+/// Images IMG42 opens in `folder`, in name order.
+fn folder_images(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut paths: Vec<_> = std::fs::read_dir(folder)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension().and_then(|v| v.to_str()).is_some_and(|e| {
+                    ["png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif", "webp", "svg", "pdf"].iter().any(|x| e.eq_ignore_ascii_case(x))
+                })
+        })
+        .collect();
+    paths.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    Ok(paths)
+}
+
 fn main() {
     run_host(Box::new(Img::default()))
 }
@@ -1471,7 +1479,13 @@ mod linux_window {
         assert!(window.state().is_home());
         assert!(window.query_all_by_label("New").next().is_none(), "no New tab");
         assert!(window.query_all_by_label("Templates").next().is_none());
-        assert!(window.query_all_by_label("New document").next().is_none(), "no New button");
+        assert!(window.query_all_by_label("New Document").next().is_none(), "no New button");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(&sample, dir.path().join("b.png")).unwrap();
+        std::fs::copy(&sample, dir.path().join("A.png")).unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+        assert_eq!(super::Img::default().folder_open_target(dir.path()).unwrap(), dir.path().join("A.png"), "the first picture by name");
+        assert!(super::Img::default().folder_open_target(&dir.path().join("empty-missing")).is_err());
         egui42::testing::check_start_window(&mut window, Some(&sample), "IMG42");
         window.get_by_label_contains("ocr-english.png").click();
         window.run_steps(3);

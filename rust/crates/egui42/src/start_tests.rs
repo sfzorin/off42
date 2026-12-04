@@ -1,9 +1,9 @@
 //! The start window on the egui host with small stand-in apps: tabs, the default tab, template cards that reach
 //! the app, the Open-only layout (IMG42) and apps without a start window (SCN42).
 use crate::testing::{check_start_window, harness, harness_with_recent};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use std::path::Path;
-use suite42_app::start::{StartLayout, StartTab, TemplateCard};
+use suite42_app::start::{StartLayout, StartTab, TemplateCard, TemplateFilter};
 use suite42_app::App;
 
 struct Stand {
@@ -13,11 +13,15 @@ struct Stand {
     templates: Vec<(&'static str, &'static str)>,
     made: Vec<String>,
     blank: usize,
+    /// A two-way shelf filter (index into the shelves) and a long size list, like LBL42's.
+    filters: bool,
+    shelf: usize,
+    size: usize,
 }
 
 impl Stand {
     fn new(name: &'static str) -> Self {
-        Self { name, new: true, layout: None, templates: vec![], made: vec![], blank: 0 }
+        Self { name, new: true, layout: None, templates: vec![], made: vec![], blank: 0, filters: false, shelf: 0, size: 0 }
     }
 }
 
@@ -44,8 +48,26 @@ impl App for Stand {
     fn start_layout(&self) -> StartLayout {
         self.layout.unwrap_or(if self.new { StartLayout::Create } else { StartLayout::OpenOnly })
     }
+    fn template_filters(&self) -> Vec<TemplateFilter> {
+        if !self.filters {
+            return vec![];
+        }
+        vec![
+            TemplateFilter { id: "shelf".into(), label: "Shelf".into(), options: vec!["Home".into(), "Work".into()], selected: self.shelf },
+            TemplateFilter { id: "size".into(), label: "Label size".into(), options: (1..=6).map(|n| format!("{n}0 mm")).collect(), selected: self.size },
+        ]
+    }
+    fn set_template_filter(&mut self, id: &str, index: usize) {
+        match id {
+            "shelf" => self.shelf = index,
+            _ => self.size = index,
+        }
+    }
+    fn template_note(&self) -> Option<String> {
+        (self.filters && self.size > 0).then(|| format!("Do not fit {}0 mm: Jars", self.size + 1))
+    }
     fn templates(&self) -> Vec<TemplateCard> {
-        self.templates.iter().map(|(id, title)| TemplateCard { id: (*id).into(), title: (*title).into(), description: format!("About {title}") }).collect()
+        self.templates.iter().skip(if self.filters { self.shelf } else { 0 }).map(|(id, title)| TemplateCard { id: (*id).into(), title: (*title).into(), description: format!("About {title}"), detail: String::new() }).collect()
     }
     fn new_from_template(&mut self, id: &str) -> Result<(), String> {
         if !self.templates.iter().any(|t| t.0 == id) {
@@ -108,7 +130,9 @@ fn creating_apps_open_on_new_with_the_blank_card_then_their_templates() {
 fn the_blank_card_and_the_primary_button_make_a_new_document() {
     let mut h = harness(Box::new(Stand::new("DOC42")), None, false);
     let before = h.state().app().text();
-    h.get_by_label("Blank document").click();
+    // The blank card in the New tab carries the primary action's name, as on the Mac.
+    let cards = h.get_by_label("Templates").rect();
+    h.get_all_by_label("New Document").find(|n| cards.contains_rect(n.rect())).expect("the blank card").click();
     h.run_steps(3);
     assert!(!h.state().is_home());
     assert_eq!(h.state().app().text(), before, "no template was used");
@@ -119,7 +143,7 @@ fn the_blank_card_and_the_primary_button_make_a_new_document() {
     // The snackbar of the first New may still say "New document": click the button in the left column.
     let panel = h.get_by_label("Start panel").rect();
     let blank_before = h.state().app().text();
-    h.get_all_by_label("New document").find(|n| panel.contains_rect(n.rect())).expect("primary button").click();
+    h.get_all_by_label("New Document").find(|n| panel.contains_rect(n.rect())).expect("primary button").click();
     h.run_steps(3);
     assert!(!h.state().is_home(), "the primary button opens a new document");
     assert_eq!(h.state().app().text(), blank_before);
@@ -145,7 +169,7 @@ fn recent_files_make_the_window_open_on_recent() {
     h.get_by_label("Search recent files").type_text("zzz");
     h.run_steps(3);
     assert!(h.query_all_by_label_contains("Budget 2026.txt").next().is_none(), "a search that matches nothing hides the row");
-    h.get_by_label_contains("No recent files match");
+    h.get_by_label_contains("Nothing found");
 }
 
 #[test]
@@ -157,7 +181,7 @@ fn image_viewer_has_no_new_tab_and_opens_with_open() {
     assert_eq!(h.state().start_tab, StartTab::Recent);
     assert!(h.query_all_by_label("New").next().is_none(), "IMG42 has no New tab");
     assert!(h.query_all_by_label("Templates").next().is_none());
-    assert!(h.query_all_by_label("New document").next().is_none(), "Open… is the primary button");
+    assert!(h.query_all_by_label("New Document").next().is_none(), "Open… is the primary button");
     check_start_window(&mut h, None, "open only");
 }
 
@@ -177,4 +201,36 @@ fn start_window_draws_in_the_dark_theme() {
     app.templates = vec![("budget", "Budget")];
     let mut h = harness(Box::new(app), None, true);
     check_start_window(&mut h, None, "dark");
+}
+
+/// Filters above the cards (LBL42's shelf, print target, printer and label size): segmented choices and drop-downs
+/// that reach the app, change the cards and show the app's note under them.
+#[test]
+fn template_filters_change_the_cards_and_show_the_note() {
+    let mut app = Stand::new("LBL42");
+    app.templates = vec![("jars", "Jars"), ("moving", "Moving boxes")];
+    app.filters = true;
+    let mut h = harness(Box::new(app), None, false);
+    check_start_window(&mut h, None, "filters");
+    h.get_by_label("New").click();
+    h.run_steps(3);
+    assert!(h.query_all_by_label("Jars").next().is_some());
+    let home = h.get_by_label("Home");
+    assert_eq!(home.accesskit_node().toggled(), Some(eframe::egui::accesskit::Toggled::True), "the chosen shelf is shown as selected");
+    h.get_by_label("Work").click();
+    h.run_steps(4);
+    assert!(h.query_all_by_label("Jars").next().is_none(), "the other shelf's cards");
+    assert!(h.query_all_by_label("Moving boxes").next().is_some());
+    check_start_window(&mut h, None, "filtered");
+    // The size list is a drop-down; a size the cards do not fit names them under the grid.
+    h.get_by_label("New").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::ComboBox, "Label size").click();
+    h.run_steps(3);
+    h.get_by_label("30 mm").click();
+    h.run_steps(4);
+    h.get_by_label_contains("Do not fit 30 mm");
+    h.get_by_label("Moving boxes").click();
+    h.run_steps(3);
+    assert!(h.state().app().text().contains("moving"), "a filtered card opens its template: {}", h.state().app().text());
 }

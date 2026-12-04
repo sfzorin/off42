@@ -278,6 +278,24 @@ pub trait App {
     fn new_from_template(&mut self, _id: &str) -> Result<(), String> {
         Err("This app has no templates".into())
     }
+    /// Choices above the template cards (LBL42's shelf, print target, printer and label size).
+    fn template_filters(&self) -> Vec<crate::start::TemplateFilter> {
+        Vec::new()
+    }
+    /// The person picked option `index` of the filter `id`; `templates` then reflects it.
+    fn set_template_filter(&mut self, _id: &str, _index: usize) {}
+    /// A line under the template cards (LBL42: templates that do not fit the chosen label size).
+    fn template_note(&self) -> Option<String> {
+        None
+    }
+    /// Whether the start window offers "Open Folder…" (IMG42).
+    fn start_open_folder(&self) -> bool {
+        false
+    }
+    /// The file to open for a folder chosen with "Open Folder…".
+    fn folder_open_target(&self, _dir: &Path) -> Result<PathBuf, String> {
+        Err("This app cannot open a folder".into())
+    }
     /// Text shown at the right end of the toolbar strip before the primary command (LBL42's sheet or stock).
     fn toolbar_caption(&self) -> Option<String> {
         None
@@ -1395,7 +1413,7 @@ mod start_plumbing_tests {
         fn actions(&self) -> &'static [(u16, &'static str)] { &[] }
         fn supports_new(&self) -> bool { true }
         fn templates(&self) -> Vec<TemplateCard> {
-            vec![TemplateCard { id: "letter".into(), title: "Letter".into(), description: "A letter".into() }]
+            vec![TemplateCard { id: "letter".into(), title: "Letter".into(), description: "A letter".into(), detail: String::new() }]
         }
         fn new_from_template(&mut self, id: &str) -> Result<(), String> {
             self.templates().iter().find(|t| t.id == id).ok_or("unknown template")?;

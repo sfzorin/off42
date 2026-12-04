@@ -1,16 +1,38 @@
-//! The start window shared by the Win32 and egui hosts: a left column with the app's identity, New and Open,
-//! and on the right a "New" tab (blank document, then the app's templates) and a "Recent" tab (search, rows with
+//! The start window shared by the Win32 and egui hosts, the same as the Mac's (`Sources/Shared/WelcomeWindow.swift`):
+//! a left column with the app's identity, its actions (New first) and the language; on the right a "New" tab (a
+//! blank card, then the app's templates, with the app's filters above them) and a "Recent" tab (search, rows with
 //! name, folder and date). This module holds what both hosts decide the same way; each host only draws it.
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// A template offered on the "New" tab after the blank document. Apps provide these from their core
 /// (`App::templates`); the host passes `id` back to `App::new_from_template`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TemplateCard {
     pub id: String,
     pub title: String,
+    /// The card's subtitle ("Theme" for PPT42, what the label is for in LBL42).
     pub description: String,
+    /// A third, smaller line: which sheet to buy or the printer and label size (may be empty).
+    pub detail: String,
+}
+
+/// A choice above the template cards (LBL42: shelf, A4 sheets or label printer, printer, label size). Choices with
+/// up to three options are segmented buttons, longer ones a drop-down; the host calls `App::set_template_filter`
+/// and asks for the templates again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TemplateFilter {
+    pub id: String,
+    /// Accessible name and the caption before a drop-down (already translated).
+    pub label: String,
+    pub options: Vec<String>,
+    pub selected: usize,
+}
+
+impl TemplateFilter {
+    pub fn segmented(&self) -> bool {
+        self.options.len() <= 3
+    }
 }
 
 /// Small RGBA picture of a template for its card.
@@ -63,9 +85,12 @@ pub mod words {
     pub const NEW_TAB: &str = "New";
     pub const RECENT_TAB: &str = "Recent";
     pub const OPEN: &str = "Open…";
+    pub const OPEN_FOLDER: &str = "Open Folder…";
     pub const SEARCH: &str = "Search recent files";
-    pub const EMPTY: &str = "Files you open or save appear here.";
-    pub const NO_MATCH: &str = "No recent files match the search.";
+    pub const EMPTY: &str = "No recent documents";
+    pub const NO_MATCH: &str = "Nothing found";
+    pub const BLANK_SUBTITLE: &str = "Start with an empty file";
+    pub const START_WINDOW: &str = "Start window";
     pub const MISSING: &str = "Missing";
     pub const TODAY: &str = "Today";
     pub const YESTERDAY: &str = "Yesterday";
@@ -74,53 +99,61 @@ pub mod words {
     pub const TEMPLATES: &str = "Templates";
 }
 
-/// The app's name on the start window (the suite's product names).
+/// The app's name on the start window: the product name, as on the Mac.
 pub fn app_title(app: &str) -> &'static str {
     match app {
-        "DOC42" => "Documents",
-        "XLS42" => "Spreadsheets",
-        "PPT42" => "Presentations",
-        "PDF42" => "PDF",
-        "IMG42" => "Images",
-        "SCN42" => "Scans",
-        "LBL42" => "Labels",
+        "DOC42" => "DOC42",
+        "XLS42" => "XLS42",
+        "PPT42" => "PPT42",
+        "PDF42" => "PDF42",
+        "IMG42" => "IMG42",
+        "SCN42" => "SCN42",
+        "LBL42" => "LBL42",
         _ => "off42",
     }
 }
 
-/// One line about the app under its name.
+/// One line about the app under its name (the Mac's taglines).
 pub fn tagline(app: &str) -> &'static str {
     match app {
-        "DOC42" => "Write and format documents",
-        "XLS42" => "Tables, formulas and charts",
-        "PPT42" => "Slides and slide shows",
-        "PDF42" => "Read, mark up and sign PDF files",
-        "IMG42" => "View and edit pictures",
-        "SCN42" => "Scan paper to PDF and pictures",
-        "LBL42" => "Labels on A4 sheets and label printers",
+        "DOC42" => "Documents: Word, RTF, OpenDocument",
+        "XLS42" => "Spreadsheets with formulas",
+        "PPT42" => "Presentations: PowerPoint and OpenDocument",
+        "PDF42" => "View and edit PDF",
+        "IMG42" => "Images: view, flip through, mark up and adjust",
+        "SCN42" => "Scan documents, photos and receipts",
+        "LBL42" => "Labels on A4 sheets and on label printers",
         _ => "",
     }
 }
 
-/// Title of the primary "New …" button.
+/// Title of the primary "New …" action.
 pub fn new_title(app: &str) -> &'static str {
     match app {
-        "XLS42" => "New spreadsheet",
-        "PPT42" => "New presentation",
-        "LBL42" => "New label",
-        "SCN42" => "New scan",
-        _ => "New document",
+        "XLS42" => "New Spreadsheet",
+        "PPT42" => "New Presentation",
+        "LBL42" => "New Label",
+        "SCN42" => "New Scan",
+        _ => "New Document",
     }
 }
 
-/// Title of the blank-document card, the first card of the "New" tab.
-pub fn blank_title(app: &str) -> &'static str {
+/// Title of the Open action: the primary action of apps without New (IMG42), otherwise the second one.
+pub fn open_title(app: &str) -> &'static str {
     match app {
-        "XLS42" => "Blank spreadsheet",
-        "PPT42" => "Blank presentation",
-        "LBL42" => "Blank label",
-        _ => "Blank document",
+        "DOC42" => "Open Document…",
+        "XLS42" => "Open Spreadsheet…",
+        "PPT42" => "Open Presentation…",
+        "PDF42" => "Open PDF…",
+        "IMG42" => "Open Image…",
+        "SCN42" => "Import Images or PDF…",
+        _ => words::OPEN,
     }
+}
+
+/// Title of the blank card, the first card of the "New" tab: the primary action's title, as on the Mac.
+pub fn blank_title(app: &str) -> &'static str {
+    new_title(app)
 }
 
 /// One row of the "Recent" tab.
@@ -206,10 +239,14 @@ mod tests {
             assert_ne!(app_title(app), "off42", "{app}");
             assert!(!tagline(app).is_empty(), "{app}");
             assert!(new_title(app).starts_with("New "), "{app}");
-            assert!(blank_title(app).starts_with("Blank "), "{app}");
+            assert_eq!(blank_title(app), new_title(app), "{app}: the blank card is named like the primary action");
+            assert!(open_title(app).ends_with('…'), "{app}");
         }
-        assert_eq!(new_title("LBL42"), "New label");
-        assert_eq!(blank_title("XLS42"), "Blank spreadsheet");
+        assert_eq!(app_title("LBL42"), "LBL42");
+        assert_eq!(new_title("LBL42"), "New Label");
+        assert_eq!(open_title("PDF42"), "Open PDF…");
+        assert_eq!(open_title("IMG42"), "Open Image…");
+        assert_eq!(tagline("XLS42"), "Spreadsheets with formulas");
     }
 
     #[test]

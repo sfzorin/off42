@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use suite42_app::start::{TemplateCard, TemplatePreview};
 use suite42_app::{App as _, CanvasEvent, CanvasScene, CommandSpec, FileAction, InputRequest, PrintJob};
-use words::{count, lang, tr};
+use words::{count, lang, tr, trf};
 
 const UNDO: u16 = 4;
 const REDO: u16 = 5;
@@ -87,6 +87,35 @@ const PRINTER_ACTIONS: [FileAction; 5] = [
     file_action(PRINTER_FILE, "Save Printer File…", true, "sbpl", "SBPL printer file", "*.sbpl"),
 ];
 
+/// Roll label sizes the start window offers for a label printer, as on the Mac ("62x29": width × height in mm).
+pub const ROLL_SIZES: [&str; 6] = ["62x29", "62x100", "50x30", "58x40", "100x50", "100x150"];
+
+/// The start window's New tab: shelf, print target and (for a label printer) printer and label size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartChoice {
+    /// 0 all templates, 1 home and office, 2 warehouse and production.
+    pub shelf: usize,
+    pub roll: bool,
+    pub printer: usize,
+    pub size: usize,
+}
+
+/// Roll sizes a printer can take: Brother QL its DK media, the others what fits between their width limits.
+pub fn roll_sizes(printer: &label42::printers::Printer) -> Vec<(f64, f64, &'static str)> {
+    let parse = |s: &'static str| {
+        let (w, h) = s.split_once('x').unwrap_or(("0", "0"));
+        (w.parse().unwrap_or(0.0), h.parse().unwrap_or(0.0), s)
+    };
+    ROLL_SIZES
+        .iter()
+        .map(|s| parse(s))
+        .filter(|(w, _, id)| match printer.language {
+            label42::printers::Language::BrotherRaster => matches!(*id, "62x29" | "62x100"),
+            _ => *w <= printer.max_width_mm && *w >= printer.min_width_mm,
+        })
+        .collect()
+}
+
 /// Folder XLS42 writes its "Create Labels…" documents to. Saving such a document asks for a real name.
 pub fn handoff_folder() -> PathBuf {
     std::env::temp_dir().join("off42-labels")
@@ -142,6 +171,9 @@ pub struct Lbl {
     pending_command: Option<u16>,
     drag: Option<Drag>,
     cache: RefCell<Cache>,
+    /// The start window's choices and, for a roll label, each template laid out for it (`None`: does not fit).
+    start: StartChoice,
+    roll_gallery: RefCell<Option<(StartChoice, Vec<(&'static str, String, Option<LabelDocument>)>)>>,
 }
 
 impl Default for Lbl {
@@ -167,6 +199,8 @@ impl Default for Lbl {
             pending_command: None,
             drag: None,
             cache: RefCell::default(),
+            start: StartChoice::default(),
+            roll_gallery: RefCell::default(),
         }
     }
 }
@@ -362,6 +396,53 @@ impl Lbl {
         self.drag = None;
         self.settle();
         Ok(())
+    }
+
+    fn start_printer(&self) -> &'static label42::printers::Printer {
+        let all = label42::printers::printers();
+        &all[self.start.printer.min(all.len() - 1)]
+    }
+
+    /// The roll label size chosen on the start window: width, height and the size id.
+    fn start_size(&self) -> Option<(f64, f64, &'static str)> {
+        let sizes = roll_sizes(self.start_printer());
+        sizes.get(self.start.size.min(sizes.len().saturating_sub(1))).copied()
+    }
+
+    /// Templates on the chosen shelf, without the blank label (the start window's blank card).
+    fn shelf_templates(&self) -> Vec<label42::templates::TemplateInfo> {
+        use label42::templates::Shelf;
+        label42::templates::templates(lang())
+            .into_iter()
+            .filter(|t| t.id != "blank")
+            .filter(|t| match self.start.shelf {
+                1 => t.shelf == Shelf::Home,
+                2 => t.shelf == Shelf::Pro,
+                _ => true,
+            })
+            .collect()
+    }
+
+    /// A template laid out for the chosen printer and roll size, or `None` when no layout fits it.
+    fn for_roll(&self, id: &str) -> Option<LabelDocument> {
+        let printer = self.start_printer();
+        let (w, h, size) = self.start_size()?;
+        let placement = label42::templates::Placement { width: Some(w), height: Some(h), printer: Some(printer.id.into()), ..Default::default() };
+        let mut doc = label42::templates::variants(id, lang(), &placement).ok()?.into_iter().next()?.document;
+        doc.output.target = Target::Roll;
+        doc.output.printer = printer.id.into();
+        doc.output.media = if printer.language == label42::printers::Language::BrotherRaster { size.into() } else { String::new() };
+        Some(doc)
+    }
+
+    /// Every template on the shelf laid out for the chosen roll label (kept until a choice changes).
+    fn with_roll_gallery<T>(&self, f: impl FnOnce(&[(&'static str, String, Option<LabelDocument>)]) -> T) -> T {
+        let fresh = self.roll_gallery.borrow().as_ref().is_some_and(|(key, _)| *key == self.start);
+        if !fresh {
+            let list = self.shelf_templates().into_iter().map(|t| (t.id, t.title, self.for_roll(t.id))).collect();
+            *self.roll_gallery.borrow_mut() = Some((self.start, list));
+        }
+        f(&self.roll_gallery.borrow().as_ref().unwrap().1)
     }
 
     pub fn load_template(&mut self, id: &str) -> Result<(), String> {
@@ -1222,36 +1303,123 @@ impl suite42_app::App for Lbl {
     fn supports_new(&self) -> bool {
         true
     }
-    /// A blank label; the finished labels are the start window's templates.
+    /// A blank label for the start window's choice: on an A4 sheet, or laid out for the chosen roll label.
     fn new_document(&mut self) -> Result<(), String> {
-        self.load_template("blank")?;
+        if self.start.roll {
+            let doc = match self.for_roll("blank") {
+                Some(doc) => doc,
+                None => {
+                    let (w, h, _) = self.start_size().ok_or("Choose a label size.")?;
+                    let mut doc = label42::templates::template("blank", lang(), None)?;
+                    let (sx, sy) = (w / doc.label.width, h / doc.label.height);
+                    for e in &mut doc.elements {
+                        e.x *= sx;
+                        e.width *= sx;
+                        e.y *= sy;
+                        e.height *= sy;
+                    }
+                    doc.label.width = w;
+                    doc.label.height = h;
+                    doc.output.target = Target::Roll;
+                    doc.output.stock = "custom".into();
+                    doc.output.printer = self.start_printer().id.into();
+                    doc
+                }
+            };
+            doc.validate()?;
+            self.install(doc, Some("blank".into()));
+            self.diameter = 4.0;
+        } else {
+            self.load_template("blank")?;
+        }
         self.from_handoff = false;
         Ok(())
     }
+    fn template_filters(&self) -> Vec<suite42_app::start::TemplateFilter> {
+        use suite42_app::start::TemplateFilter;
+        let strings = |list: &[&str]| list.iter().map(|s| tr(s)).collect::<Vec<_>>();
+        let mut out = vec![
+            TemplateFilter { id: "shelf".into(), label: tr("Template shelf"), options: strings(&["All Templates", "Home and Office", "Warehouse and Production"]), selected: self.start.shelf },
+            TemplateFilter { id: "target".into(), label: tr("Print on"), options: strings(&["A4 Sheets", "Label Printer"]), selected: usize::from(self.start.roll) },
+        ];
+        if self.start.roll {
+            let printers = label42::printers::printers().iter().map(|p| p.name.to_owned()).collect();
+            out.push(TemplateFilter { id: "printer".into(), label: tr("Printer"), options: printers, selected: self.start.printer });
+            let sizes = roll_sizes(self.start_printer()).iter().map(|(w, h, _)| trf("%@ × %@ mm", &[&canvas::mm(*w), &canvas::mm(*h)])).collect::<Vec<_>>();
+            let selected = self.start.size.min(sizes.len().saturating_sub(1));
+            out.push(TemplateFilter { id: "size".into(), label: tr("Label size"), options: sizes, selected });
+        }
+        out
+    }
+    fn set_template_filter(&mut self, id: &str, index: usize) {
+        match id {
+            "shelf" => self.start.shelf = index.min(2),
+            "target" => self.start.roll = index == 1,
+            "printer" => {
+                // Keep the label size when the new printer takes it.
+                let size = self.start_size().map(|s| s.2);
+                self.start.printer = index.min(label42::printers::printers().len() - 1);
+                let sizes = roll_sizes(self.start_printer());
+                self.start.size = size.and_then(|s| sizes.iter().position(|x| x.2 == s)).unwrap_or(0);
+            }
+            "size" => self.start.size = index,
+            _ => {}
+        }
+    }
+    fn template_note(&self) -> Option<String> {
+        if !self.start.roll {
+            return None;
+        }
+        let (w, h, _) = self.start_size()?;
+        let misses: Vec<String> = self.with_roll_gallery(|list| list.iter().filter(|e| e.2.is_none()).map(|e| e.1.clone()).collect());
+        (!misses.is_empty()).then(|| trf("Do not fit %@ × %@ mm: %@", &[&canvas::mm(w), &canvas::mm(h), &misses.join(", ")]))
+    }
     fn templates(&self) -> Vec<TemplateCard> {
+        if self.start.roll {
+            let Some((w, h, _)) = self.start_size() else { return vec![] };
+            let detail = trf("Label printer · %@ × %@ mm", &[&canvas::mm(w), &canvas::mm(h)]);
+            let infos = self.shelf_templates();
+            return self.with_roll_gallery(|list| {
+                list.iter()
+                    .filter(|e| e.2.is_some())
+                    .filter_map(|e| infos.iter().find(|t| t.id == e.0))
+                    .map(|t| TemplateCard { id: t.id.into(), title: t.title.clone(), description: t.description.clone(), detail: detail.clone() })
+                    .collect()
+            });
+        }
         let catalog = Stock::catalog().ok();
-        label42::templates::templates(lang())
+        self.shelf_templates()
             .into_iter()
-            .filter(|t| t.id != "blank")
             .map(|t| {
-                let sheet = if t.stock == "roll" {
-                    tr("Label printer roll")
+                let detail = if t.stock == "roll" {
+                    trf("Label printer · %@ × %@ mm", &[&canvas::mm(t.width), &canvas::mm(t.height)])
                 } else {
-                    catalog.and_then(|c| c.iter().find(|s| s.id == t.stock)).map(|s| s.name.clone()).unwrap_or_default()
+                    let name = catalog.and_then(|c| c.iter().find(|s| s.id == t.stock)).map(|s| s.name.clone()).unwrap_or_else(|| t.stock.clone());
+                    trf("Buy: %@ · %@ per sheet", &[&name, &t.per_sheet.to_string()])
                 };
-                let description = if sheet.is_empty() { t.description } else { format!("{} · {sheet}", t.description) };
-                TemplateCard { id: t.id.into(), title: t.title, description }
+                TemplateCard { id: t.id.into(), title: t.title, description: t.description, detail }
             })
             .collect()
     }
     fn template_preview(&self, id: &str) -> Option<TemplatePreview> {
-        let doc = label42::templates::template(id, lang(), None).ok()?;
+        let rolled = if self.start.roll { self.with_roll_gallery(|list| list.iter().find(|e| e.0 == id).and_then(|e| e.2.clone())) } else { None };
+        let doc = match rolled {
+            Some(doc) => doc,
+            None => label42::templates::template(id, lang(), None).ok()?,
+        };
         let dpi = (320.0 * 25.4 / doc.label.width.max(doc.label.height)).clamp(36.0, 600.0);
         let picture = Picture::from_png(&output::label_png(&doc, 0, dpi).ok()?).ok()?;
         Some(TemplatePreview { width: picture.width, height: picture.height, rgba: picture.rgba.into() })
     }
     fn new_from_template(&mut self, id: &str) -> Result<(), String> {
-        self.load_template(id)?;
+        if self.start.roll {
+            let doc = self.with_roll_gallery(|list| list.iter().find(|e| e.0 == id).and_then(|e| e.2.clone()));
+            let doc = doc.ok_or("This template does not fit the chosen label size.")?;
+            self.install(doc, Some(id.into()));
+            self.diameter = 4.0;
+        } else {
+            self.load_template(id)?;
+        }
         self.from_handoff = false;
         Ok(())
     }
@@ -1467,8 +1635,8 @@ impl suite42_app::App for Lbl {
             spec(ADD_FRAME, "Add Frame", None, "Label"),
             spec(EDIT_ELEMENT, "Edit Element…", Some("F2"), "Label"),
             spec(DELETE_ELEMENT, "Delete Element", None, "Label"),
-            spec(graphics::ADD_SHAPE, "Add Shape…", None, "Label"),
             spec(graphics::ADD_ICON, "Add Icon…", None, "Label"),
+            spec(graphics::ADD_SHAPE, "Add Shape…", None, "Label"),
             spec(graphics::FILL, "Fill…", None, "Graphics"),
             spec(graphics::OUTLINE, "Outline…", None, "Graphics"),
             spec(graphics::TYPE, "Type…", None, "Graphics"),

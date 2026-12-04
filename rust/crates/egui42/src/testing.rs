@@ -352,12 +352,14 @@ pub fn check_start_window(h: &mut Harness<'static, Host>, sample: Option<&Path>,
     let panel = h.get_by_label("Start panel").rect();
     assert!((panel.width() - 280.0).abs() <= 2.0, "{state}: the left column is 280 px wide ({panel:?})");
     let side = texts_in(h, panel);
-    for text in [start::app_title(name), start::tagline(name), start::words::OPEN] {
+    for text in [start::app_title(name), start::tagline(name), start::open_title(name)] {
         let text = crate::ui::tr_pub(text);
         assert!(side.iter().any(|t| t.contains(&text)), "{state}: the left column shows {text:?}: {side:?}");
     }
     let new_title = crate::ui::tr_pub(start::new_title(name));
     assert_eq!(side.iter().any(|t| t.contains(&new_title)), layout == StartLayout::Create, "{state}: primary {new_title:?} only for apps that create documents: {side:?}");
+    let folder = crate::ui::tr_pub(start::words::OPEN_FOLDER);
+    assert_eq!(side.iter().any(|t| t.contains(&folder)), h.state().app.start_open_folder(), "{state}: {folder:?} only for apps that open folders: {side:?}");
     let tabs: Vec<(String, bool)> = h
         .root()
         .children_recursive()

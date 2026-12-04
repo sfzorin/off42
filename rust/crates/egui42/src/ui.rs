@@ -511,6 +511,10 @@ impl Host {
     fn file_chosen(&mut self, purpose: Purpose, path: PathBuf, expected: Option<&FileIdentity>) -> Option<String> {
         match purpose {
             Purpose::Open => self.open_path(&path),
+            Purpose::Folder => match self.app.folder_open_target(&path) {
+                Ok(file) => self.open_path(&file),
+                Err(error) => self.report(Err(error), String::new()),
+            },
             Purpose::SaveAs => self.save_to(&path, expected),
             Purpose::Action { id, save, values } => {
                 if !self.commit_text() {
@@ -924,39 +928,37 @@ impl Host {
         ui.add_space(4.0);
         ui.label(RichText::new(tr(start::tagline(name))).size(13.5).color(p.muted));
         ui.add_space(22.0);
+        // The actions, as on the Mac: New first (or Open for apps without New), then Open and Open Folder.
         let (fill, ink) = (self.info.accent, Color32::WHITE);
         let full = Vec2::new(ui.available_width(), 40.0);
-        match layout {
-            StartLayout::Create => {
-                let title = tr(start::new_title(name));
-                let primary = egui::Button::new((self.icons.image(Icon::Plus, 18.0).tint(ink), RichText::new(&title).font(theme::semibold(14.0)).color(ink)))
-                    .fill(fill)
-                    .stroke(Stroke::NONE)
-                    .corner_radius(20)
-                    .min_size(full);
-                if ui.add(primary).on_hover_text(format!("{title} (Ctrl+N)")).clicked() {
-                    self.new_document();
-                }
-                ui.add_space(8.0);
-                let open = egui::Button::new((self.icons.image(Icon::Folder, 18.0).tint(p.icon), RichText::new(tr(start::words::OPEN)).size(14.0).color(p.text)))
+        let open_title = tr(start::open_title(name));
+        let action = |ui: &mut Ui, icon: Icon, title: &str, primary: bool, hint: Option<&str>, icons: &Icons| {
+            let button = if primary {
+                egui::Button::new((icons.image(icon, 18.0).tint(ink), RichText::new(title).font(theme::semibold(14.0)).color(ink))).fill(fill).stroke(Stroke::NONE)
+            } else {
+                egui::Button::new((icons.image(icon, 18.0).tint(p.icon), RichText::new(title).size(14.0).color(p.text)))
                     .fill(Color32::TRANSPARENT)
                     .stroke(Stroke::new(1.0, p.separator))
-                    .corner_radius(20)
-                    .min_size(full);
-                if ui.add(open).on_hover_text(format!("{} (Ctrl+O)", tr(start::words::OPEN))).clicked() {
-                    self.choose_open();
-                }
+            };
+            let response = ui.add(button.corner_radius(20).min_size(full));
+            let response = match hint {
+                Some(keys) => response.on_hover_text(format!("{title} ({keys})")),
+                None => response,
+            };
+            ui.add_space(8.0);
+            response.clicked()
+        };
+        if layout == StartLayout::Create {
+            let title = tr(start::new_title(name));
+            if action(ui, Icon::Plus, &title, true, Some("Ctrl+N"), &self.icons) {
+                self.new_document();
             }
-            StartLayout::OpenOnly | StartLayout::Hidden => {
-                let open = egui::Button::new((self.icons.image(Icon::Folder, 18.0).tint(ink), RichText::new(tr(start::words::OPEN)).font(theme::semibold(14.0)).color(ink)))
-                    .fill(fill)
-                    .stroke(Stroke::NONE)
-                    .corner_radius(20)
-                    .min_size(full);
-                if ui.add(open).on_hover_text(format!("{} (Ctrl+O)", tr(start::words::OPEN))).clicked() {
-                    self.choose_open();
-                }
-            }
+        }
+        if action(ui, Icon::Folder, &open_title, layout != StartLayout::Create, Some("Ctrl+O"), &self.icons) {
+            self.choose_open();
+        }
+        if self.app.start_open_folder() && action(ui, Icon::Folder, &tr(start::words::OPEN_FOLDER), false, None, &self.icons) {
+            self.files = Some(FileDialog::new(Purpose::Folder, tr(start::words::OPEN_FOLDER), self.start_dir().as_deref(), String::new(), Vec::new()));
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             let current = localization::current();
@@ -1025,8 +1027,9 @@ impl Host {
     }
 
     /// One card of the "New" tab: a preview well, the title and one or two lines of description.
-    fn card(&self, ui: &mut Ui, title: &str, description: &str, preview: Option<&egui::TextureHandle>, blank: bool, p: &Palette) -> Response {
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(176.0, 212.0), Sense::click());
+    fn card(&self, ui: &mut Ui, card: &start::TemplateCard, preview: Option<&egui::TextureHandle>, blank: bool, p: &Palette) -> Response {
+        let (title, description) = (card.title.as_str(), card.description.as_str());
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(176.0, 228.0), Sense::click());
         let border = if response.hovered() { self.info.accent } else if p.dark { p.line } else { Color32::from_rgb(0xda, 0xdc, 0xe0) };
         ui.painter().rect(rect, 8.0, p.surface, Stroke::new(1.0, border), StrokeKind::Inside);
         let well = Rect::from_min_size(rect.min + Vec2::new(8.0, 8.0), Vec2::new(rect.width() - 16.0, 120.0));
@@ -1052,9 +1055,15 @@ impl Host {
         let title_galley = painter.layout(title.to_string(), theme::semibold(13.5), p.text, text.width());
         let title_h = title_galley.size().y.min(36.0);
         painter.galley(text.min, title_galley, p.text);
+        let mut y = title_h + 4.0;
         if !description.is_empty() {
             let galley = painter.layout(description.to_string(), FontId::proportional(11.5), p.muted, text.width());
+            y += galley.size().y.min(30.0) + 3.0;
             painter.galley(text.min + Vec2::new(0.0, title_h + 4.0), galley, p.muted);
+        }
+        if !card.detail.is_empty() {
+            let galley = painter.layout(card.detail.clone(), FontId::proportional(10.5), self.info.accent, text.width());
+            painter.galley(text.min + Vec2::new(0.0, y), galley, self.info.accent);
         }
         let label = title.to_string();
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
@@ -1065,28 +1074,99 @@ impl Host {
         }
     }
 
+    /// The app's choices above the cards (LBL42: shelf, A4 sheets or label printer, printer, label size). A change
+    /// asks the app for its templates and their previews again.
+    fn template_filters(&mut self, ui: &mut Ui, p: &Palette) {
+        let filters = self.app.template_filters();
+        if filters.is_empty() {
+            return;
+        }
+        let mut picked: Option<(String, usize)> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 8.0);
+            for filter in &filters {
+                if filter.segmented() {
+                    let group = ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (i, option) in filter.options.iter().enumerate() {
+                            let on = i == filter.selected;
+                            let button = egui::Button::selectable(on, RichText::new(option).size(13.0).color(if on { p.toggled_text } else { p.text }))
+                                .corner_radius(14)
+                                .min_size(Vec2::new(0.0, 28.0));
+                            let response = ui.add(button);
+                            let label = option.clone();
+                            response.widget_info(|| {
+                                let mut info = WidgetInfo::labeled(Role::RadioButton, true, &label);
+                                info.selected = Some(on);
+                                info
+                            });
+                            if response.clicked() && !on {
+                                picked = Some((filter.id.clone(), i));
+                            }
+                        }
+                    });
+                    Self::landmark(ui, group.response.rect, Role::RadioGroup, &filter.label);
+                    ui.add_space(14.0);
+                } else {
+                    ui.label(RichText::new(&filter.label).size(13.0).color(p.muted));
+                    let current = filter.options.get(filter.selected).cloned().unwrap_or_default();
+                    let button = egui::Button::new(RichText::new(format!("{current}  ▾")).size(13.0).color(p.text)).corner_radius(14).min_size(Vec2::new(0.0, 28.0));
+                    let menu = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                        for (i, option) in filter.options.iter().enumerate() {
+                            if ui.selectable_label(i == filter.selected, option).clicked() {
+                                if i != filter.selected {
+                                    picked = Some((filter.id.clone(), i));
+                                }
+                                ui.close();
+                            }
+                        }
+                    });
+                    let label = filter.label.clone();
+                    menu.0.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &label));
+                    ui.add_space(14.0);
+                }
+            }
+        });
+        ui.add_space(12.0);
+        if let Some((id, index)) = picked {
+            self.app.set_template_filter(&id, index);
+            self.templates = None;
+            self.previews.clear();
+        }
+    }
+
     fn template_cards(&mut self, ui: &mut Ui, p: &Palette) {
+        self.template_filters(ui, p);
         if self.templates.is_none() {
             self.templates = Some(self.app.templates());
         }
         let templates = self.templates.clone().unwrap_or_default();
+        let note = self.app.template_note().filter(|n| !n.trim().is_empty());
         let ctx = ui.ctx().clone();
         let previews: Vec<Option<egui::TextureHandle>> = templates.iter().map(|t| self.template_preview(&ctx, &t.id)).collect();
         let mut chosen: Option<Option<String>> = None;
         let start = ui.cursor().min;
+        let blank = start::TemplateCard {
+            title: tr(start::blank_title(self.app.name())),
+            description: tr(start::words::BLANK_SUBTITLE),
+            ..Default::default()
+        };
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
-                let blank = tr(start::blank_title(self.app.name()));
-                if self.card(ui, &blank, "", None, true, p).clicked() {
+                if self.card(ui, &blank, None, true, p).clicked() {
                     chosen = Some(None);
                 }
                 for (template, preview) in templates.iter().zip(&previews) {
-                    if self.card(ui, &template.title, &template.description, preview.as_ref(), false, p).clicked() {
+                    if self.card(ui, template, preview.as_ref(), false, p).clicked() {
                         chosen = Some(Some(template.id.clone()));
                     }
                 }
             });
+            if let Some(note) = &note {
+                ui.add_space(12.0);
+                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(p.muted)).wrap());
+            }
         });
         let rect = Rect::from_min_max(start, ui.max_rect().max);
         Self::landmark(ui, rect, Role::List, "Templates");

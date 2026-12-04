@@ -33,6 +33,8 @@ pub const TABLE: R = [16.0, 488.0, 868.0, 300.0];
 pub const SIDE: R = [900.0, 12.0, 324.0, 776.0];
 /// Rows of the data table shown at once.
 pub const VISIBLE_ROWS: usize = 8;
+/// More places than any sheet has: "Clear Used Stickers" skips this many fewer.
+pub const MAX_SKIP: usize = 1000;
 const ROW_H: f64 = 22.0;
 const SHOWN_COLUMNS: usize = 7;
 const CHECK_TOP: f64 = 636.0;
@@ -241,16 +243,16 @@ impl Lbl {
         let [x, y, w, h] = TABLE;
         c.rect(TABLE, SURFACE, LINE);
         c.label([x + 12.0, y + 8.0, 56.0, 28.0], &tr("Data"), 14.0, true, TEXT, Left);
-        let modes = [(Mode::Same, "All the same"), (Mode::List, "Each different"), (Mode::Numbered, "Numbered")];
+        let modes = [(Mode::Same, "All the Same"), (Mode::List, "Each Its Own"), (Mode::Numbered, "Numbered")];
         for (i, (mode, title)) in modes.iter().enumerate() {
             let style = if doc.batch.mode == *mode { Style::Selected } else { Style::Normal };
             c.button([x + 64.0 + i as f64 * 94.0, y + 8.0, 90.0, 28.0], &tr(title), Hit::Mode(*mode), style);
         }
-        let tools = [("Paste…", PASTE_LIST), ("Open table…", OPEN_LIST), ("+ Column", ADD_COLUMN), ("+ Row", ADD_ROW), ("Numbering…", NUMBERING), ("Copies…", COPIES)];
-        let mut tx = x + w - 12.0 - (tools.len() as f64 * 82.0 - 4.0);
-        for (title, id) in tools {
-            c.button([tx, y + 8.0, 78.0, 28.0], &tr(title), Hit::Command(id), Style::Normal);
-            tx += 82.0;
+        let tools = [("Paste from Excel", PASTE_LIST, 124.0), ("Open Table…", OPEN_LIST, 100.0), ("Add Row", ADD_ROW, 78.0), ("Numbering…", NUMBERING, 88.0), ("Copies…", COPIES, 72.0)];
+        let mut tx = x + w - 12.0 - tools.iter().map(|t| t.2 + 4.0).sum::<f64>() + 4.0;
+        for (title, id, width) in tools {
+            c.button([tx, y + 8.0, width, 28.0], &tr(title), Hit::Command(id), Style::Normal);
+            tx += width + 4.0;
         }
         let data = doc.data.as_ref().filter(|d| !d.headers.is_empty());
         // Second line: what the mode does, copies, and places to skip on a started sheet.
@@ -291,7 +293,10 @@ impl Lbl {
             c.label([sx + 32.0, y + 44.0, 40.0, 24.0], &used.to_string(), 12.0, true, TEXT, Center);
             c.button_as([sx + 74.0, y + 44.0, 30.0, 24.0], "+", &tr("Skip one more place"), Hit::Skip(1), Style::Normal);
         }
-        let grid = [x + 12.0, y + 76.0, w - 24.0, h - 84.0];
+        // "+ Column" beside the table, as on the Mac.
+        let plus_w = 84.0;
+        c.button([x + w - 12.0 - plus_w, y + 76.0, plus_w, 24.0], &tr("+ Column"), Hit::Command(ADD_COLUMN), Style::Normal);
+        let grid = [x + 12.0, y + 76.0, w - 30.0 - plus_w, h - 84.0];
         let Some(data) = data else {
             let message = match doc.batch.mode {
                 Mode::Numbered => tr("Numbers go into the text with {serial}. Add a column to print a value from a table next to them."),
@@ -515,8 +520,8 @@ impl Lbl {
         heading(c, 24.0, "Print on");
         let sheet = doc.output.target == Target::Sheet;
         let pick = |on: bool| if on { Style::Selected } else { Style::Normal };
-        c.button([IX, 44.0, 146.0, 32.0], &tr("A4 sheet"), Hit::Target(Target::Sheet), pick(sheet));
-        c.button([IX + 150.0, 44.0, 146.0, 32.0], &tr("Label printer"), Hit::Target(Target::Roll), pick(!sheet));
+        c.button([IX, 44.0, 146.0, 32.0], &tr("A4 Sheets"), Hit::Target(Target::Sheet), pick(sheet));
+        c.button([IX + 150.0, 44.0, 146.0, 32.0], &tr("Label Printer"), Hit::Target(Target::Roll), pick(!sheet));
         if sheet {
             heading(c, 90.0, "Sheet");
             match label42::batch::stock(doc) {
@@ -530,19 +535,28 @@ impl Lbl {
                 Err(e) => c.text([IX, 110.0, IW, 40.0], &e, 10.5, false, ERROR, Left, true),
             }
             c.button([IX, 170.0, IW, 28.0], &tr("Choose Sheet…"), Hit::Command(CHOOSE_SHEET), Style::Normal);
-            heading(c, 212.0, "Printing");
-            c.button([IX, 232.0, 146.0, 32.0], &tr("Test sheet"), Hit::Command(TEST_SHEET), Style::Normal);
-            c.button([IX + 150.0, 232.0, 146.0, 32.0], &tr("Save PDF"), Hit::Command(SAVE_PDF), Style::Normal);
-            c.text([IX, 270.0, IW, 30.0], &tr("Print the test sheet on plain paper and hold it against the label sheet."), 9.5, false, MUTED, Left, true);
-            heading(c, 310.0, "Printer shift");
+            // Stickers already peeled off a started sheet: click places on the sheet, or count them here.
+            heading(c, 210.0, "Used Stickers");
+            c.text([IX, 228.0, IW, 30.0], &tr("Mark stickers already used on a started sheet; they are skipped"), 9.5, false, MUTED, Left, true);
+            let used = doc.output.used.len();
+            c.button_as([IX, 262.0, 30.0, 28.0], "−", &tr("Skip one fewer place"), Hit::Skip(-1), Style::Normal);
+            c.label([IX + 32.0, 262.0, 40.0, 28.0], &used.to_string(), 12.0, true, TEXT, Center);
+            c.button_as([IX + 74.0, 262.0, 30.0, 28.0], "+", &tr("Skip one more place"), Hit::Skip(1), Style::Normal);
+            c.button([IX + 150.0, 262.0, 146.0, 28.0], &tr("Clear Used Stickers"), Hit::Skip(-(MAX_SKIP as i32)), Style::Normal);
+            heading(c, 302.0, "Test Print and Adjustment");
+            c.button([IX, 322.0, IW, 28.0], &tr("Test sheet"), Hit::Command(TEST_SHEET), Style::Normal);
+            c.text([IX, 354.0, IW, 30.0], &tr("Print the test sheet on plain paper and hold it against the label sheet."), 9.5, false, MUTED, Left, true);
             let cal = &doc.output.calibration;
             let shift = trf("Printer shift: %@ mm across, %@ mm down", &[&mm(cal.offset_x), &mm(cal.offset_y)]);
-            c.text([IX, 330.0, IW, 34.0], &shift, 10.5, false, TEXT, Left, true);
+            c.text([IX, 388.0, IW, 20.0], &shift, 10.5, false, TEXT, Left, true);
             let arrows: [(&str, &str, f64, f64); 4] = [("←", "Shift Print Left 0.5 mm", -0.5, 0.0), ("→", "Shift Print Right 0.5 mm", 0.5, 0.0), ("↑", "Shift Print Up 0.5 mm", 0.0, -0.5), ("↓", "Shift Print Down 0.5 mm", 0.0, 0.5)];
             for (k, (shown, name, dx, dy)) in arrows.into_iter().enumerate() {
-                c.button_as([IX + k as f64 * 34.0, 368.0, 32.0, 28.0], shown, &tr(name), Hit::Calibrate(dx, dy), Style::Normal);
+                c.button_as([IX + k as f64 * 34.0, 412.0, 32.0, 28.0], shown, &tr(name), Hit::Calibrate(dx, dy), Style::Normal);
             }
-            c.button([IX + 150.0, 368.0, 146.0, 28.0], &tr("Reset"), Hit::Command(SHIFT_RESET), Style::Normal);
+            c.button([IX + 150.0, 412.0, 146.0, 28.0], &tr("Reset"), Hit::Command(SHIFT_RESET), Style::Normal);
+            heading(c, 452.0, "Printing");
+            c.button([IX, 472.0, 146.0, 32.0], &tr("Print…"), Hit::Command(PRINT), Style::Normal);
+            c.button([IX + 150.0, 472.0, 146.0, 32.0], &tr("Save as PDF…"), Hit::Command(SAVE_PDF), Style::Normal);
         } else {
             heading(c, 90.0, "Label printer");
             let printer = label42::printers::find(&doc.output.printer).ok();
@@ -560,8 +574,9 @@ impl Lbl {
             c.button_as([IX + IW - 32.0, y, 32.0, 28.0], "+", &tr("Larger gap"), Hit::Gap(0.5), Style::Normal);
             let y = y + 44.0;
             heading(c, y, "Printing");
-            c.button([IX, y + 20.0, 146.0, 32.0], &tr("Save printer file"), Hit::Command(PRINTER_FILE), Style::Normal);
-            c.button([IX + 150.0, y + 20.0, 146.0, 32.0], &tr("Save PDF"), Hit::Command(SAVE_PDF), Style::Normal);
+            c.button([IX, y + 20.0, 146.0, 32.0], &tr("Print…"), Hit::Command(PRINT), Style::Normal);
+            c.button([IX + 150.0, y + 20.0, 146.0, 32.0], &tr("Save as PDF…"), Hit::Command(SAVE_PDF), Style::Normal);
+            c.button([IX, y + 56.0, IW, 32.0], &tr("Save Printer File…"), Hit::Command(PRINTER_FILE), Style::Normal);
         }
 
     }
