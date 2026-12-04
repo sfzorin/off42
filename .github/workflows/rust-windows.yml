@@ -44,10 +44,6 @@ on:
         description: Include technical object insertion and editing checks on a compatible build artifact
         type: boolean
         default: false
-      audit_labels:
-        description: Include DOC table labels and remembered label settings on a compatible build
-        type: boolean
-        default: false
 jobs:
   windows:
     if: inputs.audit_only != true
@@ -181,7 +177,7 @@ jobs:
       - name: Audit DOC42 document model through native controls
         run: python scripts/audit-doc42-windows.py --bin-dir build/off42 --output build/native-ui
       - name: Audit native commands in the packaged apps
-        run: python scripts/audit-ui-windows.py --bin-dir build/off42 --output build/native-ui --extended --pictures --technical-objects --label-sources --languages --recents --page-exports --host-commands --engineering --text-exports --extended-formulas --multiwindow --window-layout --dark-mode --rich-search --preset-shapes --pdf-decorations --statistical-formulas --pdf-comparison --pdf-merge --pdf-batch-headers --array-formulas --ocr --label-artwork --label-preview --recovery --native-print
+        run: python scripts/audit-ui-windows.py --bin-dir build/off42 --output build/native-ui --extended --pictures --technical-objects --languages --recents --page-exports --host-commands --engineering --text-exports --extended-formulas --multiwindow --window-layout --dark-mode --rich-search --preset-shapes --pdf-decorations --statistical-formulas --pdf-comparison --pdf-merge --pdf-batch-headers --array-formulas --ocr --recovery --native-print
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -224,10 +220,11 @@ jobs:
           unzip -tq "$asset"
           digest=$(sha256sum "$asset" | cut -d' ' -f1)
           cat > release-notes.md <<EOF
-          Windows x64 preview of off42 with PDF42, DOC42, XLS42, IMG42, PPT42 and SCN42.
+          Windows x64 preview of off42 with PDF42, DOC42, XLS42, IMG42, PPT42, SCN42 and LBL42.
 
-          PDF42, DOC42 and XLS42 can export A4 label sheets and PNG barcodes in four formats.
-          XLS42 can fill serial numbers with leading zeroes. All six apps share a local signature and stamp library and can
+          LBL42 makes labels for A4 sheets and label printer rolls; XLS42 sends a selected range to LBL42.
+          PDF42, DOC42 and XLS42 export PNG barcodes in four formats.
+          XLS42 can fill serial numbers with leading zeroes. The apps share a local signature and stamp library and can
           generate handwritten signatures and stamp impressions. Insert Symbol or Code offers 97 product and conformity marks.
           New in this preview: system-following dark mode, Learn Signature from Samples, and Print Layout with separate pages in DOC42.
 
@@ -269,7 +266,6 @@ jobs:
           AUDIT_RUN_ID: ${{ inputs.audit_run_id }}
           AUDIT_PICTURES: ${{ inputs.audit_pictures }}
           AUDIT_TECHNICAL: ${{ inputs.audit_technical }}
-          AUDIT_LABELS: ${{ inputs.audit_labels }}
           AUDIT_LANGUAGES: ${{ inputs.audit_languages }}
           AUDIT_PAGES: ${{ inputs.audit_pages }}
           AUDIT_HOST_COMMANDS: ${{ inputs.audit_host_commands }}
@@ -282,7 +278,6 @@ jobs:
           if ($env:QUICK_UI -eq 'true') { $extra += '--ocr-only' }
           if ($env:AUDIT_PICTURES -eq 'true') { $extra += '--pictures' }
           if ($env:AUDIT_TECHNICAL -eq 'true') { $extra += '--technical-objects' }
-          if ($env:AUDIT_LABELS -eq 'true') { $extra += @('--label-sources', '--label-preview') }
           if ($env:AUDIT_LANGUAGES -eq 'true') { $extra += '--languages' }
           if ($env:AUDIT_PAGES -eq 'true') { $extra += '--page-exports' }
           if ($env:AUDIT_HOST_COMMANDS -eq 'true') { $extra += @('--host-commands', '--recovery', '--rich-search') }

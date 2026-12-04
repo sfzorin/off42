@@ -171,12 +171,9 @@ preservation varies by feature and source file; test important documents before 
 - In PDF42, DOC42 and XLS42, **Production → Create Barcode** saves a PNG with physical resolution metadata.
   Choose QR, Data Matrix, Code 128 or Aztec. Code 128 accepts printable ASCII. Check the final size after
   inserting a PNG into another application.
-- **Production → Create Label Sheet** exports a vector A4 PDF. Set label dimensions and gaps in millimetres,
-  a copy count, and the first slot to skip used positions. PDF42 and DOC42 can start with selected text.
-  XLS42 uses displayed values and skips hidden rows and columns. Column numbers count visible selected columns.
-  Enter 0 to omit the barcode or copy-count column, and 1 in the header field to skip the first visible row.
-  Print at actual size (100%). Label text uses the bundled Noto Sans glyphs; scripts that require text shaping
-  and characters absent from that font need another text workflow.
+- **LBL42** makes labels: A4 label sheets and label printer rolls, from 15 ready designs filled from table data.
+  In XLS42, select a range and use **Production → Create Labels…** to send it to LBL42; the first row names the columns
+  and leading zeros are kept. DOC42 and PDF42 no longer have their own label sheet dialog.
 - In XLS42, select part of one column and use **Production → Fill Serial Numbers** to enter literal identifiers
   such as `0007` or `PCB-0007`. Filtered or hidden rows are skipped. Undo restores the whole operation.
 - In all six apps, **Signatures & Stamps** imports PNG or JPEG copies into the shared local library
