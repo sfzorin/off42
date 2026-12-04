@@ -90,7 +90,7 @@ final class DataPane: NSView {
         detail.font = .systemFont(ofSize: 12)
         detail.textColor = .secondaryLabelColor
         detail.lineBreakMode = .byTruncatingTail
-        detail.setContentCompressionResistancePriority(.init(760), for: .horizontal)
+        detail.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         let modes = ["same", "list", "numbered"]
         let mode = form.segmented([L("All the Same"), L("Each Its Own"), L("Numbered")], selected: modes.firstIndex(of: model.batch.mode) ?? 0) { [weak self] i in
             self?.owner.setMode(modes[i])
@@ -104,9 +104,6 @@ final class DataPane: NSView {
         paste.toolTip = L("Paste cells copied from XLS42, Excel or Numbers")
         let open = small(form.button(L("Open Table…")) { [weak self] in self?.owner.importDataAction(nil) })
         var views: [NSView] = [title, detail, NSView(), mode, paste, open]
-        if model.batch.mode == "list", model.data != nil {
-            views.append(small(form.button(L("+ Column")) { [weak self] in self?.owner.addColumnAction(nil) }))
-        }
         views.forEach(header.addArrangedSubview)
         header.arrangedSubviews[2].setContentHuggingPriority(.init(1), for: .horizontal)
     }
@@ -159,7 +156,9 @@ final class DataPane: NSView {
                 guard let self else { return }
                 self.owner.deleteRows(self.table.selectedRows)
             }
+            let column = form.button(L("+ Column")) { [weak self] in self?.owner.addColumnAction(nil) }
             form.line(add, remove)
+            form.add(column)
             if !data.source.isEmpty { form.note(L("From: %@", data.source)) }
 
             form.title(L("Put a column on the label"))

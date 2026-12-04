@@ -3,6 +3,8 @@ package cc.off42.office.ui
 import android.util.Base64
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,7 +36,7 @@ import cc.off42.office.OpenedFile
 import cc.off42.office.R
 
 @Composable
-fun PresentationViewer(viewModel: Off42ViewModel, file: OpenedFile, slides: List<Slide>) {
+fun PresentationViewer(viewModel: Off42ViewModel, file: OpenedFile, slides: List<Slide>, current: Int, selectSlide: (Int) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 320.dp),
         modifier = Modifier.fillMaxSize().testTag("slides"),
@@ -49,17 +51,20 @@ fun PresentationViewer(viewModel: Off42ViewModel, file: OpenedFile, slides: List
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        itemsIndexed(slides) { index, slide -> SlideCard(index, slide) }
+        itemsIndexed(slides) { index, slide ->
+            SlideCard(index, slide, index == current) { selectSlide(index) }
+        }
     }
 }
 
 @Composable
-private fun SlideCard(index: Int, slide: Slide) {
+private fun SlideCard(index: Int, slide: Slide, selected: Boolean, select: () -> Unit) {
     val titleIndex = slideTitleObject(slide)?.toInt()
     val title = slide.title.ifEmpty { titleIndex?.let { slide.objects[it].text } ?: "" }
     Card(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth().then(if (slide.hidden) Modifier.alpha(0.6f) else Modifier)
-            .testTag("slide-$index"),
+            .selectable(selected = selected, onClick = select).testTag("slide-$index"),
+        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,13 +58,14 @@ fun <T> Choice(label: String, options: List<T>, selected: T, title: @Composable 
 
 /** A number field in millimetres (or any decimal). Invalid text keeps the last valid value. */
 @Composable
-fun NumberField(label: String, value: Double, onChange: (Double) -> Unit, modifier: Modifier = Modifier, testTag: String? = null) {
-    var text by remember { mutableStateOf(format(value)) }
+fun NumberField(label: String, value: Double, onChange: (Double) -> Unit, modifier: Modifier = Modifier, testTag: String? = null, invalidateOnError: Boolean = false) {
+    var text by rememberSaveable { mutableStateOf(if (value.isFinite()) format(value) else "") }
     OutlinedTextField(
         value = text,
         onValueChange = { new ->
             text = new
-            new.replace(',', '.').toDoubleOrNull()?.let(onChange)
+            val number = new.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+            if (number != null) onChange(number) else if (invalidateOnError) onChange(Double.NaN)
         },
         label = { Text(label) },
         singleLine = true,

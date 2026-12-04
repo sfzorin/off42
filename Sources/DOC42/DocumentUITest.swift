@@ -36,6 +36,29 @@ extension DocWindowController {
         }
         func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.2 }
         do {
+            fixture("one two") { document, editor, undo in
+                editor.setStatusBar(shown: true)
+                check(editor.cachedBodyStats?.words == 2, "initial body count")
+                // A distinctive cached value makes any full recount during cursor movement observable.
+                editor.cachedBodyStats?.words = 1234
+                for position in 0..<100 {
+                    editor.textView.setSelectedRange(NSRange(location: position % 8, length: 0))
+                    editor.updateStatusBar()
+                }
+                check(editor.statusBar.words.stringValue == L("%d words, %d characters", 1234, 7),
+                      "100 cursor moves reuse the body count")
+                editor.textView.setSelectedRange(NSRange(location: 0, length: 3))
+                editor.updateStatusBar()
+                check(editor.statusBar.words.stringValue == L("%d of %d words, %d characters", 1, 1234, 3),
+                      "selection counts only the highlighted text")
+                grouped(undo) { editor.textView.insertText("a b", replacementRange: editor.textView.selectedRange()) }
+                editor.updateStatusBar()
+                check(document.storage.string == "a b two" && editor.cachedBodyStats?.words == 3,
+                      "equal-length replacement refreshes the count")
+                undo.undo()
+                editor.updateStatusBar()
+                check(document.storage.string == "one two" && editor.cachedBodyStats?.words == 2, "Undo restores the word count")
+            }
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("doc42-epub-lifecycle-" + UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: directory) }

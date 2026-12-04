@@ -5,9 +5,14 @@ edition = "2021"
 description = "Portable application services shared by the off42 Windows, Linux, command-line and web shells"
 
 [features]
+image-pdf = ["dep:png", "dep:moxcms", "dep:kamadak-exif", "dep:zune-jpeg"]
 slide-pdf = ["dep:cosmic-text", "dep:suite42-pdf-text"]
 
 [dependencies]
+png = { version = "0.18", optional = true }
+moxcms = { version = "0.8", default-features = false, optional = true }
+kamadak-exif = { version = "0.6", optional = true }
+zune-jpeg = { version = "0.5", optional = true }
 base64 = "0.22"
 edit42 = { path = "../edit42" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

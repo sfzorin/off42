@@ -2,6 +2,7 @@ import AppKit
 import CoreText
 import Shared
 import PDFKit
+import ScreenCaptureKit
 
 extension EditorWindowController {
     /// Actual tool actions, pointer gestures, modal controls, Undo/Redo and saved/rendered annotations.
@@ -364,7 +365,63 @@ extension EditorWindowController {
         action { insertImage(imageContext.makeImage()!) }
         check(pdfView.selectedAnnotation.map { page.bounds(for: .cropBox).contains($0.bounds) } == true, "a tall inserted stamp fits inside the visible page")
         check(color?.isEnabled == false, "a raster stamp does not expose an ineffective recolour button")
+        if #available(macOS 14.4, *) {
+            // One black stripe and one white gap per page point merge in a 72 dpi cache.
+            page = reset(PDFDocument(data: PDFFilesAudit.fixture([""], media: "6 8 166 112", content: "")))
+            let ink = CGContext(data: nil, width: 512, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ink.setFillColor(CGColor(gray: 0, alpha: 1))
+            for x in stride(from: 2, to: 512, by: 8) { ink.fill(CGRect(x: x, y: 0, width: 4, height: 64)) }
+            action { insertImage(ink.makeImage()!) }
+            let stampBounds = pdfView.selectedAnnotation!.bounds
+            pdfView.selectAnnotation(nil)
+            pdfView.scaleFactor = 4
+            pdfView.go(to: stampBounds, on: page)
+            check(await showsAllStampBars(64, in: stampBounds, on: page, window: window), "zoom resolves all 64 strokes of the inserted stamp on screen")
+            if let saved = try? doc.data(ofType: "com.adobe.pdf"), let reopened = PDFDocument(data: saved) {
+                page = reset(reopened)
+                pdfView.scaleFactor = 4
+                pdfView.go(to: stampBounds, on: page)
+                check(await showsAllStampBars(64, in: stampBounds, on: page, window: window), "zoom resolves the same strokes after reopening the PDF")
+            } else { check(false, "reopen stamped PDF") }
+        }
         print("PDF markup UI regressions: \(checks - failures)/\(checks) passed")
         return failures == 0
+    }
+
+    /// PDFPage.draw and NSView.cacheDisplay miss PDFKit's on-screen annotation compositing.
+    /// Sample only the synthetic document's own window, including its composited layers.
+    @available(macOS 14.4, *)
+    @MainActor private func showsAllStampBars(_ expected: Int, in bounds: CGRect, on page: PDFPage, window: NSWindow) async -> Bool {
+        pdfView.layoutDocumentView()
+        guard let windows = try? await SCShareableContent.currentProcess.windows,
+              let ownWindow = windows.first(where: { $0.windowID == window.windowNumber }) else { return false }
+        let config = SCStreamConfiguration()
+        config.ignoreShadowsSingleWindow = true
+        config.showsCursor = false
+        config.width = Int(ownWindow.frame.width * window.backingScaleFactor)
+        config.height = Int(ownWindow.frame.height * window.backingScaleFactor)
+        let filter = SCContentFilter(desktopIndependentWindow: ownWindow)
+        let rect = pdfView.convert(pdfView.convert(bounds, from: page), to: nil)
+        let xScale = CGFloat(config.width) / window.frame.width, yScale = CGFloat(config.height) / window.frame.height
+        let row = CGRect(x: (rect.minX * xScale).rounded(), y: ((window.frame.height - rect.midY) * yScale).rounded(),
+                         width: (rect.width * xScale).rounded(), height: 1)
+        var count = 0
+        for _ in 0..<5 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard let shot = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
+                  let strip = shot.cropping(to: row) else { return false }
+            let pixels = NSBitmapImageRep(cgImage: strip)
+            count = 0
+            var previousDark = false
+            for x in 0..<pixels.pixelsWide {
+                let dark = (pixels.colorAt(x: x, y: 0)?.usingColorSpace(.deviceRGB)?.redComponent ?? 1) < 0.28
+                if dark && !previousDark { count += 1 }
+                previousDark = dark
+            }
+            if count == expected { return true }
+        }
+        print("Visible stamp strokes: \(count) of \(expected)")
+        return false
     }
 }

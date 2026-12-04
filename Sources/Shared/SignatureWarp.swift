@@ -20,10 +20,10 @@ enum SignatureWarp {
 
     static func decode(_ data: Data) -> CGImage? { NSBitmapImageRep(data: data)?.cgImage }
 
-    static func copy(of picture: CGImage, ink: NSColor, seed: UInt64, height target: CGFloat = 300) -> CGImage? {
-        // Work at a usable size (a signature cut from a sheet photo is often under 100 px tall).
-        let scale = max(1, target / 300)   // pixels per base pixel of the usual 300-px copy
-        let k = max(1, min(4 * scale, target / CGFloat(max(1, picture.height))))
+    static func copy(of picture: CGImage, ink: NSColor, seed: UInt64, scale: CGFloat) -> CGImage? {
+        // Detect ink in the same source pixels at every DPI. Keep a large scan's detail and
+        // enlarge small samples (a signature cut from a sheet photo is often under 100 px tall).
+        let k = max(1, min(4, 300 / CGFloat(picture.height)))
         let w = Int(CGFloat(picture.width) * k), h = Int(CGFloat(picture.height) * k)
         guard w > 8, h > 8, let src = InkDraw.context(w, h), let data = src.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         src.setFillColor(.white); src.fill(CGRect(x: 0, y: 0, width: w, height: h))
@@ -42,9 +42,11 @@ enum SignatureWarp {
                                         fy: Double(r.range(0.4...1.2)) / Double(h), p: Double(r.range(0...6.28)), q: Double(r.range(0...6.28))) }
         // Output canvas with room for the bend.
         let pad = Int(Double(h) * 0.12)
-        let ow = Int(Double(w) * 1.12) + 2 * pad, oh = h + 2 * pad
-        guard let out = InkDraw.context(ow, oh), let od = out.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        let cx = Double(ow) / 2, cy = Double(oh) / 2, scx = Double(w) / 2, scy = Double(h) / 2
+        let baseWidth = Int(Double(w) * 1.12) + 2 * pad, baseHeight = h + 2 * pad
+        let ow = Int((CGFloat(baseWidth) * scale).rounded()), oh = Int((CGFloat(baseHeight) * scale).rounded())
+        guard ow > 0, oh > 0, ow <= 24_000_000 / oh,
+              let out = InkDraw.context(ow, oh), let od = out.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let cx = Double(baseWidth) / 2, cy = Double(baseHeight) / 2, scx = Double(w) / 2, scy = Double(h) / 2
         let c = (ink.usingColorSpace(.sRGB) ?? ink)
         let ir = Double(c.redComponent), ig = Double(c.greenComponent), ib = Double(c.blueComponent)
         func sample(_ x: Double, _ y: Double) -> Double {
@@ -55,12 +57,13 @@ enum SignatureWarp {
         }
         for oy in 0..<oh { for ox in 0..<ow {
             // Inverse map: output → source (undo turn, scale, shear; then the bend).
-            var x = Double(ox) - cx, y = Double(oy) - cy
+            let px = Double(ox) / scale, py = Double(oy) / scale
+            var x = px - cx, y = py - cy
             (x, y) = (x * ct + y * st, -x * st + y * ct)
             x /= sx; y /= sy
             x -= shear * y
             var bx = 0.0, by = 0.0
-            for b in bends { bx += b.a * sin(Double(oy) * b.fy * 2 * .pi + b.p); by += b.a * sin(Double(ox) * b.fx * 2 * .pi + b.q) }
+            for b in bends { bx += b.a * sin(py * b.fy * 2 * .pi + b.p); by += b.a * sin(px * b.fx * 2 * .pi + b.q) }
             let v = sample(x + scx + bx, y + scy + by)
             guard v > 0.01 else { continue }
             let i = (oy * ow + ox) * 4

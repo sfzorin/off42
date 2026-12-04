@@ -128,4 +128,5 @@
     <string name="marks_unverified">Ce dessin n\'est pas vérifié (licence ou provenance).</string>
     <string name="marks_needs_number">Doit être accompagné d\'un numéro d\'enregistrement.</string>
     <string name="marks_title">Marquages de produit</string>
+    <string name="sheet_empty_cell">Vide</string>
 </resources>

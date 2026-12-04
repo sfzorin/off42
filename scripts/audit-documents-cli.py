@@ -162,4 +162,4 @@ with tempfile.TemporaryDirectory(prefix="suite42-document-cli-") as directory:
         assert pages == information["pages"], (command, pages, information)
         assert all(heading in extracted for heading in ["Feature Test", "Introduction", "Conclusion"])
         print(f"PASS {command} produces {pages} PDF pages containing document text")
-print("7/7 passed")
+print("All document CLI checks passed")

@@ -128,4 +128,5 @@
     <string name="marks_unverified">이 그림은 확인되지 않았습니다(라이선스 또는 출처).</string>
     <string name="marks_needs_number">옆에 등록 번호를 표기해야 합니다.</string>
     <string name="marks_title">제품 마크</string>
+    <string name="sheet_empty_cell">비어 있음</string>
 </resources>

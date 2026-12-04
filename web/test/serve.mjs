@@ -5,6 +5,8 @@
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, normalize, extname } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const TYPES = {
   '.ico': 'image/x-icon', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm',
@@ -39,8 +41,10 @@ export function parseHeaders(text) {
 }
 
 /** Serves `dir` at /app/ with the headers from `headersFile`; resolves to the server's origin. */
-export async function serveApp(dir, headersFile) {
+export async function serveApp(dir, headersFile, link) {
   const headersFor = parseHeaders(await readFile(headersFile, 'utf8'));
+  const compressed = new Map();
+  let available = 0;
   const server = createServer(async (request, response) => {
     const path = decodeURIComponent(new URL(request.url, 'http://x').pathname);
     if (!path.startsWith('/app/')) {
@@ -51,9 +55,28 @@ export async function serveApp(dir, headersFile) {
     if (!file.startsWith(normalize(dir))) return response.writeHead(403).end();
     try {
       if ((await stat(file)).isDirectory()) file = join(file, 'index.html');
-      const body = await readFile(file);
+      let body = compressed.get(file) ?? await readFile(file);
       const headers = Object.fromEntries(headersFor(path));
       headers['content-type'] = TYPES[extname(file)] ?? 'application/octet-stream';
+      if (link) {
+        if (!compressed.has(file)) {
+          body = gzipSync(body);
+          compressed.set(file, body);
+        }
+        await delay(link.latencyMs);
+        headers['content-encoding'] = 'gzip';
+        headers['content-length'] = body.length;
+        response.writeHead(200, headers);
+        // Each response, including requests from workers, shares the simulated connection.
+        for (let offset = 0; offset < body.length && !response.destroyed; offset += 16384) {
+          const chunk = body.subarray(offset, offset + 16384);
+          available = Math.max(Date.now(), available) + chunk.length * 1000 / link.bytesPerSecond;
+          await delay(Math.max(0, available - Date.now()));
+          response.write(chunk);
+        }
+        response.end();
+        return;
+      }
       response.writeHead(200, headers);
       response.end(body);
     } catch {

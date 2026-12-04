@@ -193,6 +193,18 @@ pub fn document_convert(bytes: Vec<u8>, from: String, to: String, drop_package_p
     core(api::document_convert(&bytes, &from, &to, drop_package_parts))
 }
 
+#[derive(uniffi::Record)]
+pub struct DocumentPreview {
+    pub html: String,
+    pub info: DocumentInfo,
+}
+
+#[uniffi::export]
+pub fn document_preview(bytes: Vec<u8>, from: String) -> Result<DocumentPreview> {
+    let (html, info) = core(api::document_preview(&bytes, &from))?;
+    Ok(DocumentPreview { html, info: parse(&info)? })
+}
+
 /// A standalone HTML preview. Show it without scripts or network access.
 #[uniffi::export]
 pub fn document_html(bytes: Vec<u8>, from: String) -> Result<String> {

@@ -128,4 +128,5 @@
     <string name="marks_unverified">Этот рисунок не проверен (лицензия или происхождение).</string>
     <string name="marks_needs_number">Рядом нужен регистрационный номер.</string>
     <string name="marks_title">Знаки маркировки</string>
+    <string name="sheet_empty_cell">Пусто</string>
 </resources>

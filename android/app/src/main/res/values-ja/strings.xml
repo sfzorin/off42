@@ -128,4 +128,5 @@
     <string name="marks_unverified">この図柄は未確認です（ライセンスまたは出所）。</string>
     <string name="marks_needs_number">横に登録番号を記載する必要があります。</string>
     <string name="marks_title">製品マーク</string>
+    <string name="sheet_empty_cell">空白</string>
 </resources>

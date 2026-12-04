@@ -24,6 +24,7 @@ final class ImageDocumentController: NSDocumentController {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static weak var shared: AppDelegate?
     private(set) var windows: [ImageWindowController] = []
+    private let quitReview = WindowQuitReview()
 
     private lazy var welcome = WelcomeWindowController(
         app: .img, tagline: L("Images: view, flip through, mark up and adjust"),
@@ -85,15 +86,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func application(_ application: NSApplication, open urls: [URL]) { open(urls) }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let dirty = windows.filter(\.isDirty)
-        // Debug snapshots quit on their own.
-        guard !dirty.isEmpty, ProcessInfo.processInfo.environment["K42_SNAPSHOT"] == nil else { return .terminateNow }
-        let alert = NSAlert()
-        alert.messageText = L("Quit without saving your changes?")
-        alert.informativeText = L("%d edited images have not been saved.", dirty.count)
-        alert.addButton(withTitle: L("Quit"))
-        alert.addButton(withTitle: L("Cancel"))
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        guard ProcessInfo.processInfo.environment["K42_SNAPSHOT"] == nil else { return .terminateNow }
+        return quitReview.decide(reply: sender.reply(toApplicationShouldTerminate:), next: { self.windows.first(where: \.isDirty) }) { window, done in
+            window.confirmLeaving(done)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

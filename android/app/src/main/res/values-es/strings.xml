@@ -128,4 +128,5 @@
     <string name="marks_unverified">Este dibujo no está verificado (licencia u origen).</string>
     <string name="marks_needs_number">Necesita un número de registro junto a ella.</string>
     <string name="marks_title">Marcas de producto</string>
+    <string name="sheet_empty_cell">Vacía</string>
 </resources>

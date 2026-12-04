@@ -37,6 +37,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -46,6 +47,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +89,7 @@ fun codeFormatTitle(format: String?): String = when (format) {
 
 @Composable
 fun LabelsScreen(viewModel: Off42ViewModel, wide: Boolean) {
+    val tools = rememberSaveableStateHolder()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = tab) {
@@ -95,10 +98,12 @@ fun LabelsScreen(viewModel: Off42ViewModel, wide: Boolean) {
                     modifier = Modifier.testTag("labels-tab-$i"))
             }
         }
-        when (tab) {
-            0 -> CodeGenerator(viewModel, wide)
-            1 -> LabelSheet(viewModel, wide)
-            else -> ProductMarks(viewModel)
+        tools.SaveableStateProvider(tab) {
+            when (tab) {
+                0 -> CodeGenerator(viewModel, wide)
+                1 -> LabelSheet(viewModel, wide)
+                else -> ProductMarks(viewModel)
+            }
         }
     }
 }
@@ -175,6 +180,16 @@ private fun result(value: Result<ByteArray>?): ByteArray? = value?.getOrNull()
 
 private const val CUSTOM = "custom"
 
+internal data class SheetInput(
+    val stock: String, val width: Double, val height: Double, val gapX: Double, val gapY: Double,
+    val first: Double, val code: String?, val lines: String,
+) {
+    val valid get() = stock.isNotEmpty() && first in 1.0..UInt.MAX_VALUE.toDouble() && first == kotlin.math.floor(first)
+        && (stock != CUSTOM || (width > 0 && height > 0 && gapX >= 0 && gapY >= 0))
+}
+
+internal data class GeneratedLabelSheet(val input: SheetInput, val bytes: ByteArray, val count: Long, val pages: Int)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LabelSheet(viewModel: Off42ViewModel, wide: Boolean) {
@@ -188,14 +203,36 @@ private fun LabelSheet(viewModel: Off42ViewModel, wide: Boolean) {
     var first by rememberSaveable { mutableDoubleStateOf(1.0) }
     var codeFormat by rememberSaveable { mutableStateOf<String?>("qr") }
     var lines by rememberSaveable { mutableStateOf("Box 1 | BOX-1 | 3\nBox 2 | BOX-2\nShelf A") }
-    var pdf by remember { mutableStateOf<ByteArray?>(null) }
-    var status by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     val share = rememberShare()
     val stock = stocks.firstOrNull { it.id == stockId } ?: stocks.firstOrNull()
+    LaunchedEffect(stocks) { if (stockId == null) stockId = stocks.firstOrNull()?.id }
     val statusFormat = stringResource(R.string.labels_status)
+    val input = SheetInput(stockId.orEmpty(),
+        customWidth, customHeight, gapX, gapY, first, codeFormat, lines)
+    var revision by rememberSaveable(input) { mutableIntStateOf(0) }
+    var pdf by remember(input) { mutableStateOf<ByteArray?>(null) }
+    var status by remember(input) { mutableStateOf("") }
+    var error by remember(input) { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(input, revision) {
+        if (revision == 0) return@LaunchedEffect
+        error = null
+        try {
+            val result = viewModel.labelSheet?.takeIf { it.input == input } ?: engine {
+                val labels = parseLabelLines(input.lines)
+                val request = LabelSheetRequest(input.stock, input.width, input.height, input.gapX, input.gapY,
+                    input.first.toLong().toUInt(), input.code, labels)
+                val output = labelSheetPdf(request)
+                GeneratedLabelSheet(input, output, labels.sumOf { it.copies.toLong() }, pdfInfo(output).pages.toInt())
+            }
+            viewModel.labelSheet = result
+            pdf = result.bytes
+            status = String.format(statusFormat, result.count, result.pages)
+        } catch (e: Off42Exception) {
+            pdf = null
+            error = e.message
+        }
+    }
     FormAndPreview(wide, form = {
         Text(stringResource(R.string.labels_title), style = MaterialTheme.typography.titleLarge)
         OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().testTag("stock-picker")) {
@@ -206,37 +243,20 @@ private fun LabelSheet(viewModel: Off42ViewModel, wide: Boolean) {
         }
         if (stockId == CUSTOM) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NumberField(stringResource(R.string.width_mm), customWidth, { customWidth = it }, Modifier.width(140.dp))
-                NumberField(stringResource(R.string.height_mm), customHeight, { customHeight = it }, Modifier.width(140.dp))
-                NumberField(stringResource(R.string.labels_gap_x), gapX, { gapX = it }, Modifier.width(140.dp))
-                NumberField(stringResource(R.string.labels_gap_y), gapY, { gapY = it }, Modifier.width(140.dp))
+                NumberField(stringResource(R.string.width_mm), customWidth, { customWidth = it }, Modifier.width(140.dp), invalidateOnError = true)
+                NumberField(stringResource(R.string.height_mm), customHeight, { customHeight = it }, Modifier.width(140.dp), invalidateOnError = true)
+                NumberField(stringResource(R.string.labels_gap_x), gapX, { gapX = it }, Modifier.width(140.dp), invalidateOnError = true)
+                NumberField(stringResource(R.string.labels_gap_y), gapY, { gapY = it }, Modifier.width(140.dp), invalidateOnError = true)
             }
         }
-        NumberField(stringResource(R.string.labels_first), first, { first = it }, Modifier.fillMaxWidth())
+        NumberField(stringResource(R.string.labels_first), first, { first = it }, Modifier.fillMaxWidth(), invalidateOnError = true)
         Choice(stringResource(R.string.labels_code), listOf(null) + CodeFormats, codeFormat, { codeFormatTitle(it) }, { codeFormat = it })
         OutlinedTextField(lines, { lines = it }, label = { Text(stringResource(R.string.labels_lines)) },
             supportingText = { Text(stringResource(R.string.labels_lines_format)) },
             modifier = Modifier.fillMaxWidth().testTag("label-lines"), minLines = 4)
-        Button(onClick = {
-            scope.launch {
-                error = null
-                try {
-                    val labels = parseLabelLines(lines)
-                    val request = LabelSheetRequest(
-                        stock = if (stockId == CUSTOM) CUSTOM else stock?.id ?: "",
-                        width = customWidth, height = customHeight, gapX = gapX, gapY = gapY,
-                        firstSlot = first.toInt().coerceAtLeast(0).toUInt(), codeFormat = codeFormat, labels = labels,
-                    )
-                    val bytes = engine { labelSheetPdf(request) }
-                    val pages = engine { pdfInfo(bytes).pages }
-                    pdf = bytes
-                    status = String.format(statusFormat, labels.sumOf { it.copies.toInt() }, pages.toInt())
-                } catch (e: Off42Exception) {
-                    pdf = null
-                    error = e.message
-                }
-            }
-        }, modifier = Modifier.testTag("make-sheet")) { Text(stringResource(R.string.labels_make)) }
+        Button(onClick = { revision++ }, enabled = input.valid, modifier = Modifier.testTag("make-sheet")) {
+            Text(stringResource(R.string.labels_make))
+        }
     }, preview = {
         error?.let { ErrorText(it) }
         val bytes = pdf

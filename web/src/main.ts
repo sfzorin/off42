@@ -15,7 +15,7 @@ import { chooseLanguage, loadLanguage, t, translatePage } from './i18n';
 import { placeIcons } from './icons';
 import { type FileApp, buildFileApp, current, fileAppFor, fileApps, openFile, route, setupDrawer } from './shell/app';
 import { attempt, button, setupDialog } from './shell/ui';
-import { $, bytesText, message } from './shell/util';
+import { $, MAC, bytesText, message } from './shell/util';
 
 // MARK: - Start
 
@@ -52,6 +52,13 @@ function setupKeys() {
     if (target.closest('.menu, [role="menubar"], .assistant-chat, dialog') || document.querySelector('dialog:modal')) return;
     const app = fileApps.find((a) => a.id === current);
     const open = app?.editor;
+    const findCommand = MAC ? e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && e.code === 'KeyK'
+      : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyQ';
+    if (findCommand && open?.editor && !e.isComposing) {
+      e.preventDefault();
+      app?.editorHost.querySelector<HTMLButtonElement>('.find-command')?.click();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && app) {
       const key = e.key.toLowerCase();
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable;
@@ -75,44 +82,53 @@ function setupKeys() {
   });
   // Changes that were not downloaded: the browser asks before the tab is closed or reloaded.
   window.addEventListener('beforeunload', (e) => {
-    if (fileApps.some((app) => app.editor?.editor?.dirty?.())) e.preventDefault();
+    if (fileApps.some((app) => app.editor?.editor?.dirty?.() || app.editor?.editor?.pendingEdits?.())) e.preventDefault();
   });
 }
 
-function splashProgress({ loaded, total }: Progress, translated: boolean) {
+function splashProgress({ loaded, total }: Progress) {
   const value = total ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
   $('splash-fill').style.width = `${value}%`;
   $('splash').setAttribute('aria-valuenow', String(value));
-  if (!translated) return;
   $('splash-text').textContent = t('app.loadingPercent', { percent: value });
   $('splash-note').textContent = total ? t('app.loadingBytes', { loaded: bytesText(loaded), total: bytesText(total) }) : '';
 }
 
-async function start() {
-  let translated = false;
-  let last: Progress = { loaded: 0, total: 0 };
-  // The engine download starts at once, in parallel with the interface catalog.
-  const engine = startEngine((progress) => {
-    last = progress;
-    splashProgress(progress, translated);
-  });
-  await loadLanguage(chooseLanguage());
-  translatePage();
-  translated = true;
-  splashProgress(last, true);
+let loadingProgress: Progress = { loaded: 0, total: 0 };
+function fetchEngine() {
+  loadingProgress = { loaded: 0, total: 0 };
+  return startEngine(progress => {
+    loadingProgress = progress;
+    if (document.body.dataset.shellReady) splashProgress(progress);
+  }).then(version => ({ version }), error => ({ error: message(error) }));
+}
 
-  let version: string;
-  try {
-    version = await engine;
-  } catch (error) {
-    $('splash').classList.add('failed');
-    $('splash-text').textContent = t('app.engineFailed', { error: message(error) });
-    $('splash-note').replaceChildren(button(t('app.reload'), () => location.reload(), { icon: 'refresh', className: 'pill-button' }));
+async function loadEngine(attempt = fetchEngine()) {
+  const splash = $('splash');
+  splash.classList.remove('failed');
+  splash.setAttribute('role', 'progressbar');
+  splashProgress(loadingProgress);
+  const result = await attempt;
+  if ('error' in result) {
+    splash.classList.add('failed');
+    splash.setAttribute('role', 'alert');
+    $('splash-text').textContent = t('app.engineFailed', { error: result.error });
+    $('splash-note').replaceChildren(button(t('app.reload'), () => loadEngine(), { icon: 'refresh', className: 'pill-button' }));
     return;
   }
-  $('engine-version').textContent = t('app.engine', { version });
-  $('about-version').textContent = t('app.engine', { version });
+  $('engine-version').textContent = t('app.engine', { version: result.version });
+  $('about-version').textContent = t('app.engine', { version: result.version });
+  setupLabelHome(fileApps.find((app) => app.id === 'lbl42')!);
+  for (const app of fileApps) app.editor?.loadWhenReady?.();
+  splash.classList.add('done');
+  setTimeout(() => splash.remove(), 400);
+  document.body.dataset.ready = 'true';
+}
 
+async function start() {
+  const engine = fetchEngine();
+  await loadLanguage(chooseLanguage());
+  translatePage();
   const apps: Pick<FileApp, 'id' | 'logo' | 'extensions' | 'formats' | 'view' | 'blank'>[] = [
     { id: 'documents', logo: 'doc', extensions: ['docx', 'odt', 'rtf', 'md', 'markdown', 'html', 'htm', 'txt'],
       formats: 'DOCX, ODT, RTF, Markdown, HTML, TXT', view: viewDocument,
@@ -120,7 +136,7 @@ async function start() {
     { id: 'spreadsheets', logo: 'xls', extensions: ['xlsx', 'ods', 'xls', 'csv'], formats: 'XLSX, ODS, XLS, CSV', view: viewSpreadsheet,
       blank: { label: () => t('home.blankSpreadsheet'), menu: () => t('menu.newSpreadsheet'), untitled: () => t('spreadsheets.untitled'), ext: 'xlsx' } },
     { id: 'presentations', logo: 'ppt', extensions: ['pptx', 'odp'], formats: 'PPTX, ODP', view: viewPresentation,
-      blank: { label: () => t('home.blankPresentation'), menu: () => t('home.blankPresentation'), untitled: () => t('presentations.untitled'), ext: 'pptx' } },
+      blank: { label: () => t('home.blankPresentation'), menu: () => t('menu.newPresentation'), untitled: () => t('presentations.untitled'), ext: 'pptx' } },
     { id: 'images', logo: 'img', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif'], formats: 'PNG, JPEG, BMP, WebP, GIF', view: viewImage },
     { id: 'pdf', logo: 'pdf', extensions: ['pdf'], formats: 'PDF', view: viewPdf },
     { id: 'lbl42', logo: 'labels', extensions: ['lbl42'], formats: 'LBL42', view: viewLabel,
@@ -131,8 +147,6 @@ async function start() {
     fileApps.push(app);
     buildFileApp(app);
   }
-  // LBL42's home shows the gallery of finished labels under the open strip.
-  setupLabelHome(fileApps.find((a) => a.id === 'lbl42')!);
   placeIcons();
   setupDrawer();
   ['about', 'stats', 'confirm'].forEach((id) => setupDialog($<HTMLDialogElement>(id)));
@@ -142,9 +156,9 @@ async function start() {
   route();
   document.getElementById('tool-entry')?.remove();
   $('app').hidden = false;
-  $('splash').classList.add('done');
-  setTimeout(() => $('splash').remove(), 400);
-  document.body.dataset.ready = 'true';
+  $('splash').classList.add('compact');
+  document.body.dataset.shellReady = 'true';
+  await loadEngine(engine);
 }
 
 start();

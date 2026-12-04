@@ -255,7 +255,6 @@ let img42Strings: [[String]] = [
     ["Original Size", "Исходный размер", "Orijinal Boyut"],
     ["Fit in %d px", "Вписать в %d пикс.", "%d piksele sığdır"],
     ["Move to Trash", "Переместить в Корзину", "Çöp Sepetine Taşı"],
-    ["Show in Finder", "Показать в Finder", "Finder'da Göster"],
     ["Print", "Напечатать", "Yazdır"],
 
     // Live Text

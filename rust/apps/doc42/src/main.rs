@@ -3865,6 +3865,152 @@ mod portable_body_tests {
 
 #[cfg(all(test, not(windows)))]
 mod linux_window {
+    use egui42::testing::{egui, egui_kittest::kittest::{NodeT, Queryable}};
+    use suite42_app::App;
+
+    #[test]
+    fn linux_window_open_and_cancel_save_as() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("first.txt");
+        let other = dir.path().join("second.txt");
+        std::fs::write(&file, "First").unwrap();
+        std::fs::write(&other, "Second").unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&file), false);
+        let shortcut = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+        window.get_by_label("Document text").focus();
+        window.run_steps(2);
+        window.get_by_label("Document text").type_text("unsaved");
+        window.run_steps(2);
+        window.key_press_modifiers(shortcut, egui::Key::O);
+        window.run_steps(3);
+        window.get_by_label("second.txt").click();
+        window.run_steps(2);
+        window.get_all_by_label("Open").last().unwrap().click();
+        window.run_steps(3);
+        window.get_by_label("Don't Save").click();
+        window.run_steps(3);
+        assert!(window.get_by_label("Document text").accesskit_node().value().unwrap().contains("Second"));
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "First");
+
+        window.key_press_modifiers(shortcut, egui::Key::N);
+        window.run_steps(3);
+        window.get_by_label("Document text").focus();
+        window.run_steps(2);
+        window.get_by_label("Document text").type_text("new draft");
+        window.run_steps(2);
+        window.key_press_modifiers(shortcut, egui::Key::Q);
+        window.run_steps(3);
+        window.get_all_by_label("Save").last().unwrap().click();
+        window.run_steps(3);
+        window.get_by_label("Cancel").click();
+        window.run_steps(3);
+        assert!(window.get_by_label("Document text").accesskit_node().value().unwrap().contains("new draft"));
+    }
+
+    #[test]
+    fn linux_save_protects_external_changes_and_rechecks_confirmed_replacements() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.txt");
+        let neighbour = dir.path().join("neighbour.txt");
+        std::fs::write(&source, "Original").unwrap();
+        std::fs::write(&neighbour, "Other document").unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&source), false);
+        let shortcut = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+        window.get_by_label("Document text").focus();
+        window.run_steps(2);
+        window.get_by_label("Document text").type_text("DRAFT");
+        window.run_steps(2);
+        std::fs::write(&source, "Externally edited").unwrap();
+        window.key_press_modifiers(shortcut, egui::Key::S);
+        window.run_steps(3);
+        window.get_by_label("Cancel").click();
+        window.run_steps(3);
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), "Externally edited");
+        assert!(window.get_by_label("Document text").accesskit_node().value().unwrap().contains("DRAFT"));
+
+        window.key_press_modifiers(shortcut, egui::Key::S);
+        window.run_steps(3);
+        window.get_by_label("Save Copy…").click();
+        window.run_steps(3);
+        window.get_all_by_label("Save").last().unwrap().click();
+        window.run_steps(3);
+        let copy = dir.path().join("source (Copy).txt");
+        assert!(std::fs::read_to_string(&copy).unwrap().contains("DRAFT"));
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), "Externally edited");
+
+        for attempt in 0..2 {
+            window.get_by_label("File").click();
+            window.run_steps(3);
+            let menu = window.get_all_by_label_contains("Save as").last().unwrap().rect();
+            window.hover_at(menu.center());
+            window.run_steps(4);
+            window.get_by_label_contains("UTF-8 text").click();
+            window.run_steps(3);
+            window.get_by_label("neighbour.txt").click();
+            window.run_steps(3);
+            window.get_all_by_label("Save").last().unwrap().click();
+            window.run_steps(3);
+            if attempt == 0 {
+                assert_eq!(std::fs::read_to_string(&neighbour).unwrap(), "Other document");
+                window.get_by_label("Cancel").click();
+                window.run_steps(3);
+                window.get_all_by_label("Save").last().unwrap().click();
+                window.run_steps(3);
+                std::fs::write(&neighbour, "Changed during confirmation").unwrap();
+            }
+            window.get_by_label("Replace").click();
+            window.run_steps(4);
+            if attempt == 0 {
+                assert_eq!(std::fs::read_to_string(&neighbour).unwrap(), "Changed during confirmation");
+            }
+        }
+        assert_eq!(std::fs::read(&neighbour).unwrap(), std::fs::read(&copy).unwrap());
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), "Externally edited");
+    }
+
+    #[test]
+    fn linux_window_reviews_unsaved_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("original.txt");
+        std::fs::write(&file, "Original").unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&file), false);
+        let shortcut = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+        window.get_by_label("Document text").focus();
+        window.run_steps(2);
+        window.get_by_label("Document text").type_text("DRAFT");
+        window.run_steps(2);
+        window.key_press_modifiers(shortcut, egui::Key::N);
+        window.run_steps(3);
+        window.get_by_label("Cancel").click();
+        window.run_steps(3);
+        assert!(window.get_by_label("Document text").accesskit_node().value().unwrap().contains("DRAFT"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Original");
+
+        // The title-bar close uses the same review. An unwritable destination keeps the draft open.
+        window.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
+        window.step();
+        assert!(window.output().viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::CancelClose));
+        window.run_steps(3);
+        let backup = dir.path().join("original-backup.txt");
+        std::fs::rename(&file, &backup).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        window.get_all_by_label("Save").last().unwrap().click();
+        window.run_steps(3);
+        assert!(window.get_by_label("Document text").accesskit_node().value().unwrap().contains("DRAFT"));
+        assert!(file.is_dir());
+
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(backup, &file).unwrap();
+        window.key_press_modifiers(shortcut, egui::Key::N);
+        window.run_steps(3);
+        window.get_all_by_label("Save").last().unwrap().click();
+        window.run_steps(3);
+        let mut reopened = super::Doc::new();
+        reopened.open(&file).unwrap();
+        assert!(reopened.text().contains("DRAFT"));
+        assert!(!window.get_by_label("Document text").accesskit_node().value().unwrap_or_default().contains("DRAFT"));
+    }
+
     #[test]
     fn linux_window_states() {
         let dir = std::env::temp_dir().join(format!("off42-ui-{}-{}", env!("CARGO_PKG_NAME"), std::process::id()));

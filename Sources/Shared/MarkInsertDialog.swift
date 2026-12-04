@@ -77,8 +77,13 @@ public enum MarkInsertDialog {
         let target = CGFloat(pixelWidth(widthPoints: widthPoints, dpi: dpi))
         switch source {
         case .mark(let mark):
-            let k = max(0.25, min(8, target / CGFloat(max(1, preview.width))))
-            return mark.impression(seed, scale: k)
+            // A short monogram can need more than 8× to fill the usual 170-point placement at 1200 dpi.
+            // Allow that only when both output dimensions still fit a compact signature bitmap.
+            let scale = max(0.25, target / CGFloat(preview.width))
+            if scale > 8, mark.kind == .signature || mark.kind == .learned,
+               CGFloat(max(130, preview.width, preview.height)) * scale <= SignatureGenerator.maximumPixelHeight,
+               let image = mark.impression(seed, scale: scale) { return image }
+            return mark.impression(seed, scale: min(8, scale))
         case .picture(let image):
             return resample(image, width: Int(target))
         }

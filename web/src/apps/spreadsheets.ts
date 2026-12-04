@@ -1,7 +1,8 @@
 // Spreadsheets: grid, formula bar, sheet tabs, inspector and dialogs over the edit42 workbook session. Every change is
 // one command sent to the session (one Undo step); the page redraws from the session's snapshot.
 import { el } from '../dom';
-import { call } from '../engine';
+import { call, json } from '../engine';
+import { printableSheet, type PrintSheet } from '../sheet-print';
 import { FONT_CATEGORIES, type FontPreview, type LibraryFont, fontLibrary, fontPreviews } from '../fonts';
 import { language, t } from '../i18n';
 import { icon } from '../icons';
@@ -301,6 +302,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   let table: HTMLTableElement;
   let cols: HTMLTableColElement[] = [];
   let size = { rows: 0, cols: 0 };
+  let visibleRows: number[] = [], visibleCols: number[] = [];
+  let rowIndex = new Map<number, number>(), colIndex = new Map<number, number>();
   let anchor = { r: 0, c: 0 };
   let focus = { r: 0, c: 0 };
   let marked: HTMLElement[] = [];
@@ -341,7 +344,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   const fillPreview = el('div', { className: 'fill-preview', hidden: true });
   scroll.append(zoomTarget);
 
-  const cell = (r: number, c: number) => table.tBodies[0].rows[r]?.cells[c + 1];
+  const cell = (r: number, c: number) => table.tBodies[0].rows[rowIndex.get(r) ?? -1]?.cells[(colIndex.get(c) ?? -2) + 1];
   const inputOf = (r: number, c: number) => inputs.get(key(r, c)) ?? shown.get(key(r, c)) ?? '';
   const ref = (r: number, c: number) => `${columnName(c)}${r + 1}`;
   const bounds = () => {
@@ -360,9 +363,14 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const { r0, r1, c0, c1 } = bounds();
     return r1 > r0 || c1 > c0 ? `${ref(r0, c0)}:${ref(r1, c1)}` : ref(r0, c0);
   };
+  const visiblePosition = (value: number, axis: number[]) => axis.find(n => n >= value) ?? axis.at(-1)!;
+  const clampFocus = (pos: { r: number; c: number }) => ({
+    r: visiblePosition(pos.r, visibleRows), c: visiblePosition(pos.c, visibleCols),
+  });
   const select = (to: { r: number; c: number }, extend = false) => {
-    let target = { r: Math.max(0, Math.min(size.rows - 1, to.r)), c: Math.max(0, Math.min(size.cols - 1, to.c)) };
-    target = covered.get(key(target.r, target.c)) ?? target;
+    let target = clampFocus(to);
+    const owner = covered.get(key(target.r, target.c));
+    if (owner && rowIndex.has(owner.r) && colIndex.has(owner.c)) target = owner;
     focus = target;
     if (!extend) anchor = { ...focus };
     marked.forEach((n) => n.classList.remove('in-range', 'selected', 'hl'));
@@ -372,8 +380,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     let numbers = 0;
     let filled = 0;
     const many = r1 > r0 || c1 > c0;
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
+    for (const r of visibleRows.filter(r => r >= r0 && r <= r1)) {
+      for (const c of visibleCols.filter(c => c >= c0 && c <= c1)) {
         const td = cell(r, c);
         if (!td) continue;
         if (many && !(merges.has(key(r, c)) && merges.get(key(r, c))!.r1 === r1 && r === r0 && c === c0 && merges.get(key(r, c))!.c1 === c1)) {
@@ -391,13 +399,13 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const active = cell(focus.r, focus.c)!;
     active.classList.add('selected');
     marked.push(active);
-    for (let c = c0; c <= c1; c++) {
-      const th = table.tHead!.rows[0].cells[c + 1];
+    for (const c of visibleCols.filter(c => c >= c0 && c <= c1)) {
+      const th = table.tHead!.rows[0].cells[colIndex.get(c)! + 1];
       th.classList.add('hl');
       marked.push(th);
     }
-    for (let r = r0; r <= r1; r++) {
-      const th = table.tBodies[0].rows[r].cells[0];
+    for (const r of visibleRows.filter(r => r >= r0 && r <= r1)) {
+      const th = table.tBodies[0].rows[rowIndex.get(r)!].cells[0];
       th.classList.add('hl');
       marked.push(th);
     }
@@ -455,8 +463,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       style?.italic ? 'i' : '', style?.underline ? 'u' : '', style?.wrap ? 'wrap' : '', covered.has(k) ? 'covered' : '',
       hiddenCols.has(c) ? 'hc' : ''].filter(Boolean).join(' ');
     const m = merges.get(k);
-    td.colSpan = m ? m.c1 - c + 1 : 1;
-    td.rowSpan = m ? m.r1 - r + 1 : 1;
+    td.colSpan = m ? visibleCols.filter(n => n >= c && n <= m.c1).length : 1;
+    td.rowSpan = m ? visibleRows.filter(n => n >= r && n <= m.r1).length : 1;
   };
 
   /** Takes a snapshot of the shown sheet; redraws the grid (or only its cells when its size is unchanged). */
@@ -480,15 +488,22 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const used = sheet.cells.reduce(([r, c], [row, col]) => [Math.max(r, row + 1), Math.max(c, col + 1)], [0, 0]);
     const reach = (sheet.charts ?? []).reduce(([r, c], chart) => [Math.max(r, chart.anchor[0] + 14), Math.max(c, chart.anchor[1] + 6)], [0, 0]);
     const wanted = { rows: Math.min(Math.max(sheet.rows, used[0] + 20, reach[0], 40), MAX_ROWS), cols: Math.min(Math.max(sheet.cols, used[1] + 4, reach[1], 16), MAX_COLS) };
-    if (keepSelection && table && wanted.rows <= size.rows && wanted.cols <= size.cols) {
-      for (let r = 0; r < size.rows; r++) for (let c = 0; c < size.cols; c++) fillCell(cell(r, c)!, r, c);
+    const rows = visibleAxis(0, wanted.rows, hiddenRows, 1048576);
+    const columns = visibleAxis(0, wanted.cols, hiddenCols, 16384);
+    const same = (a: number[], b: number[]) => a.length === b.length && a.every((n, i) => n === b[i]);
+    if (keepSelection && table && same(rows, visibleRows) && same(columns, visibleCols)) {
+      for (const r of rows) for (const c of columns) fillCell(cell(r, c)!, r, c);
     } else {
-      size = keepSelection && table ? { rows: Math.max(size.rows, wanted.rows), cols: Math.max(size.cols, wanted.cols) } : wanted;
+      visibleRows = rows;
+      visibleCols = columns;
+      size = { rows: (rows.at(-1) ?? 0) + 1, cols: (columns.at(-1) ?? 0) + 1 };
+      rowIndex = new Map(rows.map((n, i) => [n, i]));
+      colIndex = new Map(columns.map((n, i) => [n, i]));
       buildTable();
     }
     layout();
     if (keepSelection) {
-      anchor = { r: Math.min(anchor.r, size.rows - 1), c: Math.min(anchor.c, size.cols - 1) };
+      anchor = clampFocus(anchor);
       select(focus, true);
     } else {
       scroll.scrollTo(0, 0);
@@ -515,14 +530,12 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     }
     widths = Array.from({ length: size.cols }, () => DEFAULT_WIDTH);
     for (const [c, w] of snap.sheet.widths ?? []) if (c < size.cols) widths[c] = w;
-    cols.forEach((col, c) => (col.style.width = `${hiddenCols.has(c) ? 0 : widths[c]}px`));
-    table.style.width = `${46 + widths.reduce((s, w, c) => s + (hiddenCols.has(c) ? 0 : w), 0)}px`;
+    cols.forEach((col, i) => (col.style.width = `${widths[visibleCols[i]]}px`));
+    table.style.width = `${46 + visibleCols.reduce((sum, c) => sum + widths[c], 0)}px`;
     const head = table.tHead!.rows[0];
-    for (let c = 0; c < size.cols; c++) head.cells[c + 1].classList.toggle('hc', hiddenCols.has(c));
     const body = table.tBodies[0];
-    for (let r = 0; r < size.rows; r++) {
-      const tr = body.rows[r];
-      tr.hidden = hiddenRows.has(r);
+    for (const r of visibleRows) {
+      const tr = body.rows[rowIndex.get(r)!];
       const h = heights.get(r);
       tr.style.height = h ? `${h}px` : '';
       tr.classList.toggle('sized', !!h);
@@ -534,8 +547,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       (n as HTMLElement).style.removeProperty('--left');
     });
     const [frozenRows, frozenCols] = snap.sheet.frozen ?? [0, 0];
-    for (let r = 0; r < Math.min(frozenRows, size.rows); r++) {
-      const tr = body.rows[r];
+    for (const r of visibleRows.filter(r => r < frozenRows)) {
+      const tr = body.rows[rowIndex.get(r)!];
       for (const td of [...tr.cells]) {
         td.classList.add('frozen-row');
         td.style.setProperty('--top', `${tr.offsetTop}px`);
@@ -545,10 +558,11 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     if (frozenCols) {
       const lefts = [...head.cells].map((th) => th.offsetLeft);
       for (const tr of [head, ...body.rows]) {
-        for (let c = 0; c < Math.min(frozenCols, size.cols); c++) {
-          const td = tr.cells[c + 1];
+        for (const c of visibleCols.filter(c => c < frozenCols)) {
+          const i = colIndex.get(c)! + 1;
+          const td = tr.cells[i];
           td.classList.add('frozen-col');
-          td.style.setProperty('--left', `${lefts[c + 1]}px`);
+          td.style.setProperty('--left', `${lefts[i]}px`);
           if (c === frozenCols - 1) td.classList.add('frozen-edge-c');
         }
       }
@@ -557,13 +571,13 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   }
 
   const buildTable = () => {
-    cols = Array.from({ length: size.cols }, () => el('col', {}));
+    cols = visibleCols.map(() => el('col', {}));
     const head = el('tr', {}, el('th', { className: 'corner', title: t('edit.selectAll') }),
-      ...Array.from({ length: size.cols }, (_, c) => el('th', { scope: 'col', dataset: { col: String(c) } },
+      ...visibleCols.map(c => el('th', { scope: 'col', dataset: { col: String(c) } },
         el('span', { textContent: columnName(c) }), editable ? el('span', { className: 'col-resize', aria: { hidden: 'true' } }) : null)));
-    const body = Array.from({ length: size.rows }, (_, r) => el('tr', {}, el('th', { scope: 'row', dataset: { row: String(r) } },
+    const body = visibleRows.map(r => el('tr', {}, el('th', { scope: 'row', dataset: { row: String(r) } },
       el('span', { textContent: String(r + 1) }), editable ? el('span', { className: 'row-resize', aria: { hidden: 'true' } }) : null),
-    ...Array.from({ length: size.cols }, (_, c) => {
+    ...visibleCols.map(c => {
       const td = el('td', { dataset: { ref: ref(r, c) } });
       fillCell(td, r, c);
       return td;
@@ -572,7 +586,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       el('thead', {}, head), el('tbody', {}, ...body));
     const at = (target: EventTarget | null) => {
       const td = (target as HTMLElement | null)?.closest?.('td');
-      return td ? { r: (td.parentElement as HTMLTableRowElement).sectionRowIndex, c: (td as HTMLTableCellElement).cellIndex - 1 } : null;
+      return td?.dataset.ref ? parseRef(td.dataset.ref) : null;
     };
     let dragging: 'cells' | 'rows' | 'cols' | null = null;
     let keepEditor = false;
@@ -582,7 +596,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       if (target.closest('.col-resize, .row-resize')) return resizeStart(e, target);
       const th = target.closest('th');
       if (th) {
-        if (editing) commitEdit();
+        if (editing || formulaEdited) commitEdit();
+        scroll.focus({ preventScroll: true });
         selectedChart = null;
         drawCharts();
         if (th.classList.contains('corner')) {
@@ -599,7 +614,6 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
           else { anchor = { r, c: 0 }; select({ r, c: size.cols - 1 }, true); }
           dragging = 'rows';
         }
-        scroll.focus({ preventScroll: true });
         return;
       }
       const pos = at(target);
@@ -613,12 +627,12 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
         dragging = 'cells';
         return;
       }
-      if (editing) commitEdit();
+      if (editing || formulaEdited) commitEdit();
+      scroll.focus({ preventScroll: true });
       selectedChart = null;
       drawCharts();
       select(pos, e.shiftKey);
       dragging = 'cells';
-      scroll.focus({ preventScroll: true });
     });
     // A click that points at a cell must not take the focus from the cell editor.
     table.addEventListener('mousedown', (e) => {
@@ -686,13 +700,13 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const index = Number(columns ? th.dataset.col : th.dataset.row);
     const zoom = Number(zoomTarget.style.zoom || 1);
     const start = columns ? e.clientX : e.clientY;
-    const initial = columns ? widths[index] : heights.get(index) ?? cell(index, 0)?.parentElement?.offsetHeight ?? DEFAULT_HEIGHT;
+    const initial = columns ? widths[index] : heights.get(index) ?? cell(index, visibleCols[0])?.parentElement?.offsetHeight ?? DEFAULT_HEIGHT;
     let value = initial;
-    const tr = table.tBodies[0].rows[index];
+    const tr = table.tBodies[0].rows[rowIndex.get(index) ?? -1];
     const move = (ev: PointerEvent) => {
       value = Math.round(Math.max(columns ? 12 : 8, initial + ((columns ? ev.clientX : ev.clientY) - start) / zoom));
       if (columns) {
-        cols[index].style.width = `${value}px`;
+        cols[colIndex.get(index)!].style.width = `${value}px`;
         table.style.width = `${46 + widths.reduce((s, w, c) => s + (hiddenCols.has(c) ? 0 : c === index ? value : w), 0)}px`;
       } else {
         tr.style.height = `${value}px`;
@@ -721,7 +735,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       let widest = 24;
       const probe = el('span', { className: 'grid-probe' });
       table.append(probe);
-      for (let r = 0; r < size.rows; r++) {
+      for (const r of visibleRows) {
         const td = cell(r, index);
         if (!td?.textContent || td.colSpan > 1) continue;
         probe.style.font = getComputedStyle(td).font;
@@ -731,7 +745,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       probe.remove();
       void send(withSheet({ command: 'set_column_width', column: columnName(index), width: Math.min(1785, Math.ceil(widest)) }));
     } else {
-      const tr = table.tBodies[0].rows[index];
+      const tr = table.tBodies[0].rows[rowIndex.get(index) ?? -1];
       tr.style.height = '';
       tr.classList.remove('sized');
       const natural = Math.max(...[...tr.cells].map((td) => td.scrollHeight), 20);
@@ -745,13 +759,13 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     if (e.button !== 0 || !editable) return;
     e.preventDefault();
     e.stopPropagation();
-    if (editing) commitEdit();
+    if (editing || formulaEdited) commitEdit();
     const source = bounds();
     let destination = { ...source };
     const target = (ev: PointerEvent) => {
       const td = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest('td') as HTMLTableCellElement | null;
       if (!td || !table.contains(td)) return;
-      const r = (td.parentElement as HTMLTableRowElement).sectionRowIndex, c = td.cellIndex - 1;
+      const { r, c } = parseRef(td.dataset.ref!)!;
       const down = r - source.r1, up = source.r0 - r, right = c - source.c1, left = source.c0 - c;
       const vertical = Math.max(down, up) >= Math.max(right, left);
       destination = { ...source };
@@ -807,7 +821,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   function chartPointer(e: PointerEvent, chart: ChartInfo, frame: HTMLElement) {
     if (e.button !== 0) return;
     e.preventDefault();
-    if (editing) commitEdit();
+    if (editing || formulaEdited) commitEdit();
     selectedChart = chart.id;
     chartLayer.querySelectorAll('.chart-frame').forEach((f) => f.classList.toggle('selected', f === frame));
     frame.focus({ preventScroll: true });
@@ -830,11 +844,11 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       window.removeEventListener('pointerup', up);
       if (!moved) return;
       const x = frame.offsetLeft + 1, y = frame.offsetTop + 1;
-      let row = 0, col = 0;
+      let row = visibleRows[0], col = visibleCols[0];
       const body = table.tBodies[0];
-      for (let r = 0; r < size.rows; r++) if (body.rows[r].offsetTop <= y && !body.rows[r].hidden) row = r;
+      for (const [i, r] of visibleRows.entries()) if (body.rows[i].offsetTop <= y) row = r;
       const head = table.tHead!.rows[0];
-      for (let c = 0; c < size.cols; c++) if (head.cells[c + 1].offsetLeft <= x) col = c;
+      for (const [i, c] of visibleCols.entries()) if (head.cells[i + 1].offsetLeft <= x) col = c;
       void send(withSheet({ command: 'update_chart', id: chart.id, anchor: ref(row, col) }));
     };
     window.addEventListener('pointermove', move);
@@ -843,8 +857,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
 
   // MARK: Sheet tabs
 
-  const showSheet = (i: number) => session.run(async () => {
-    if (editing) commitEdit();
+  const showSheet = (i: number) => afterEdit(async () => {
     apply(await load((i + snap.sheets.length) % snap.sheets.length), false);
   });
   let dragTab: number | null = null;
@@ -873,8 +886,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       return b;
     }));
   }
-  const sheetCommand = (command: Record<string, unknown>, show?: (result: unknown) => number) => session.run(async () => {
-    if (editing) commitEdit();
+  const sheetCommand = (command: Record<string, unknown>, show?: (result: unknown) => number) => afterEdit(async () => {
     let result: unknown;
     try {
       result = await session.apply(command);
@@ -935,31 +947,31 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   // file that cannot take an edit while its parts are patched asks once to be rebuilt from the workbook model.
   const send = (request: unknown | (() => unknown), after?: () => void) => session.run(async () => {
     const body = typeof request === 'function' ? request() : request;
-    if (!body) return;
+    if (!body) return false;
     try {
       await session.apply(body);
     } catch (error) {
       const text = message(error);
       if (!(snap.external && NEEDS_DETACH.test(text))) {
         notify(text, 'warn');
-        return;
+        return false;
       }
-      if (!(await ask(t('xls.detachAsk'), t('xls.detachOk')))) return;
+      if (!(await ask(t('xls.detachAsk'), t('xls.detachOk')))) return false;
       try {
         await session.apply({ command: 'detach_original' });
         await session.apply(body);
       } catch (again) {
         notify(message(again), 'warn');
         apply(await load(sheetIndex), true);
-        return;
+        return false;
       }
     }
     after?.();
     apply(await load(sheetIndex), true);
+    return true;
   });
   const withSheet = (command: Record<string, unknown>) => ({ ...command, sheet: sheetIndex });
-  const historyStep = (redo: boolean) => session.run(async () => {
-    if (editing) commitEdit();
+  const historyStep = (redo: boolean) => afterEdit(async () => {
     const status = redo ? await session.redo() : await session.undo();
     if (status.changed) {
       const next = await load(Math.min(sheetIndex, Math.max(0, snap.sheets.length - 1)));
@@ -974,6 +986,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
 
   // Typing replaces the cell, F2 or a double click edits its input, the formula bar edits it too.
   let editing: { input: HTMLInputElement; td: HTMLTableCellElement; r: number; c: number; typed: boolean; original: string } | null = null;
+  let formulaEdited = false;
+  let pendingCommit: Promise<boolean> | null = null;
   let pointAnchor: { r: number; c: number } | null = null;
   /** Where the last inserted reference sits in the edited text, so dragging replaces it. */
   let pointed: { start: number; end: number } | null = null;
@@ -1013,7 +1027,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   }
   const beginEdit = (text: string, typed: boolean) => {
     if (!editable) return;
-    if (editing) commitEdit();
+    if (editing || formulaEdited) commitEdit();
     selectedChart = null;
     const td = cell(focus.r, focus.c)!;
     anchor = { ...focus };
@@ -1051,16 +1065,38 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     fillCell(done.td, done.r, done.c);
     return done;
   };
-  const commitEdit = (value?: string) => {
+  const commitEdit = () => {
     const done = finishEdit();
-    if (!done) return;
-    const text = value ?? done.input.value;
-    if (text === done.original) return;
-    // The typed text goes to the engine and the cell shows it until the snapshot arrives.
-    done.td.textContent = text;
-    void send(withSheet({ command: 'set_cells', range: ref(done.r, done.c), values: [[text]] }));
+    if (!done && !formulaEdited) return;
+    formulaEdited = false;
+    const { r, c } = done ?? focus;
+    const text = done ? done.input.value : valueBox.textContent ?? '';
+    if (text === (done ? done.original : inputOf(r, c))) return;
+    const target = cell(r, c)!;
+    target.textContent = text;
+    const write = send(withSheet({ command: 'set_cells', range: ref(r, c), values: [[text]] }));
+    pendingCommit = write;
+    const settled = (accepted: boolean) => {
+      if (pendingCommit === write) pendingCommit = null;
+      if (accepted || cell(r, c) !== target) return;
+      if (editing?.td !== target && target.textContent === text) target.textContent = shown.get(key(r, c)) ?? '';
+      if (focus.r === r && focus.c === c && !formulaEdited && !editing) valueBox.textContent = inputOf(r, c);
+      ctx.changed();
+    };
+    write.then(settled, (error) => { settled(false); notify(message(error), 'warn'); });
+  };
+  // A click may already have committed on blur. A shortcut can arrive while the input is still focused.
+  const afterEdit = <T>(action: () => Promise<T>) => {
+    const returnFocus = !!editing && document.activeElement === editing.input;
+    commitEdit();
+    if (returnFocus) scroll.focus({ preventScroll: true });
+    const write = pendingCommit;
+    return session.run(async () => {
+      if (!write || await write) return action();
+    });
   };
   const cancelEdit = () => {
+    formulaEdited = false;
     finishEdit();
     valueBox.textContent = inputOf(focus.r, focus.c);
     scroll.focus({ preventScroll: true });
@@ -1093,12 +1129,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   }
   valueBox.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
-      const text = valueBox.textContent ?? '';
-      finishEdit();
+      commitEdit();
       scroll.focus({ preventScroll: true });
-      if (text !== inputOf(focus.r, focus.c)) {
-        void send(withSheet({ command: 'set_cells', range: ref(focus.r, focus.c), values: [[text]] }));
-      }
       move(1, 0);
     } else if (e.key === 'Escape') {
       cancelEdit();
@@ -1110,16 +1142,34 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     return s && s.anchorNode && node.contains(s.anchorNode) ? s.anchorOffset : (node.textContent ?? '').length;
   };
   valueBox.addEventListener('keyup', () => showHint(valueBox.textContent ?? '', caretIn(valueBox)));
-  valueBox.addEventListener('input', () => showHint(valueBox.textContent ?? '', caretIn(valueBox)));
+  valueBox.addEventListener('input', () => { formulaEdited = true; showHint(valueBox.textContent ?? '', caretIn(valueBox)); });
   valueBox.addEventListener('focus', () => editing && commitEdit());
   valueBox.addEventListener('blur', () => {
-    valueBox.textContent = inputOf(focus.r, focus.c);
+    commitEdit();
     hint.hidden = true;
   });
 
   // MARK: Formatting commands
 
-  const selectionCommand = (name: string, extra: Record<string, unknown> = {}) => withSheet({ command: name, range: rangeRef(), ...extra });
+  function visibleAxis(start: number, count: number, hidden: Set<number>, limit: number) {
+    const values: number[] = [];
+    for (let i = start; i < limit && values.length < count; i++) if (!hidden.has(i)) values.push(i);
+    return values;
+  }
+  function contiguous(axis: number[]) {
+    const runs: { start: number; end: number; offset: number }[] = [];
+    for (const [i, n] of axis.entries()) {
+      const last = runs.at(-1);
+      if (last && n === last.end + 1) last.end = n;
+      else runs.push({ start: n, end: n, offset: i });
+    }
+    return runs;
+  }
+  const selectionCommand = (name: string, extra: Record<string, unknown> = {}) => {
+    const { r0,r1,c0,c1 } = bounds();
+    const rr = contiguous(visibleRows.filter(r => r >= r0 && r <= r1)), cc = contiguous(visibleCols.filter(c => c >= c0 && c <= c1));
+    return rr.flatMap(r => cc.map(c => withSheet({ command: name, range: ref(r.start,c.start) + ':' + ref(r.end,c.end), ...extra })));
+  };
   const clear = () => send(selectionCommand('clear'));
   const toggleStyle = (mark: 'bold' | 'italic' | 'underline') => send(selectionCommand('set_text_style', { [mark]: !activeStyle()?.[mark] }));
   const toggleBold = () => toggleStyle('bold');
@@ -1130,14 +1180,18 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   const decimals = (delta: number) => send(selectionCommand('adjust_decimals', { delta }));
   const borders = (mode: string) => send(selectionCommand('set_borders', { borders: mode }));
   const isMerged = () => merges.has(key(bounds().r0, bounds().c0));
-  const toggleMerge = () => send(selectionCommand(isMerged() ? 'unmerge_cells' : 'merge_cells'));
+  const toggleMerge = () => send(withSheet({ command: isMerged() ? 'unmerge_cells' : 'merge_cells', range: rangeRef() }));
   const rowsCommand = (name: 'insert_rows' | 'delete_rows', below = false) => {
     const { r0, r1 } = bounds();
-    return send(withSheet({ command: name, row: (below ? r1 + 1 : r0) + 1, count: r1 - r0 + 1 }));
+    const selected = visibleRows.filter(r => r >= r0 && r <= r1);
+    if (name === 'delete_rows') return send(contiguous(selected).reverse().map(r => withSheet({ command: name, row: r.start + 1, count: r.end - r.start + 1 })));
+    return send(withSheet({ command: name, row: (below ? r1 + 1 : r0) + 1, count: selected.length }));
   };
   const columnsCommand = (name: 'insert_columns' | 'delete_columns', right = false) => {
     const { c0, c1 } = bounds();
-    return send(withSheet({ command: name, column: columnName(right ? c1 + 1 : c0), count: c1 - c0 + 1 }));
+    const selected = visibleCols.filter(c => c >= c0 && c <= c1);
+    if (name === 'delete_columns') return send(contiguous(selected).reverse().map(c => withSheet({ command: name, column: columnName(c.start), count: c.end - c.start + 1 })));
+    return send(withSheet({ command: name, column: columnName(right ? c1 + 1 : c0), count: selected.length }));
   };
   const hideRows = (hidden: boolean) => {
     const { r0, r1 } = bounds();
@@ -1167,6 +1221,10 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
         && Array.from({ length: r1 }, (_, r) => shown.get(key(r + 1, focus.c)) ?? '').some((text) => NUMERIC.test(text.trim()));
       if (!header) header = first.every((text) => text && !NUMERIC.test(text.trim())) && r1 > 0 && focus.r > 0;
     }
+    if ([...hiddenRows].some(r => r >= r0 && r <= r1) || [...hiddenCols].some(c => c >= c0 && c <= c1)) {
+      notify('Sorting a selection that spans hidden rows or columns is not supported', 'warn');
+      return null;
+    }
     return withSheet({ command: 'sort_range', range: `${ref(r0, c0)}:${ref(r1, c1)}`, by_column: columnName(focus.c), descending, has_header: header });
   });
   /** The table around the selection (the used block from row 1), for filters and charts of a single cell. */
@@ -1184,13 +1242,21 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   // Displayed values as tab-separated text; pasted text fills from the active cell.
   const selectionText = () => {
     const { r0, r1, c0, c1 } = bounds();
-    return Array.from({ length: r1 - r0 + 1 }, (_, i) => Array.from({ length: c1 - c0 + 1 }, (_, j) =>
-      shown.get(key(r0 + i, c0 + j)) ?? '').join('\t')).join('\n');
+    const selectedCols = visibleCols.filter(c => c >= c0 && c <= c1);
+    return visibleRows.filter(r => r >= r0 && r <= r1).map(r =>
+      selectedCols.map(c => shown.get(key(r, c)) ?? '').join('\t')).join('\n');
   };
   const pasteText = (text: string) => {
-    const rows = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map((line) => line.split('\t'));
-    if (!rows.length) return;
-    return send(withSheet({ command: 'set_cells', range: ref(Math.min(anchor.r, focus.r), Math.min(anchor.c, focus.c)), values: rows }));
+    const values = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(line => line.split('\t'));
+    const height = values.length, width = values.reduce((max,row) => Math.max(max,row.length), 0);
+    const rr = visibleAxis(Math.min(anchor.r,focus.r), height, hiddenRows, 1048576);
+    const cc = visibleAxis(Math.min(anchor.c,focus.c), width, hiddenCols, 16384);
+    if (rr.length !== height || cc.length !== width) { notify('Paste exceeds the worksheet bounds', 'warn'); return; }
+    if (rr.at(-1)!-rr[0]+1 === height && cc.at(-1)!-cc[0]+1 === width)
+      return send(withSheet({command:'set_cells', range:ref(rr[0],cc[0]), values}));
+    const commands = values.flatMap((row,i) => contiguous(cc.slice(0,row.length)).map(c =>
+      withSheet({command:'set_cells', range:ref(rr[i],c.start), values:[row.slice(c.offset,c.offset+c.end-c.start+1)]})));
+    return send(commands);
   };
   scroll.addEventListener('copy', (e) => {
     if (editing) return;
@@ -1502,8 +1568,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     if (step && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === 'Enter' && e.shiftKey) move(-1, 0);
       else move(step[0], step[1], e.shiftKey && e.key !== 'Enter');
-    } else if (e.key === 'Tab' && editable) {
-      move(0, e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      allSheets.focus();
     } else if (e.key === 'F2' && editable) {
       beginEdit(inputOf(focus.r, focus.c), false);
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && editable) {
@@ -1807,10 +1873,10 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     ctx.changed();
   };
   // Displayed values of the shown sheet: from the edited workbook once it was edited (saved as XLSX first).
-  const valuesCsv = async () => {
+  const valuesCsv = () => afterEdit(async () => {
     const [bytes, from] = session.edited ? [await session.save('xlsx'), 'xlsx'] : [file.bytes, kind];
     download(await call<Uint8Array>('spreadsheetValuesCsv', bytes, from, sheetIndex), `${ctx.stem()} - ${snap.sheets[sheetIndex].name}.csv`, MIME.csv);
-  };
+  });
   const convert = async (to: string) => {
     ctx.save(await session.save(to), to);
     await markSaved();
@@ -1835,11 +1901,9 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   const assistant = editable ? editorAssistant('spreadsheet', session, ctx,
     () => ({ sheet: sheetIndex, selection: rangeRef() }),
     async () => { apply(await load(sheetIndex), true); }) : null;
-  const printable = () => {
-    const copy = zoomTarget.cloneNode(true) as HTMLElement;
-    copy.style.zoom = '';
-    copy.querySelectorAll('.fill-handle, .fill-preview').forEach((n) => n.remove());
-    return el('div', { className: 'print-sheet' }, copy);
+  const printable = async (current: () => boolean) => {
+    const sheet = await afterEdit(() => json<PrintSheet>('editSnapshot', session.id, JSON.stringify({ sheet: sheetIndex, print: true })));
+    if (sheet && current()) return printableSheet(sheet, current);
   };
   return {
     body: el('div', { className: 'sheet-view' },
@@ -1864,7 +1928,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       }}],
     toolbar: [...(editable ? history.buttons : []), tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, ...editTools],
     exports: snap.readOnly ? [] : [
-      ...[['xlsx', 'Microsoft Excel'], ['ods', t('format.ods')], ['csv', 'CSV']].map(([ext, label]) => ({ label, ext, run: () => convert(ext) })),
+      ...[['xlsx', 'Microsoft Excel'], ['ods', t('format.ods')], ['csv', 'CSV']].map(([ext, label]) => ({ label, ext, run: () => afterEdit(() => convert(ext)) })),
       // PDF goes through the browser's print dialog (Save as PDF), with the print layout of the sheet.
       { label: t('xls.pdfPrint'), ext: 'pdf', run: async () => ctx.print() }],
     extraExports: [{ label: t('sheet.valuesCsv'), run: valuesCsv }],
@@ -1922,12 +1986,12 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       else return;
       e.preventDefault();
     },
-    download: async () => {
+    download: () => afterEdit(async () => {
       // Unchanged files (and read-only XLS) download exactly as opened.
       if ((!session.edited && !file.blank) || snap.readOnly) return ctx.save(file.bytes, kind);
       await convert(kind);
-    },
-    dirty: () => session.status.dirty,
+    }),
+    dirty: () => session.status.dirty || !!pendingCommit || formulaEdited || (!!editing && editing.input.value !== editing.original),
     edited: () => session.edited,
     ...(editable ? { undo, redo } : {}),
     dispose: () => { assistant?.dispose(); closeMenus(); session.close(); },

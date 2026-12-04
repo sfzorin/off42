@@ -40,8 +40,9 @@ public enum SignatureForm: Int, CaseIterable {
 public enum SignatureGenerator {
     /// Bound work before spatial/timing resampling, not only when allocating the final bitmap.
     static let maximumRenderSamples = 100_000
-    /// Largest capital height in pixels: 130 px (the preview) at up to 8× for insertion (`MarkInsertDialog.render`).
-    static let maximumPixelHeight: CGFloat = 130 * 8
+    /// A short signature needs a taller capital to reach the same printed width as a long name.
+    static let maximumPixelHeight: CGFloat = 4096
+    static let maximumSamplingScale: CGFloat = 8
     enum Archetype: Int, CaseIterable {
         case full, fullFading, initialSurname, initialSurnameFading, surname, surnameFading,
              initialsScribble, capitalScribble, monogram, enclosed
@@ -462,9 +463,9 @@ public enum SignatureGenerator {
         }
         var trajectories: [[PenSample]] = []
         // Above the usual capital height (130 px) the same pen is drawn at a higher resolution, not a finer pen:
-        // spatial sampling (about one pixel) and bitmap limits grow with it; timing (400 Hz) does not.
+        // Spatial sampling (about one pixel) grows up to the existing work budget; timing stays at 400 Hz.
         let scale = max(1, pixelHeight / 130)
-        var spatialBudget = Int(CGFloat(maximumRenderSamples) * scale), timedBudget = maximumRenderSamples
+        var spatialBudget = Int(CGFloat(maximumRenderSamples) * min(scale, maximumSamplingScale)), timedBudget = maximumRenderSamples
         var timingWorkBudget: Double = 5_000_000
         for (index, stroke) in raw.enumerated() {
             // After a pen lift the next part lands a little elsewhere each time.

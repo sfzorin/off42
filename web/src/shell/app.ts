@@ -3,6 +3,7 @@
 import { type EditorAction, fileAssistant, surfaceAssistant } from '../assistant';
 import { type Selection as AssistantSelection } from '../assistant-context';
 import { el } from '../dom';
+import { searchCommands } from './command-search';
 import { call, json } from '../engine';
 import { LANGUAGES, language, switchLanguage, t } from '../i18n';
 import { appLogo, icon } from '../icons';
@@ -56,7 +57,9 @@ export function route() {
 export function toolPath(id: AppId, lang = language) { return '/app/' + lang + '/' + id + '/'; }
 
 export function navigate(id: AppId) {
-  if (location.pathname !== toolPath(id)) history.pushState(null, '', toolPath(id));
+  const path = toolPath(id);
+  if (location.pathname === path && current === id) return closeMenus(0);
+  if (location.pathname !== path) history.pushState(null, '', path);
   route();
 }
 
@@ -109,25 +112,19 @@ export function languageItems(): MenuItem[] {
     run: () => switchLanguage(code) }));
 }
 
-/** The top bar of a home or tool screen: ☰, app logo and name, optional search, language, help and the wordmark. */
-export function topBar(id: AppId, search?: HTMLElement): HTMLElement {
-  const app = appInfo(id);
+/** The top bar of a home screen: ☰ (the drawer, to switch apps), the wordmark and Help. The app's name, its actions
+ * and the language picker live in the start screen's left column. */
+export function topBar(): HTMLElement {
   const menuButton = el('button', { type: 'button', className: 'icon-button menu-button', title: t('bar.menu'),
     aria: { label: t('bar.menu') } }, icon('menu'));
   menuButton.addEventListener('click', openDrawer);
-  const languageButton = el('button', { type: 'button', className: 'icon-button language-button', title: t('app.language'),
-    aria: { label: t('app.language') } }, icon('globe'));
-  dropdown(languageButton, languageItems, { alignEnd: true, label: t('app.language') });
   const helpButton = el('button', { type: 'button', className: 'icon-button help-button', title: t('bar.help'),
     aria: { label: t('bar.help') } }, icon('help'));
   helpButton.addEventListener('click', showAbout);
   const wordmark = el('a', { className: 'wordmark small', href: `/${language}/`, dir: 'ltr', aria: { label: 'OFF42' } });
   wordmark.innerHTML = 'off<span class="wm-n">42<svg class="wm-star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1"/></svg></span>';
-  return el('header', { className: 'topbar' },
-    menuButton,
-    el('div', { className: 'app-title' }, appLogo(app.logo, 32), el('h1', { textContent: app.name() })),
-    el('div', { className: 'topbar-center' }, search ?? ''),
-    el('div', { className: 'topbar-end' }, languageButton, helpButton, wordmark));
+  return el('header', { className: 'topbar' }, menuButton, wordmark, el('span', { className: 'topbar-space' }),
+    el('div', { className: 'topbar-end' }, helpButton));
 }
 
 // MARK: - Recent files
@@ -219,13 +216,15 @@ export type Editor = {
   menus?: MenuSpec[];
   actions?: HTMLElement[];
   badge?: { text: string; title: string };
-  printable?: () => Node;
+  printable?: (current: () => boolean) => Node | Promise<Node | undefined>;
   keydown?: (e: KeyboardEvent) => void;
   dispose?: () => void;
   /** Download in the file's own format (the edited content); without it Download returns the file as opened. */
   download?: () => Promise<void>;
   /** Changes since the file was opened, created or last downloaded. */
   dirty?: () => boolean;
+  pendingEdits?: () => boolean;
+  settle?: () => Promise<void>;
   /** Whether anything was edited in this editor (shows the Edited/Saved state). */
   edited?: () => boolean;
   undo?: () => unknown;
@@ -240,7 +239,11 @@ export type FileApp = {
   view: (ctx: Context) => Promise<Editor>;
   section: HTMLElement; home: HTMLElement; editorHost: HTMLElement; input: HTMLInputElement; search: HTMLInputElement;
   renderRecent: () => void;
-  editor?: { editor: Editor | null; ctx: Context; download: () => unknown };
+  /** Shows the start screen again: its tab follows the recent files (Recent when there are some, else New). */
+  showHome: () => void;
+  /** The start screen's New tab (the blank card); apps with templates (LBL42) fill it with their chooser. */
+  newPane?: HTMLElement;
+  editor?: { editor: Editor | null; ctx: Context; download: () => unknown; loadWhenReady?: () => Promise<void> };
   /** File ▸ New and the Blank tile (documents and spreadsheets). */
   blank?: { label: () => string; menu: () => string; untitled: () => string; ext: string };
 };
@@ -271,8 +274,10 @@ export async function createBlank(app: FileApp) {
 /** Before an editor with changes that were not downloaded is replaced or closed: asks whether to discard them. */
 export async function mayDiscard(app: FileApp): Promise<boolean> {
   const open = app.editor;
+  await open?.editor?.settle?.();
+  if (app.editor !== open) return false;
   if (!open?.editor?.dirty?.()) return true;
-  return ask(t('edit.discard', { name: `${open.ctx.stem()}.${open.ctx.kind}` }), t('edit.discardButton'));
+  return await ask(t('edit.discard', { name: `${open.ctx.stem()}.${open.ctx.kind}` }), t('edit.discardButton')) && app.editor === open;
 }
 
 export async function openPicked(input: HTMLInputElement, app: FileApp) {
@@ -283,66 +288,152 @@ export async function openPicked(input: HTMLInputElement, app: FileApp) {
   await openFile(file, fileAppFor(file.name) ?? app);
 }
 
+type HomeTab = 'new' | 'recent';
+
+/** A start-screen action in the left column: a label and, when it has one, the keyboard shortcut. */
+function homeAction(label: string, iconName: string, className: string, run: () => unknown, keys?: string): HTMLButtonElement {
+  const b = button(label, run, { icon: iconName, className });
+  if (keys) b.append(el('span', { className: 'home-key', textContent: keys, dir: 'ltr' }));
+  if (keys) b.setAttribute('aria-keyshortcuts', MAC ? 'Meta+O' : 'Control+O');
+  return b;
+}
+
+/**
+ * The start screen, the same in every app (DESIGN.md, "Start screen"). Left column: the app's icon and name, one line
+ * about it, New… (primary) and Open…, the language picker at the bottom. Right: the tabs New (the blank card, then the
+ * app's templates) and Recent (search and the recent files); Recent is chosen when there are recent files. Apps that
+ * create nothing in the browser (Images, PDF) have Open… as their primary action and only the recent files, under a heading.
+ */
 export function buildFileApp(app: FileApp) {
   const info = appInfo(app.id);
   app.input = el('input', { type: 'file', id: `file-input-${app.id}`, className: 'visually-hidden', tabIndex: -1,
     accept: app.extensions.map((e) => `.${e}`).join(',') });
   app.input.addEventListener('change', () => openPicked(app.input, app));
   const pick = () => app.input.click();
+  const blank = app.blank;
 
+  // MARK: Left column
+  const openAction = homeAction(t('menu.open'), 'open', `${blank ? 'outline-button' : 'pill-button'} home-open`, pick, shortcut('O'));
+  const languageButton = el('button', { type: 'button', className: 'home-language language-button', title: t('app.language'),
+    aria: { label: t('app.language') } }, icon('globe'),
+  el('span', { textContent: LANGUAGES.find(([code]) => code === language)?.[1] ?? language }), icon('down', 'icon small'));
+  dropdown(languageButton, languageItems, { label: t('app.language') });
+  const side = el('aside', { className: 'home-side' },
+    el('div', { className: 'app-title' }, appLogo(info.logo, 64),
+      el('div', { className: 'app-title-text' }, el('h1', { textContent: info.name() }),
+        el('p', { className: 'home-tagline', textContent: t(`home.about.${app.id}`) }))),
+    el('div', { className: 'home-actions' },
+      blank ? homeAction(blank.menu(), 'plus', 'pill-button home-new', () => createBlank(app)) : openAction,
+      blank ? openAction : null),
+    el('p', { className: 'home-formats', textContent: app.formats, dir: 'ltr' }),
+    el('div', { className: 'home-side-end' }, languageButton));
+
+  // MARK: Right side: New and Recent
   app.search = el('input', { type: 'search', placeholder: t('home.search'), aria: { label: t('home.search') } });
-  const search = el('label', { className: 'search-field large' }, icon('search'), app.search);
-  const openTile = el('button', { type: 'button', className: 'tile open-tile', aria: { label: t('home.openFromDevice') } },
-    icon('open', 'icon tile-icon'), el('span', { className: 'tile-hint', textContent: t('home.orDrag') }));
-  openTile.addEventListener('click', pick);
-  // A blank document or workbook: the first tile, as in the design (documents and spreadsheets only).
-  let blankTile: HTMLElement | null = null;
-  if (app.blank) {
-    const blank = app.blank;
-    const tileButton = el('button', { type: 'button', className: 'tile blank-tile', aria: { label: blank.label() } },
-      el('span', { className: 'blank-sheet' }, icon('plus', 'icon blank-plus')));
-    tileButton.addEventListener('click', () => attempt(() => createBlank(app)));
-    blankTile = el('div', { className: 'tile-box' }, tileButton, el('span', { className: 'tile-label', textContent: blank.label() }));
-  }
+  const search = el('label', { className: 'search-field home-search' }, icon('search'), app.search);
   const list = el('ul', { className: 'recent-list' });
   const empty = el('p', { className: 'recent-empty' });
   const head = el('div', { className: 'recent-head', aria: { hidden: 'true' } },
-    el('span', { className: 'recent-title', textContent: t('home.recent') }),
+    el('span', { className: 'recent-title', textContent: t('home.name') }),
     el('span', { className: 'col-when', textContent: t('home.opened') }),
     el('span', { className: 'col-size', textContent: t('home.size') }), el('span'));
+  const recentPane = el('section', { id: `${app.id}-pane-recent`, className: 'home-pane recent-pane', dataset: { pane: 'recent' } },
+    head, list, empty);
 
+  let tabs: HTMLElement;
+  let select = (_tab: HomeTab) => {};
+  /** The tab the viewer picked on this visit of the start screen; until then it follows the recent files. */
+  let picked: HomeTab | null = null;
+  if (blank) {
+    const blankCard = el('button', { type: 'button', className: 'new-card blank-tile', aria: { label: blank.label() } },
+      el('span', { className: 'new-card-art' }, el('span', { className: 'blank-sheet' }, icon('plus', 'icon blank-plus'))),
+      el('span', { className: 'new-card-label', textContent: blank.label() }));
+    blankCard.addEventListener('click', () => busy(blankCard, () => createBlank(app)));
+    app.newPane = el('section', { id: `${app.id}-pane-new`, className: 'home-pane new-pane', dataset: { pane: 'new' } },
+      el('div', { className: 'new-cards' }, blankCard));
+    const order: HomeTab[] = ['new', 'recent'];
+    const buttons = order.map((tab) => {
+      const b = el('button', { type: 'button', role: 'tab', id: `${app.id}-tab-${tab}`, className: 'home-tab', dataset: { tab },
+        textContent: tab === 'new' ? t('home.new') : t('home.recent'), aria: { controls: `${app.id}-pane-${tab}` } });
+      b.addEventListener('click', () => { picked = tab; select(tab); });
+      b.addEventListener('keydown', (e) => {
+        const keys = rtl() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+        if (e.key !== keys[0] && e.key !== keys[1] && e.key !== 'Home' && e.key !== 'End') return;
+        e.preventDefault();
+        const next = e.key === 'Home' ? 'new' : e.key === 'End' ? 'recent' : tab === 'new' ? 'recent' : 'new';
+        picked = next;
+        select(next);
+        buttons[order.indexOf(next)].focus();
+      });
+      return b;
+    });
+    tabs = el('div', { className: 'kit-segmented home-tabs', role: 'tablist', aria: { label: t('home.view') } }, ...buttons);
+    for (const [pane, tab] of [[app.newPane, 'new'], [recentPane, 'recent']] as const) {
+      pane.setAttribute('role', 'tabpanel');
+      pane.setAttribute('aria-labelledby', `${app.id}-tab-${tab}`);
+    }
+    select = (tab) => {
+      buttons.forEach((b, i) => {
+        b.setAttribute('aria-selected', String(order[i] === tab));
+        b.tabIndex = order[i] === tab ? 0 : -1;
+      });
+      app.newPane!.hidden = tab !== 'new';
+      recentPane.hidden = tab !== 'recent';
+      app.home.dataset.tab = tab;
+    };
+  } else {
+    tabs = el('h2', { className: 'home-heading', id: `${app.id}-recent-heading`, textContent: t('home.recent') });
+    recentPane.setAttribute('aria-labelledby', tabs.id);
+  }
+
+  // Images: thumbnails of the pictures still in this tab's memory (object URLs, released on the next render).
+  let thumbnails: string[] = [];
   app.renderRecent = () => {
     const query = app.search.value.trim().toLocaleLowerCase();
     const mine = recentList().filter((r) => r.app === app.id);
+    app.home.classList.toggle('no-recent-files', mine.length === 0);
+    if (!picked) select(mine.length ? 'recent' : 'new');
     const shown = query ? mine.filter((r) => r.name.toLocaleLowerCase().includes(query)) : mine;
-    list.replaceChildren(...shown.map((entry) => recentRow(app, entry)));
+    thumbnails.forEach((url) => URL.revokeObjectURL(url));
+    thumbnails = [];
+    const thumbs = app.id === 'images' && shown.some((entry) => sessionFiles.has(recentKey(entry)));
+    list.classList.toggle('thumbs', thumbs);
+    head.hidden = thumbs;
+    list.replaceChildren(...shown.map((entry) => {
+      const bytes = thumbs ? sessionFiles.get(recentKey(entry)) : undefined;
+      const url = bytes ? URL.createObjectURL(new Blob([bytes as BlobPart], { type: MIME[extension(entry.name)] ?? '' })) : undefined;
+      if (url) thumbnails.push(url);
+      return recentRow(app, entry, thumbs ? url ?? '' : undefined);
+    }));
     empty.textContent = mine.length === 0 ? t('home.noRecent') : shown.length === 0 ? t('home.noMatch', { query: app.search.value.trim() }) : '';
     empty.hidden = shown.length > 0;
+  };
+  app.showHome = () => {
+    picked = null;
+    app.renderRecent();
   };
   app.search.addEventListener('input', app.renderRecent);
 
   app.home = el('div', { className: 'home' },
-    topBar(app.id, search),
-    el('div', { className: 'home-scroll' },
-      el('section', { className: 'open-strip' }, el('div', { className: 'wrap' },
-        el('div', { className: 'strip-head' }, el('h2', { textContent: t(`${app.id}.empty`) }),
-          el('span', { className: 'strip-formats', textContent: app.formats, dir: 'ltr' })),
-        el('div', { className: 'tiles' }, blankTile, el('div', { className: 'tile-box' }, openTile,
-          el('span', { className: 'tile-label', textContent: t('home.openFromDevice') }))))),
-      el('p', { className: 'tool-description wrap', textContent: t('landing.' + app.id) }),
-      el('section', { className: 'recent wrap', aria: { label: t('home.recent') } }, head, list, empty,
+    topBar(),
+    el('div', { className: 'home-body' }, side,
+      el('main', { className: 'home-main' },
+        el('div', { className: 'home-main-head' }, tabs, search),
+        app.newPane, recentPane,
         el('p', { className: 'privacy-line' }, icon('lock'), el('span', { textContent: t('home.privacy') })))));
   app.editorHost = el('div', { className: 'editor', hidden: true });
   app.section = el('section', { id: app.id, className: `screen file-screen app-${info.logo}`, hidden: true },
     app.home, app.editorHost, app.input);
   $('app').append(app.section);
-  app.renderRecent();
+  app.showHome();
 }
 
-export function recentRow(app: FileApp, entry: Recent): HTMLElement {
+/** A row of the recent files; `thumbnail` (Images) draws the row as a card with the picture, or the app icon when ''. */
+export function recentRow(app: FileApp, entry: Recent, thumbnail?: string): HTMLElement {
   const inMemory = sessionFiles.has(recentKey(entry));
+  const picture = thumbnail ? el('img', { src: thumbnail, alt: '', decoding: 'async' }) : appLogo(appInfo(app.id).logo, thumbnail === undefined ? 22 : 40);
   const open = el('button', { type: 'button', className: 'recent-open', title: inMemory ? entry.name : t('home.reopen', { name: entry.name }) },
-    el('span', { className: 'recent-icon' }, appLogo(appInfo(app.id).logo, 22)),
+    el('span', { className: thumbnail === undefined ? 'recent-icon' : 'recent-icon recent-thumb' }, picture),
     el('span', { className: 'recent-name' }, el('span', { className: 'name', textContent: entry.name, dir: 'auto' }),
       el('span', { className: 'recent-meta', textContent: `${whenText(entry.at)} · ${bytesText(entry.size)}` })),
     el('span', { className: 'col-when', textContent: whenText(entry.at) }),
@@ -372,7 +463,7 @@ export async function closeEditor(app: FileApp) {
   app.editorHost.replaceChildren();
   app.editorHost.hidden = true;
   app.home.hidden = false;
-  app.renderRecent();
+  app.showHome();
 }
 
 /** Both the menu and the chat resolve callbacks from the currently open editor. */
@@ -399,10 +490,18 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   const kind = extension(file.name);
   const nameInput = el('input', { className: 'file-name', value: stem(file.name), spellcheck: false, aria: { label: t('editor.fileName') } });
   nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1));
-  nameInput.addEventListener('input', () => (nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1))));
+  let previousName = nameInput.value;
+  const fitName = () => { nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1)); };
+  nameInput.addEventListener('focus', () => { previousName = nameInput.value; });
+  nameInput.addEventListener('input', fitName);
+  nameInput.addEventListener('blur', () => {
+    nameInput.value = nameInput.value.trim() || previousName;
+    fitName();
+  });
   nameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === 'Escape') {
-      if (e.key === 'Escape' || !nameInput.value.trim()) nameInput.value = state.ctx.stem() || stem(file.name);
+      if (e.isComposing) return;
+      if (e.key === 'Escape') nameInput.value = previousName;
       nameInput.blur();
     }
   });
@@ -443,6 +542,12 @@ export async function openEditor(app: FileApp, file: OpenFile) {
     icon('download'), el('span', { textContent: t('editor.download') }));
   downloadPill.addEventListener('click', () => busy(downloadPill, downloadCurrent));
   const more = el('button', { type: 'button', className: 'icon-button overflow-button', title: t('bar.more'), aria: { label: t('bar.more') } }, icon('more'));
+  const commandSearch = el('button', { type: 'button', className: 'icon-button find-command',
+    title: `${t('bar.findCommand')} (${MAC ? '⇧⌘K' : 'Alt+Q'})`,
+    aria: { label: t('bar.findCommand'), keyshortcuts: MAC ? 'Meta+Shift+K' : 'Alt+Q' } }, icon('search'));
+  const availableCommands = () => app.editor === state && current === app.id ? menuActions(specs()) : [];
+  commandSearch.onclick = event => searchCommands(availableCommands,
+    event.detail === 0 && document.activeElement instanceof HTMLElement ? document.activeElement : commandSearch);
   const titleRow = el('div', { className: 'title-row' }, nameInput,
     el('span', { className: 'format-badge', textContent: `.${kind}`, dir: 'ltr' }));
   const privacy = el('span', { className: 'privacy-state' }, icon('lock'), el('span', { textContent: t('editor.onDevice') }));
@@ -487,7 +592,8 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   const render = () => {
     const editor = state.editor;
     bar.replaceChildren(menubar(specs()));
-    actions.replaceChildren(...(editor?.actions ?? []), downloadPill, more);
+    actions.replaceChildren(...(editor?.actions ?? []), commandSearch, downloadPill, more);
+    commandSearch.disabled = !editor;
     downloadPill.disabled = !editor;
     titleRow.querySelector('.read-only')?.remove();
     if (editor?.badge) titleRow.append(el('span', { className: 'read-only', textContent: editor.badge.text, title: editor.badge.title }));
@@ -547,46 +653,61 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   app.editorHost.hidden = false;
   render();
 
-  try {
-    const editor = await app.view(ctx);
-    if (app.editor !== state) return editor.dispose?.();
-    state.editor = editor;
-    const center = el('div', { className: 'workspace-center' }, editor.body);
-    workspace.replaceChildren(
-      ...(editor.sidebar ? [el('aside', { className: 'workspace-sidebar', aria: { label: t('kit.sidebar') } }, editor.sidebar)] : []),
-      center,
-      ...(editor.inspector ? [el('aside', { className: 'workspace-inspector', aria: { label: t('kit.inspector') } }, editor.inspector)] : []));
-    workspace.classList.toggle('with-sidebar', !!editor.sidebar && panelShown('sidebar'));
-    workspace.classList.toggle('with-inspector', !!editor.inspector && panelShown('inspector'));
-    body.replaceChildren(editor.sidebar || editor.inspector ? workspace : editor.body);
-    if (!editor.assistant) {
-      const kinds = {documents:'document_view', spreadsheets:'spreadsheet_view', presentations:'presentation', images:'image', pdf:'pdf'} as const;
-      const kind = kinds[app.id as keyof typeof kinds];
-      if (kind) {
-        const panel = surfaceAssistant({kind, actions:ctx.assistantActions, snapshot:() => ({
-          filename:ctx.stem() + '.' + ctx.kind, view:editor.assistantState?.() ?? {badge:editor.badge?.text}
-        })});
-        const dispose = editor.dispose;
-        editor.dispose = () => { panel.dispose(); dispose?.(); };
-        editor.assistant = panel.element;
+  const load = async () => {
+    delete state.loadWhenReady;
+    try {
+      const editor = await app.view(ctx);
+      if (app.editor !== state) return editor.dispose?.();
+      state.editor = editor;
+      const center = el('div', { className: 'workspace-center' }, editor.body);
+      workspace.replaceChildren(
+        ...(editor.sidebar ? [el('aside', { className: 'workspace-sidebar', aria: { label: t('kit.sidebar') } }, editor.sidebar)] : []),
+        center,
+        ...(editor.inspector ? [el('aside', { className: 'workspace-inspector', aria: { label: t('kit.inspector') } }, editor.inspector)] : []));
+      workspace.classList.toggle('with-sidebar', !!editor.sidebar && panelShown('sidebar'));
+      workspace.classList.toggle('with-inspector', !!editor.inspector && panelShown('inspector'));
+      body.replaceChildren(editor.sidebar || editor.inspector ? workspace : editor.body);
+      if (!editor.assistant) {
+        const kinds = {documents:'document_view', spreadsheets:'spreadsheet_view', presentations:'presentation', images:'image', pdf:'pdf'} as const;
+        const kind = kinds[app.id as keyof typeof kinds];
+        if (kind) {
+          const panel = surfaceAssistant({kind, actions:ctx.assistantActions, snapshot:() => ({
+            filename:ctx.stem() + '.' + ctx.kind, view:editor.assistantState?.() ?? {badge:editor.badge?.text}
+          })});
+          const dispose = editor.dispose;
+          editor.dispose = () => { panel.dispose(); dispose?.(); };
+          editor.assistant = panel.element;
+        }
       }
+      if (editor.assistant) body.append(editor.assistant);
+      render();
+    } catch (error) {
+      if (app.editor !== state) return;
+      body.replaceChildren(el('div', { className: 'canvas failed' }, el('div', { className: 'failed-box' },
+        icon('warn', 'icon big'), el('h2', { textContent: t('files.failed') }),
+        el('p', { className: 'error-text', textContent: message(error) }),
+        button(t('files.openFile'), pick, { icon: 'folder', className: 'pill-button' }))));
     }
-    if (editor.assistant) body.append(editor.assistant);
-    render();
-  } catch (error) {
-    if (app.editor !== state) return;
-    body.replaceChildren(el('div', { className: 'canvas failed' }, el('div', { className: 'failed-box' },
-      icon('warn', 'icon big'), el('h2', { textContent: t('files.failed') }),
-      el('p', { className: 'error-text', textContent: message(error) }),
-      button(t('files.openFile'), pick, { icon: 'folder', className: 'pill-button' }))));
-  }
+  };
+  if (document.body.dataset.ready) await load();
+  else state.loadWhenReady = load;
 }
 
 // MARK: - Printing: the editor puts printable content in #print-root, print CSS hides everything else.
 
-export function printEditor(app: FileApp) {
-  const content = app.editor?.editor?.printable?.();
-  if (!content) return;
+let printRequest = 0;
+export async function printEditor(app: FileApp) {
+  const state = app.editor;
+  const request = ++printRequest;
+  const stillCurrent = () => request === printRequest && app.editor === state && current === app.id;
+  let content;
+  try {
+    content = await state?.editor?.printable?.(stillCurrent);
+  } catch (error) {
+    notify(message(error), 'warn');
+    return;
+  }
+  if (!content || !stillCurrent()) return;
   $('print-root').className = `print-root app-${appInfo(app.id).logo}`;
   $('print-root').replaceChildren(content);
   document.documentElement.classList.add('printing');

@@ -140,41 +140,39 @@ enum Exporter {
         return s.isEmpty ? L("Scan") : s
     }
 
-    /// `name.ext` in `folder`, with " 2", " 3"… when taken.
-    static func uniqueURL(_ folder: URL, _ name: String, _ ext: String) -> URL {
-        var url = folder.appendingPathComponent(name).appendingPathExtension(ext)
-        var n = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent("\(name) \(n)").appendingPathExtension(ext)
-            n += 1
-        }
-        return url
-    }
-
     // MARK: - Writing
 
-    /// Writes the pages; returns the files made (one, or one per page for single-page formats).
-    static func write(_ pages: [ExportPage], folder: URL, baseName: String, options: SaveOptions,
-                      replaceExisting: Bool = false) throws -> [URL] {
-        try validate(pages, options)
-        guard !baseName.isEmpty, baseName != ".", baseName != "..", baseName.utf8.count <= 240,
+    static func destinations(pageCount: Int, folder: URL, baseName: String, format: SaveFormat) throws -> [URL] {
+        guard pageCount > 0, !baseName.isEmpty, baseName != ".", baseName != "..", baseName.utf8.count <= 240,
               baseName.rangeOfCharacter(from: CharacterSet(charactersIn: "/:\\").union(.controlCharacters)) == nil else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let f = options.format
-        if f.isMultiPage || pages.count == 1 {
-            let url = replaceExisting ? folder.appendingPathComponent(baseName).appendingPathExtension(f.ext)
-                : uniqueURL(folder, baseName, f.ext)
-            try data(pages, options).write(to: url, options: .atomic)
-            return [url]
+        if format.isMultiPage || pageCount == 1 { return [folder.appendingPathComponent(baseName).appendingPathExtension(format.ext)] }
+        return (1...pageCount).map { i in
+            folder.appendingPathComponent(baseName + " " + String(format: "%03d", i)).appendingPathExtension(format.ext)
         }
-        var urls: [URL] = []
-        for (i, page) in pages.enumerated() {
-            let name = "\(baseName) \(String(format: "%03d", i + 1))"
-            let url = replaceExisting ? folder.appendingPathComponent(name).appendingPathExtension(f.ext) : uniqueURL(folder, name, f.ext)
-            try data([page], options).write(to: url, options: .atomic)
-            urls.append(url)
+    }
+
+    /// A single explicitly selected file can be replaced. Derived names are always published exclusively.
+    static func write(_ pages: [ExportPage], folder: URL, baseName: String, options: SaveOptions,
+                      explicitFile: URL? = nil, selectedDestinations: [URL]? = nil, textOutput: (URL, Data)? = nil) throws -> [URL] {
+        try validate(pages, options)
+        let requested = try destinations(pageCount: pages.count, folder: folder, baseName: baseName, format: options.format)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let replaceSingle = requested.count == 1 && explicitFile?.standardizedFileURL == requested[0].standardizedFileURL
+        if replaceSingle, textOutput == nil {
+            try data(pages, options).write(to: requested[0], options: .atomic)
+            return requested
+        }
+        let urls = selectedDestinations ?? (explicitFile != nil ? requested : BatchExport.available(requested))
+        guard urls.count == requested.count else { throw CocoaError(.fileWriteInvalidFileName) }
+        let allURLs = urls + (textOutput.map { [$0.0] } ?? [])
+        var replace: Set<URL> = []
+        if let textOutput { replace.insert(textOutput.0) }
+        if replaceSingle { replace.insert(urls[0]) }
+        try BatchExport.write(allURLs, replacing: replace) { index in
+            if index == urls.count, let textOutput { return textOutput.1 }
+            return try data(urls.count == 1 ? pages : [pages[index]], options)
         }
         return urls
     }

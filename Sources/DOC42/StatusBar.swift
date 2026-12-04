@@ -119,9 +119,11 @@ extension DocWindowController {
         updateStatus()
         guard !statusBar.isHidden, let storage = textView.textStorage else { return }
         let sel = textView.selectedRange()
-        let all = TextStats.of(storage, NSRange(location: 0, length: storage.length), layout: nil)
+        let body = NSRange(location: 0, length: storage.length)
+        let all = cachedBodyStats ?? TextStats.of(storage, body, layout: nil)
+        cachedBodyStats = all
         if sel.length > 0 {
-            let part = TextStats.of(storage, sel, layout: nil)
+            let part = sel == body ? all : TextStats.of(storage, sel, layout: nil)
             statusBar.words.stringValue = L("%d of %d words, %d characters", part.words, all.words, part.characters)
         } else {
             statusBar.words.stringValue = L("%d words, %d characters", all.words, all.characters)

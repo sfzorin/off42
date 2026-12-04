@@ -178,18 +178,29 @@ extension ScanWindowController {
             CGImageDestinationAddImage(destination, small, [kCGImagePropertyDPIWidth: 100, kCGImagePropertyDPIHeight: 100] as CFDictionary)
             CGImageDestinationAddImage(destination, tall, [kCGImagePropertyDPIWidth: 200, kCGImagePropertyDPIHeight: 200] as CFDictionary)
             guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-            let imported = try ContinuityImport.loadChecked([tiff])
+            var imported: [(RawScan, Bool)] = []
+            try ContinuityImport.forEachPage(in: [.file(tiff)]) { imported.append(($0, $1)) }
             check(imported.count == 2 && imported[0].0.image.width == 320 && imported[1].0.image.height == 480, "TIFF import retains every page in order")
             check(imported.map { $0.0.dpi } == [100, 200], "TIFF import retains per-page physical resolution")
             let broken = folder.appendingPathComponent("broken.png"); try Data("broken".utf8).write(to: broken)
-            do { _ = try ContinuityImport.loadChecked([tiff, broken]); check(false, "mixed import must report an unreadable input") }
+            do { try ContinuityImport.forEachPage(in: [.file(tiff), .file(broken)]) { _, _ in }; check(false, "mixed import must report an unreadable input") }
             catch { check(true, "mixed import reports an unreadable input before adding partial pages") }
             let pdf = PDFDocument(); let page = PDFPage(image: NSImage(cgImage: small, size: CGSize(width: 320, height: 240)))!
             page.rotation = 90; pdf.insert(page, at: 0)
-            let rendered = try ContinuityImport.rasterizeChecked(pdf)
+            var rendered: [RawScan] = []
+            try ContinuityImport.pdfPages(pdf, check: {}) { rendered.append($0) }
             let physical = CGSize(width: Double(rendered[0].image.width) / rendered[0].dpi * 72, height: Double(rendered[0].image.height) / rendered[0].dpi * 72)
             check(rendered.count == 1 && abs(physical.width - 240) < 1 && abs(physical.height - 320) < 1, "rotated PDF import preserves orientation and physical page size")
             let before = pages.count
+            let priorRevision = doc.revision
+            importFiles([tiff], at: 0)
+            cancelScanAction(nil)
+            check(await UITest.wait({ self.pendingProcessing == 0 }, seconds: 15) && pages.count == before && doc.revision == priorRevision,
+                  "cancelled import keeps the original document and Undo history")
+            importFiles([tiff, broken], at: 0)
+            check(await UITest.wait({ self.pendingProcessing == 0 }, seconds: 15) && pages.count == before && doc.revision == priorRevision,
+                  "a bad second input never commits the already decoded pages")
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
             importFiles([tiff], at: 0)
             check(await UITest.wait({ self.pendingProcessing == 0 }, seconds: 15) && pages.count == before + 2, "native import processes every TIFF page")
             check(pages[0].image.width == 320 && pages[1].image.height == 480, "drop-before-first insertion retains source page order")

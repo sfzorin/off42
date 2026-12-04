@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use ppt42_core::Presentation;
-use suite42_app::office::{presentation_encode, presentation_open, DeckSource};
+use suite42_app::office::{edit_slide_text, presentation_encode, presentation_open, slide_text, DeckSource};
 use std::path::Path;
 use suite42_app::slides::{chart_ui, outline, rich, scene, show_markup, show_overview, show_settings};
 mod slide_images;
@@ -1181,6 +1181,9 @@ impl suite42_app::App for Ppt {
             pattern: "*.pdf",
         }]
     }
+    fn file_action_uses_prefix(&self, id: u16) -> bool {
+        id == slide_images::COMMAND
+    }
     fn file_input_request(&self, id: u16) -> Option<suite42_app::InputRequest> {
         match id {
             76 => Some(suite42_app::InputRequest {
@@ -1392,10 +1395,13 @@ impl suite42_app::App for Ppt {
                     ),
                 ],
             }),
-            24 => Some(suite42_app::InputRequest {
-                title: "Edit slide text",
-                fields: vec![("Title", slide.title.clone()), ("Body", slide.body.clone())],
-            }),
+            24 => {
+                let (title, body) = slide_text(slide, self.source.as_ref());
+                Some(suite42_app::InputRequest {
+                    title: "Edit slide text",
+                    fields: vec![("Title", title.to_owned()), ("Body", body.to_owned())],
+                })
+            }
             25 => self
                 .selected_object
                 .and_then(|id| slide.objects.iter().find(|o| o.id == id))
@@ -1772,7 +1778,7 @@ impl suite42_app::App for Ppt {
                     .ok_or("Cell out of range")? = values[2].clone();
                 self.deck.update_object(object)
             }
-            24 if values.len() == 2 => self.deck.edit(values[0].clone(), values[1].clone()),
+            24 if values.len() == 2 => edit_slide_text(&mut self.deck, self.source.as_ref(), &values[0], &values[1]),
             25 if values.len() == 1 => {
                 if (self.pptx_source().is_some() || self.odp_source().is_some())
                     && values[0].contains('\n')
@@ -2176,13 +2182,14 @@ impl suite42_app::App for Ppt {
             .enumerate()
             .map(|(i, s)| {
                 let hidden = if s.hidden { " ⊘" } else { "" };
-                format!("{}{hidden}: {}", i + 1, s.title)
+                format!("{}{hidden}: {}", i + 1, slide_text(s, self.source.as_ref()).0)
             })
             .collect()
     }
     fn text(&self) -> String {
         let s = &self.deck.slides()[self.deck.current()];
-        format!("{}\r\n{}", s.title, suite42_app::to_native_text(&s.body))
+        let (title, body) = slide_text(s, self.source.as_ref());
+        format!("{title}\r\n{}", suite42_app::to_native_text(body))
     }
     fn status(&self) -> String {
         if self.presenting {
@@ -2277,7 +2284,7 @@ impl suite42_app::App for Ppt {
     fn edit(&mut self, s: String) -> Result<(), String> {
         let text = suite42_app::from_native_text(&s);
         let (title, body) = text.split_once('\n').unwrap_or((&text, ""));
-        self.deck.edit(title.into(), body.into())
+        edit_slide_text(&mut self.deck, self.source.as_ref(), title, body)
     }
     fn select(&mut self, i: usize) {
         if self.rich_edit_object.is_some() {
@@ -2294,7 +2301,7 @@ impl suite42_app::App for Ppt {
         if self.rich_edit_object.is_some() && id >= 10 && !matches!(id,40..=45|58..=62|67|71) {
             return false;
         }
-        if self.pptx_source().is_some() && matches!(id, 24 | 28 | 29) {
+        if self.pptx_source().is_some() && matches!(id, 28 | 29) {
             return false;
         }
         if id == 10 && self.pptx_source().is_some_and(|s| !s.can_add()) {
@@ -2329,7 +2336,7 @@ impl suite42_app::App for Ppt {
         {
             return false;
         }
-        if self.odp_source().is_some() && matches!(id, 24 | 28 | 29) {
+        if self.odp_source().is_some() && matches!(id, 28 | 29) {
             return false;
         }
         if self.odp_source().is_some()
@@ -2706,6 +2713,47 @@ fn main() {
 mod tests {
     use super::*;
     use suite42_app::App;
+
+    #[test]
+    fn imported_slide_text_and_dialog_edits_survive_save_and_reopen() {
+        let mut deck = Presentation::new();
+        deck.edit("Plan 42".into(), "Confirm dates".into()).unwrap();
+        deck.set_notes("Speaker notes").unwrap();
+        for format in ["pptx", "odp"] {
+            let bytes = presentation_encode(&deck, None, format).unwrap();
+            let (opened, source) = presentation_open(&bytes, format).unwrap();
+            let mut app = Ppt::new(opened);
+            app.source = Some(source);
+            assert_eq!(app.items(), ["1: Plan 42"]);
+            assert_eq!(app.text(), "Plan 42\r\nConfirm dates");
+            assert!(!app.dirty());
+            assert!(app.edit("Partial title\r\nFirst line\r\nSecond line".into()).is_err());
+            assert_eq!(app.text(), "Plan 42\r\nConfirm dates");
+            assert!(!app.dirty());
+            app.edit("Updated plan\r\nRevised dates".into()).unwrap();
+            assert_eq!(app.items(), ["1: Updated plan"]);
+            assert!(app.deck.undo());
+            assert_eq!(app.text(), "Plan 42\r\nConfirm dates");
+            assert!(!app.dirty());
+            assert!(app.deck.redo());
+            assert!(app.enabled(24));
+            let fields = app.input_request(24).unwrap().fields;
+            assert_eq!(fields[0].1, "Updated plan");
+            assert_eq!(fields[1].1, "Revised dates");
+
+            let verify_save = |app: &mut Ppt, title: &str, body: &str| {
+                let (_, saved) = app.save_snapshot(format).unwrap().unwrap();
+                let (reopened, source) = presentation_open(&saved, format).unwrap();
+                let slide = &reopened.slides()[0];
+                assert_eq!(slide_text(slide, Some(&source)), (title, body));
+                assert_eq!(slide.objects.len(), 2);
+                assert_eq!(slide.notes, "Speaker notes");
+            };
+            verify_save(&mut app, "Updated plan", "Revised dates");
+            app.input_action(24, &["Final plan".into(), "Final dates".into()]).unwrap();
+            verify_save(&mut app, "Final plan", "Final dates");
+        }
+    }
 
     #[test]
     fn show_visibility_jump_blank_and_loop_keep_navigation_out_of_history() {

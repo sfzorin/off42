@@ -9,8 +9,7 @@ import cc.off42.mobile.Workbook
 import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import cc.off42.mobile.documentHtml as coreDocumentHtml
-import cc.off42.mobile.documentInfo as coreDocumentInfo
+import cc.off42.mobile.documentPreview
 import cc.off42.mobile.fileKind as coreFileKind
 import cc.off42.mobile.normalizedExtension as coreExtension
 import cc.off42.mobile.pdfInfo as corePdfInfo
@@ -46,7 +45,7 @@ sealed interface FileContent {
     data class Pdf(val info: PdfInfo) : FileContent
 }
 
-/** A file opened in this session. Bytes stay in memory; nothing is written unless the user saves or shares. */
+/** One immutable version of a file in this editing session. */
 data class OpenedFile(
     val id: Long,
     val name: String,
@@ -55,6 +54,7 @@ data class OpenedFile(
     val bytes: ByteArray,
     val content: FileContent?,
     val error: String?,
+    val version: String = java.util.UUID.randomUUID().toString(),
 ) {
     val stem: String get() = name.substringBeforeLast('.', name)
 
@@ -96,7 +96,7 @@ fun load(id: Long, name: String, extension: String, kind: FileKind, bytes: ByteA
     var error: String? = null
     content = try {
         when (kind) {
-            FileKind.DOCUMENT -> FileContent.Document(coreDocumentHtml(bytes, extension), coreDocumentInfo(bytes, extension))
+            FileKind.DOCUMENT -> documentPreview(bytes, extension).let { FileContent.Document(it.html, it.info) }
             FileKind.SPREADSHEET ->
                 FileContent.Spreadsheet(coreSpreadsheetOpen(bytes, extension, MAX_ROWS.toUInt(), MAX_COLS.toUInt()))
             FileKind.PRESENTATION -> FileContent.Presentation(coreOutline(bytes, extension))
@@ -135,15 +135,17 @@ fun columnName(index: Int): String {
 /** Text that reads as a number is right-aligned in the grid, as in the web app. */
 fun looksNumeric(text: String): Boolean = text.isNotEmpty() && Regex("^-?[\\d.,\\s%]+$").matches(text)
 
-/** A grid of a sheet's displayed text, sized to its used range within the limits. */
-fun sheetGrid(sheet: cc.off42.mobile.Sheet): List<Array<String>> {
-    val rows = minOf(maxOf(sheet.rows.toInt(), (sheet.cells.maxOfOrNull { it.row.toInt() } ?: -1) + 1, 1), MAX_ROWS)
-    val cols = minOf(maxOf(sheet.cols.toInt(), (sheet.cells.maxOfOrNull { it.col.toInt() } ?: -1) + 1, 1), MAX_COLS)
+/** Editable sheets expose blank cells beyond the used range for tap-to-enter. */
+fun sheetGrid(sheet: cc.off42.mobile.Sheet, editable: Boolean = false): List<Array<String>> {
+    val usedRows = maxOf(sheet.rows.toLong(), (sheet.cells.maxOfOrNull { it.row.toLong() } ?: -1) + 1)
+    val usedCols = maxOf(sheet.cols.toLong(), (sheet.cells.maxOfOrNull { it.col.toLong() } ?: -1) + 1)
+    val rows = (if (editable) maxOf(8, usedRows + 1) else usedRows).coerceIn(1, MAX_ROWS.toLong()).toInt()
+    val cols = (if (editable) maxOf(4, usedCols + 1) else usedCols).coerceIn(1, MAX_COLS.toLong()).toInt()
     val grid = List(rows) { Array(cols) { "" } }
     for (cell in sheet.cells) {
         val r = cell.row.toInt()
         val c = cell.col.toInt()
-        if (r < rows && c < cols) grid[r][c] = cell.text
+        if (r in 0 until rows && c in 0 until cols) grid[r][c] = cell.text
     }
     return grid
 }

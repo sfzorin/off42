@@ -56,6 +56,44 @@ fn documents_convert_preview_and_report_package_part_loss_as_its_own_error() {
 }
 
 #[test]
+fn preview_and_edit_bookmarked_docx_without_weakening_export() {
+    let marked = include_bytes!("../../../../android/app/src/androidTest/assets/fixtures/bookmarked.docx").as_slice();
+    let ordinary = include_bytes!("../../../../android/app/src/androidTest/assets/fixtures/sample.docx").as_slice();
+    for (input, has_bookmarks) in [(marked, true), (ordinary, false)] {
+        let preview = document_preview(input.to_vec(), s("docx")).unwrap();
+        assert_eq!(preview.info.paragraphs, 6);
+        assert!(preview.html.contains("Quarterly notes"));
+
+        let mut paragraph = office_read(input.to_vec(), s("docx"), 1, String::new()).unwrap();
+        paragraph.text = paragraph.text.replacen("Revenue", "Net revenue", 1);
+        let saved = office_write(input.to_vec(), s("docx"), 1, String::new(), paragraph).unwrap();
+        assert!(document_preview(saved.clone(), s("docx")).unwrap().html.contains("Net revenue"));
+        let native = document_convert(saved.clone(), s("docx"), s("doc42"), false).unwrap();
+        let model: serde_json::Value = serde_json::from_slice(&native).unwrap();
+        let state = &model["state"];
+        let anchors = state["bookmarks"].as_array().unwrap();
+        if has_bookmarks {
+            let start = "Net revenue ".len();
+            let end = start + "grew by 12%".len();
+            let expected = [("FirstHeading", 0, 0, "Quarterly notes".len()),
+                            ("Growth", 1, start, end), ("BeforeCosts", 1, end, end)];
+            assert_eq!(anchors.len(), expected.len());
+            for (name, index, from, to) in expected {
+                let anchor = anchors.iter().find(|a| a["name"] == name).unwrap();
+                let paragraph = &state["blocks"][index]["Paragraph"]["id"];
+                assert_eq!((&anchor["start"]["paragraph"], &anchor["end"]["paragraph"]), (paragraph, paragraph));
+                assert_eq!(anchor["start"]["offset"], from);
+                assert_eq!(anchor["end"]["offset"], to);
+            }
+            let error = document_convert(saved, s("docx"), s("html"), true).unwrap_err();
+            assert!(error.message().contains("bookmark"), "{error}");
+        } else {
+            assert!(anchors.is_empty());
+        }
+    }
+}
+
+#[test]
 fn spreadsheets_give_typed_cells_and_convert() {
     let csv = b"Item,Price\nTea,2\nCake,3\nTotal,=SUM(B2:B3)\n".to_vec();
     let book = spreadsheet_open(csv.clone(), s("csv"), 1000, 100).unwrap();

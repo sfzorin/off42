@@ -140,8 +140,8 @@ editing commands. See [the assistant architecture](ARCHITECTURE.md#d13-ai-assist
   committed when it ends). One user action — a keystroke group, a toolbar click, a paste — is one request and one
   Undo step; a failing request changes nothing and its reason goes to the snackbar. Positions are paragraph id +
   character offset; cells and ranges are A1 references with a sheet index.
-- **Home**: Blank document / Blank spreadsheet is the first tile (a white page with a plus in the app accent, label
-  under it), then Open from device. File ▸ New … is the first File item.
+- **Home**: the shared start screen (see "Web kit and app layout"); its New tab starts with the blank card (a white
+  page with a plus in the app accent, label under it). File ▸ New … is the first File item.
 - **Title row**: after the first edit, "· Edited" (text colour) until the content is downloaded, then "· Saved"
   (muted). Download returns the file as opened until it is edited, then saves the edited content in its format.
   Closing, replacing or leaving a file with changes that were not downloaded asks first ("Close without saving").
@@ -199,8 +199,18 @@ alike. Apps compose these pieces; they do not style their own controls.
   PPT `#E5671A`, PDF `#D81E35`, IMG `#6A2BD9`, LBL `#E2522C`; lighter variants in the dark theme.
 - **App icons** come from `scripts/make_icon.swift` everywhere: `scripts/export-app-icons.sh` writes the PNGs and
   `.ico` files used by the web app, the website, Windows executables and windows, and Linux desktop entries.
-- **LBL42 (web)** — revised 2026-12-04 after the owner rejected wizard steps and tabs. Home: the shared open strip,
-  then one template chooser with "Print on: A4 sheets | Label printer" (printer and label size for rolls; Brother
+- **Start screen** (`buildFileApp`, approved 2026-12-04; the same structure on Mac, Windows, Linux and web): under a slim
+  top bar (☰ drawer, wordmark, Help) a 280 px left column (`.home-side`, `--chrome` tint, border on its inner edge) with
+  the 64 px app icon, name, one line (`home.about.<app>`), *New …* (`pill-button`, primary) and *Open…*
+  (`outline-button`, Ctrl/⌘+O shown), the formats and the language menu at the bottom. Right: a segmented tab list
+  (`role=tablist`, arrows/Home/End) with *New* (cards: the blank card first, then templates) and *Recent* (search field
+  at the top right, rows with icon, name, time opened, size). The tab follows the recent files each time the screen is
+  shown (Recent if any, else New) until the viewer picks one. Apps that create nothing in the browser (Images, PDF) have
+  *Open…* as the primary action and a "Recent" heading instead of tabs; Images draws pictures still in memory as a
+  thumbnail grid. Colours come from theme tokens (`--paper` keeps blank pages white); below 760 px the column stacks above
+  the tabs with no horizontal scroll.
+- **LBL42 (web)** — revised 2026-12-04 after the owner rejected wizard steps and tabs. Home: the start screen's New tab
+  is one template chooser (blank label first) with "Print on: A4 sheets | Label printer" (printer and label size for rolls; Brother
   offers only its DK sizes), categories on the left, cards drawn by the core on the whole sheet or on the roll label;
   templates that do not fit the label are listed by name. Editor: the standard frame, no steps. The strip switches the
   canvas between the label and the sheet/roll (`.lbl-view`) and toggles the data table under the canvas (paste, open

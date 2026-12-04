@@ -3898,6 +3898,31 @@ mod vector_print_tests {
 #[cfg(all(test, not(windows)))]
 mod linux_window {
     #[test]
+    fn attachment_picker_opens_files_without_extensions() {
+        use egui42::testing::egui_kittest::kittest::Queryable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("report.pdf");
+        std::fs::write(&source, include_bytes!("../fixtures/page-export.pdf")).unwrap();
+        std::fs::write(dir.path().join("LICENSE"), b"attached text").unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Pdf::default()), Some(&source), false);
+        window.get_by_label("File").click();
+        window.run_steps(3);
+        let menu = window.get_by_label("Import").rect();
+        window.hover_at(menu.center());
+        window.run_steps(4);
+        window.get_by_label_contains("Add Attachment").click();
+        window.run_steps(3);
+        window.get_by_label("LICENSE").click();
+        window.run_steps(2);
+        window.get_all_by_label("Open").last().unwrap().click();
+        window.run_steps(3);
+        window.get_by_label("Save").click();
+        window.run_steps(3);
+        assert!(pdf42_core::PdfDocument::open(&source).unwrap().attachments().unwrap().iter().any(|name| name == "LICENSE"));
+    }
+
+    #[test]
     fn extract_current_page_from_file_menu_preserves_the_open_file() {
         use egui42::testing::egui_kittest::kittest::{NodeT as _, Queryable};
 

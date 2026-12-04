@@ -128,4 +128,5 @@
     <string name="marks_unverified">Bu çizim doğrulanmamıştır (lisans veya kaynak).</string>
     <string name="marks_needs_number">Yanında bir kayıt numarası gerekir.</string>
     <string name="marks_title">Ürün işaretleri</string>
+    <string name="sheet_empty_cell">Boş</string>
 </resources>

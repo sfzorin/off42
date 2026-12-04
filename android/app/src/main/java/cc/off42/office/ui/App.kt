@@ -71,9 +71,11 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +98,11 @@ import cc.off42.office.R
 import cc.off42.office.Section
 import cc.off42.office.fileKind
 import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 val Section.icon: ImageVector
     get() = when (this) {
@@ -162,38 +169,45 @@ private class CreateDocument : ActivityResultContract<PendingOutput, Uri?>() {
 }
 
 /** Hands bytes to the share sheet through the app's FileProvider (cache/shared only). */
-fun share(context: Context, name: String, mimeType: String, bytes: ByteArray) {
-    val folder = File(context.cacheDir, "shared").apply { mkdirs() }
-    folder.listFiles()?.forEach { it.delete() }
-    val safe = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-    val file = File(folder, safe).apply { writeBytes(bytes) }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val send = Intent(Intent.ACTION_SEND)
-        .setType(mimeType)
-        .putExtra(Intent.EXTRA_STREAM, uri)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(send, null))
-}
+internal suspend fun shareIntent(context: Context, name: String, mimeType: String, bytes: ByteArray): Intent =
+    withContext(Dispatchers.IO) {
+        val folder = File(context.cacheDir, "shared").apply { mkdirs() }
+        val expiry = System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L
+        folder.listFiles()?.filter { it.lastModified() < expiry }?.forEach { it.deleteRecursively() }
+        val batch = File(folder, UUID.randomUUID().toString()).apply { mkdir() }
+        val safe = name.replace(Regex("""[\\/:*?"<>|]"""), "_").takeUnless { it.isBlank() || it == "." || it == ".." } ?: "file"
+        val file = File(batch, safe)
+        try {
+            file.writeBytes(bytes)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            Intent(Intent.ACTION_SEND).setType(mimeType).putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: Exception) {
+            batch.deleteRecursively()
+            throw e
+        }
+    }
 
 @Composable
 fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val width = windowSize.widthSizeClass
     val snackbar = remember { SnackbarHostState() }
+    val toolState = rememberSaveableStateHolder()
 
     // Saving: the picker is launched once per pending output, also across rotation.
     val saver = rememberLauncherForActivityResult(CreateDocument()) { viewModel.writePending(it) }
-    var launchedFor by rememberSaveable { mutableLongStateOf(0L) }
+    var launchedFor by rememberSaveable { mutableStateOf<String?>(null) }
     val pending = state.pendingOutput
     LaunchedEffect(pending) {
         if (pending != null) {
-            val key = pending.name.hashCode().toLong() * 31 + pending.bytes.size
+            val key = pending.request
             if (launchedFor != key) {
                 launchedFor = key
                 saver.launch(pending)
             }
         } else {
-            launchedFor = 0L
+            launchedFor = null
         }
     }
     LaunchedEffect(state.notice) {
@@ -232,7 +246,9 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
                 when {
                     kind != null -> FileSection(viewModel, state.filesOf(kind), state.selectedFile(kind), kind, section,
                         twoPane = width == WindowWidthSizeClass.Expanded)
-                    section == Section.LABELS -> LabelsScreen(viewModel, wide = width != WindowWidthSizeClass.Compact)
+                    section == Section.LABELS -> toolState.SaveableStateProvider("labels") {
+                        LabelsScreen(viewModel, wide = width != WindowWidthSizeClass.Compact)
+                    }
                     else -> MarksScreen(viewModel, wide = width != WindowWidthSizeClass.Compact)
                 }
             }
@@ -420,6 +436,13 @@ private fun EmptyDetail(section: Section, open: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() -> Unit)?) {
+    var selectedIndex by rememberSaveable(file.id) { mutableIntStateOf(0) }
+    val maxIndex = when (val content = file.content) {
+        is FileContent.Presentation -> content.slides.lastIndex
+        is FileContent.Spreadsheet -> content.workbook.sheets.lastIndex
+        else -> 0
+    }
+    val current = selectedIndex.coerceIn(0, maxIndex.coerceAtLeast(0))
     val editorState by viewModel.state.collectAsStateWithLifecycle()
     if (editorState.editingId == file.id) {
         OfficeEditor(viewModel, file, editorState.editIndex, editorState.editAddress)
@@ -443,7 +466,7 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
                 if (file.content != null && (file.content as? FileContent.Spreadsheet)?.workbook?.readOnly != true) {
                     if (file.id in editorState.previous) TextButton(onClick = { viewModel.history(file, true) }) { Text(stringResource(R.string.editor_undo)) }
                     if (file.id in editorState.following) TextButton(onClick = { viewModel.history(file, false) }) { Text(stringResource(R.string.editor_redo)) }
-                    if (file.kind != FileKind.IMAGE && file.kind != FileKind.PDF) TextButton(onClick = { viewModel.edit(file.id) }, modifier = Modifier.testTag("edit-file")) { Text(stringResource(R.string.edit_office)) }
+                    if (file.kind != FileKind.IMAGE && file.kind != FileKind.PDF) TextButton(onClick = { viewModel.edit(file.id, current) }, modifier = Modifier.testTag("edit-file")) { Text(stringResource(R.string.edit_office)) }
                 }
             }
         }
@@ -451,8 +474,8 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
         when (val content = file.content) {
             null -> ErrorText(error ?: "", Modifier.padding(16.dp))
             is FileContent.Document -> DocumentViewer(viewModel, file, content)
-            is FileContent.Spreadsheet -> SpreadsheetViewer(viewModel, file, content.workbook)
-            is FileContent.Presentation -> PresentationViewer(viewModel, file, content.slides)
+            is FileContent.Spreadsheet -> SpreadsheetViewer(viewModel, file, content.workbook, current) { selectedIndex = it }
+            is FileContent.Presentation -> PresentationViewer(viewModel, file, content.slides, current) { selectedIndex = it }
             is FileContent.Image -> {
                 PngImage(content.png, file.name, Modifier.weight(1f).fillMaxWidth(), checker = true)
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -495,5 +518,18 @@ fun SaveAsRow(formats: List<String>, extra: @Composable () -> Unit = {}, onSave:
 @Composable
 fun rememberShare(): (String, String, ByteArray) -> Unit {
     val context = LocalContext.current
-    return remember(context) { { name, mime, bytes -> share(context, name, mime, bytes) } }
+    val scope = rememberCoroutineScope()
+    return remember(context, scope) { { name, mime, bytes ->
+        scope.launch {
+            try {
+                val intent = shareIntent(context, name, mime, bytes)
+                context.startActivity(Intent.createChooser(intent, null))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                android.widget.Toast.makeText(context, context.getString(R.string.file_unwritable) + " " + e.localizedMessage,
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        Unit
+    } }
 }

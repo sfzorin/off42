@@ -57,7 +57,8 @@
     "marks_all": "All",
     "marks_unverified": "This drawing is unverified (licensing or provenance).",
     "marks_needs_number": "Needs a registration number next to it.",
-    "marks_title": "Product marks"
+    "marks_title": "Product marks",
+    "sheet_empty_cell": "Empty"
   },
   "ar": {
     "section_documents": "المستندات",
@@ -117,7 +118,8 @@
     "marks_all": "الكل",
     "marks_unverified": "هذا الرسم غير متحقَّق منه (الترخيص أو المصدر).",
     "marks_needs_number": "يتطلب رقم تسجيل بجانبه.",
-    "marks_title": "علامات المنتجات"
+    "marks_title": "علامات المنتجات",
+    "sheet_empty_cell": "فارغة"
   },
   "de": {
     "section_documents": "Dokumente",
@@ -177,7 +179,8 @@
     "marks_all": "Alle",
     "marks_unverified": "Diese Zeichnung ist nicht geprüft (Lizenz oder Herkunft).",
     "marks_needs_number": "Benötigt daneben eine Registrierungsnummer.",
-    "marks_title": "Produktkennzeichen"
+    "marks_title": "Produktkennzeichen",
+    "sheet_empty_cell": "Leer"
   },
   "es": {
     "section_documents": "Documentos",
@@ -237,7 +240,8 @@
     "marks_all": "Todas",
     "marks_unverified": "Este dibujo no está verificado (licencia u origen).",
     "marks_needs_number": "Necesita un número de registro junto a ella.",
-    "marks_title": "Marcas de producto"
+    "marks_title": "Marcas de producto",
+    "sheet_empty_cell": "Vacía"
   },
   "fil": {
     "section_documents": "Mga dokumento",
@@ -297,7 +301,8 @@
     "marks_all": "Lahat",
     "marks_unverified": "Hindi pa beripikado ang drawing na ito (lisensya o pinagmulan).",
     "marks_needs_number": "Kailangan ng registration number sa tabi nito.",
-    "marks_title": "Mga product mark"
+    "marks_title": "Mga product mark",
+    "sheet_empty_cell": "Walang laman"
   },
   "fr": {
     "section_documents": "Documents",
@@ -357,7 +362,8 @@
     "marks_all": "Tous",
     "marks_unverified": "Ce dessin n'est pas vérifié (licence ou provenance).",
     "marks_needs_number": "Doit être accompagné d'un numéro d'enregistrement.",
-    "marks_title": "Marquages de produit"
+    "marks_title": "Marquages de produit",
+    "sheet_empty_cell": "Vide"
   },
   "hu": {
     "section_documents": "Dokumentumok",
@@ -417,7 +423,8 @@
     "marks_all": "Mind",
     "marks_unverified": "Ez a rajz nincs ellenőrizve (licenc vagy eredet).",
     "marks_needs_number": "Mellé regisztrációs számot kell feltüntetni.",
-    "marks_title": "Termékjelölések"
+    "marks_title": "Termékjelölések",
+    "sheet_empty_cell": "Üres"
   },
   "id": {
     "section_documents": "Dokumen",
@@ -477,7 +484,8 @@
     "marks_all": "Semua",
     "marks_unverified": "Gambar ini belum diverifikasi (lisensi atau asal-usul).",
     "marks_needs_number": "Perlu nomor registrasi di sebelahnya.",
-    "marks_title": "Tanda produk"
+    "marks_title": "Tanda produk",
+    "sheet_empty_cell": "Kosong"
   },
   "it": {
     "section_documents": "Documenti",
@@ -537,7 +545,8 @@
     "marks_all": "Tutte",
     "marks_unverified": "Questo disegno non è verificato (licenza o provenienza).",
     "marks_needs_number": "Richiede un numero di registrazione accanto.",
-    "marks_title": "Marcature di prodotto"
+    "marks_title": "Marcature di prodotto",
+    "sheet_empty_cell": "Vuota"
   },
   "ja": {
     "section_documents": "文書",
@@ -597,7 +606,8 @@
     "marks_all": "すべて",
     "marks_unverified": "この図柄は未確認です（ライセンスまたは出所）。",
     "marks_needs_number": "横に登録番号を記載する必要があります。",
-    "marks_title": "製品マーク"
+    "marks_title": "製品マーク",
+    "sheet_empty_cell": "空白"
   },
   "ko": {
     "section_documents": "문서",
@@ -657,7 +667,8 @@
     "marks_all": "전체",
     "marks_unverified": "이 그림은 확인되지 않았습니다(라이선스 또는 출처).",
     "marks_needs_number": "옆에 등록 번호를 표기해야 합니다.",
-    "marks_title": "제품 마크"
+    "marks_title": "제품 마크",
+    "sheet_empty_cell": "비어 있음"
   },
   "ms": {
     "section_documents": "Dokumen",
@@ -717,7 +728,8 @@
     "marks_all": "Semua",
     "marks_unverified": "Lukisan ini belum disahkan (pelesenan atau asal usul).",
     "marks_needs_number": "Memerlukan nombor pendaftaran di sebelahnya.",
-    "marks_title": "Tanda produk"
+    "marks_title": "Tanda produk",
+    "sheet_empty_cell": "Kosong"
   },
   "pl": {
     "section_documents": "Dokumenty",
@@ -777,7 +789,8 @@
     "marks_all": "Wszystkie",
     "marks_unverified": "Ten rysunek nie został zweryfikowany (licencja lub pochodzenie).",
     "marks_needs_number": "Wymaga umieszczenia obok numeru rejestracyjnego.",
-    "marks_title": "Znaki na produkty"
+    "marks_title": "Znaki na produkty",
+    "sheet_empty_cell": "Pusta"
   },
   "pt": {
     "section_documents": "Documentos",
@@ -837,7 +850,8 @@
     "marks_all": "Todas",
     "marks_unverified": "Este desenho não foi verificado (licenciamento ou procedência).",
     "marks_needs_number": "Exige um número de registro ao lado.",
-    "marks_title": "Marcas de produto"
+    "marks_title": "Marcas de produto",
+    "sheet_empty_cell": "Vazia"
   },
   "ru": {
     "section_documents": "Документы",
@@ -897,7 +911,8 @@
     "marks_all": "Все",
     "marks_unverified": "Этот рисунок не проверен (лицензия или происхождение).",
     "marks_needs_number": "Рядом нужен регистрационный номер.",
-    "marks_title": "Знаки маркировки"
+    "marks_title": "Знаки маркировки",
+    "sheet_empty_cell": "Пусто"
   },
   "th": {
     "section_documents": "เอกสาร",
@@ -957,7 +972,8 @@
     "marks_all": "ทั้งหมด",
     "marks_unverified": "ภาพนี้ยังไม่ได้รับการตรวจสอบ (สัญญาอนุญาตหรือแหล่งที่มา)",
     "marks_needs_number": "ต้องมีหมายเลขทะเบียนกำกับไว้ข้างๆ",
-    "marks_title": "เครื่องหมายผลิตภัณฑ์"
+    "marks_title": "เครื่องหมายผลิตภัณฑ์",
+    "sheet_empty_cell": "ว่าง"
   },
   "tr": {
     "section_documents": "Belgeler",
@@ -1017,7 +1033,8 @@
     "marks_all": "Tümü",
     "marks_unverified": "Bu çizim doğrulanmamıştır (lisans veya kaynak).",
     "marks_needs_number": "Yanında bir kayıt numarası gerekir.",
-    "marks_title": "Ürün işaretleri"
+    "marks_title": "Ürün işaretleri",
+    "sheet_empty_cell": "Boş"
   },
   "vi": {
     "section_documents": "Tài liệu",
@@ -1077,7 +1094,8 @@
     "marks_all": "Tất cả",
     "marks_unverified": "Hình vẽ này chưa được xác minh (giấy phép hoặc nguồn gốc).",
     "marks_needs_number": "Cần ghi số đăng ký bên cạnh.",
-    "marks_title": "Dấu sản phẩm"
+    "marks_title": "Dấu sản phẩm",
+    "sheet_empty_cell": "Trống"
   },
   "zh-Hans": {
     "section_documents": "文档",
@@ -1137,7 +1155,8 @@
     "marks_all": "全部",
     "marks_unverified": "此图形未经核实（许可或来源）。",
     "marks_needs_number": "需在旁边标注注册编号。",
-    "marks_title": "产品标志"
+    "marks_title": "产品标志",
+    "sheet_empty_cell": "空白"
   },
   "zh-Hant": {
     "section_documents": "文件",
@@ -1197,6 +1216,7 @@
     "marks_all": "全部",
     "marks_unverified": "此圖形未經查證（授權或來源）。",
     "marks_needs_number": "需在旁邊標示登記編號。",
-    "marks_title": "產品標誌"
+    "marks_title": "產品標誌",
+    "sheet_empty_cell": "空白"
   }
 }

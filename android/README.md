@@ -25,7 +25,7 @@ medium widths show the rail with list → file navigation; phones show a bottom 
 Files are opened with the section's **Open file** button (`ACTION_OPEN_DOCUMENT`), from other apps ("Open with",
 `ACTION_VIEW`) or by sharing to OFF42 (`ACTION_SEND`). Results are saved with the system save dialog
 (`ACTION_CREATE_DOCUMENT`) or shared through a `FileProvider` limited to the app's `cache/shared` folder. Engine calls
-run on `Dispatchers.Default`; open files and pending saves live in a `ViewModel`, so rotation keeps them.
+run on `Dispatchers.Default`. Each open file and its undo or redo step have a private, backup-excluded working copy. Android restores these copies when returning to the same task after process death. Closing a file removes its working copy. Before showing the save dialog, the app stages the output in private, backup-excluded storage so the selected destination can still be written after process recreation. Each shared attachment has its own temporary URI.
 
 The theme follows the system light/dark setting (brand colours from `web/public/favicon.svg`); the
 adaptive launcher icon is the site's "42" mark, with a monochrome layer for themed icons.

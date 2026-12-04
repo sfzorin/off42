@@ -83,6 +83,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--convert"), CommandLine.argume
     case "xml": data = try SpreadsheetML.write(wb)
     case "ods": data = try SpreadsheetFile.writePackage(wb, ods: true)
     case "csv": data = try SheetExport.csv(wb.sheets[0], delimiter: ",", bom: true, date1904: wb.date1904)
+    case "tsv": data = try XLSX.writeCSV(wb.sheets[0], delimiter: "\t", date1904: wb.date1904)
     default: data = try SpreadsheetFile.writePackage(wb, ods: false)
     }
     try data.write(to: out)

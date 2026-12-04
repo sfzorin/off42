@@ -5,7 +5,7 @@ use crate::files::{FileDialog, Outcome, Purpose};
 use crate::icons::{self, Icon, Icons};
 use crate::scene::{self, SceneTextures};
 use crate::theme::{self, AppInfo, Palette};
-use crate::{open_blocking, run_file_action, save_as, table_rows, REDO, UNDO};
+use crate::{existing_identity, open_document, run_file_action, save_to_version, table_rows, REDO, UNDO};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Frame, Key, Layout, Margin, Modifiers,
     Pos2, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
@@ -13,6 +13,11 @@ use eframe::egui::{
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use suite42_app::{localization, recents, App, DialogRequest, DialogResult};
+use suite42_core::session::FileIdentity;
+
+#[cfg(all(test, feature = "kittest"))]
+#[path = "rejected_edit_tests.rs"]
+mod rejected_edit_tests;
 
 fn tr(source: &str) -> String {
     localization::text(source)
@@ -61,6 +66,12 @@ enum Dialog {
     FontPack { status: String },
 }
 
+enum DocumentAction {
+    New,
+    Open(PathBuf),
+    Close,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Text,
@@ -84,6 +95,8 @@ pub struct Host {
     pub(crate) app: Box<dyn App>,
     pub(crate) info: AppInfo,
     pub(crate) path: Option<PathBuf>,
+    opened_version: Option<FileIdentity>,
+    save_conflict: bool,
     pub(crate) home: bool,
     pub(crate) text: String,
     pub(crate) text_edited: bool,
@@ -99,6 +112,8 @@ pub struct Host {
     input: Option<InputForm>,
     dialog: Option<Dialog>,
     files: Option<FileDialog>,
+    pending_document: Option<DocumentAction>,
+    close_approved: bool,
     /// Page/grid/image magnification; `None` fits images and slides to the window.
     zoom: Option<f32>,
     drawer: bool,
@@ -138,6 +153,8 @@ impl Host {
             app,
             info,
             path: None,
+            opened_version: None,
+            save_conflict: false,
             home: file.is_none() && !starts_in_canvas,
             text: String::new(),
             text_edited: false,
@@ -153,6 +170,8 @@ impl Host {
             input: None,
             dialog: None,
             files: None,
+            pending_document: None,
+            close_approved: false,
             zoom: None,
             drawer: false,
             language: false,
@@ -174,7 +193,7 @@ impl Host {
     }
 
     fn default_zoom(&self) -> Option<f32> {
-        if self.app.image().is_some() || self.app.canvas_scene().is_some() {
+        if self.app.has_image() || self.app.canvas_scene().is_some() {
             None
         } else {
             Some(1.0)
@@ -189,21 +208,33 @@ impl Host {
 
     fn report(&mut self, result: Result<(), String>, done: impl Into<String>) {
         match result {
-            Ok(()) => self.notify(done),
-            Err(e) => self.snack = Some(Snack { text: e, error: true, at: Instant::now() }),
+            Ok(()) => {
+                self.notify(done);
+                self.reload();
+            }
+            Err(e) => {
+                self.snack = Some(Snack { text: e, error: true, at: Instant::now() });
+                self.refresh();
+            }
         }
-        self.reload();
     }
 
     fn reload(&mut self) {
-        self.text = suite42_app::from_native_text(&self.app.text());
         self.text_edited = false;
         self.edited_at = None;
+        self.document_body.take_edit();
+        self.refresh();
+    }
+
+    fn refresh(&mut self) {
+        if !self.text_edited {
+            self.text = suite42_app::from_native_text(&self.app.text());
+        }
+        self.document_body.invalidate_pictures();
         self.image_stamp += 1;
         self.texture = None;
         self.pdf_page = None;
         self.pdf_thumbnails.clear();
-        self.document_body = Default::default();
     }
 
     pub(crate) fn snack_text(&self) -> Option<String> {
@@ -211,22 +242,27 @@ impl Host {
     }
 
     /// Hand typed text to the model before any command, save or selection change. A model
-    /// that refuses the edit (for example a rich document) keeps its text and the page reverts.
-    pub(crate) fn commit_text(&mut self) {
+    /// that refuses the edit leaves the draft available for correction in the editor.
+    #[must_use = "a rejected draft must stay in the current editor"]
+    pub(crate) fn commit_text(&mut self) -> bool {
         if let Some((id, text)) = self.document_body.take_edit() {
             if let Err(error) = self.app.edit_paragraph(id, &text) {
                 self.snack = Some(Snack { text: error, error: true, at: Instant::now() });
+                self.document_body.restore_edit(id, text);
+                return false;
             }
         }
         if !self.text_edited {
-            return;
+            return true;
         }
         self.text_edited = false;
         self.edited_at = None;
         if let Err(e) = self.app.edit(suite42_app::to_native_text(&self.text)) {
             self.snack = Some(Snack { text: e, error: true, at: Instant::now() });
-            self.text = suite42_app::from_native_text(&self.app.text());
+            self.text_edited = true;
+            return false;
         }
+        true
     }
 
     fn kind(&self) -> Kind {
@@ -234,7 +270,7 @@ impl Host {
             Kind::Canvas
         } else if self.app.table().is_some() || self.app.sparse_table().is_some() {
             Kind::Table
-        } else if self.app.image().is_some() {
+        } else if self.app.has_image() {
             Kind::Image
         } else if self.app.canvas_scene().is_some() {
             Kind::Slides
@@ -244,12 +280,39 @@ impl Host {
     }
 
     fn open_path(&mut self, path: &Path) {
-        self.commit_text();
+        self.request_document_action(DocumentAction::Open(path.to_owned()));
+    }
+
+    fn request_document_action(&mut self, action: DocumentAction) {
+        if self.pending_document.is_some() {
+            return;
+        }
+        let adds_pages = matches!(&action, DocumentAction::Open(path) if self.app.opens_as_import(path));
+        let accepted = self.commit_text();
+        if !adds_pages && (!accepted || self.app.dirty()) {
+            self.pending_document = Some(action);
+        } else if accepted {
+            self.perform_document_action(action);
+        }
+    }
+
+    fn perform_document_action(&mut self, action: DocumentAction) {
+        match action {
+            DocumentAction::New => self.create_blank(),
+            DocumentAction::Open(path) => self.open_document(&path),
+            DocumentAction::Close => self.close_approved = true,
+        }
+    }
+
+    fn open_document(&mut self, path: &Path) {
         let import = self.app.opens_as_import(path);
-        let result = open_blocking(self.app.as_mut(), path);
+        let result = open_document(self.app.as_mut(), path, true);
+        if let Ok(Some(identity)) = &result {
+            self.opened_version = Some(identity.clone());
+        }
         let ok = result.is_ok();
         let name = display_name(path);
-        self.report(result, format!("{} {name}", tr("Opened")));
+        self.report(result.map(|_| ()), format!("{} {name}", tr("Opened")));
         if ok {
             self.home = false;
             if !import {
@@ -273,24 +336,36 @@ impl Host {
         self.recent = recents::load(self.app.name());
     }
 
-    fn save_to(&mut self, path: &Path) {
-        self.commit_text();
-        let result = save_as(self.app.as_mut(), path);
-        let ok = result.is_ok();
-        self.report(result, format!("{} {}", tr("Saved"), display_name(path)));
-        if ok {
-            let native = ext_of(path) == self.app.extension().to_ascii_lowercase()
-                || self.app.save_formats().iter().any(|f| f.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext_of(path))));
-            if native {
-                self.path = Some(path.to_path_buf());
+    fn save_to(&mut self, path: &Path, expected: Option<&FileIdentity>) {
+        let next = self.pending_document.take();
+        if !self.commit_text() {
+            return;
+        }
+        let current = self.path.as_deref().is_some_and(|source| source == path ||
+            source.canonicalize().ok().zip(path.canonicalize().ok()).is_some_and(|(a, b)| a == b));
+        let identity = match save_to_version(self.app.as_mut(), path, expected, current) {
+            Ok(identity) => identity,
+            Err(error) => {
+                self.report(Err(error), String::new());
+                return;
             }
-            self.remember(path);
+        };
+        let native = identity.is_some();
+        if native {
+            self.path = Some(path.to_path_buf());
+            self.opened_version = identity;
+        }
+        self.report(Ok(()), format!("{} {}", tr("Saved"), display_name(path)));
+        self.remember(path);
+        if let Some(action) = next.filter(|_| native && !self.app.dirty()) {
+            self.perform_document_action(action);
         }
     }
 
     /// Save in place when the current file has a writable format, otherwise ask for a name.
     fn save(&mut self) {
         if !self.app.can_save() {
+            self.pending_document = None;
             self.notify(tr("This document cannot be saved"));
             return;
         }
@@ -300,7 +375,16 @@ impl Host {
                 || self.app.save_formats().iter().any(|f| f.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)))
         });
         match in_place {
-            Some(path) => self.save_to(&path),
+            Some(path) => match existing_identity(&path) {
+                Ok(version) if version.is_some() && version == self.opened_version => {
+                    self.save_to(&path, version.as_ref());
+                }
+                Ok(_) => self.save_conflict = true,
+                Err(error) => {
+                    self.pending_document = None;
+                    self.report(Err(error), String::new());
+                }
+            },
             None => {
                 let ext = self.default_save_extension();
                 self.choose_save(ext);
@@ -333,15 +417,23 @@ impl Host {
     }
 
     fn choose_open(&mut self) {
-        let mut extensions: Vec<String> = vec![self.app.extension().to_ascii_lowercase()];
-        for f in self.app.open_formats() {
-            extensions.extend(f.extensions.iter().map(|e| e.to_ascii_lowercase()));
-        }
-        extensions.dedup();
+        let extensions = pattern_extensions(&self.app.open_filter()).map(|mut extensions| {
+            extensions.push(self.app.extension().to_ascii_lowercase());
+            for format in self.app.open_formats() {
+                extensions.extend(format.extensions.iter().map(|e| e.to_ascii_lowercase()));
+            }
+            extensions.sort_unstable();
+            extensions.dedup();
+            extensions
+        }).unwrap_or_default();
         self.files = Some(FileDialog::new(Purpose::Open, tr("Open"), self.start_dir().as_deref(), String::new(), extensions));
     }
 
     fn choose_save(&mut self, ext: String) {
+        if !self.commit_text() {
+            self.pending_document = None;
+            return;
+        }
         let name = format!("{}.{ext}", self.stem());
         self.files = Some(FileDialog::new(
             Purpose::SaveAs,
@@ -368,24 +460,23 @@ impl Host {
         let extensions = if action.save {
             vec![ext]
         } else {
-            action
-                .pattern
-                .split(';')
-                .filter_map(|p| p.trim().strip_prefix("*."))
-                .map(str::to_ascii_lowercase)
-                .collect()
+            pattern_extensions(action.pattern).unwrap_or_default()
         };
-        self.files = Some(FileDialog::new(
+        let mut dialog = FileDialog::new(
             Purpose::Action { id, save: action.save, values },
             clean(action.title),
             self.start_dir().as_deref(),
             name,
             extensions,
-        ));
+        );
+        dialog.filename_prefix = action.save && self.app.file_action_uses_prefix(id);
+        self.files = Some(dialog);
     }
 
     fn file_action(&mut self, id: u16) {
-        self.commit_text();
+        if !self.commit_text() {
+            return;
+        }
         if let Some(request) = self.app.file_input_request(id) {
             self.input = Some(InputForm {
                 id,
@@ -401,27 +492,37 @@ impl Host {
         }
     }
 
-    fn file_chosen(&mut self, purpose: Purpose, path: PathBuf) {
+    fn file_chosen(&mut self, purpose: Purpose, path: PathBuf, expected: Option<&FileIdentity>) -> Option<String> {
         match purpose {
             Purpose::Open => self.open_path(&path),
-            Purpose::SaveAs => self.save_to(&path),
-            Purpose::Action { id, values, .. } => {
-                self.commit_text();
+            Purpose::SaveAs => self.save_to(&path, expected),
+            Purpose::Action { id, save, values } => {
+                if !self.commit_text() {
+                    return None;
+                }
                 let result = match values {
                     Some(values) => self.app.file_action_with_input(id, &path, &values),
                     None => run_file_action(self.app.as_mut(), id, &path),
                 };
+                if save {
+                    if let Err(error) = result { return Some(error); }
+                }
                 self.report(result, format!("{} {}", tr("Done:"), display_name(&path)));
                 self.home = false;
             }
         }
+        None
     }
 
     fn new_document(&mut self) {
-        self.commit_text();
+        self.request_document_action(DocumentAction::New);
+    }
+
+    fn create_blank(&mut self) {
         let result = self.app.new_document();
         if result.is_ok() {
             self.path = None;
+            self.opened_version = None;
             self.home = false;
             self.zoom = self.default_zoom();
         }
@@ -465,7 +566,9 @@ impl Host {
     }
 
     pub(crate) fn command(&mut self, ctx: &egui::Context, id: u16) {
-        self.commit_text();
+        if !self.commit_text() {
+            return;
+        }
         if let Some(request) = self.app.clipboard_request(id) {
             match request {
                 suite42_app::ClipboardRequest::WriteText(text)
@@ -583,6 +686,9 @@ impl Host {
         if self.app.supports_new() && pressed(Modifiers::COMMAND, Key::N) {
             self.new_document();
         }
+        if pressed(Modifiers::COMMAND, Key::Q) {
+            self.request_document_action(DocumentAction::Close);
+        }
         if typing || self.home {
             return;
         }
@@ -610,7 +716,7 @@ impl Host {
         }
         self.icons.load(&ctx);
         if self.app.poll_background() {
-            self.reload();
+            self.refresh();
         }
         if let Some(path) = self.app.take_pending_open() {
             self.open_path(&path);
@@ -625,10 +731,19 @@ impl Host {
             }
         }
         if self.text_edited && self.edited_at.is_some_and(|t| t.elapsed() > Duration::from_millis(900)) {
-            self.commit_text();
+            let _ = self.commit_text(); // The idle editor stays available on rejection.
         }
         ctx.request_repaint_after(Duration::from_millis(self.app.background_poll_ms().max(50) as u64));
-        if self.files.is_none() && self.input.is_none() && self.dialog.is_none() {
+        let modal_open = self.files.is_some() || self.input.is_some() || self.dialog.is_some() || self.pending_document.is_some() || self.save_conflict;
+        if ctx.input(|i| i.viewport().close_requested()) && !self.close_approved {
+            if !modal_open {
+                self.request_document_action(DocumentAction::Close);
+            }
+            if !self.close_approved {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+        }
+        if !modal_open && self.pending_document.is_none() && !self.close_approved {
             self.handle_shortcuts(&ctx);
         }
         let p = theme::palette(&ctx);
@@ -638,6 +753,9 @@ impl Host {
             self.document_ui(root, &p);
         }
         self.overlays(&ctx, &p);
+        if self.close_approved {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.scenes.end_frame();
     }
 
@@ -1064,8 +1182,7 @@ impl Host {
                             ui.painter().circle_filled(rect.center(), 20.0, p.hover);
                         }
                         icons::paint_logo(ui.painter(), rect.shrink(6.0), self.info.logo, self.info.accent);
-                        if home.on_hover_text(tr("Home")).clicked() {
-                            self.commit_text();
+                        if home.on_hover_text(tr("Home")).clicked() && self.commit_text() {
                             self.home = true;
                             if self.persist {
                                 self.recent = recents::load(self.app.name());
@@ -1144,7 +1261,7 @@ impl Host {
 
     /// The human save state shown in the title row; app status details never go here.
     pub(crate) fn save_state(&self) -> String {
-        if self.app.dirty() || self.text_edited {
+        if self.app.dirty() || self.text_edited || self.document_body.modified() {
             tr("Edited")
         } else if self.path.is_some() {
             tr("Saved on this computer")
@@ -1320,7 +1437,7 @@ impl Host {
         }
         Self::separator(ui, p, false);
         if self.menu_item(ui, Some(Icon::Close), &tr("Close"), Some("Ctrl+Q"), true, false).clicked() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            self.request_document_action(DocumentAction::Close);
             ui.close();
         }
     }
@@ -1569,25 +1686,26 @@ impl Host {
             });
             ui.add_space(32.0);
         });
-        if self.document_body.commit_requested() { self.commit_text(); }
         if changed {
             self.text_edited = true;
             self.edited_at = Some(Instant::now());
         }
-        if lost {
-            self.commit_text();
+        if lost || self.document_body.commit_requested() {
+            let _ = self.commit_text(); // Keep the editor and any rejected draft on screen.
         }
     }
 
     fn image_canvas(&mut self, ui: &mut Ui, p: &Palette) {
         let ctx = ui.ctx().clone();
-        if let Some((w, h, pixels)) = self.app.image() {
-            if self.texture.is_none() && pixels.len() == (w as usize) * (h as usize) * 4 {
-                let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
-                self.texture = Some(ctx.load_texture(format!("doc-{}", self.image_stamp), image, Default::default()));
+        if self.texture.is_none() {
+            let Some((w, h, pixels)) = self.app.image() else { return };
+            if pixels.len() != (w as usize) * (h as usize) * 4 {
+                return;
             }
+            let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
+            self.texture = Some(ctx.load_texture(format!("doc-{}", self.image_stamp), image, Default::default()));
         }
-        let Some(texture) = self.texture.clone() else { return };
+        let Some(texture) = self.texture.as_ref() else { return };
         let size = texture.size_vec2();
         let area = ui.available_size() - Vec2::splat(48.0);
         let scale = match self.zoom {
@@ -1704,8 +1822,7 @@ impl Host {
             self.text_edited = true;
             self.edited_at = Some(Instant::now());
         }
-        if lost {
-            self.commit_text();
+        if lost && self.commit_text() {
             self.reload();
         }
     }
@@ -1760,7 +1877,7 @@ impl Host {
         root.painter().vline(r.right(), r.y_range(), Stroke::new(1.0, p.line));
         Self::landmark(root, r, Role::List, "Slides");
         if let Some(i) = clicked {
-            self.commit_text();
+            if !self.commit_text() { return; }
             self.app.select(i);
             self.reload();
         }
@@ -1824,6 +1941,7 @@ impl Host {
         root.painter().vline(r.right(), r.y_range(), Stroke::new(1.0, p.line));
         Self::landmark(root, r, Role::List, "Pages");
         if let Some(i) = clicked {
+            if !self.commit_text() { return; }
             self.app.select(i);
             let thumbnails = std::mem::take(&mut self.pdf_thumbnails);
             self.reload();
@@ -1861,7 +1979,7 @@ impl Host {
         root.painter().vline(r.right(), r.y_range(), Stroke::new(1.0, p.line));
         Self::landmark(root, r, Role::List, "Side list");
         if let Some(i) = clicked {
-            self.commit_text();
+            if !self.commit_text() { return; }
             self.app.select(i);
             self.reload();
         }
@@ -1907,13 +2025,8 @@ impl Host {
                         commit = true;
                     }
                 });
-                if commit && self.text_edited {
-                    self.text_edited = false;
-                    let result = self.app.edit(suite42_app::to_native_text(&self.text));
-                    match result {
-                        Ok(()) => self.reload(),
-                        Err(e) => self.report(Err(e), ""),
-                    }
+                if commit && self.text_edited && self.commit_text() {
+                    self.reload();
                 }
             });
     }
@@ -1938,7 +2051,7 @@ impl Host {
         };
         let custom = self.app.uses_custom_grid();
         let widths: Vec<f32> = (0..cols)
-            .map(|c| if custom { f32::from(self.app.grid_column_width(c)).max(24.0) } else { 100.0 } * zoom)
+            .map(|c| if custom { f32::from(self.app.grid_column_width(c)) } else { 100.0 } * zoom)
             .collect();
         let row_h = 24.0 * zoom;
         let head_w = 46.0;
@@ -1962,12 +2075,12 @@ impl Host {
                 x += w;
             }
             xs.push(x);
-            let first_col = xs.iter().position(|x| *x + 200.0 * zoom >= viewport.min.x).unwrap_or(0).min(cols);
+            let first_col = xs[1..].partition_point(|right| *right <= viewport.min.x);
             let last_col = xs.iter().position(|x| *x > viewport.max.x).unwrap_or(cols).min(cols);
             let in_range = |r: usize, c: usize| range.is_some_and(|g| r >= g.top && r <= g.bottom && c >= g.left && c <= g.right);
             for r in first_row..last_row {
                 let y = origin.y + row_h * (r + 1) as f32;
-                for c in first_col..last_col {
+                for c in (first_col..last_col).filter(|&c| widths[c] > 0.0) {
                     let cell_rect = Rect::from_min_max(Pos2::new(origin.x + xs[c], y), Pos2::new(origin.x + xs[c + 1], y + row_h));
                     if in_range(r, c) && range.is_some_and(|g| g.top != g.bottom || g.left != g.right) {
                         painter.rect_filled(cell_rect, 0.0, p.select_soft.gamma_multiply(0.6));
@@ -1989,7 +2102,7 @@ impl Host {
             }
             // Column headers, row headers and corner stay visible while scrolling.
             let top = viewport.min.y.max(0.0) + origin.y;
-            for c in first_col..last_col {
+            for c in (first_col..last_col).filter(|&c| widths[c] > 0.0) {
                 let head = Rect::from_min_max(Pos2::new(origin.x + xs[c], top), Pos2::new(origin.x + xs[c + 1], top + row_h));
                 let on = selected.is_some_and(|(_, sc)| sc == c) || in_range(usize::MAX, c) && false;
                 painter.rect_filled(head, 0.0, if on { p.select_soft } else { p.grid_head });
@@ -2017,7 +2130,7 @@ impl Host {
             painter.vline(corner.right(), corner.y_range(), line);
             painter.hline(corner.x_range(), corner.bottom(), line);
             // Focused cell.
-            if let Some((r, c)) = selected.filter(|(r, c)| *r < rows && *c < cols) {
+            if let Some((r, c)) = selected.filter(|(r, c)| *r < rows && *c < cols && widths[*c] > 0.0) {
                 let y = origin.y + row_h * (r + 1) as f32;
                 let focus = Rect::from_min_max(Pos2::new(origin.x + xs[c], y), Pos2::new(origin.x + xs[c + 1], y + row_h));
                 if focus.top() >= top + row_h - 1.0 && focus.left() >= left + head_w - 1.0 {
@@ -2040,7 +2153,7 @@ impl Host {
         });
         Self::landmark(ui, area.inner_rect, Role::Grid, "Cells");
         if let Some((r, c, shift)) = click {
-            self.commit_text();
+            if !self.commit_text() { return; }
             match (shift, selected) {
                 (true, Some((sr, sc))) => self.app.select_grid_range_with_focus(
                     suite42_app::GridRange { top: sr.min(r), left: sc.min(c), bottom: sr.max(r), right: sc.max(c) },
@@ -2055,7 +2168,7 @@ impl Host {
     fn sheet_tabs(&mut self, root: &mut Ui, p: &Palette) {
         let sheets = self.app.grid_sheets();
         let add = self.app_commands().into_iter().find(|c| c.2.replace('&', "").eq_ignore_ascii_case("Add sheet")).map(|c| c.1);
-        let sum = self.selection_sum();
+        let status = self.app.status();
         let ctx = root.ctx().clone();
         let mut select = None;
         let panel = egui::Panel::bottom("sheets")
@@ -2109,49 +2222,23 @@ impl Host {
                             }
                         }
                     }
-                    if let Some(sum) = &sum {
+                    if !status.is_empty() {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_space(8.0);
                             let chip = Frame::new().stroke(Stroke::new(1.0, p.separator)).corner_radius(4).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
-                                ui.label(RichText::new(sum).size(13.0).color(p.icon));
+                                ui.label(RichText::new(&status).size(13.0).color(p.icon));
                             });
-                            Self::landmark(ui, chip.response.rect, Role::Status, "Selection sum");
+                            Self::landmark(ui, chip.response.rect, Role::Status, "Workbook status");
                         });
                     }
                 });
             });
         Self::landmark(root, panel.response.rect, Role::TabList, "Sheets");
         if let Some(i) = select {
-            self.commit_text();
+            if !self.commit_text() { return; }
             self.app.select_grid_sheet(i);
             self.reload();
         }
-    }
-
-    /// "Sum: …" for a selected range with at least two numeric cells.
-    fn selection_sum(&self) -> Option<String> {
-        let range = self.app.grid_selection()?;
-        if range.top == range.bottom && range.left == range.right {
-            return None;
-        }
-        let sparse = self.app.sparse_table();
-        let dense = if sparse.is_none() { self.app.table() } else { None };
-        let mut sum = 0.0;
-        let mut count = 0;
-        for r in range.top..=range.bottom.min(range.top + 10_000) {
-            for c in range.left..=range.right.min(range.left + 500) {
-                let v = match (&sparse, &dense) {
-                    (Some(s), _) if r < s.len() && c < s.columns() => s.cell(r, c).to_string(),
-                    (None, Some(d)) => d.get(r).and_then(|row| row.get(c)).cloned().unwrap_or_default(),
-                    _ => String::new(),
-                };
-                if let Ok(n) = v.trim().replace([' ', '\u{a0}'], "").parse::<f64>() {
-                    sum += n;
-                    count += 1;
-                }
-            }
-        }
-        (count >= 2).then(|| format!("{}: {}", tr("Sum"), format_number(sum)))
     }
 
     // ----- overlays -------------------------------------------------------------------
@@ -2188,8 +2275,58 @@ impl Host {
         if let Some(mut dialog) = self.files.take() {
             match dialog.show(ctx, &self.icons, p) {
                 Outcome::None => self.files = Some(dialog),
-                Outcome::Cancel => {}
-                Outcome::Chosen(path) => self.file_chosen(dialog.purpose.clone(), path),
+                Outcome::Cancel => self.pending_document = None,
+                Outcome::Chosen(path, expected) => {
+                    if let Some(error) = self.file_chosen(dialog.purpose.clone(), path, expected.as_ref()) {
+                        dialog.error = Some(error);
+                        self.files = Some(dialog);
+                    }
+                }
+            }
+        } else if self.save_conflict {
+            let modal = egui::Modal::new(egui::Id::unique("off42-file-changed")).show(ctx, |ui| {
+                ui.label(tr("The file has changed on disk."));
+                if let Some(path) = &self.path { ui.label(path.display().to_string()); }
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Cancel")).clicked() {
+                        self.save_conflict = false;
+                        self.pending_document = None;
+                    }
+                    if primary_button(ui, &tr("Save Copy…"), p).clicked() {
+                        self.save_conflict = false;
+                        let ext = self.default_save_extension();
+                        let name = format!("{} ({}).{ext}", self.stem(), tr("Copy"));
+                        self.choose_save(ext);
+                        if let Some(dialog) = &mut self.files { dialog.name = name; }
+                    }
+                });
+            });
+            if modal.should_close() && self.save_conflict {
+                self.save_conflict = false;
+                self.pending_document = None;
+            }
+        } else if self.pending_document.is_some() {
+            let modal = egui::Modal::new(egui::Id::unique("off42-unsaved")).show(ctx, |ui| {
+                let name = self.path.as_deref().map(display_name).unwrap_or_else(|| tr("Untitled"));
+                let question = tr("Save changes to “%@”?").replace("%@", &name);
+                ui.label(RichText::new(question).font(theme::semibold(18.0)));
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Cancel")).clicked() {
+                        self.pending_document = None;
+                    }
+                    if ui.button(tr("Don't Save")).clicked() {
+                        if let Some(action) = self.pending_document.take() {
+                            self.perform_document_action(action);
+                        }
+                    }
+                    if primary_button(ui, &tr("Save"), p).clicked() {
+                        self.save();
+                    }
+                });
+            });
+            if modal.should_close() && self.files.is_none() {
+                self.pending_document = None;
             }
         }
         if let Some(form) = self.input.take() {
@@ -2300,6 +2437,7 @@ impl Host {
             None => self.input = Some(form),
             Some(false) => {}
             Some(true) => {
+                if !self.commit_text() { return; }
                 let values: Vec<String> = form.fields.iter().map(|(_, v)| v.clone()).collect();
                 if form.file_action {
                     self.choose_file_action(form.id, Some(values));
@@ -2450,6 +2588,7 @@ impl Host {
             None => self.dialog = Some(dialog),
             Some(None) => {}
             Some(Some((id, result))) => {
+                if !self.commit_text() { return; }
                 let result = self.app.dialog_result(id, result);
                 self.report(result, tr("Done"));
             }
@@ -2483,6 +2622,26 @@ fn ext_of(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()
 }
 
+/// None means the chooser must list all files, including names without an extension.
+fn pattern_extensions(pattern: &str) -> Option<Vec<String>> {
+    let mut extensions = Vec::new();
+    for glob in pattern.split(';').map(str::trim) {
+        if matches!(glob, "*" | "*.*") { return None; }
+        if let Some(extension) = glob.strip_prefix("*.") {
+            extensions.push(extension.to_ascii_lowercase());
+        }
+    }
+    Some(extensions)
+}
+
+#[cfg(test)]
+#[test]
+fn wildcard_file_filters_include_extensionless_attachments() {
+    assert_eq!(pattern_extensions("*.*"), None);
+    assert_eq!(pattern_extensions("*.pdf; *"), None);
+    assert_eq!(pattern_extensions("*.png; *.JPEG"), Some(vec!["png".into(), "jpeg".into()]));
+}
+
 pub(crate) fn column_name(mut c: usize) -> String {
     let mut name = String::new();
     loop {
@@ -2493,14 +2652,6 @@ pub(crate) fn column_name(mut c: usize) -> String {
         c = c / 26 - 1;
     }
     name
-}
-
-fn format_number(n: f64) -> String {
-    if n.fract().abs() < 1e-9 && n.abs() < 1e15 {
-        format!("{}", n as i64)
-    } else {
-        format!("{:.2}", n)
-    }
 }
 
 fn format_size(bytes: u64) -> String {

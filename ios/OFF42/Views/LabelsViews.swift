@@ -105,51 +105,104 @@ func stockTitle(_ stock: LabelStock) -> String {
     "\(stock.name) — \(stock.columns)×\(stock.rows), \(NumberField.format(stock.width))×\(NumberField.format(stock.height)) mm"
 }
 
-/// A4 label sheets from `text | code | copies` lines on a built-in stock or a custom size.
+private struct LabelSheetInput: Equatable {
+    let stock: String
+    let width, height, gapX, gapY, first: Double
+    let code: String?
+    let lines: String
+
+    var valid: Bool {
+        !stock.isEmpty && first.isFinite && (1...Double(UInt32.max)).contains(first)
+            && first.rounded() == first
+            && (stock != customStock || (width > 0 && height > 0 && gapX >= 0 && gapY >= 0))
+    }
+}
+
+/// The current label job belongs to the session, including its rendered PDF.
+@MainActor
+@Observable
+final class LabelSheetDraft {
+    var stocks: [LabelStock] = []
+    var stockID: String?
+    var customWidth = 70.0
+    var customHeight = 37.0
+    var gapX = 0.0
+    var gapY = 0.0
+    var first = 1.0
+    var codeFormat: String? = "qr"
+    var lines = "Box 1 | BOX-1 | 3\nBox 2 | BOX-2\nShelf A"
+    fileprivate var generatedFor: LabelSheetInput?
+    var generation = UUID()
+    var pdf: Data?
+    var preview: UIImage?
+    var status = ""
+    var error: String?
+
+    var stock: LabelStock? { stocks.first { $0.id == stockID } ?? stocks.first }
+
+    fileprivate var input: LabelSheetInput {
+        LabelSheetInput(stock: stockID == customStock ? customStock : stock?.id ?? "",
+                        width: stockID == customStock ? customWidth : 0, height: stockID == customStock ? customHeight : 0,
+                        gapX: stockID == customStock ? gapX : 0, gapY: stockID == customStock ? gapY : 0,
+                        first: first, code: codeFormat, lines: lines)
+    }
+
+    fileprivate func make(_ snapshot: LabelSheetInput, token: UUID) async {
+        let labels = parseLabelLines(text: snapshot.lines)
+        let request = LabelSheetRequest(
+            stock: snapshot.stock, width: snapshot.width, height: snapshot.height, gapX: snapshot.gapX, gapY: snapshot.gapY,
+            firstSlot: UInt32(snapshot.first), codeFormat: snapshot.code, labels: labels)
+        do {
+            let (bytes, pages) = try await Engine.run { () -> (Data, UInt32) in
+                let bytes = try labelSheetPdf(request: request)
+                return (bytes, try pdfInfo(bytes: bytes).pages)
+            }
+            guard token == generation, snapshot == input else { return }
+            error = nil
+            generatedFor = snapshot
+            pdf = bytes
+            status = tr("labels_status", labels.reduce(0) { $0 + Int($1.copies) }, Int(pages))
+            preview = PDFDocument(data: bytes)?.page(at: 0)?.thumbnail(of: CGSize(width: 840, height: 1188), for: .mediaBox)
+        } catch {
+            guard token == generation, snapshot == input else { return }
+            generatedFor = snapshot
+            pdf = nil
+            preview = nil
+            self.error = error.engineMessage
+        }
+    }
+}
+
 struct LabelSheetView: View {
     @Environment(AppModel.self) private var model
-    @State private var stocks: [LabelStock] = []
-    @State private var stockID: String?
-    @State private var customWidth = 70.0
-    @State private var customHeight = 37.0
-    @State private var gapX = 0.0
-    @State private var gapY = 0.0
-    @State private var first = 1.0
-    @State private var codeFormat: String? = "qr"
-    @State private var lines = "Box 1 | BOX-1 | 3\nBox 2 | BOX-2\nShelf A"
-    @State private var pdf: Data?
-    @State private var preview: UIImage?
-    @State private var status = ""
-    @State private var error: String?
+    @Bindable var draft: LabelSheetDraft
     @FocusState private var editing: Bool
-
-    private var stock: LabelStock? { stocks.first { $0.id == stockID } ?? stocks.first }
 
     var body: some View {
         Form {
             Section {
                 NavigationLink {
-                    StockPicker(stocks: stocks, selection: $stockID)
+                    StockPicker(stocks: draft.stocks, selection: $draft.stockID)
                 } label: {
                     LabeledContent(tr("labels_stock")) {
-                        Text(stockID == customStock ? tr("labels_custom") : stock.map(stockTitle) ?? "…")
+                        Text(draft.stockID == customStock ? tr("labels_custom") : draft.stock.map(stockTitle) ?? "…")
                             .multilineTextAlignment(.trailing)
                     }
                 }
                 .accessibilityIdentifier("stock-picker")
-                if stockID == customStock {
-                    NumberField(title: tr("width_mm"), value: $customWidth)
-                    NumberField(title: tr("height_mm"), value: $customHeight)
-                    NumberField(title: tr("labels_gap_x"), value: $gapX)
-                    NumberField(title: tr("labels_gap_y"), value: $gapY)
+                if draft.stockID == customStock {
+                    NumberField(title: tr("width_mm"), value: $draft.customWidth, invalidateOnError: true)
+                    NumberField(title: tr("height_mm"), value: $draft.customHeight, invalidateOnError: true)
+                    NumberField(title: tr("labels_gap_x"), value: $draft.gapX, invalidateOnError: true)
+                    NumberField(title: tr("labels_gap_y"), value: $draft.gapY, invalidateOnError: true)
                 }
-                NumberField(title: tr("labels_first"), value: $first)
-                Picker(tr("labels_code"), selection: $codeFormat) {
+                NumberField(title: tr("labels_first"), value: $draft.first, invalidateOnError: true)
+                Picker(tr("labels_code"), selection: $draft.codeFormat) {
                     ForEach([nil] + codeFormats.map(Optional.some), id: \.self) { Text(codeFormatTitle($0)).tag($0) }
                 }
             }
             Section {
-                TextEditor(text: $lines)
+                TextEditor(text: $draft.lines)
                     .font(.body.monospaced())
                     .frame(minHeight: 120)
                     .focused($editing)
@@ -163,27 +216,31 @@ struct LabelSheetView: View {
             Section {
                 Button(tr("labels_make")) {
                     editing = false
-                    Task { await make() }
+                    let snapshot = draft.input
+                    let token = UUID()
+                    draft.generation = token
+                    Task { await draft.make(snapshot, token: token) }
                 }
+                .disabled(!draft.input.valid)
                 .accessibilityIdentifier("make-sheet")
-                if let error { ErrorText(text: error) }
+                if draft.generatedFor == draft.input, let message = draft.error { ErrorText(text: message) }
             }
-            if let pdf {
+            if draft.generatedFor == draft.input, let bytes = draft.pdf {
                 Section {
-                    Text(status).accessibilityIdentifier("sheet-status")
-                    if let preview {
-                        Image(uiImage: preview)
+                    Text(draft.status).accessibilityIdentifier("sheet-status")
+                    if let image = draft.preview {
+                        Image(uiImage: image)
                             .resizable()
                             .scaledToFit()
                             .frame(maxWidth: 420, maxHeight: 520)
                             .frame(maxWidth: .infinity)
                             .shadow(radius: 2)
-                            .accessibilityLabel(tr("pdf_page", 1, PDFDocument(data: pdf)?.pageCount ?? 1))
+                            .accessibilityLabel(tr("pdf_page", 1, PDFDocument(data: bytes)?.pageCount ?? 1))
                             .accessibilityIdentifier("sheet-preview")
                     }
-                    Button(tr("save_pdf")) { model.output(name: "labels.pdf", bytes: pdf) }
+                    Button(tr("save_pdf")) { model.output(name: "labels.pdf", bytes: bytes) }
                         .accessibilityIdentifier("sheet-save")
-                    ShareButton(name: "labels.pdf", bytes: pdf)
+                    ShareButton(name: "labels.pdf", bytes: bytes)
                 }
             }
         }
@@ -192,29 +249,7 @@ struct LabelSheetView: View {
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
         .task {
-            if stocks.isEmpty { stocks = (try? await Engine.run { try labelStocks() }) ?? [] }
-        }
-    }
-
-    private func make() async {
-        error = nil
-        let labels = parseLabelLines(text: lines)
-        let request = LabelSheetRequest(
-            stock: stockID == customStock ? customStock : stock?.id ?? "",
-            width: customWidth, height: customHeight, gapX: gapX, gapY: gapY,
-            firstSlot: UInt32(max(first, 0)), codeFormat: codeFormat, labels: labels)
-        do {
-            let (bytes, pages) = try await Engine.run { () -> (Data, UInt32) in
-                let bytes = try labelSheetPdf(request: request)
-                return (bytes, try pdfInfo(bytes: bytes).pages)
-            }
-            pdf = bytes
-            status = tr("labels_status", labels.reduce(0) { $0 + Int($1.copies) }, Int(pages))
-            preview = PDFDocument(data: bytes)?.page(at: 0)?.thumbnail(of: CGSize(width: 840, height: 1188), for: .mediaBox)
-        } catch {
-            pdf = nil
-            preview = nil
-            self.error = error.engineMessage
+            if draft.stocks.isEmpty { draft.stocks = (try? await Engine.run { try labelStocks() }) ?? [] }
         }
     }
 }

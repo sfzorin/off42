@@ -128,4 +128,5 @@
     <string name="marks_unverified">Ten rysunek nie został zweryfikowany (licencja lub pochodzenie).</string>
     <string name="marks_needs_number">Wymaga umieszczenia obok numeru rejestracyjnego.</string>
     <string name="marks_title">Znaki na produkty</string>
+    <string name="sheet_empty_cell">Pusta</string>
 </resources>

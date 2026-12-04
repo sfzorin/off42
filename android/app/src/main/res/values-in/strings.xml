@@ -128,4 +128,5 @@
     <string name="marks_unverified">Gambar ini belum diverifikasi (lisensi atau asal-usul).</string>
     <string name="marks_needs_number">Perlu nomor registrasi di sebelahnya.</string>
     <string name="marks_title">Tanda produk</string>
+    <string name="sheet_empty_cell">Kosong</string>
 </resources>

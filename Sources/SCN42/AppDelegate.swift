@@ -19,6 +19,7 @@ final class ScanDocumentController: NSDocumentController {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var shared: AppDelegate?
     private(set) var windows: [ScanWindowController] = []
+    private let quitReview = WindowQuitReview()
 
     private lazy var welcome = WelcomeWindowController(
         app: .scn, tagline: L("Scan documents, photos and receipts"),
@@ -87,19 +88,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if let active = windows.first(where: { $0.hasPendingWork }) {
+        return quitReview.decide(reply: sender.reply(toApplicationShouldTerminate:), ready: {
+            guard let active = self.windows.first(where: { $0.hasPendingWork }) else { return true }
             active.showWindow(nil)
             active.banner.show(.info, L("Wait for the current operation to finish."))
-            return .terminateCancel
+            return false
+        }, next: {
+            guard ProcessInfo.processInfo.environment["K42_SNAPSHOT"] == nil else { return nil }
+            return self.windows.first { $0.doc.isDirty && !$0.doc.isEmpty }
+        }) { (window: ScanWindowController, done) in
+            window.confirmLeaving(done)
         }
-        let dirty = windows.filter { $0.doc.isDirty && !$0.doc.isEmpty }
-        guard !dirty.isEmpty, ProcessInfo.processInfo.environment["K42_SNAPSHOT"] == nil else { return .terminateNow }
-        let alert = NSAlert()
-        alert.messageText = L("Quit without saving the scans?")
-        alert.informativeText = L("Unsaved scanned pages will be lost.")
-        alert.addButton(withTitle: L("Quit"))
-        alert.addButton(withTitle: L("Cancel"))
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {

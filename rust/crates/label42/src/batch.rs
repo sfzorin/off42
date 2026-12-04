@@ -38,6 +38,9 @@ pub struct Problem {
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub labels: usize,
+    /// First printed label for each data row in list mode. Filtered and zero-copy rows have no label.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub first_label_by_row: Vec<Option<usize>>,
     /// Sheets (A4 target) or roll labels.
     pub pages: usize,
     pub per_page: usize,
@@ -242,10 +245,18 @@ impl<'a> Painter<'a> {
 /// Every label checked: counts, pages and problems with their rows.
 pub fn check(doc: &LabelDocument) -> Result<Report, String> {
     let plan = plan(doc)?;
+    let mut first_label_by_row = if doc.batch.mode == Mode::List {
+        vec![None; doc.data.as_ref().map_or(0, |data| data.rows.len())]
+    } else {
+        Vec::new()
+    };
     let mut painter = Painter::new(doc);
     let mut problems: Vec<Problem> = plan.copy_problems.clone();
     let mut index: HashMap<(Option<usize>, String, ProblemKind), usize> = HashMap::new();
     for (label, inst) in plan.instances.iter().enumerate() {
+        if let Some(first) = inst.row.and_then(|row| first_label_by_row.get_mut(row)) {
+            first.get_or_insert(label);
+        }
         let p = painter.paint(inst);
         for issue in &painter.pictures[p].1 {
             let key = (inst.row, issue.element.clone(), issue.kind);
@@ -291,7 +302,7 @@ pub fn check(doc: &LabelDocument) -> Result<Report, String> {
     };
     let more = problems.len().saturating_sub(200);
     problems.truncate(200);
-    Ok(Report { labels: count, pages, per_page, skipped, free, problems, more_problems: more, stock: stock_info })
+    Ok(Report { labels: count, first_label_by_row, pages, per_page, skipped, free, problems, more_problems: more, stock: stock_info })
 }
 
 pub(crate) fn info(s: &Stock) -> StockInfo {

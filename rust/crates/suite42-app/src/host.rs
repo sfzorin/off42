@@ -260,6 +260,10 @@ pub trait App {
     fn file_actions(&self) -> &'static [FileAction] {
         &[]
     }
+    /// A batch uses the chosen stem to create numbered outputs; the chosen path is not itself written.
+    fn file_action_uses_prefix(&self, _id: u16) -> bool {
+        false
+    }
     fn supports_production(&self) -> bool {
         false
     }

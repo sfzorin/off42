@@ -128,4 +128,5 @@
     <string name="marks_unverified">هذا الرسم غير متحقَّق منه (الترخيص أو المصدر).</string>
     <string name="marks_needs_number">يتطلب رقم تسجيل بجانبه.</string>
     <string name="marks_title">علامات المنتجات</string>
+    <string name="sheet_empty_cell">فارغة</string>
 </resources>

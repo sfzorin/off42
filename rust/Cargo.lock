@@ -3391,6 +3391,7 @@ dependencies = [
 name = "off42-cli"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "doc42-core",
  "edit42",
  "image",
@@ -3399,6 +3400,7 @@ dependencies = [
  "lopdf",
  "marks42",
  "pdf42-core",
+ "png 0.18.1",
  "ppt42-core",
  "serde_json",
  "suite42-app",
@@ -3407,6 +3409,7 @@ dependencies = [
  "tempfile",
  "xls42-core",
  "zip 6.0.0",
+ "zune-jpeg 0.5.15",
 ]
 
 [[package]]
@@ -4702,10 +4705,13 @@ dependencies = [
  "edit42",
  "image",
  "img42-core",
+ "kamadak-exif",
  "label42",
  "lopdf",
  "marks42",
+ "moxcms",
  "pdf42-core",
+ "png 0.18.1",
  "ppt42-core",
  "scn42-core",
  "serde",
@@ -4717,6 +4723,7 @@ dependencies = [
  "unicode-segmentation",
  "xls42-core",
  "zip 6.0.0",
+ "zune-jpeg 0.5.15",
 ]
 
 [[package]]

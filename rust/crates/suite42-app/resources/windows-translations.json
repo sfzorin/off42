@@ -50,7 +50,13 @@
     "Read only": "Только чтение",
     "External source: structural edits limited": "Внешний источник: структурные изменения ограничены",
     "Chart preview": "Предпросмотр диаграммы",
-    "Opening… (Esc to cancel)": "Открытие… (Esc — отмена)"
+    "Opening… (Esc to cancel)": "Открытие… (Esc — отмена)",
+    "Folder": "Папка",
+    "Parent folder": "Родительская папка",
+    "Folder not found": "Папка не найдена",
+    "No matching files in this folder": "В этой папке нет подходящих файлов",
+    "Replace the existing file?": "Заменить существующий файл?",
+    "The file has changed on disk.": "Файл на диске изменился."
   },
   "zh-Hans": {
     "Symbol or Code": "符号或条码",
@@ -100,7 +106,13 @@
     "Read only": "只读",
     "External source: structural edits limited": "外部来源：结构编辑受限",
     "Chart preview": "图表预览",
-    "Opening… (Esc to cancel)": "正在打开…（按 Esc 取消）"
+    "Opening… (Esc to cancel)": "正在打开…（按 Esc 取消）",
+    "Folder": "文件夹",
+    "Parent folder": "上级文件夹",
+    "Folder not found": "找不到文件夹",
+    "No matching files in this folder": "此文件夹中没有匹配的文件",
+    "Replace the existing file?": "替换现有文件？",
+    "The file has changed on disk.": "磁盘上的文件已更改。"
   },
   "zh-Hant": {
     "Symbol or Code": "符號或條碼",
@@ -150,7 +162,13 @@
     "Read only": "唯讀",
     "External source: structural edits limited": "外部來源：結構編輯受限",
     "Chart preview": "圖表預覽",
-    "Opening… (Esc to cancel)": "正在開啟…（按 Esc 取消）"
+    "Opening… (Esc to cancel)": "正在開啟…（按 Esc 取消）",
+    "Folder": "資料夾",
+    "Parent folder": "上層資料夾",
+    "Folder not found": "找不到資料夾",
+    "No matching files in this folder": "此資料夾中沒有相符的檔案",
+    "Replace the existing file?": "要取代現有檔案嗎？",
+    "The file has changed on disk.": "磁碟上的檔案已變更。"
   },
   "es": {
     "Symbol or Code": "Símbolo o código",
@@ -200,7 +218,13 @@
     "Read only": "Solo lectura",
     "External source: structural edits limited": "Origen externo: ediciones estructurales limitadas",
     "Chart preview": "Vista previa del gráfico",
-    "Opening… (Esc to cancel)": "Abriendo… (Esc para cancelar)"
+    "Opening… (Esc to cancel)": "Abriendo… (Esc para cancelar)",
+    "Folder": "Carpeta",
+    "Parent folder": "Carpeta superior",
+    "Folder not found": "No se encontró la carpeta",
+    "No matching files in this folder": "No hay archivos coincidentes en esta carpeta",
+    "Replace the existing file?": "¿Reemplazar el archivo existente?",
+    "The file has changed on disk.": "El archivo ha cambiado en el disco."
   },
   "ar": {
     "Symbol or Code": "رمز أو باركود",
@@ -250,7 +274,13 @@
     "Read only": "للقراءة فقط",
     "External source: structural edits limited": "مصدر خارجي: التعديلات الهيكلية محدودة",
     "Chart preview": "معاينة المخطط",
-    "Opening… (Esc to cancel)": "جارٍ الفتح… (Esc للإلغاء)"
+    "Opening… (Esc to cancel)": "جارٍ الفتح… (Esc للإلغاء)",
+    "Folder": "المجلد",
+    "Parent folder": "المجلد الأعلى",
+    "Folder not found": "لم يتم العثور على المجلد",
+    "No matching files in this folder": "لا توجد ملفات مطابقة في هذا المجلد",
+    "Replace the existing file?": "هل تريد استبدال الملف الموجود؟",
+    "The file has changed on disk.": "تغيّر الملف على القرص."
   },
   "fr": {
     "Symbol or Code": "Symbole ou code",
@@ -300,7 +330,13 @@
     "Read only": "Lecture seule",
     "External source: structural edits limited": "Source externe : modifications structurelles limitées",
     "Chart preview": "Aperçu du graphique",
-    "Opening… (Esc to cancel)": "Ouverture… (Échap pour annuler)"
+    "Opening… (Esc to cancel)": "Ouverture… (Échap pour annuler)",
+    "Folder": "Dossier",
+    "Parent folder": "Dossier parent",
+    "Folder not found": "Dossier introuvable",
+    "No matching files in this folder": "Aucun fichier correspondant dans ce dossier",
+    "Replace the existing file?": "Remplacer le fichier existant ?",
+    "The file has changed on disk.": "Le fichier a été modifié sur le disque."
   },
   "pt": {
     "Symbol or Code": "Símbolo ou código",
@@ -350,7 +386,13 @@
     "Read only": "Somente leitura",
     "External source: structural edits limited": "Fonte externa: edições estruturais limitadas",
     "Chart preview": "Pré-visualização do gráfico",
-    "Opening… (Esc to cancel)": "Abrindo… (Esc para cancelar)"
+    "Opening… (Esc to cancel)": "Abrindo… (Esc para cancelar)",
+    "Folder": "Pasta",
+    "Parent folder": "Pasta superior",
+    "Folder not found": "Pasta não encontrada",
+    "No matching files in this folder": "Nenhum arquivo correspondente nesta pasta",
+    "Replace the existing file?": "Substituir o arquivo existente?",
+    "The file has changed on disk.": "O arquivo foi alterado no disco."
   },
   "id": {
     "Symbol or Code": "Simbol atau kode",
@@ -400,7 +442,13 @@
     "Read only": "Hanya baca",
     "External source: structural edits limited": "Sumber eksternal: pengeditan struktur dibatasi",
     "Chart preview": "Pratinjau bagan",
-    "Opening… (Esc to cancel)": "Membuka… (Esc untuk membatalkan)"
+    "Opening… (Esc to cancel)": "Membuka… (Esc untuk membatalkan)",
+    "Folder": "Folder",
+    "Parent folder": "Folder induk",
+    "Folder not found": "Folder tidak ditemukan",
+    "No matching files in this folder": "Tidak ada berkas yang cocok di folder ini",
+    "Replace the existing file?": "Ganti berkas yang sudah ada?",
+    "The file has changed on disk.": "Berkas di disk telah berubah."
   },
   "de": {
     "Symbol or Code": "Symbol oder Code",
@@ -450,7 +498,13 @@
     "Read only": "Schreibgeschützt",
     "External source: structural edits limited": "Externe Quelle: strukturelle Änderungen eingeschränkt",
     "Chart preview": "Diagrammvorschau",
-    "Opening… (Esc to cancel)": "Wird geöffnet… (Esc zum Abbrechen)"
+    "Opening… (Esc to cancel)": "Wird geöffnet… (Esc zum Abbrechen)",
+    "Folder": "Ordner",
+    "Parent folder": "Übergeordneter Ordner",
+    "Folder not found": "Ordner nicht gefunden",
+    "No matching files in this folder": "Keine passenden Dateien in diesem Ordner",
+    "Replace the existing file?": "Vorhandene Datei ersetzen?",
+    "The file has changed on disk.": "Die Datei auf dem Datenträger wurde geändert."
   },
   "ja": {
     "Symbol or Code": "記号またはコード",
@@ -500,7 +554,13 @@
     "Read only": "読み取り専用",
     "External source: structural edits limited": "外部ソース：構造の編集は制限されています",
     "Chart preview": "グラフのプレビュー",
-    "Opening… (Esc to cancel)": "開いています…（Esc でキャンセル）"
+    "Opening… (Esc to cancel)": "開いています…（Esc でキャンセル）",
+    "Folder": "フォルダー",
+    "Parent folder": "親フォルダー",
+    "Folder not found": "フォルダーが見つかりません",
+    "No matching files in this folder": "このフォルダーに一致するファイルはありません",
+    "Replace the existing file?": "既存のファイルを置き換えますか？",
+    "The file has changed on disk.": "ディスク上のファイルが変更されました。"
   },
   "vi": {
     "Symbol or Code": "Ký hiệu hoặc mã",
@@ -550,7 +610,13 @@
     "Read only": "Chỉ đọc",
     "External source: structural edits limited": "Nguồn bên ngoài: hạn chế chỉnh sửa cấu trúc",
     "Chart preview": "Xem trước biểu đồ",
-    "Opening… (Esc to cancel)": "Đang mở… (Esc để hủy)"
+    "Opening… (Esc to cancel)": "Đang mở… (Esc để hủy)",
+    "Folder": "Thư mục",
+    "Parent folder": "Thư mục cha",
+    "Folder not found": "Không tìm thấy thư mục",
+    "No matching files in this folder": "Không có tệp phù hợp trong thư mục này",
+    "Replace the existing file?": "Thay thế tệp hiện có?",
+    "The file has changed on disk.": "Tệp trên đĩa đã thay đổi."
   },
   "tr": {
     "Symbol or Code": "Sembol veya kod",
@@ -603,7 +669,13 @@
     "Read only": "Salt okunur",
     "External source: structural edits limited": "Dış kaynak: yapısal düzenlemeler sınırlı",
     "Chart preview": "Grafik önizlemesi",
-    "Opening… (Esc to cancel)": "Açılıyor… (İptal için Esc)"
+    "Opening… (Esc to cancel)": "Açılıyor… (İptal için Esc)",
+    "Folder": "Klasör",
+    "Parent folder": "Üst klasör",
+    "Folder not found": "Klasör bulunamadı",
+    "No matching files in this folder": "Bu klasörde eşleşen dosya yok",
+    "Replace the existing file?": "Mevcut dosya değiştirilsin mi?",
+    "The file has changed on disk.": "Diskteki dosya değişti."
   },
   "fil": {
     "Symbol or Code": "Simbolo o code",
@@ -653,7 +725,13 @@
     "Read only": "Basahin lamang",
     "External source: structural edits limited": "Panlabas na source: limitado ang mga pagbabago sa istruktura",
     "Chart preview": "Preview ng chart",
-    "Opening… (Esc to cancel)": "Binubuksan… (Esc para kanselahin)"
+    "Opening… (Esc to cancel)": "Binubuksan… (Esc para kanselahin)",
+    "Folder": "Folder",
+    "Parent folder": "Folder sa itaas",
+    "Folder not found": "Hindi nakita ang folder",
+    "No matching files in this folder": "Walang katugmang file sa folder na ito",
+    "Replace the existing file?": "Palitan ang kasalukuyang file?",
+    "The file has changed on disk.": "Nagbago ang file sa disk."
   },
   "ko": {
     "Symbol or Code": "기호 또는 코드",
@@ -703,7 +781,13 @@
     "Read only": "읽기 전용",
     "External source: structural edits limited": "외부 원본: 구조 편집이 제한됨",
     "Chart preview": "차트 미리 보기",
-    "Opening… (Esc to cancel)": "여는 중…(취소하려면 Esc)"
+    "Opening… (Esc to cancel)": "여는 중…(취소하려면 Esc)",
+    "Folder": "폴더",
+    "Parent folder": "상위 폴더",
+    "Folder not found": "폴더를 찾을 수 없습니다",
+    "No matching files in this folder": "이 폴더에 일치하는 파일이 없습니다",
+    "Replace the existing file?": "기존 파일을 바꾸시겠습니까?",
+    "The file has changed on disk.": "디스크의 파일이 변경되었습니다."
   },
   "th": {
     "Symbol or Code": "สัญลักษณ์หรือรหัส",
@@ -753,7 +837,13 @@
     "Read only": "อ่านอย่างเดียว",
     "External source: structural edits limited": "แหล่งข้อมูลภายนอก: จำกัดการแก้ไขโครงสร้าง",
     "Chart preview": "ตัวอย่างแผนภูมิ",
-    "Opening… (Esc to cancel)": "กำลังเปิด… (กด Esc เพื่อยกเลิก)"
+    "Opening… (Esc to cancel)": "กำลังเปิด… (กด Esc เพื่อยกเลิก)",
+    "Folder": "โฟลเดอร์",
+    "Parent folder": "โฟลเดอร์แม่",
+    "Folder not found": "ไม่พบโฟลเดอร์",
+    "No matching files in this folder": "ไม่มีไฟล์ที่ตรงกันในโฟลเดอร์นี้",
+    "Replace the existing file?": "แทนที่ไฟล์ที่มีอยู่หรือไม่",
+    "The file has changed on disk.": "ไฟล์บนดิสก์มีการเปลี่ยนแปลง"
   },
   "it": {
     "Symbol or Code": "Simbolo o codice",
@@ -803,7 +893,13 @@
     "Read only": "Sola lettura",
     "External source: structural edits limited": "Origine esterna: modifiche strutturali limitate",
     "Chart preview": "Anteprima grafico",
-    "Opening… (Esc to cancel)": "Apertura… (Esc per annullare)"
+    "Opening… (Esc to cancel)": "Apertura… (Esc per annullare)",
+    "Folder": "Cartella",
+    "Parent folder": "Cartella superiore",
+    "Folder not found": "Cartella non trovata",
+    "No matching files in this folder": "Nessun file corrispondente in questa cartella",
+    "Replace the existing file?": "Sostituire il file esistente?",
+    "The file has changed on disk.": "Il file su disco è stato modificato."
   },
   "pl": {
     "Symbol or Code": "Symbol lub kod",
@@ -853,7 +949,13 @@
     "Read only": "Tylko do odczytu",
     "External source: structural edits limited": "Źródło zewnętrzne: ograniczone zmiany struktury",
     "Chart preview": "Podgląd wykresu",
-    "Opening… (Esc to cancel)": "Otwieranie… (Esc, aby anulować)"
+    "Opening… (Esc to cancel)": "Otwieranie… (Esc, aby anulować)",
+    "Folder": "Folder",
+    "Parent folder": "Folder nadrzędny",
+    "Folder not found": "Nie znaleziono folderu",
+    "No matching files in this folder": "Brak pasujących plików w tym folderze",
+    "Replace the existing file?": "Zastąpić istniejący plik?",
+    "The file has changed on disk.": "Plik na dysku został zmieniony."
   },
   "ms": {
     "Symbol or Code": "Simbol atau kod",
@@ -903,7 +1005,13 @@
     "Read only": "Baca sahaja",
     "External source: structural edits limited": "Sumber luaran: suntingan struktur terhad",
     "Chart preview": "Pratonton carta",
-    "Opening… (Esc to cancel)": "Membuka… (Esc untuk batal)"
+    "Opening… (Esc to cancel)": "Membuka… (Esc untuk batal)",
+    "Folder": "Folder",
+    "Parent folder": "Folder induk",
+    "Folder not found": "Folder tidak ditemui",
+    "No matching files in this folder": "Tiada fail yang sepadan dalam folder ini",
+    "Replace the existing file?": "Gantikan fail sedia ada?",
+    "The file has changed on disk.": "Fail pada cakera telah berubah."
   },
   "hu": {
     "Symbol or Code": "Szimbólum vagy kód",
@@ -953,6 +1061,12 @@
     "Read only": "Csak olvasható",
     "External source: structural edits limited": "Külső forrás: a szerkezeti módosítások korlátozottak",
     "Chart preview": "Diagram előnézete",
-    "Opening… (Esc to cancel)": "Megnyitás… (Esc: mégse)"
+    "Opening… (Esc to cancel)": "Megnyitás… (Esc: mégse)",
+    "Folder": "Mappa",
+    "Parent folder": "Szülőmappa",
+    "Folder not found": "A mappa nem található",
+    "No matching files in this folder": "Nincs megfelelő fájl ebben a mappában",
+    "Replace the existing file?": "Lecseréli a meglévő fájlt?",
+    "The file has changed on disk.": "A lemezen lévő fájl megváltozott."
   }
 }

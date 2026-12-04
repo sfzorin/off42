@@ -128,4 +128,5 @@
     <string name="marks_unverified">Ez a rajz nincs ellenőrizve (licenc vagy eredet).</string>
     <string name="marks_needs_number">Mellé regisztrációs számot kell feltüntetni.</string>
     <string name="marks_title">Termékjelölések</string>
+    <string name="sheet_empty_cell">Üres</string>
 </resources>

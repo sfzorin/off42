@@ -1,6 +1,7 @@
 //! Headless harness for the egui host: structure assertions on every platform and, with the
 //! `shots` feature and `OFF42_SHOTS_DIR` set, PNG renders of each window state for CI review.
 use crate::Host;
+pub use eframe::egui;
 pub use egui_kittest;
 use egui_kittest::kittest::{NodeT as _, Queryable};
 use egui_kittest::Harness;
@@ -226,7 +227,7 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
             b.get_by_label("Document text").type_text("typed on Linux");
             b.run_steps(2);
             assert!(b.state().text_edited, "typing marks the page as edited");
-            b.state_mut().commit_text();
+            assert!(b.state_mut().commit_text());
             assert!(b.state().app.text().contains("typed on Linux"), "typed text is committed: {:?}", b.state().snack_text());
             assert!(b.state().app.can_undo(), "a committed edit can be undone");
             b.get_by_label("Undo").click();
@@ -242,7 +243,7 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
         f.run_steps(2);
         f.get_by_label("Document text").type_text(" typed");
         f.run_steps(2);
-        f.state_mut().commit_text();
+        assert!(f.state_mut().commit_text());
         let shown = f.state().text.clone();
         let model = suite42_app::from_native_text(&f.state().app.text());
         assert_eq!(shown, model, "after a commit the page shows exactly the document's text");
