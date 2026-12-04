@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// The system RTF and ODT converters drop pictures, page setup, header and footer. Readers patch the file
 /// before the system reader sees it (pictures become text markers, see `DocxStyles.restoreImages`);

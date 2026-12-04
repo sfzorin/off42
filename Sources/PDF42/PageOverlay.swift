@@ -1,6 +1,6 @@
 import AppKit
 import CoreText
-import Kit42
+import Shared
 import PDFKit
 
 /// Annotation drawn over the page in the editor and baked into the page content when the document

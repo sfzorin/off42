@@ -1,4 +1,4 @@
-//! Renders every stamp template with its example texts, as Kit42 `MarkSamples.write` does on macOS, so the two
+//! Renders every stamp template with its example texts, as Shared `MarkSamples.write` does on macOS, so the two
 //! sets can be compared side by side: `seal-NNN-<id>.png` (impression (i + 1) × 104 729), a second impression
 //! `seal-NNN-<id>-b.png` for every 20th template, and `hires-seal-000.png` at the document output scale (2).
 //!

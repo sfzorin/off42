@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Legacy array formulas (Excel Ctrl+Shift+Enter, Calc's matrix formulas): ⌘⇧Return enters the formula over the
 /// selected range, the formula bar shows it as {=…}, and only the whole range can be changed or cleared.

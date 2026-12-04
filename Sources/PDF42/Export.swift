@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// All export paths use the same committed, redacted snapshot as Save.

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 enum Cmd {
     typealias W = DocWindowController
@@ -20,13 +20,12 @@ enum Cmd {
     static let zoomOut = Command(L("Zoom Out"), #selector(W.zoomOutAction(_:)), symbol: "minus.magnifyingglass", shortcut: Shortcut("-"))
     static let actualSize = Command(L("Actual Size"), #selector(W.actualSizeAction(_:)), shortcut: Shortcut("0"))
     static let formatBar = Command(L("Hide Format Bar"), #selector(W.toggleFormatBarAction(_:)), symbol: "textformat",
-                                   shortcut: Shortcut("a", [.command, .shift]), toolTip: L("Format bar"), label: L("Format"))
+                                   shortcut: Shortcut("a", [.command, .shift]), toolTip: L("Format bar"), label: L("Format Bar"))
     static let ruler = Command(L("Hide Ruler"), #selector(W.toggleRulerAction(_:)), shortcut: Shortcut("r", [.command, .option]))
 
     static let insertImage = Command(L("Image…"), #selector(W.insertImageAction(_:)), symbol: "photo", shortcut: Shortcut("i", [.command, .shift]))
     static let technicalElement = Command(L("Symbol or Code…"), #selector(W.insertTechnicalElementAction(_:)), symbol: "qrcode")
     static let editTechnicalElement = Command(L("Edit Symbol or Code…"), #selector(W.editTechnicalElementAction(_:)))
-    static let createLabels = Command(L("Create Labels…"), #selector(W.createLabelsAction(_:)), symbol: "tag")
     static let insertTable = Command(L("Table…"), #selector(W.insertTableAction(_:)), symbol: "tablecells", shortcut: Shortcut("t", [.command, .option]))
     static let stamps = Command(L("Signature or Stamp…"), #selector(W.showStampsAction(_:)), symbol: "signature",
                                 shortcut: Shortcut("k", [.command, .shift]), toolTip: L("Insert a signature or stamp"), label: L("Stamp"))
@@ -120,7 +119,11 @@ enum Cmd {
                                      toolTip: L("Styles panel"), label: L("Styles"))
     static let navigator = Command(L("Navigator"), #selector(W.toggleNavigatorAction(_:)), symbol: "list.bullet.rectangle",
                                    shortcut: Shortcut(fkey(NSF5FunctionKey), []), toolTip: L("Headings, tables, images, bookmarks, comments…"), label: L("Navigator"))
+    static let formatPanel = Command(L("Format Panel"), #selector(W.toggleFormatPanelAction(_:)), symbol: "slider.horizontal.3",
+                                     shortcut: Shortcut("i", [.command, .option]), toolTip: L("Paragraph and page format"), label: L("Format"))
     static let statusBar = Command(L("Hide Status Bar"), #selector(W.toggleStatusBarAction(_:)))
+    static let markupSource = Command(L("Markup View"), #selector(W.toggleMarkupSourceAction(_:)), symbol: "chevron.left.forwardslash.chevron.right",
+                                      shortcut: Shortcut("u", [.command, .option]), toolTip: L("Markdown or HTML text of the file"), label: L("Markup"))
     static let viewModes: [Command] = [L("Single Page"), L("Book View (Two Pages)"), L("Multiple Pages"), L("Web Layout")].enumerated().map {
         Command($0.element, #selector(W.viewModeAction(_:)), symbol: ["doc", "book", "square.grid.2x2", "globe"][$0.offset], tag: $0.offset)
     }
@@ -177,13 +180,14 @@ enum Cmd {
 
     static var menuBar: MenuBarSpec {
         var spec = MenuBarSpec(appName: "DOC42")
-        spec.fileExtras = [.command(exportPDF), .command(exportAs), .command(createLabels), .separator, .command(signDocument), .command(signatures), .separator, .command(properties)]
+        spec.fileExtras = [.command(exportPDF), .command(exportAs), .separator, .command(signDocument), .command(signatures), .separator, .command(properties)]
         spec.editExtras = [.command(trackChanges)]
         spec.find = [.command(find), .command(findReplace), .separator, .command(findNext), .command(findPrevious),
                      .command(useSelectionForFind), .separator, .command(replaceBar)]
         spec.view = [.command(zoomIn), .command(zoomOut), .command(actualSize), .separator] + viewModes.menuElements + [.separator,
+                     .command(markupSource), .separator,
                      .command(formatBar), .command(ruler), .command(statusBar), .command(toggleComments), .separator,
-                     .command(navigator), .command(stylesPanel), stylesF11]
+                     .command(formatPanel), .command(navigator), .command(stylesPanel), stylesF11]
         spec.insert = [.command(insertImage), .command(insertTable), .command(stamps), .command(technicalElement), .command(editTechnicalElement), .separator,
                        .command(link), .command(removeLink), .command(bookmark), .command(crossReference), .separator,
                        .command(footnote), .command(editFootnote), .command(deleteFootnote), .separator,
@@ -231,13 +235,14 @@ enum Cmd {
         [
             .command(insertImage), .command(insertTable), .command(stamps), .command(link), .command(comment),
             .flexibleSpace,
-            .command(stylesPanel), .command(navigator), .command(formatBar),
+            .command(formatPanel), .command(stylesPanel), .command(navigator),
             .search(id: "search", placeholder: L("Search"), action: #selector(W.searchChanged(_:))),
         ]
     }
 
     static var toolbarOptional: [ToolbarElement] {
-        [.command(footnote), .command(trackChanges), .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
-         .command(print), .command(exportPDF), .command(technicalElement), .command(createLabels)]
+        // The format bar is shown by default and toggled in View (⇧⌘A); the toolbar's Format button opens the Format panel.
+        [.command(formatBar), .command(footnote), .command(trackChanges), .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
+         .command(print), .command(exportPDF), .command(technicalElement), .command(markupSource)]
     }
 }

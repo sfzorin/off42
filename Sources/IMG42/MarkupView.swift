@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Crop / selection aspect presets.
 enum CropAspect: Int, CaseIterable {

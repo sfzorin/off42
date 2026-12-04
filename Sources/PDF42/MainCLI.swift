@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Headless entry points report failure and replace destinations only after successful encoding.

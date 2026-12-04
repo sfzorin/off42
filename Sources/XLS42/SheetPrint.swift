@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension Sheet {
     /// Floating objects can be the only content on a sheet, and can extend beyond populated cells.

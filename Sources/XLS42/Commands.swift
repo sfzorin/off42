@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 enum Cmd {
     typealias W = SheetWindowController
@@ -227,16 +227,18 @@ enum Cmd {
 
     static var toolbar: [ToolbarElement] {
         [
-            .command(autoSum), .command(insertFunction), .command(sortAscending), .command(filter), .command(freeze),
+            .command(autoSum), .command(insertFunction),
+            .menu(id: "sort", label: L("Sort"), symbol: "arrow.up.arrow.down", toolTip: L("Sort"),
+                  [sortAscending, sortDescending, nil, sortDialog]),
+            .command(filter), .command(freeze),
             .flexibleSpace,
-            .command(formatBar),
             .search(id: "search", placeholder: L("Search"), action: #selector(W.searchChanged(_:))),
         ]
     }
 
-    /// In Customize Toolbar only: data tools live in the Data menu, zoom in the status bar slider, print/export in File.
+    /// In Customize Toolbar only: the format bar is toggled in View, data tools live in the Data menu, zoom in the status bar slider, print/export in File.
     static var toolbarOptional: [ToolbarElement] {
-        [.command(validation), .command(pivot), .command(group), .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
+        [.command(formatBar), .command(sortAscending), .command(validation), .command(pivot), .command(group), .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
          .command(print), .command(exportPDF), .command(technicalElement), .command(createLabels)]
     }
 }

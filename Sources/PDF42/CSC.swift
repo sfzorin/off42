@@ -1,7 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
-import Kit42
+import Shared
 
 /// Remote signing through the Cloud Signature Consortium API v2 (qualified signatures at a QTSP, eIDAS).
 /// Only the SHA-256 hash of the signed attributes leaves the computer; the document stays local.

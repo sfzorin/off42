@@ -1,6 +1,6 @@
 import AppKit
 import ImageIO
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// OpenRaster is flattened on import and exported as a new single-layer archive.

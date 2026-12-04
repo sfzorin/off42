@@ -1,6 +1,6 @@
 import AppKit
 import ImageCaptureCore
-import Kit42
+import Shared
 import ImageIO
 import PDFKit
 

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     /// Development aid: `K42_SCRIPT="sel 10 5; comment Text; note Text; section; landscape; cols 2; replace a b; undo; save /tmp/x.docx"`
@@ -63,6 +63,8 @@ extension DocWindowController {
             case "auditediting": if !auditEditing() { exit(1) }
             case "audittechnical": if !auditTechnicalElements() { exit(1) }
             case "auditrulers": if !auditRulers() { exit(1) }
+            case "auditformatpanel": if !auditFormatPanel() { exit(1) }
+            case "auditmarkup": if !auditMarkup() { exit(1) }
             case "auditdocument": if !auditDocumentLifecycle() { exit(1) }
             case "auditsignature":
                 // Opened from a signed .docx/.odt (see scripts/audit-ui.py).

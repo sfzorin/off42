@@ -144,13 +144,11 @@ impl Body {
                 .clamp(heading_size, 128.0)
                 * zoom;
             let color = run.style.color.map(rgb).unwrap_or(ink);
-            let font = if run.style.bold || p.style.outline_level.is_some() {
-                crate::theme::semibold(size)
-            } else {
-                FontId::proportional(size)
-            };
+            // The run's own font when the font pack has it or a substitute for it (Calibri → Carlito).
+            let bold = run.style.bold || p.style.outline_level.is_some();
+            let (font, slant) = crate::theme::document_font(&run.style.font, bold, run.style.italic, size);
             let mut format = TextFormat::simple(font, color);
-            format.italics = run.style.italic;
+            format.italics = slant;
             if run.style.underline || run.link.is_some() {
                 format.underline = Stroke::new(1.0, color);
             }

@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 extension SelfTest {
     /// Reproduced calculation, reference, date-epoch and formatting defects.

@@ -1,6 +1,6 @@
 //! XLSX export and conservative re-opening of unchanged XLS42-produced packages.
 use super::*;
-use rust_xlsxwriter::{Color, Format, FormatBorder, FormatUnderline, Formula, Workbook as Xlsx};
+use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, FormatUnderline, Formula, Workbook as Xlsx};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read, Write};
 const EXTRA: &str = "xls42/project.json";
@@ -64,7 +64,91 @@ fn format(s: &CellStyle) -> Format {
     if s.borders & 8 != 0 {
         f = f.set_border_left(FormatBorder::Thin)
     }
+    match s.align {
+        1 => f = f.set_align(FormatAlign::Left),
+        2 => f = f.set_align(FormatAlign::Center),
+        3 => f = f.set_align(FormatAlign::Right),
+        _ => {}
+    }
+    match s.valign {
+        1 => f = f.set_align(FormatAlign::Top),
+        2 => f = f.set_align(FormatAlign::VerticalCenter),
+        _ => {}
+    }
+    if s.wrap {
+        f = f.set_text_wrap()
+    }
     f
+}
+/// XLSX `<alignment>` attribute values for a style (horizontal, vertical, wrapText).
+pub(crate) fn xlsx_alignment(s: &CellStyle) -> (Option<&'static str>, Option<&'static str>, bool) {
+    let horizontal = match s.align {
+        1 => Some("left"),
+        2 => Some("center"),
+        3 => Some("right"),
+        _ => None,
+    };
+    let vertical = match s.valign {
+        1 => Some("top"),
+        2 => Some("center"),
+        _ => None,
+    };
+    (horizontal, vertical, s.wrap)
+}
+/// Reads alignment from an XLSX `<alignment>` element.
+fn read_xlsx_alignment(node: Option<roxmltree::Node>, style: &mut CellStyle) {
+    let Some(node) = node else { return };
+    style.align = match node.attribute("horizontal") {
+        Some("left") => 1,
+        Some("center" | "centerContinuous") => 2,
+        Some("right") => 3,
+        _ => 0,
+    };
+    style.valign = match node.attribute("vertical") {
+        Some("top") => 1,
+        Some("center") => 2,
+        _ => 0,
+    };
+    style.wrap = matches!(node.attribute("wrapText"), Some("1" | "true"));
+}
+/// ODS paragraph `fo:text-align` and cell `style:vertical-align` / `fo:wrap-option` for a style.
+fn ods_alignment(s: &CellStyle) -> (Option<&'static str>, Option<&'static str>, bool) {
+    let horizontal = match s.align {
+        1 => Some("start"),
+        2 => Some("center"),
+        3 => Some("end"),
+        _ => None,
+    };
+    let vertical = match s.valign {
+        1 => Some("top"),
+        2 => Some("middle"),
+        _ => None,
+    };
+    (horizontal, vertical, s.wrap)
+}
+fn set_ods_alignment(st: &mut spreadsheet_ods::CellStyle, s: &CellStyle) {
+    let (horizontal, vertical, wrap) = ods_alignment(s);
+    match horizontal {
+        Some(value) => {
+            st.cellstyle_mut().set_attr("style:text-align-source", "fix");
+            st.paragraphstyle_mut().set_attr("fo:text-align", value);
+        }
+        None => {
+            st.cellstyle_mut().clear_attr("style:text-align-source");
+            st.paragraphstyle_mut().clear_attr("fo:text-align");
+        }
+    }
+    match vertical {
+        Some(value) => st.cellstyle_mut().set_attr("style:vertical-align", value),
+        None => {
+            st.cellstyle_mut().clear_attr("style:vertical-align");
+        }
+    }
+    if wrap {
+        st.cellstyle_mut().set_attr("fo:wrap-option", "wrap")
+    } else {
+        st.cellstyle_mut().clear_attr("fo:wrap-option");
+    }
 }
 fn digest(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<[u8; 32], Error> {
     let mut hash = Sha256::new();
@@ -1378,10 +1462,18 @@ impl Workbook {
                 "ODS export of validation and conditional formatting is not yet supported",
             ));
         }
+        // Only styles that cells use count: the style table keeps entries that Undo or later edits left unused.
+        let used: std::collections::BTreeSet<usize> =
+            state.sheets.iter().flat_map(|s| s.cells.values().map(|c| c.style)).collect();
+        let export_styles: Vec<CellStyle> = state
+            .styles
+            .iter()
+            .enumerate()
+            .map(|(i, s)| if used.contains(&i) { s.clone() } else { CellStyle::default() })
+            .collect();
         if state.sheets.iter().any(|s| {
             s.protected
-        }) || state
-            .styles
+        }) || export_styles
             .iter()
             .any(|s| s.borders & !15 != 0 || !ods_formats::supported(&s.number_format))
         {
@@ -1425,6 +1517,9 @@ impl Workbook {
             }
             if let Some(c) = s.background {
                 st.set_background_color(Rgb::new((c >> 16) as u8, (c >> 8) as u8, c as u8))
+            }
+            if s.align != 0 || s.valign != 0 || s.wrap {
+                set_ods_alignment(&mut st, s);
             }
             styles.push(book.add_cellstyle(st));
         }
@@ -1559,7 +1654,7 @@ impl Workbook {
         }
         let bytes = spreadsheet_ods::write_ods_buf(&mut book, Vec::new())
             .map_err(|_| Error::Invalid("cannot encode ODS"))?;
-        let bytes=ods_formats::patch_native(&bytes,&state.styles)?;
+        let bytes=ods_formats::patch_native(&bytes,&export_styles)?;
         let errors=state.sheets.iter().map(|s|s.cells.iter().filter_map(|(&p,c)|matches!(c.text,CellContent::Error(_)).then_some((p,Some(c.clone())))).collect()).collect::<Vec<_>>();
         let bytes=if errors.iter().any(|s:&Vec<_>|!s.is_empty()){dynamic_arrays::patch_ods_inputs(&bytes,&errors,state)?}else{bytes};
         let bytes=if state.sheets.iter().any(|s|s.filter.is_some()){add_ods_database_ranges(&bytes,state)?}else{bytes};
@@ -1931,8 +2026,27 @@ fn import_ods_layout(bytes: &[u8], state: &mut State) -> Result<(), Error> {
                                 _ => {}
                             }
                         }
+                        for (key, value) in style.paragraphstyle().iter() {
+                            if key.as_ref() == "fo:text-align" {
+                                out.align = match value.as_ref() {
+                                    "start" | "left" => 1,
+                                    "center" => 2,
+                                    "end" | "right" => 3,
+                                    _ => 0,
+                                }
+                            }
+                        }
                         for (key, value) in style.cellstyle().iter() {
                             match key.as_ref() {
+                                "style:vertical-align" => {
+                                    out.valign = match value.as_ref() {
+                                        "top" => 1,
+                                        "middle" => 2,
+                                        _ => 0,
+                                    }
+                                }
+                                "fo:wrap-option" => out.wrap = value == "wrap",
+                                "style:text-align-source" if value == "value-type" => out.align = 0,
                                 "fo:background-color" => out.background = parse_rgb(value),
                                 "fo:border-top" => {
                                     if value != "none" {
@@ -2359,6 +2473,7 @@ fn import_xlsx_layout(bytes: &[u8], state: &mut State) -> Result<(), Error> {
                     style.background =
                         xlsx_color(child(*fill, "patternFill").and_then(|n| child(n, "fgColor")))
                 }
+                read_xlsx_alignment(child(xf, "alignment"), &mut style);
                 if let Some(border) = borders.get(index("borderId")) {
                     for (side, bit) in [("top", 1), ("right", 2), ("bottom", 4), ("left", 8)] {
                         if child(*border, side)
@@ -2744,6 +2859,72 @@ fn changed_cells(
     Ok(all)
 }
 impl Workbook {
+    /// Imported XLSX names, links, validation rules and view selections can point into
+    /// empty space. Compare their normal rewrites, including any earlier edits in this batch.
+    pub(super) fn external_metadata_shifted(&self, next: &State) -> Result<bool, Error> {
+        let Some(format) = self.external_format.as_deref() else {
+            return Ok(false);
+        };
+        let before = self.history.current();
+        let source = self
+            .external_baseline
+            .as_ref()
+            .ok_or(Error::Invalid("missing source state"))?;
+        let bytes = self
+            .external_source
+            .as_deref()
+            .ok_or(Error::Invalid("missing source"))?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+            .map_err(|_| Error::Invalid("invalid workbook package"))?;
+        if format == "ods" {
+            let content = zip_text(&mut archive, "content.xml")?
+                .ok_or(Error::Invalid("Missing ODS content"))?;
+            guard_ods_structural_references(&xml(&content)?, source)?;
+            return Ok(false);
+        }
+        let workbook =
+            zip_text(&mut archive, "xl/workbook.xml")?.ok_or(Error::Invalid("missing workbook"))?;
+        if patch_xlsx_defined_names(&workbook, source, next)?
+            != patch_xlsx_defined_names(&workbook, source, before)?
+        {
+            return Ok(true);
+        }
+        let targets = dynamic_arrays::targets(&mut archive)?;
+        let mut parts = BTreeMap::new();
+        for original in &source.sheets {
+            let path = targets
+                .get(&original.name)
+                .ok_or(Error::Invalid("missing worksheet"))?;
+            parts.insert(original.id, path.clone());
+            let Some(sheet) = next.sheets.iter().find(|s| s.id == original.id) else {
+                continue;
+            };
+            let prior = before
+                .sheets
+                .iter()
+                .find(|s| s.id == original.id)
+                .ok_or(Error::Bounds)?;
+            let text = zip_text(&mut archive, path)?.ok_or(Error::Invalid("missing worksheet"))?;
+            let references = |sheet: &Sheet, state: &State| {
+                let text = patch_xlsx_sheet_references(&text, sheet, source, state)?;
+                patch_xlsx_view_refs(&text, &sheet.source_edits)
+            };
+            if references(sheet, next)? != references(prior, before)? {
+                return Ok(true);
+            }
+        }
+        if archive
+            .file_names()
+            .any(|name| name.starts_with("xl/tables/"))
+        {
+            let mut old_tables = BTreeMap::new();
+            let mut new_tables = BTreeMap::new();
+            patch_xlsx_tables(&mut archive, &parts, source, before, &mut old_tables)?;
+            patch_xlsx_tables(&mut archive, &parts, source, next, &mut new_tables)?;
+            return Ok(new_tables != old_tables);
+        }
+        Ok(false)
+    }
     pub(super) fn validate_external_rename(&self, state: &State) -> Result<(), Error> {
         let bytes = self
             .external_source
@@ -2832,6 +3013,29 @@ impl Workbook {
         }.and_then(|bytes|formula_cache::refresh_external(bytes,self,kind))
     }
 }
+fn guard_ods_structural_references(d: &roxmltree::Document<'_>, old: &State) -> Result<(), Error> {
+    if d.descendants().any(|n| {
+        n.is_element()
+            && !solver::files::owned_ods_names(n, old)
+            && (matches!(
+                n.tag_name().name(),
+                "named-expressions"
+                    | "database-ranges"
+                    | "data-validations"
+                    | "conditional-formats"
+                    | "annotation"
+                    | "table-source"
+            ) || n.tag_name().namespace().is_some_and(|ns| {
+                ns.contains(":drawing:") || ns.contains(":chart:") || ns.contains(":form:")
+            }))
+    }) {
+        return Err(Error::Invalid(
+            "ODS contains references or objects that cannot yet be shifted safely",
+        ));
+    }
+    Ok(())
+}
+
 fn patch_ods_structure(bytes: &[u8], old: &State, current: &State) -> Result<Vec<u8>, Error> {
     let mut archive =
         zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| Error::Invalid("Invalid ODS"))?;
@@ -2843,25 +3047,7 @@ fn patch_ods_structure(bytes: &[u8], old: &State, current: &State) -> Result<Vec
         .find(|n| n.has_tag_name("spreadsheet"))
         .ok_or(Error::Invalid("Missing ODS spreadsheet"))?;
     if current.sheets.iter().any(|sheet| sheet.source_structure) {
-        if d.descendants().any(|n| {
-            n.is_element()
-                && !solver::files::owned_ods_names(n,old)
-                && (matches!(
-                    n.tag_name().name(),
-                    "named-expressions"
-                        | "database-ranges"
-                        | "data-validations"
-                        | "conditional-formats"
-                        | "annotation"
-                        | "table-source"
-                ) || n.tag_name().namespace().is_some_and(|ns| {
-                    ns.contains(":drawing:") || ns.contains(":chart:") || ns.contains(":form:")
-                }))
-        }) {
-            return Err(Error::Invalid(
-                "ODS contains references or objects that cannot yet be shifted safely",
-            ));
-        }
+        guard_ods_structural_references(&d, old)?;
         if old
             .sheets
             .iter()
@@ -4390,6 +4576,17 @@ fn patch_xlsx_tables(
     }
     Ok(())
 }
+fn patch_xlsx_sheet_references(
+    text: &str,
+    sheet: &Sheet,
+    old: &State,
+    current: &State,
+) -> Result<String, Error> {
+    let text = patch_xlsx_hyperlinks(text, sheet, old, current)?;
+    let text = patch_xlsx_rules(&text, sheet, old, current)?;
+    patch_xlsx_filter_refs(&text, &sheet.source_edits)
+}
+
 fn patch_xlsx_filter_refs(text: &str, edits: &[StructuralEdit]) -> Result<String, Error> {
     if edits.is_empty() {
         return Ok(text.to_owned());
@@ -5192,9 +5389,7 @@ fn patch_xlsx(
                 Some(value) => value.clone(),
                 None => zip_text(&mut archive, path)?.ok_or(Error::Invalid("missing worksheet"))?,
             };
-            let patched = patch_xlsx_hyperlinks(&text, sheet, old, current)?;
-            let patched = patch_xlsx_rules(&patched, sheet, old, current)?;
-            let patched = patch_xlsx_filter_refs(&patched, &sheet.source_edits)?;
+            let patched = patch_xlsx_sheet_references(&text, sheet, old, current)?;
             if prior.is_some() || patched != text {
                 replacements.insert(path.clone(), patched);
             }
@@ -5664,6 +5859,9 @@ fn update_ods_style(out: &mut spreadsheet_ods::CellStyle, old: &CellStyle, new: 
         } else {
             out.cellstyle_mut().clear_attr("fo:background-color");
         }
+    }
+    if old.align != new.align || old.valign != new.valign || old.wrap != new.wrap {
+        set_ods_alignment(out, new);
     }
     if old.borders != new.borders {
         for key in [
@@ -6887,6 +7085,21 @@ mod external_sheet_structure_regression {
         );
     }
     #[test]
+    fn sparse_ods_edit_refuses_an_external_named_range_without_changing_history() {
+        let mut source = spreadsheet_ods::WorkBook::default();
+        source.push_sheet(spreadsheet_ods::Sheet::new("Data"));
+        let bytes = spreadsheet_ods::write_ods_buf(&mut source, Vec::new()).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+        let content = zip_text(&mut archive, "content.xml").unwrap().unwrap();
+        let names = r#"<table:named-expressions><table:named-range table:name="Report" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$B$100:$Data.$C$150"/></table:named-expressions>"#;
+        let content = content.replace("</office:spreadsheet>", &format!("{names}</office:spreadsheet>"));
+        let bytes = dynamic_arrays::rewrite_zip(&bytes, BTreeMap::from([("content.xml".into(), content.into_bytes())])).unwrap();
+        let mut book = Workbook::from_office_bytes(&bytes, "ods").unwrap();
+        assert!(book.edit_grid(crate::GridEdit::InsertRows, 99, 2).unwrap_err().to_string().contains("cannot yet be shifted safely"));
+        assert!(!book.is_dirty() && !book.can_undo());
+    }
+
+    #[test]
     fn ods_structure_moves_merged_ranges() {
         let mut source = spreadsheet_ods::WorkBook::default();
         let mut sheet = spreadsheet_ods::Sheet::new("First");
@@ -7477,6 +7690,29 @@ mod external_sheet_structure_regression {
             .collect();
         assert_eq!(names, ["Data!$A$1:$A$3", "Data!$A$1:$A$3"]);
     }
+    #[test]
+    fn grid_edits_update_external_names_that_refer_only_to_empty_cells() {
+        use crate::GridEdit;
+        let mut source = rust_xlsxwriter::Workbook::new();
+        source.add_worksheet().set_name("Data").unwrap().write_number(0, 0, 1).unwrap();
+        source.define_name("ReportArea", "=Data!$Y$100:$Z$120").unwrap();
+        let bytes = source.save_to_buffer().unwrap();
+        let mut book = Workbook::from_office_bytes(&bytes, "xlsx").unwrap();
+        assert!(!book.edit_grid(GridEdit::InsertRows, 999, 1).unwrap());
+        assert!(!book.is_dirty());
+        assert!(book.edit_grid(GridEdit::InsertRows, 99, 2).unwrap());
+        assert!(book.edit_grid(GridEdit::DeleteColumns, 24, 1).unwrap());
+        assert!(!book.edit_grid(GridEdit::DeleteColumns, 99, 2).unwrap());
+        let saved = book.xlsx_bytes().unwrap();
+        let reopened = Workbook::from_office_bytes(&saved, "xlsx").unwrap();
+        assert_eq!(reopened.cell(0, 0), Some("1"));
+        let mut archive = zip::ZipArchive::new(Cursor::new(saved.as_slice())).unwrap();
+        let text = zip_text(&mut archive, "xl/workbook.xml").unwrap().unwrap();
+        let doc = xml(&text).unwrap();
+        let name = doc.descendants().find(|n| n.attribute("name") == Some("ReportArea")).unwrap();
+        assert_eq!(name.text(), Some("Data!$Y$102:$Y$122"));
+    }
+
     #[test]
     fn structural_edits_shift_and_shrink_merges() {
         let mut source = rust_xlsxwriter::Workbook::new();

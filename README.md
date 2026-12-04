@@ -14,10 +14,10 @@ OFF42 is an open-source office toolkit for documents, spreadsheets, presentation
 | --- | --- | --- |
 | **Android 8+** | Native offline app for phones and tablets. To install, sign in to GitHub, open a successful build and unzip the `off42-android-debug-apk` artifact. | [Android builds](https://github.com/sfzorin/off42/actions/workflows/android.yml) · [Source](android/) |
 | **iOS / iPadOS 17+** | Native offline app for iPhone and iPad. Run it in the Xcode simulator or sign a device build. The default CI artifact is an unsigned IPA for inspection. | [Xcode build guide](ios/README.md#build) · [iOS builds](https://github.com/sfzorin/off42/actions/workflows/ios.yml) |
-| **Browser** | Seven tools for Office files, PDFs, images, labels and signatures. Editing runs locally once loaded. The optional online assistant asks before sending file context. | [Open editor](https://off42.cc/app/en/documents/) · [Web guide](web/README.md) |
-| **macOS 14+** | Six native apps for Apple Silicon. The preview DMG is ad hoc signed and unnotarized. | [Download DMG](https://github.com/sfzorin/off42/releases/download/v1.0.0-preview.2/off42-1.0.0-preview.2-arm64.dmg) |
-| **Windows 10 / 11** | Six native x64 apps. Extract the full preview ZIP to run the unsigned executables. | [Download ZIP](https://github.com/sfzorin/off42/releases/download/v1.0.0-windows-preview.5/off42-1.0.0-windows-preview.5-x64.zip) |
-| **Linux** | Experimental x86_64 desktop apps and command line. | [Download tar.gz](https://github.com/sfzorin/off42/releases/download/v1.0.0-linux-preview.1/off42-1.0.0-linux-preview.1-x86_64.tar.gz) |
+| **Browser** | Six editors for Office files, PDFs (with signing and stamps), images and labels. Editing runs locally once loaded. The optional online assistant asks before sending file context. | [Open editor](https://off42.cc/app/en/documents/) · [Web guide](web/README.md) |
+| **macOS 14+** | Seven native apps (LBL42 for labels included) for Apple Silicon. The preview DMG is ad hoc signed and unnotarized. | [Download DMG](https://github.com/sfzorin/off42/releases/download/v1.0.0-preview.4/off42-1.0.0-preview.4-arm64.dmg) |
+| **Windows 10 / 11** | Seven native x64 apps. Extract the full preview ZIP to run the unsigned executables. | [Download ZIP](https://github.com/sfzorin/off42/releases/download/v1.0.0-windows-preview.8/off42-1.0.0-windows-preview.8-x64.zip) |
+| **Linux** | Experimental x86_64 desktop apps and command line. | [Download tar.gz](https://github.com/sfzorin/off42/releases/download/v1.0.0-linux-preview.3/off42-1.0.0-linux-preview.3-x86_64.tar.gz) |
 
 On Android, iPhone and iPad you can edit a paragraph, change a spreadsheet formula, update slide notes, extract a PDF page or rotate a photo. The same app also makes barcodes, label sheets, signatures and stamps. [Compare features across platforms](PARITY.md)
 
@@ -46,6 +46,13 @@ The browser editor uses WebAssembly bindings. The Android and iOS apps use Kotli
 <a id="build-and-install-on-macos"></a>
 <a id="regression-checks"></a>
 <a id="windows-rust-workspace"></a>
+
+**Fonts.** Documents that use Calibri, Cambria, Arial, Times New Roman or Courier New keep their line and page breaks
+on computers without those fonts: the open-source [font library](rust/crates/fonts42/README.md) draws them with
+metric-compatible substitutes (Carlito, Caladea, Liberation) and adds more families to the font menus. The browser
+loads each font only when a document uses it. On the desktop the library is an optional font pack (Font Pack… in
+DOC42 on macOS, Help ▸ Font Pack… on Linux); it is not yet published at its download address, and the Windows apps
+do not use it yet.
 
 The desktop apps are DOC42 for documents, XLS42 for spreadsheets, PPT42 for slides, PDF42 for PDFs, IMG42 for images and SCN42 for scanning and OCR.
 

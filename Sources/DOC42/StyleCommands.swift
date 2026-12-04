@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     var styleSheet: StyleSheet { doc?.styles ?? StyleSheet() }
@@ -7,6 +7,7 @@ extension DocWindowController {
     // MARK: Applying
 
     func applyParagraphStyle(_ id: String) {
+        if markupParagraphStyle(id) { return }
         let textView = activeTextView
         guard let storage = textView.textStorage, let sheet = doc?.styles, sheet[id] != nil else { return }
         let ranges = paragraphRanges.filter { $0.length > 0 }
@@ -267,7 +268,7 @@ extension DocWindowController {
 
     static func num(_ v: CGFloat) -> String {
         let s = String(format: "%.2f", v)
-        return s.hasSuffix(".00") ? String(s.dropLast(3)) : s.hasSuffix("0") ? String(s.dropLast()) : s
+        return LocalizedDecimal.localize(s.hasSuffix(".00") ? String(s.dropLast(3)) : s.hasSuffix("0") ? String(s.dropLast()) : s)
     }
 
     // MARK: Menu commands
@@ -276,6 +277,7 @@ extension DocWindowController {
     @objc func toggleStylesAction(_ sender: Any?) { toggleSidebar(.styles) }
     /// View › Navigator (F5).
     @objc func toggleNavigatorAction(_ sender: Any?) { toggleSidebar(.navigator) }
+    @objc func toggleFormatPanelAction(_ sender: Any?) { toggleSidebar(.format) }
 
     @objc func newStyleAction(_ sender: Any?) { newStyleFromSelection(character: false) }
     @objc func updateStyleAction(_ sender: Any?) {

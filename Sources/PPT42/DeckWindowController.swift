@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 enum ViewMode: Int {
     case normal, outline, sorter, notesPage, master
@@ -55,8 +55,10 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             .command(Cmd.image), .command(Cmd.table),
             .flexibleSpace,
             .command(Cmd.play),
-            .command(Cmd.formatBar),
             .command(Cmd.inspector),
+        ], optional: [
+            // Toggled in View; one right-hand panel button keeps "Format" from meaning two different panels.
+            .command(Cmd.formatBar),
         ])
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -195,7 +197,8 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             case Cmd.formatBar.id, Cmd.inspector.id, Cmd.table.id: item.visibilityPriority = .low
             default: break
             }
-            if item.itemIdentifier == .toggleSidebar { item.visibilityPriority = .user; item.label = L("Sidebar") }
+            // The system label ("Sidebar") matches PDF42 and Finder.
+            if item.itemIdentifier == .toggleSidebar { item.visibilityPriority = .user }
         }
         window?.layoutIfNeeded()
         setNotesHeight(120)

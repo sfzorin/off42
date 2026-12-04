@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 @objc(SheetDocument)
 final class SheetDocument: NSDocument {
@@ -31,7 +31,7 @@ final class SheetDocument: NSDocument {
         signatureState.load(url)
     }
 
-    // MARK: Digital signatures (Office/OpenDocument XMLDSig, Kit42)
+    // MARK: Digital signatures (Office/OpenDocument XMLDSig, Shared)
 
     lazy var signatureState = DocumentSignatureState(document: self)
 

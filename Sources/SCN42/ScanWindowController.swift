@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Settings or History in the right-hand inspector.
 final class InspectorController: NSViewController {
@@ -70,7 +70,6 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let statusIcon = NSImageView()
     let statusLabel = NSTextField(labelWithString: "")
     let spinner = NSProgressIndicator()
-    let sourcePicker = NSPopUpButton(frame: .zero, pullsDown: false)
     let viewSwitch = NSSegmentedControl(labels: [L("Glass"), L("Pages")], trackingMode: .selectOne, target: nil, action: nil)
     let countLabel = NSTextField(labelWithString: "")
     let statusBar = NSStackView()
@@ -163,14 +162,6 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let root = NSView()
         _ = settingsPanel.view
 
-        let sourceLabel = NSTextField(labelWithString: L("Source"))
-        sourcePicker.setAccessibilityLabel(sourceLabel.stringValue)
-        sourcePicker.target = self
-        sourcePicker.action = #selector(sourcePicked(_:))
-        let sourceRow = NSStackView()
-        sourceRow.setViews([sourceLabel, sourcePicker], in: .leading)
-        sourceRow.spacing = 8
-        sourceRow.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
 
         statusIcon.image = Theme42.symbol("circle.fill", size: 8)
         spinner.style = .spinning
@@ -195,7 +186,7 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
         let line = statusLine
         line.boxType = .separator
-        let stack = NSStackView(views: [sourceRow, banner, preview.view, line, statusBar])
+        let stack = NSStackView(views: [banner, preview.view, line, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
         for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
@@ -301,14 +292,6 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     func updateStatus() {
-        let sources = settingsPanel.sources
-        let titles = sources.isEmpty ? ["—"] : sources.map(\.title)
-        if sourcePicker.itemTitles != titles {
-            sourcePicker.removeAllItems()
-            sourcePicker.addItems(withTitles: titles)
-        }
-        sourcePicker.selectItem(at: sources.firstIndex(of: settings.source) ?? 0)
-        sourcePicker.isEnabled = sources.count > 1
         let name = scanner?.name ?? (DeviceManager.shared.finishedLocalSearch ? L("No scanner found") : L("Looking for scanners…"))
         var text = name
         var color = NSColor.tertiaryLabelColor
@@ -346,11 +329,6 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         showingGlass = viewSwitch.selectedSegment == 0
         refreshPreview()
         updateStatus()
-    }
-
-    @objc private func sourcePicked(_ sender: NSPopUpButton) {
-        guard settingsPanel.sources.indices.contains(sender.indexOfSelectedItem) else { return }
-        settingsPanel.chooseSource(settingsPanel.sources[sender.indexOfSelectedItem])
     }
 
     // MARK: - Scanners

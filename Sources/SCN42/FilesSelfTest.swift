@@ -1,6 +1,6 @@
 import AppKit
 import ImageIO
-import Kit42
+import Shared
 import PDFKit
 import UniformTypeIdentifiers
 

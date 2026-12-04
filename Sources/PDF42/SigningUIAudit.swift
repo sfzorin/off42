@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// UI regressions for the signing workflow (`K42_SIGNING_AUDIT=1`, run by scripts/audit-ui.py): the batch

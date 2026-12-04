@@ -6,9 +6,70 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
     Stroke, TextStyle, Theme, Vec2,
 };
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 pub const SEMIBOLD: &str = "semibold";
+
+/// Font families of the installed font pack (fonts42) registered with egui, named `pack:<id>:<style>`.
+static PACK_FAMILIES: RwLock<Option<HashSet<String>>> = RwLock::new(None);
+
+/// Where the optional font pack is installed: `<off42 data>/fonts` (OFF42_FONTS_DIR overrides it).
+pub fn font_pack_dir() -> Option<PathBuf> {
+    std::env::var_os("OFF42_FONTS_DIR")
+        .map(PathBuf::from)
+        .or_else(|| suite42_app::storage::local_data().map(|d| d.join("fonts")))
+}
+
+fn pack_family(id: &str, style: fonts42::Style) -> String {
+    format!("pack:{id}:{}", style.key())
+}
+
+/// The font to draw document text set in `family` with: the face of the font pack that `family` resolves to
+/// (Calibri → Carlito, Arial → Liberation Sans, …) when the pack is installed, otherwise the interface font.
+/// Returns whether italic must still be slanted by egui (the face is upright).
+pub fn document_font(family: &str, bold: bool, italic: bool, size: f32) -> (FontId, bool) {
+    let registered = PACK_FAMILIES.read().expect("font pack families");
+    if let (Some(registered), Some((info, _))) = (registered.as_ref(), fonts42::resolve(family)) {
+        let (style, _fake_bold, fake_italic) = info.face_for(fonts42::Style::from_flags(bold, italic));
+        let name = pack_family(&info.id, style);
+        if registered.contains(&name) {
+            return (FontId::new(size, FontFamily::Name(name.into())), fake_italic);
+        }
+        let regular = pack_family(&info.id, fonts42::Style::Regular);
+        if registered.contains(&regular) {
+            return (FontId::new(size, FontFamily::Name(regular.into())), italic);
+        }
+    }
+    (if bold { semibold(size) } else { FontId::proportional(size) }, italic)
+}
+
+/// Library fonts available for document text (the installed pack), in menu order.
+pub fn document_fonts() -> Vec<&'static fonts42::FontInfo> {
+    let registered = PACK_FAMILIES.read().expect("font pack families");
+    let Some(registered) = registered.as_ref() else { return vec![] };
+    fonts42::catalogue()
+        .iter()
+        .filter(|f| registered.contains(&pack_family(&f.id, fonts42::Style::Regular)))
+        .collect()
+}
+
+/// Adds the faces of the pack installed in `dir`, each as its own family falling back to the interface fonts.
+fn add_pack(fonts: &mut FontDefinitions, dir: &Path) -> HashSet<String> {
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    let mut names = HashSet::new();
+    for face in fonts42::pack::installed(dir) {
+        let Ok(bytes) = std::fs::read(&face.path) else { continue };
+        let name = pack_family(&face.id, face.style);
+        fonts.font_data.insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+        let mut family = vec![name.clone()];
+        family.extend(fallback.iter().cloned());
+        fonts.families.insert(FontFamily::Name(name.clone().into()), family);
+        names.insert(name);
+    }
+    names
+}
 
 /// Identity of one app: name shown on the home screen and its accent colours.
 #[derive(Clone, Copy, Debug)]
@@ -22,7 +83,7 @@ pub struct AppInfo {
     pub logo: crate::icons::Logo,
 }
 
-pub const APPS: [AppInfo; 6] = [
+pub const APPS: [AppInfo; 7] = [
     AppInfo {
         exe: "DOC42",
         title: "Documents",
@@ -70,6 +131,14 @@ pub const APPS: [AppInfo; 6] = [
         pill: Color32::from_rgb(0xc2, 0xe8, 0xe8),
         pill_text: Color32::from_rgb(0x05, 0x3c, 0x3c),
         logo: crate::icons::Logo::Scan,
+    },
+    AppInfo {
+        exe: "LBL42",
+        title: "Labels",
+        accent: Color32::from_rgb(0xf2, 0x60, 0x3a),
+        pill: Color32::from_rgb(0xfc, 0xd9, 0xcf),
+        pill_text: Color32::from_rgb(0x5e, 0x1a, 0x07),
+        logo: crate::icons::Logo::Label,
     },
 ];
 
@@ -231,6 +300,8 @@ pub fn fonts() -> FontDefinitions {
     fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), bold);
     let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
     monospace.extend(fallbacks);
+    let pack = font_pack_dir().map(|dir| add_pack(&mut fonts, &dir)).unwrap_or_default();
+    *PACK_FAMILIES.write().expect("font pack families") = Some(pack);
     fonts
 }
 
@@ -354,4 +425,37 @@ pub fn flat(ui: &mut egui::Ui) {
     w.hovered.bg_stroke = Stroke::NONE;
     w.active.bg_stroke = Stroke::NONE;
     w.open.bg_stroke = Stroke::NONE;
+}
+
+#[cfg(test)]
+mod font_pack_tests {
+    use super::*;
+
+    /// The pack built by fonts42 (skipped with a note when it was not built): Office fonts draw with their
+    /// metric-compatible faces, missing styles fall back to the family's regular face.
+    #[test]
+    fn document_fonts_use_the_installed_pack() {
+        let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts42/dist");
+        if !dist.join("manifest.json").exists() {
+            eprintln!("fonts42/dist not built: skipping");
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("egui42-pack-{}", std::process::id()));
+        let dir = tmp.join("fonts");
+        fonts42::pack::install_from_dir(&dist, &dir).unwrap();
+        let mut fonts = FontDefinitions::default();
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".into());
+        let names = add_pack(&mut fonts, &dir);
+        assert!(names.contains("pack:carlito:boldItalic") && names.contains("pack:liberation-serif:regular"));
+        assert_eq!(fonts.families[&FontFamily::Name("pack:carlito:regular".into())][1], "Inter", "falls back to the UI font");
+        *PACK_FAMILIES.write().unwrap() = Some(names);
+        let (font, slant) = document_font("Calibri", true, true, 12.0);
+        assert_eq!((font.family, slant), (FontFamily::Name("pack:carlito:boldItalic".into()), false));
+        let (font, slant) = document_font("Oswald", false, true, 12.0);
+        assert_eq!((font.family, slant), (FontFamily::Name("pack:oswald:regular".into()), true), "no italic face: slanted");
+        let (font, _) = document_font("Wingdings", false, false, 12.0);
+        assert_eq!(font.family, FontFamily::Proportional);
+        assert_eq!(document_fonts().len(), fonts42::catalogue().len());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
 }

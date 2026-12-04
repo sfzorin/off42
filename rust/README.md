@@ -63,7 +63,9 @@ or glyph positions. PDFium for Linux and macOS (architecture decision D7) is not
 
 | Command | What it does |
 | --- | --- |
-| `off42 convert IN OUT` | Documents doc42/DOCX/RTF/ODT/HTML/Markdown/TXT; sheets XLSX/ODS/CSV/xls42 (XLS read-only); slides PPTX/ODP/JSON; images PNG/JPEG/TIFF/GIF/WebP/BMP. Any document, sheet or slide deck to `.pdf` as plain text layout (A4, bundled Noto Sans). Package parts a target cannot hold are left out with a note. |
+| `off42 convert IN OUT` | Documents doc42/DOCX/RTF/ODT/HTML/Markdown/TXT; sheets XLSX/ODS/CSV/xls42 (XLS read-only); slides PPTX/ODP/JSON; images PNG/JPEG/TIFF/GIF/WebP/BMP. Documents and sheets export to `.pdf` as plain text on A4 pages. Each visible slide becomes a page at its original size, with pictures, shapes and selectable text. Export reports unsupported drawing elements or an unknown ODP page size. Package parts a target cannot hold are left out with a note. |
+| `off42 markup IN` | Markdown/HTML formatted view as JSON blocks; each rendered character maps to its exact source range (UTF-16). |
+| `off42 markup edit IN OUT` | Apply formatted-view commands from stdin (`replace`, `toggle`, `style`, `list`, `source`, `replaceAll`); only edited text changes in the file, and its encoding and byte order mark are kept. |
 | `off42 text IN` / `off42 info IN` | Text of documents, all sheets (calculated values, tab-separated), slide titles and bodies, PDF text; summary counts. |
 | `off42 convert IN.pdf OUT.txt\|rtf\|html\|docx` | PDF42 text export (all pages; text only). |
 | `off42 pdf merge OUT IN...`, `off42 pdf extract IN PAGES OUT [--split]` | PDF42 merge and page export (`1,3-5`, reverse `5-3`; `--split` writes a ZIP with one PDF per page). |
@@ -88,7 +90,7 @@ off42 field get revised.ods 0 C3
 off42 text revised.ods
 ```
 
-Use `off42 edit IN OUT` for a document or workbook command or a batch. For slides, `field set` accepts `title`, `text` and `notes`. From the repository root, run `node scripts/check-office-interop.mjs rust/target/debug/off42 --wasm` after building the CLI and web engine. On a Mac, `--mac .build/debug` exchanges the same fixtures with the Swift apps.
+Use `off42 edit IN OUT` for a document or workbook command or a batch. Paragraph and object IDs returned for DOCX and ODT address the output file. Read the outline again when switching to another version of a document. For slides, `field set` accepts `title`, `text` and `notes`. From the repository root, run `node scripts/check-office-interop.mjs rust/target/debug/off42 --wasm` after building the CLI and web engine. On a Mac, `--mac .build/debug` exchanges the same fixtures with the Swift apps.
 
 ### Linux preview
 
@@ -169,12 +171,9 @@ preservation varies by feature and source file; test important documents before 
 - In PDF42, DOC42 and XLS42, **Production → Create Barcode** saves a PNG with physical resolution metadata.
   Choose QR, Data Matrix, Code 128 or Aztec. Code 128 accepts printable ASCII. Check the final size after
   inserting a PNG into another application.
-- **Production → Create Label Sheet** exports a vector A4 PDF. Set label dimensions and gaps in millimetres,
-  a copy count, and the first slot to skip used positions. PDF42 and DOC42 can start with selected text.
-  XLS42 uses displayed values and skips hidden rows and columns. Column numbers count visible selected columns.
-  Enter 0 to omit the barcode or copy-count column, and 1 in the header field to skip the first visible row.
-  Print at actual size (100%). Label text uses the bundled Noto Sans glyphs; scripts that require text shaping
-  and characters absent from that font need another text workflow.
+- **LBL42** makes labels: A4 label sheets and label printer rolls, from 15 ready designs filled from table data.
+  In XLS42, select a range and use **Production → Create Labels…** to send it to LBL42; the first row names the columns
+  and leading zeros are kept. DOC42 and PDF42 no longer have their own label sheet dialog.
 - In XLS42, select part of one column and use **Production → Fill Serial Numbers** to enter literal identifiers
   such as `0007` or `PCB-0007`. Filtered or hidden rows are skipped. Undo restores the whole operation.
 - In all six apps, **Signatures & Stamps** imports PNG or JPEG copies into the shared local library

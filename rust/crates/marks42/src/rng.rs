@@ -1,4 +1,4 @@
-//! Deterministic random numbers (SplitMix64), identical to Kit42 `SeededRandom`: the same seed gives the same
+//! Deterministic random numbers (SplitMix64), identical to Shared `SeededRandom`: the same seed gives the same
 //! signature design or stamp impression on macOS and Windows.
 
 #[derive(Clone, Debug)]
@@ -63,8 +63,8 @@ impl SeededRandom {
 mod tests {
     use super::*;
     #[test]
-    fn matches_kit42_splitmix_sequence() {
-        // Reference values printed by Kit42 SeededRandom (Swift) for the same seeds.
+    fn matches_macos_splitmix_sequence() {
+        // Reference values printed by Shared SeededRandom (Swift) for the same seeds.
         let mut r = SeededRandom::new(42);
         assert_eq!([r.next_u64(), r.next_u64(), r.next_u64()], [2949826092126892291, 5139283748462763858, 6349198060258255764]);
         assert!((SeededRandom::new(2424868).unit() - 0.811817994873566).abs() < 1e-15);

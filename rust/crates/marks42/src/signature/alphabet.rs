@@ -1,4 +1,4 @@
-//! Hand-drawn centre lines for the signature generator (port of Kit42 `PenAlphabet`): how a hand moves to write
+//! Hand-drawn centre lines for the signature generator (port of Shared `PenAlphabet`): how a hand moves to write
 //! each letter.
 //!
 //! Notation: points "x,y" separated by spaces, strokes separated by "|"; a point ending in "!" is a sharp turn

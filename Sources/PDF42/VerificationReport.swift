@@ -1,6 +1,6 @@
 import AppKit
 import CryptoKit
-import Kit42
+import Shared
 import PDFKit
 import Security
 

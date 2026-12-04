@@ -1,4 +1,4 @@
-import Kit42
+import Shared
 
 // PDF42 UI strings: [English, Русский, Türkçe].
 let pdf42Strings: [[String]] = [

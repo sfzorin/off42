@@ -165,9 +165,6 @@ struct Pdf {
     pan_drag: Option<(suite42_app::Point, suite42_app::Point)>,
     tool: Option<pdf42_core::AnnotationKind>,
     annotation_drag: Option<suite42_app::Point>,
-    label_region_tool: bool,
-    label_region_drag: Option<(suite42_app::Point,suite42_app::Point)>,
-    pending_label_region: Option<(u64,pdf42_core::SaveState,usize,[f64;4])>,
     ink_points: Vec<suite42_app::Point>,
     annotation_contents: String,
     stamp_image: Option<pdf42_core::ImageStamp>,
@@ -344,10 +341,6 @@ impl Pdf {
         }
     }
     fn request_render(&mut self) -> Result<(), String> {
-        self.label_region_tool=false;
-        self.label_region_drag=None;
-        self.pending_label_region=None;
-        if self.pending_command==Some(suite42_app::CREATE_LABEL_SHEET_COMMAND){self.pending_command=None;}
         #[cfg(windows)]
         {
             if self.ocr_worker.as_ref().is_some_and(|w|w.epoch!=self.current_epoch||!self.doc.as_ref().is_some_and(|d|d.matches_snapshot(&w.source))){
@@ -502,46 +495,6 @@ impl suite42_app::App for Pdf {
     }
     fn supports_production(&self) -> bool {
         true
-    }
-    fn take_label_source_override(&mut self)->Result<Option<suite42_app::LabelSource>,String>{
-        let Some((epoch,source,page,region))=self.pending_label_region.take() else{return Ok(None)};
-        let doc=self.doc.as_ref().ok_or("Open a PDF first")?;
-        if epoch!=self.current_epoch||page!=doc.current()||!doc.matches_snapshot(&source){
-            return Err("The PDF changed after selecting the label area; select it again".into());
-        }
-        let bytes=doc.prepare_page_extraction()?.extract(&[page])?;
-        #[cfg(windows)] let bytes=pdfium_edit::flatten_for_artwork(&bytes)?;
-        Ok(Some(suite42_app::LabelSource::PdfArtwork{bytes,region:Some(region)}))
-    }
-    fn label_sources(&self)->Result<Vec<(String,suite42_app::LabelSource)>,String>{
-        let mut sources=vec![("Custom Text".into(),self.label_source()?)];
-        let doc=self.doc.as_ref().ok_or("Open a PDF first")?;
-        let captured=(||->Result<Vec<u8>,String>{
-            let bytes=doc.prepare_page_extraction()?.extract(&[doc.current()])?;
-            #[cfg(windows)] let bytes=pdfium_edit::flatten_for_artwork(&bytes)?;
-            Ok(bytes)
-        })();
-        #[cfg(windows)] if let Some(selection)=self.selected_text.as_ref().filter(|s|s.page==doc.current()&&!s.boxes.is_empty()) {
-            let area=selection.boxes.iter().fold([f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY],|mut area,b|{area[0]=area[0].min(b[0]);area[1]=area[1].min(b[1]);area[2]=area[2].max(b[2]);area[3]=area[3].max(b[3]);area});
-            sources.push(("Selected Text Area Artwork".into(),match &captured {Ok(bytes)=>suite42_app::LabelSource::PdfArtwork{bytes:bytes.clone(),region:Some(area)},Err(error)=>suite42_app::LabelSource::Unavailable(error.clone())}));
-        }
-        sources.push((format!("Page {} Artwork",doc.current()+1),match captured {Ok(bytes)=>suite42_app::LabelSource::PdfArtwork{bytes,region:None},Err(error)=>suite42_app::LabelSource::Unavailable(error)}));Ok(sources)
-    }
-    fn label_source(&self) -> Result<suite42_app::LabelSource, String> {
-        #[cfg(windows)]
-        let text = self
-            .selected_text
-            .as_ref()
-            .filter(|selection| {
-                self.doc
-                    .as_ref()
-                    .is_some_and(|doc| doc.current() == selection.page)
-            })
-            .map(|selection| selection.text.clone())
-            .unwrap_or_default();
-        #[cfg(not(windows))]
-        let text = String::new();
-        Ok(suite42_app::LabelSource::Text(text))
     }
     fn begin_async_open(&mut self, path: &Path) -> Result<bool, String> {
         self.cancel_async_open();
@@ -1272,9 +1225,6 @@ impl suite42_app::App for Pdf {
                     }
                 }
             }
-            if let Some((a,b))=self.label_region_drag {
-                items.push(suite42_app::SceneItem::Path{points:vec![a,suite42_app::Point{x:b.x,y:a.y},b,suite42_app::Point{x:a.x,y:b.y}],color:[0,100,220],closed:true});
-            }
             if self.ink_points.len() > 1 {
                 items.push(suite42_app::SceneItem::Path {
                     points: self.ink_points.clone(),
@@ -1298,10 +1248,6 @@ impl suite42_app::App for Pdf {
     fn canvas_event(&mut self, event: suite42_app::CanvasEvent) -> Result<(), String> {
         match event {
             suite42_app::CanvasEvent::PointerDown(p) => {
-                if self.label_region_tool {
-                    self.label_region_drag=Some((p,p));
-                    return Ok(());
-                }
                 if self.protected_readonly && !self.select_text && !self.object_tool {
                     self.pan_drag = Some((p, self.pan));
                     return Ok(());
@@ -1323,7 +1269,6 @@ impl suite42_app::App for Pdf {
                 }
             }
             suite42_app::CanvasEvent::PointerMove(p) => {
-                if let Some((_,end))=self.label_region_drag.as_mut(){*end=p;return Ok(());}
                 if self.annotation_drag.is_some()
                     && self.tool == Some(pdf42_core::AnnotationKind::Ink)
                     && self.ink_points.len() < 100_000
@@ -1336,21 +1281,6 @@ impl suite42_app::App for Pdf {
                 }
             }
             suite42_app::CanvasEvent::PointerUp(p) => {
-                if let Some((anchor,_))=self.label_region_drag.take(){
-                    self.label_region_tool=false;
-                    self.operation_error=None;
-                    #[cfg(windows)] {
-                        let a=self.page_point(anchor)?;
-                        let b=self.page_point(p)?;
-                        let region=label_region::rectangle(a,b)?;
-                        let doc=self.doc.as_ref().ok_or("Open a PDF first")?;
-                        let source=doc.save_snapshot()?.1;
-                        self.pending_label_region=Some((self.current_epoch,source,doc.current(),region));
-                        self.pending_command=Some(suite42_app::CREATE_LABEL_SHEET_COMMAND);
-                    }
-                    #[cfg(not(windows))] let _=(anchor,p);
-                    return Ok(());
-                }
                 if let Some(anchor) = self.annotation_drag.take() {
                     #[cfg(windows)]
                     {
@@ -1544,11 +1474,6 @@ impl suite42_app::App for Pdf {
                 self.pan_drag = None;
             }
             suite42_app::CanvasEvent::Cancel|suite42_app::CanvasEvent::Key{code:27,..} => {
-                if self.label_region_tool||self.label_region_drag.is_some(){self.operation_error=None;}
-                self.label_region_tool=false;
-                self.label_region_drag=None;
-                self.pending_label_region=None;
-                if self.pending_command==Some(suite42_app::CREATE_LABEL_SHEET_COMMAND){self.pending_command=None;}
                 self.annotation_drag = None;
                 self.ink_points.clear();
                 if let Some((_, original)) = self.pan_drag.take() {
@@ -2697,7 +2622,6 @@ impl suite42_app::App for Pdf {
     fn actions(&self) -> &'static [(u16, &'static str)] {
         &[
             (VERIFY_VIEW_SIGNATURES, "Verify Signatures in This PDF"),
-            (117,"Create Labels from PDF Area…"),
             (114,"Recognize PDF Text…"),
             (115,"Cancel Text Recognition"),
             (116,"Built-in OCR Languages…"),
@@ -2870,9 +2794,6 @@ impl suite42_app::App for Pdf {
         if self.encrypted_session {
             return "Encrypted PDF copy: Save preserves password protection".into();
         }
-        if self.label_region_tool {
-            return "Drag an area for labels; press Escape to cancel".into();
-        }
         if self.redact_tool {
             return "Drag the area to redact. All pages will be flattened at 150 DPI; text, forms, links and metadata will be removed.".into();
         }
@@ -2983,7 +2904,6 @@ impl suite42_app::App for Pdf {
         let n = d.page_count();
         let index = d.current();
         match id {
-            117=>{#[cfg(windows)]{self.rendered.is_some()&&self.object_edit.is_none()&&self.flatten_pending.is_none()}#[cfg(not(windows))]{false}},
             114=>{#[cfg(windows)]{self.ocr_worker.is_none()&&self.object_edit.is_none()&&self.flatten_pending.is_none()&&d.allows_changes()}#[cfg(not(windows))]{false}},
             97 => {
                 #[cfg(windows)]
@@ -3198,7 +3118,7 @@ impl suite42_app::App for Pdf {
     fn set_native_window(&mut self, window: usize) {
         self.native_window = window;
     }
-    fn toolbar_command_visible(&self,id:u16)->bool{!matches!(id,117|118|VERIFY_VIEW_SIGNATURES)}
+    fn toolbar_command_visible(&self,id:u16)->bool{!matches!(id,118|VERIFY_VIEW_SIGNATURES)}
     fn toolbar_actions(&self)->&'static [u16]{&[15,16,10,40,41,18]}
     fn canvas_pages(&self)->Vec<suite42_app::CanvasRect>{
         #[cfg(windows)]
@@ -3217,19 +3137,12 @@ impl suite42_app::App for Pdf {
             self.signature_worker = Some(signatures::Worker::start_view(source.clone(), self.source_file_name.clone()));
             return Ok(());
         }
-        self.label_region_tool=false;
-        self.label_region_drag=None;
         if id==52{
             #[cfg(windows)]{
                 let(bytes,_)=self.doc.as_ref().ok_or("Open a PDF first")?.save_snapshot()?;
                 self.print_ready=Some(Ok(suite42_app::PrintJob::FitPdf(bytes.into())));return Ok(());
             }
             #[cfg(not(windows))]return Err("PDF printing requires Windows".into());
-        }
-        if id==117{
-            self.tool=None;self.select_text=false;self.object_tool=false;self.select_annotations=false;self.redact_tool=false;self.capture_signature=false;self.place_signature=false;
-            self.annotation_drag=None;self.pan_drag=None;self.ink_points.clear();self.pending_label_region=None;
-            self.operation_error=None;self.label_region_tool=true;return Ok(());
         }
         if id==115{#[cfg(windows)]{self.ocr_worker=None;self.operation_error=Some("Text recognition cancelled; no pages changed".into());return Ok(());}}
         if id==116{#[cfg(windows)]{let(tx,rx)=std::sync::mpsc::channel();std::thread::spawn(move||{let _=tx.send(win42::ocr::installed_languages());});self.ocr_languages=Some(rx);self.operation_error=Some("Finding built-in OCR languages…".into());return Ok(());}}
@@ -3773,29 +3686,6 @@ mod tests {
         assert!(!bytes
             .windows(b"SOURCE-SECRET-MARKER".len())
             .any(|v| v == b"SOURCE-SECRET-MARKER"));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-    #[test]
-    fn label_area_source_is_one_shot_readonly_and_rejects_stale_history(){
-        let dir=std::env::temp_dir().join(format!("pdf42-label-area-{}",std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path=dir.join("source.pdf");
-        let mut scan=scn42_core::ScanDocument::new();
-        scan.add_rgba(1,1,vec![255,0,0,255]).unwrap();scan.export_pdf(&path).unwrap();
-        let original=std::fs::read(&path).unwrap();
-        let mut app=Pdf::default();app.open(&path).unwrap();
-        let doc=app.doc.as_ref().unwrap();let before=doc.save_snapshot().unwrap();
-        let bounds=doc.page_box(0).unwrap();
-        app.pending_label_region=Some((app.current_epoch,doc.save_snapshot().unwrap().1,0,bounds));
-        let source=app.take_label_source_override().unwrap().unwrap();
-        let suite42_app::LabelSource::PdfArtwork{bytes,region}=source else{panic!("Expected PDF artwork")};
-        assert_eq!(region,Some(bounds));assert_eq!(lopdf::Document::load_mem(&bytes).unwrap().get_pages().len(),1);
-        assert!(app.take_label_source_override().unwrap().is_none());
-        assert!(app.doc.as_ref().unwrap().matches_snapshot(&before.1));assert!(!app.dirty());assert!(!app.can_undo());
-        app.pending_label_region=Some((app.current_epoch,before.1,0,bounds));
-        app.doc.as_mut().unwrap().rotate(0,90).unwrap();
-        assert!(app.take_label_source_override().is_err());assert!(app.take_label_source_override().unwrap().is_none());
-        assert_eq!(std::fs::read(&path).unwrap(),original);
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

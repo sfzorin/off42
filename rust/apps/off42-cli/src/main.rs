@@ -4,6 +4,7 @@
 //!
 //! PDF text comes from `suite42_app::pdf::lopdf_text` on every platform, so the CLI behaves the same everywhere;
 //! the Windows apps use PDFium for the same services.
+use doc42_core::markup;
 use doc42_core::rich::{Format as DocFormat, RichDocument};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -28,14 +29,21 @@ mod editor;
 const USAGE: &str = "off42 — documents, spreadsheets, presentations, PDF, images, labels and marks
 
 Usage:
-  off42 convert IN OUT              convert within a family, documents/sheets/slides to .pdf (plain-text
-                                    layout), or PDF to .txt/.rtf/.html/.docx (text only)
+  off42 convert IN OUT              convert within a family, slides to visual PDF (visible slides),
+                                    documents/sheets to plain-text PDF, or PDF to .txt/.rtf/.html/.docx
   off42 new OUT                     create a blank document, spreadsheet or presentation
   off42 field get IN INDEX [CELL]   read a paragraph, sheet cell or slide as JSON (zero-based INDEX)
   off42 field set IN OUT INDEX [CELL]   patch the field from a JSON object on stdin; e.g. {\"text\":\"New\"}
   off42 edit IN OUT                 apply one edit42 document or sheet command or a batch (JSON on stdin)
                                     new/set/edit create a new output file; set/edit keep the input format
+                                    DOCX/ODT result IDs address OUT; refresh older IDs after structural edits.
+                                    An object removed later in the same batch has a null output ID.
   off42 text IN                     print text (documents, sheets, slides, PDF)
+  off42 markup IN                   Markdown/HTML formatted view as JSON blocks, each character mapped to
+                                    its exact source range (UTF-16 positions)
+  off42 markup edit IN OUT          apply formatted-view commands (JSON object or array on stdin), e.g.
+                                    {\"op\":\"replaceAll\",\"find\":\"a\",\"with\":\"b\"}; only the edited
+                                    text changes in the file, its encoding is kept
   off42 info IN                     summary: kind, pages/sheets/slides, size
   off42 pdf merge OUT IN...         merge PDF files
   off42 pdf extract IN PAGES OUT [--split]   copy pages, e.g. \"1,3-5\" (reverse: \"5-3\");
@@ -46,6 +54,15 @@ Usage:
                (TEXT... | --from FILE | --artwork FILE)   artwork: one-page PDF, PNG or JPEG
                                     one label per line; with --code, \"text<TAB>code\"
   off42 labels stocks               list built-in label sheets
+  off42 lbl templates [--lang ru]   LBL42 ready labels (home and warehouse/production shelves)
+  off42 lbl new TEMPLATE OUT.lbl42 [--lang ru] [--diameter MM]   start a label from a template
+  off42 lbl stocks [QUERY]          sheets by pack number, size (70x37) or labels per sheet, with analogs
+  off42 lbl check IN.lbl42 [--data FILE]   every label checked: counts, sheets and problems as JSON
+  off42 lbl out IN.lbl42 OUT [--data FILE] [--test] [--index N] [--dpi D]
+                                    OUT .pdf: A4 sheets (roll target: one label per page; --test adds
+                                    die-cut outlines for plain paper); .png/.svg: label N; .zpl .tspl
+                                    .ezpl .sbpl .bin: label-printer file. --data takes CSV/TSV/XLSX/ODS
+                                    with a header row as the list
   off42 marks list                  list product and conformity marks
   off42 marks render ID OUT.png [--width MM]
   off42 signature NAME OUT [--count N] [--form F] [--pen P] [--ink I] [--seed S]
@@ -89,6 +106,8 @@ fn run(args: &[String]) -> Result<()> {
         }
         ["new" | "field" | "edit", ..] => editor::run(&a),
         ["convert", input, output] => convert(Path::new(input), Path::new(output)),
+        ["markup", "edit", input, output] => markup_edit(Path::new(input), Path::new(output)),
+        ["markup", input] => markup_blocks(Path::new(input)),
         ["text", input] => {
             out!("{}", text(&mut load(Path::new(input))?)?);
             Ok(())
@@ -123,6 +142,7 @@ fn run(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
+        ["lbl", rest @ ..] => lbl(rest),
         ["labels", output, rest @ ..] => labels(Path::new(output), rest),
         ["marks", "list"] => {
             for m in label42::symbols() {
@@ -161,6 +181,45 @@ const FAMILIES: [(&str, &[&str]); 5] = [
 
 fn extension(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()
+}
+
+fn markup_session(path: &Path) -> Result<(markup::Session, markup::TextEncoding)> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let kind = markup::Kind::from_extension(ext).ok_or_else(|| format!("{}: not a Markdown or HTML file", path.display()))?;
+    let (text, encoding) = markup::decode(&read(path)?);
+    Ok((markup::Session::new(kind, &text), encoding))
+}
+
+fn markup_blocks(path: &Path) -> Result<()> {
+    let (session, _) = markup_session(path)?;
+    out!("{}", serde_json::to_string_pretty(session.blocks()).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn markup_edit(input: &Path, output: &Path) -> Result<()> {
+    let mut json = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut json).map_err(|e| e.to_string())?;
+    markup_apply(input, output, &json)
+}
+
+fn markup_apply(input: &Path, output: &Path, json: &str) -> Result<()> {
+    let (mut session, encoding) = markup_session(input)?;
+    let value: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("commands: {e}"))?;
+    let list = match value {
+        serde_json::Value::Array(items) => items,
+        one => vec![one],
+    };
+    let mut replaced = 0;
+    for (n, item) in list.into_iter().enumerate() {
+        let command: markup::Command = serde_json::from_value(item).map_err(|e| format!("command {}: {e}", n + 1))?;
+        let change = session.apply(&command).map_err(|e| format!("command {}: {e}", n + 1))?;
+        replaced += change.count.unwrap_or(0);
+    }
+    write(output, &markup::encode(session.source(), encoding))?;
+    if replaced > 0 {
+        out!("replaced: {replaced}");
+    }
+    Ok(())
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -317,7 +376,7 @@ fn convert(input: &Path, output: &Path) -> Result<()> {
     let mut loaded = load(input)?;
     let ext = extension(output);
     let title = input.file_stem().and_then(|s| s.to_str()).unwrap_or("off42");
-    if ext == "pdf" && !matches!(loaded, Loaded::Pdf(_) | Loaded::Image(_)) {
+    if ext == "pdf" && matches!(loaded, Loaded::Document(_) | Loaded::Sheet(_)) {
         return write(output, &suite42_pdf_text::plain_text_pdf(title, &text(&mut loaded)?, 10.5)?);
     }
     let bytes = match (&loaded, ext.as_str()) {
@@ -336,6 +395,7 @@ fn convert(input: &Path, output: &Path) -> Result<()> {
         }
         (Loaded::Sheet(book), "xls42") => book.project_bytes().map_err(|e| e.to_string())?,
         (Loaded::Sheet(book), _) => edit42::encode_workbook(book, &ext)?,
+        (Loaded::Slides(deck, source), "pdf") => suite42_app::slides::pdf::export(deck, source.as_ref())?,
         (Loaded::Slides(deck, _), "json") => deck.save_snapshot()?.0,
         (Loaded::Slides(deck, source), _) => office::presentation_encode(deck, source.as_ref(), &ext)?,
         (Loaded::Image(image), _) => {
@@ -392,6 +452,72 @@ fn positional<'a>(rest: &[&'a str]) -> Vec<&'a str> {
 
 fn number(s: &str) -> Result<f64> {
     s.trim().parse().map_err(|_| format!("not a number: {s}"))
+}
+
+/// LBL42 documents (`label42::api`): the same requests the LBL42 windows send.
+fn lbl(a: &[&str]) -> Result<()> {
+    let call = |name: &str, request: serde_json::Value| -> Result<serde_json::Value> {
+        let text = label42::api::call(name, &request.to_string())?;
+        serde_json::from_str(&text).map_err(|e| e.to_string())
+    };
+    let lang = |rest: &[&str]| -> Result<String> { Ok(option(rest, "--lang")?.unwrap_or("en").to_owned()) };
+    let load = |path: &str, rest: &[&str]| -> Result<label42::LabelDocument> {
+        let text = String::from_utf8(read(Path::new(path))?).map_err(|_| format!("{path} is not an LBL42 label"))?;
+        let mut doc = label42::LabelDocument::from_json(&text)?;
+        if let Some(data) = option(rest, "--data")? {
+            doc.data = Some(label42::api::import_file(data, &read(Path::new(data))?, true)?);
+            if doc.batch.mode == label42::design::Mode::Same {
+                doc.batch.mode = label42::design::Mode::List;
+            }
+            doc.validate()?;
+        }
+        Ok(doc)
+    };
+    match a {
+        ["templates", rest @ ..] => {
+            for t in call("templates", serde_json::json!({"lang": lang(rest)?}))?.as_array().into_iter().flatten() {
+                out!("{}\t{}\t{}\t{}x{} mm\t{}", t["id"].as_str().unwrap_or(""), t["shelf"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or(""), t["width"], t["height"], t["stock"].as_str().unwrap_or(""));
+            }
+            Ok(())
+        }
+        ["new", template, output, rest @ ..] => {
+            let diameter = option(rest, "--diameter")?.map(number).transpose()?;
+            let doc = label42::templates::template(template, &lang(rest)?, diameter)?;
+            write(Path::new(output), doc.to_json().as_bytes())
+        }
+        ["stocks", query @ ..] => {
+            for s in label42::api::stocks(&query.join(" "))? {
+                out!("{}\t{}\t{}x{} mm\t{} per sheet", s["id"].as_str().unwrap_or(""), s["name"].as_str().unwrap_or(""), s["width"], s["height"], s["perSheet"]);
+            }
+            Ok(())
+        }
+        ["check", input, rest @ ..] => {
+            let report = label42::check(&load(input, rest)?)?;
+            out!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+            Ok(())
+        }
+        ["out", input, output, rest @ ..] => {
+            let doc = load(input, rest)?;
+            let index: usize = option(rest, "--index")?.map(|v| v.parse().map_err(|_| "--index is a label number from 0")).transpose()?.unwrap_or(0);
+            let bytes = match extension(Path::new(output)).as_str() {
+                "pdf" if rest.contains(&"--test") => label42::output::sheet_pdf(&doc, true)?,
+                "pdf" if doc.output.target == label42::design::Target::Roll => label42::output::roll_pdf(&doc)?,
+                "pdf" => label42::output::sheet_pdf(&doc, false)?,
+                "png" => label42::output::label_png(&doc, index, option(rest, "--dpi")?.map(number).transpose()?.unwrap_or(300.0))?,
+                "svg" => label42::output::label_svg(&doc, index)?.into_bytes(),
+                "zpl" | "tspl" | "ezpl" | "sbpl" | "bin" => {
+                    let (bytes, ext) = label42::output::printer_file(&doc)?;
+                    if ext != extension(Path::new(output)) {
+                        return Err(format!("the label printer {} takes .{ext} files", doc.output.printer));
+                    }
+                    bytes
+                }
+                other => return Err(format!("cannot write .{other} labels; use pdf, png, svg or a printer file")),
+            };
+            write(Path::new(output), &bytes)
+        }
+        _ => Err("usage: off42 lbl templates | new | stocks | check | out (see off42 --help)".into()),
+    }
 }
 
 fn labels(output: &Path, rest: &[&str]) -> Result<()> {
@@ -550,6 +676,47 @@ mod tests {
         run_ok(&["pdf", "merge", &p("m.pdf"), &p("a.pdf"), &p("a.pdf")]);
         run_ok(&["pdf", "extract", &p("m.pdf"), "2", &p("e.pdf")]);
         assert!(info(&load(Path::new(&p("e.pdf"))).unwrap()).unwrap().contains("pages: 1"));
+    }
+
+    #[test]
+    fn markup_edits_change_only_edited_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |n: &str| dir.path().join(n);
+        let md = "---\ntitle: x\n---\n# Title\n\nFirst   para_graph.\n\n* one\n* two\n\n<!-- c -->\n[r]: http://x\n";
+        std::fs::write(p("a.md"), md).unwrap();
+        markup_apply(&p("a.md"), &p("b.md"), r#"[{"op":"replaceAll","find":"two","with":"2 * 3"},{"op":"replaceAll","find":"First","with":"Opening"}]"#).unwrap();
+        assert_eq!(std::fs::read_to_string(p("b.md")).unwrap(), md.replace("* two", "* 2 \\* 3").replace("First", "Opening"));
+        // Windows-1251 HTML keeps its encoding.
+        let html = markup::encode("<p>Привет, мир</p>\n", markup::TextEncoding::Windows1251);
+        assert!(std::str::from_utf8(&html).is_err());
+        std::fs::write(p("a.htm"), &html).unwrap();
+        markup_apply(&p("a.htm"), &p("b.htm"), r#"{"op":"replaceAll","find":"мир","with":"всем"}"#).unwrap();
+        let written = std::fs::read(p("b.htm")).unwrap();
+        assert_eq!(written, markup::encode("<p>Привет, всем</p>\n", markup::TextEncoding::Windows1251));
+        assert!(markup_apply(&p("a.md"), &p("c.md"), r#"{"op":"bogus"}"#).is_err());
+    }
+
+    #[test]
+    fn lbl_templates_data_and_every_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |n: &str| dir.path().join(n).to_string_lossy().into_owned();
+        run_ok(&["lbl", "new", "stock-items", &p("s.lbl42"), "--lang", "ru"]);
+        std::fs::write(p("list.csv"), "Артикул;Наименование;Количество\n000742;Винт;2\n000743;Шайба;1\n").unwrap();
+        run_ok(&["lbl", "out", &p("s.lbl42"), &p("s.pdf"), "--data", &p("list.csv")]);
+        let pdf = lopdf::Document::load(p("s.pdf")).unwrap();
+        assert_eq!(pdf.get_pages().len(), 1);
+        run_ok(&["lbl", "out", &p("s.lbl42"), &p("test.pdf"), "--test"]);
+        run_ok(&["lbl", "out", &p("s.lbl42"), &p("one.png"), "--index", "2", "--dpi", "200"]);
+        run_ok(&["lbl", "out", &p("s.lbl42"), &p("one.svg")]);
+        assert!(std::fs::read_to_string(p("one.svg")).unwrap().starts_with("<svg"));
+        run_ok(&["lbl", "new", "location", &p("l.lbl42")]);
+        run_ok(&["lbl", "out", &p("l.lbl42"), &p("l.zpl")]);
+        assert_eq!(std::fs::read_to_string(p("l.zpl")).unwrap().matches("^XA").count(), 3);
+        assert!(run(&["lbl".into(), "out".into(), p("l.lbl42"), p("l.tspl")]).is_err(), "Zebra takes ZPL");
+        run_ok(&["lbl", "new", "cable-flag", &p("c.lbl42"), "--diameter", "6"]);
+        run_ok(&["lbl", "check", &p("c.lbl42")]);
+        run_ok(&["lbl", "stocks", "70x37"]);
+        run_ok(&["lbl", "templates", "--lang", "ru"]);
     }
 
     #[test]

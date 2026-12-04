@@ -1,4 +1,4 @@
-import Kit42
+import Shared
 import AppKit
 
 /// Renders values with Excel number-format codes ("#,##0.00", "0%", "dd.mm.yyyy", "[Red]-0.0", …).

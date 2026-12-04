@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// Format strip under the toolbar: font, size, style, colour, paragraph, fill/line, arrange.

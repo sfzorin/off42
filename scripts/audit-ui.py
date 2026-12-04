@@ -81,14 +81,14 @@ def prepare(app):
     metadata = source_contents / 'Info.plist' if packaged else REPO / 'Resources' / app / 'Info.plist'
     with metadata.open('rb') as f:
         info = plistlib.load(f)
-    resource_candidates = (source_binary.parent / 'Suite42_Kit42.bundle',
-                           source_binary.parent.parent / 'Resources/Suite42_Kit42.bundle')
+    resource_candidates = (source_binary.parent / 'Suite42_Shared.bundle',
+                           source_binary.parent.parent / 'Resources/Suite42_Shared.bundle')
     resource_bundle = next((path for path in resource_candidates if path.is_dir()), None)
     source_resource_hashes = resource_manifest(resource_bundle)
     # Legacy EN/RU/TR binaries embed their tables in Swift. Expanded locales require a resource bundle.
     if resource_bundle is None and set(info.get('CFBundleLocalizations', [])) - {'en', 'ru', 'tr'}:
-        raise RuntimeError(f'Missing Kit42 translations for {source_binary}')
-    destination = contents / 'Resources/Suite42_Kit42.bundle'
+        raise RuntimeError(f'Missing Shared translations for {source_binary}')
+    destination = contents / 'Resources/Suite42_Shared.bundle'
     if destination.exists():
         shutil.rmtree(destination)
     if resource_bundle:
@@ -268,6 +268,8 @@ if args.mode in ('all', 'tests'):
         ('SCN42', 'scn-vision', ('--audit', 'vision'), {}, 'SCN42 Vision regressions:', False),
         ('DOC42', 'doc-panels', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditpanels', 'K42_AUDIT_RECENT': '1'}, 'DOC panel UI regressions: 16/16 passed', True),
         ('DOC42', 'doc-rulers', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditrulers'}, 'DOC ruler UI regressions:', True),
+        ('DOC42', 'doc-format-panel', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditformatpanel'}, 'DOC format panel UI regressions:', True),
+        ('DOC42', 'doc-markup', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditmarkup'}, 'DOC markup UI regressions:', True),
         ('DOC42', 'doc-editing', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditediting'}, 'DOC editing UI regressions:', True),
         ('DOC42', 'doc-document', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditdocument'}, 'DOC document UI regressions:', True),
         ('DOC42', 'doc-technical', (), {'K42_NEW': '1', 'K42_SCRIPT': 'audittechnical'}, 'DOC technical:', True),

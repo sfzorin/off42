@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Static technical objects and label output use the current cell values as a snapshot.
 /// They do not create a hidden link between a floating picture and a sortable row.
@@ -65,23 +65,34 @@ extension SheetWindowController {
         return NumberFormat.format(cell.value, cell.style.numberFormat, date1904: doc?.workbook.date1904 ?? false).text
     }
 
-    /// The complete selected rectangle is bounded before allocating rows or cell references.
-    func makeLabelSource() -> LabelSource? {
+    /// The selected range as LBL42 receives it: the first row names the columns when the range has more than one
+    /// row, cells are the displayed values (so `000742` stays `000742`), hidden rows are left out and every label
+    /// keeps its spreadsheet row number. The complete rectangle is bounded before rows are read.
+    func makeLabelTable() -> (headers: [String], rows: [[String]], rowNumbers: [Int], source: String)? {
         let range = clampedSelection
-        guard range.rows.count <= 5_000, range.cols.count <= 200, range.count <= 500_000 else {
+        guard range.rows.count <= 5_001, range.cols.count <= 200, range.count <= 500_000 else {
             report(L("Select at most 5,000 rows, 200 columns and 500,000 cells for labels."))
             return nil
         }
-        let rows = range.rows.map { row in range.cols.map { labelText(at: CellRef(row: row, col: $0)) } }
-        return LabelSource(title: "\(sheet.name)!\(range.a1)", headers: range.cols.map { L("Column %@", CellRef.columnName($0)) },
-                           rows: rows, rowNumbers: range.rows.map { $0 + 1 }, visible: range.rows.map { !sheet.isRowHidden($0) },
-                           firstRowIsHeader: range.rows.count > 1)
+        let all = Array(range.rows)
+        let header = all.count > 1
+        let headers = header
+            ? range.cols.map { col -> String in
+                let text = labelText(at: CellRef(row: all[0], col: col)).trimmingCharacters(in: .whitespaces)
+                return text.isEmpty ? L("Column %@", CellRef.columnName(col)) : text
+            }
+            : range.cols.map { L("Column %@", CellRef.columnName($0)) }
+        let body = (header ? Array(all.dropFirst()) : all).filter { !sheet.isRowHidden($0) }
+        let rows = body.map { row in range.cols.map { labelText(at: CellRef(row: row, col: $0)) } }
+        return (headers, rows, body.map { $0 + 1 }, "\(doc?.displayName ?? "") — \(sheet.name)!\(range.a1)")
     }
 
+    /// Create Labels…: opens the selected range in LBL42, which makes labels and label sheets for the suite.
     @objc func createLabelsAction(_ sender: Any?) {
-        guard grid.commitEdit(move: nil), let window, let source = makeLabelSource() else { return }
-        if suppressAlerts { lastCreatedLabelSource = source; return }
-        LabelSheetDialog.present(in: window, sources: [source])
+        guard grid.commitEdit(move: nil), let table = makeLabelTable() else { return }
+        if suppressAlerts { lastLabelHandoff = table; return }
+        do { try LabelHandoff.send(headers: table.headers, rows: table.rows, rowNumbers: table.rowNumbers, source: table.source) }
+        catch { report(error.localizedDescription) }
     }
 
     func showSerialSeriesDialog(reverse: Bool = false) {

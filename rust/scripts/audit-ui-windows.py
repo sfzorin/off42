@@ -675,41 +675,6 @@ def pdf_image_layout(dll_path, path):
         pdf.FPDF_DestroyLibrary()
 
 
-def audit_table_labels(process, main, binary, output, results):
-    source = output / "table-label-source.rtf"
-    body = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}"
-    for row in [("Name", "Code", "Copies"), ("Board 0007", "PCB-0007", "2"), ("Board 0008", "PCB-0008", "1")]:
-        body += br"\trowd\cellx1600\cellx3200\cellx4000\pard\intbl "
-        body += b"\\cell ".join(value.encode("ascii") for value in row) + br"\cell\row "
-    body += br"\pard\par}"
-    source.write_bytes(body)
-    command(main, 1)
-    choose_file(process, source)
-    wait_for(lambda: source.name in text(main) and u.IsWindowEnabled(main), "table document opened", process)
-    command(main, 65518)
-    finish_prompt(process, "Label Source", ["Table 1"])
-    fields = ["1", "2, 3, 1", "QR", "70, 37, 0, 0", "1, 1"]
-    finish_prompt(process, "Create Label Sheet", fields)
-    target = output / "table-labels.pdf"
-    choose_file(process, target)
-    output_ready(process, main, target, b"%PDF-")
-    actual = pdf_text(binary.parent / "pdfium.dll", target)
-    assert actual.count("Board 0007") == 2, actual
-    assert actual.count("Board 0008") == 1, actual
-    assert "Name" not in actual and "Copies" not in actual, actual
-    assert source.read_bytes() == body and "*" not in text(main)
-    command(main, 65518)
-    finish_prompt(process, "Label Source", ["Table 1"])
-    dialog = modal(process, title="Create Label Sheet", native_class="Suite42InputDialog")
-    actual_fields = [text(u.GetDlgItem(dialog, 100 + index)) for index in range(5)]
-    assert actual_fields == fields, actual_fields
-    click(dialog, 2)
-    wait_for(lambda: u.IsWindowEnabled(main), "remembered label settings dismissed", process)
-    results["checks"].append("DOC table label source, mapped text/code/copies, skipped header, PDFium text, unchanged source and restored preferences")
-
-
-
-
 def pdf_page_labels(dll_path, path):
     # FPDF_GetPageLabel returns UTF-16LE byte count including the terminator.
     # https://pdfium.googlesource.com/pdfium/+/refs/heads/main/public/fpdf_doc.h
@@ -3985,128 +3950,6 @@ def audit_image_live_text(process,main,binary,output,results):
     results['checks'].append('offline image OCR, copy all, native double-click/select-all/Escape, exact saved image pixels, drawing over text with complete Undo, and Space navigation invalidate old recognized text')
 
 
-def audit_pdf_label_artwork(process,main,binary,output,results):
-    source=output/'label-artwork-source.pdf';minimal_pdf(source,['ARTWORK-TARGET','PRIVATE-OTHER']);original=source.read_bytes();dll=binary.parent/'pdfium.dll'
-    command(main,1);choose_file(process,source)
-    def opened():
-        if source.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main):return(True,None)
-        prompt=next((h for h in windows(process.pid)if classname(h)=='#32770'and u.IsWindowEnabled(h)and all(u.GetDlgItem(h,i)for i in(2,6,7))),None)
-        return(False,prompt)if prompt else None
-    ready,prompt=wait_for(opened,'artwork PDF source',process)
-    if not ready:click(prompt,7);wait_for(lambda:source.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main),'artwork source after discard',process)
-    command(main,10)
-    fill_prompt(process,main,21,'Crop page (PDF points)',['20','20','575','820'])
-    command(main,18);wait_for(lambda:any('Tool: Rectangle'in text(h)for h in windows(process.pid,main)),'artwork rectangle tool',process)
-    canvas=wait_for(lambda:next((h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas'),None),'cropped artwork canvas rendered',process)
-    u.SendMessageW(canvas,0x201,1,page_point(canvas,90,90));u.SendMessageW(canvas,0x200,1,page_point(canvas,170,170));u.SendMessageW(canvas,0x202,0,page_point(canvas,170,170))
-    fill_prompt(process,main,90,'Text Watermark',['UNSAVED-ART','60','100','0','#0000FF','1'])
-    caption=text(main);assert' * - 'in caption
-    def sheet(name,area='',copies='2, 24'):
-        command(main,65518);finish_prompt(process,'Label Source',['Page 1 Artwork']);finish_prompt(process,'Create Artwork Label Sheet',[area,'70, 37, 0, 0',copies])
-        path=output/f'artwork-labels-{name}.pdf';choose_file(process,path);output_ready(process,main,path,b'%PDF-');return path
-    def colors(path):
-        _,_,pixels=pdf_pixels(dll,path,1)
-        red=sum(pixels[i+2]>pixels[i]+40 and pixels[i+2]>pixels[i+1]+40 for i in range(0,len(pixels),4))
-        blue=sum(pixels[i]>pixels[i+2]+40 and pixels[i]>pixels[i+1]+40 for i in range(0,len(pixels),4))
-        return red,blue
-    full=sheet('full');pages=pdf_text(dll,full,by_page=True)
-    assert len(pages)==2 and all(page.count('ARTWORK-TARGET')==1 and'PRIVATE-OTHER'not in page for page in pages),pages
-    red,blue=colors(full);assert red>10 and blue>10,(red,blue)
-    assert text(main)==caption,'Label output changed the live PDF or its save state'
-    command(main,4);without=sheet('undo');red2,blue2=colors(without);assert red2>10 and blue2==0,(red2,blue2)
-    command(main,5);redone=sheet('redo');assert pdf_pixels(dll,redone,1)==pdf_pixels(dll,full,1)
-    region=sheet('region','30, 730, 450, 70','1, 1');assert 'ARTWORK-TARGET'in pdf_text(dll,region)and'PRIVATE-OTHER'not in pdf_text(dll,region)
-    # Native mouse selection on the rotated, cropped page must follow the same
-    # unrotated PDF geometry as an independently entered region.
-    for _ in range(4):
-        u.SendMessageW(main,WM_COMMAND,16,0)
-        wait_for(lambda:not(u.GetMenuState(u.GetMenu(main),117,0)&3),'render before region gesture',process)
-    canvas=wait_for(lambda:next((h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas'),None),'PDF artwork canvas visible after rotation render',process)
-    capture_window(main,output/'PDF42-label-area-ready.bmp')
-    command(main,117)
-    wait_for(lambda:any('Drag an area for labels'in text(h)for h in windows(process.pid,main)),'PDF area tool active',process)
-    u.SendMessageW(canvas,0x201,1,page_point(canvas,430,280));u.SendMessageW(canvas,0x200,1,page_point(canvas,380,5))
-    u.SendMessageW(canvas,0x100,27,0)
-    wait_for(lambda:not any('Drag an area for labels'in text(h)for h in windows(process.pid,main)),'Escape cancels PDF label region',process)
-    assert not any(classname(h)=='Suite42InputDialog'for h in windows(process.pid))
-    command(main,117)
-    wait_for(lambda:any('Drag an area for labels'in text(h)for h in windows(process.pid,main)),'PDF area tool active',process)
-    u.SendMessageW(canvas,0x201,1,page_point(canvas,430,280));u.SendMessageW(canvas,0x200,1,page_point(canvas,380,5))
-    u.RedrawWindow.argtypes=[w.HWND,c.c_void_p,w.HANDLE,w.UINT]
-    assert u.RedrawWindow(canvas,None,None,0x185)
-    capture_window(main,output/'PDF42-label-area-drag.bmp')
-    u.SendMessageW(canvas,0x202,0,page_point(canvas,380,5))
-    finish_prompt(process,'Create Artwork Label Sheet',['','70, 37, 0, 0','1, 1'])
-    mouse=output/'artwork-labels-mouse.pdf';choose_file(process,mouse);output_ready(process,main,mouse,b'%PDF-')
-    assert text(main)==caption and'ARTWORK-TARGET'in pdf_text(dll,mouse)
-    # WinRT reports the 90-degree CropBox in 96-DPI units; four zoom-outs give 437 x 303 pixels.
-    left=20+5/303*555;bottom=20+380/437*800;right=20+280/303*555;top=20+430/437*800
-    manual=sheet('mouse-reference',f'{left}, {bottom}, {right-left}, {top-bottom}','1, 1')
-    mw,mh,mp=pdf_pixels(dll,mouse,0);rw,rh,rp=pdf_pixels(dll,manual,0)
-    assert(mw,mh)==(rw,rh)
-    difference=sum(abs(a-b)for a,b in zip(mp,rp))/(255*len(mp))
-    assert difference<0.001,('Mouse region differs from independent PDF-point region',difference)
-    assert source.read_bytes()==original
-    results['checks'].append('PDF area gesture supports reverse drag and Escape, opens the common preview after release, maps rotated/cropped pixels to independently checked PDF geometry and preserves live history/source')
-    assert source.read_bytes()==original
-    results['checks'].append('current unsaved PDF artwork and optional region retain vector text, rotation/crop, visible annotations, repeated copies/first slot and no other page payload; label export preserves source/history, Undo removes only the watermark and Redo restores exact PDFium pixels')
-
-
-def audit_doc_picture_labels(process,main,binary,output,results):
-    picture=output/'doc-artwork-source.png';rgba=b''.join(bytes([255,0,0,255]if x<50 else[0,0,255,128])for y in range(50)for x in range(100));write_png(picture,100,50,rgba)
-    source=output/'doc-picture-artwork-source.rtf';source.write_bytes(br'{\rtf1\ansi PRIVATE-CAPTION\par{\pict\pngblip\picw100\pich50\picwgoal2400\pichgoal1200 '+picture.read_bytes().hex().encode()+br'}\par}');original=source.read_bytes()
-    command(main,1);choose_file(process,source)
-    def opened():
-        if source.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main):return(True,None)
-        prompt=next((h for h in windows(process.pid)if classname(h)=='#32770'and u.IsWindowEnabled(h)and all(u.GetDlgItem(h,i)for i in(2,6,7))),None)
-        return(False,prompt)if prompt else None
-    ready,prompt=wait_for(opened,'picture label source opened',process)
-    if not ready:click(prompt,7);wait_for(lambda:source.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main),'picture label source after discard',process)
-    caption=text(main)
-    command(main,65518);finish_prompt(process,'Label Source',['Picture 1 Artwork']);finish_prompt(process,'Create Artwork Label Sheet',['','70, 37, 0, 0','2, 24'])
-    path=output/'DOC42-picture-artwork-labels.pdf';choose_file(process,path);output_ready(process,main,path,b'%PDF-')
-    pages=pdf_text(binary.parent/'pdfium.dll',path,by_page=True);assert len(pages)==2 and all('PRIVATE-CAPTION'not in page for page in pages)
-    for index in range(2):
-        _,_,pixels=pdf_pixels(binary.parent/'pdfium.dll',path,index)
-        red=sum(pixels[i+2]>pixels[i]+40 and pixels[i+2]>pixels[i+1]+40 for i in range(0,len(pixels),4))
-        blue=sum(pixels[i]>pixels[i+2]+40 and pixels[i]>pixels[i+1]+40 for i in range(0,len(pixels),4))
-        assert red>8000 and blue>8000,(index,red,blue)
-    assert text(main)==caption and source.read_bytes()==original
-    results['checks'].append('DOC picture artwork uses displayed aspect ratio and original pixels/alpha on paper, supports stock copies/first slot, omits surrounding document text and preserves source/save state')
-    mixed_source=output/'doc-mixed-artwork-source.rtf'
-    mixed_source.write_bytes(br'{\rtf1\ansi{\colortbl;\red0\green200\blue0;}\cf1 PRIVATE-BEFORE \u-10179?\u-8704?\par\cf0\fs40\b MIXED-SELECTED\b0\par{\pict\pngblip\picw100\pich50\picwgoal2400\pichgoal1200 '+picture.read_bytes().hex().encode()+br'}\par\cf1 PRIVATE-AFTER\par}')
-    mixed_original=mixed_source.read_bytes();command(main,1);choose_file(process,mixed_source)
-    wait_for(lambda:mixed_source.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main),'mixed content source opened',process)
-    edit=u.GetDlgItem(main,101)
-    def selection():
-        value=u.SendMessageW(edit,0xB0,0,0);return(value&0xffff,(value>>16)&0xffff)
-    fill_prompt(process,main,7,'Find next',['PRIVATE-AFTER']);end=selection()[0]
-    fill_prompt(process,main,7,'Find next',['MIXED-SELECTED']);start=selection()[0];assert start<end
-    u.SendMessageW(edit,0xB1,start,end);selected_range=selection();caption=text(main)
-    command(main,65518);finish_prompt(process,'Label Source',['Selected Content Artwork']);finish_prompt(process,'Create Artwork Label Sheet',['','70, 37, 0, 0','2, 24'])
-    mixed=output/'DOC42-selected-mixed-labels.pdf';choose_file(process,mixed);output_ready(process,main,mixed,b'%PDF-')
-    assert len(pdf_text(binary.parent/'pdfium.dll',mixed,by_page=True))==2
-    for index in range(2):
-        _,_,pixels=pdf_pixels(binary.parent/'pdfium.dll',mixed,index)
-        red=sum(pixels[i+2]>pixels[i]+40 and pixels[i+2]>pixels[i+1]+40 for i in range(0,len(pixels),4))
-        blue=sum(pixels[i]>pixels[i+2]+40 and pixels[i]>pixels[i+1]+40 for i in range(0,len(pixels),4))
-        green=sum(pixels[i+1]>pixels[i]+30 and pixels[i+1]>pixels[i+2]+30 for i in range(0,len(pixels),4))
-        assert red>1000 and blue>1000 and green==0,('Selection lost picture or included surrounding green text',index,red,blue,green)
-    assert text(main)==caption and selection()==selected_range and mixed_source.read_bytes()==mixed_original
-    assert u.GetMenuState(u.GetMenu(main),4,0)&3,'Readonly label creation added a history step'
-    command(main,65518);finish_prompt(process,'Label Source',['Selected Text']);finish_prompt(process,'Create Label Sheet',['MIXED-SELECTED','','QR','70, 37, 0, 0','1, 1'])
-    # Check the actual prefilled native text before accepting custom label text in a separate scenario below.
-    text_sheet=output/'DOC42-selected-text-labels.pdf';choose_file(process,text_sheet);output_ready(process,main,text_sheet,b'%PDF-')
-    fill_prompt(process,main,7,'Find next',['PRIVATE-AFTER'])
-    command(main,65518);finish_prompt(process,'Label Source',['Selected Text'])
-    settings=modal(process,title='Create Label Sheet',native_class='Suite42InputDialog')
-    assert text(u.GetDlgItem(settings,100))=='PRIVATE-AFTER','Native text selection after an image uses the wrong offsets'
-    click(settings,2);wait_for(lambda:u.IsWindowEnabled(main),'native selected text label Cancel',process)
-    assert mixed_source.read_bytes()==mixed_original and text(main)==caption
-    results['checks'].append('native mixed-content selection after surrogate text preserves selected text styling/picture colors, omits surrounding green paragraphs, honors copies/first slot and keeps selection/history/source; selected-text labels after an image use actual native UTF-16 ranges')
-
-
-
 def print_to_virtual_pdf(process,owner,request,printed,output):
     # Only an explicitly identified virtual queue may receive unattended jobs.
     # Both calls use the product's real Print button and standard PRINTDLG.
@@ -4152,55 +3995,6 @@ def print_to_virtual_pdf(process,owner,request,printed,output):
     return printed
 
 
-def audit_label_preview(process,main,binary,output,results):
-    caption=text(main)
-    command(main,65518);finish_prompt(process,'Label Source',['Custom Text']);finish_prompt(process,'Create Label Sheet',['PREVIEW-AUDIT','PCB-PRINT-42','QR','100, 140, 2, 2','2, 4'])
-    preview=modal(process,title='Label Sheet Preview',native_class='Off42PdfPreviewWindow')
-    def ready(page,pages):return lambda:f'Page {page} of {pages}'in text(u.GetDlgItem(preview,100))
-    wait_for(ready(1,2),'first label preview page',process)
-    assert not u.IsWindowEnabled(main)and u.IsWindowEnabled(u.GetDlgItem(preview,3))
-    u.RedrawWindow.argtypes=[w.HWND,c.c_void_p,w.HANDLE,w.UINT];assert u.RedrawWindow(preview,None,None,0x185)
-    capture_window(preview,output/'labels-preview-fit.bmp')
-    click(preview,6);wait_for(ready(2,2),'second preview page',process)
-    click(preview,8);wait_for(lambda:'150%'in text(u.GetDlgItem(preview,100)),'preview zoom',process)
-    u.RedrawWindow.argtypes=[w.HWND,c.c_void_p,w.HANDLE,w.UINT];assert u.RedrawWindow(preview,None,None,0x185)
-    u.SendMessageW(preview,0x201,1,(300<<16)|300);u.SendMessageW(preview,0x200,1,(440<<16)|400);u.SendMessageW(preview,0x202,0,(440<<16)|400)
-    assert u.RedrawWindow(preview,None,None,0x185)
-    capture_window(preview,output/'labels-preview-zoom.bmp')
-    rect=w.RECT();u.GetWindowRect(preview,c.byref(rect));assert u.MoveWindow(preview,rect.left,rect.top,540,540,True)
-    time.sleep(0.1);u.GetWindowRect(preview,c.byref(rect))
-    for identifier in range(1,10):
-        button=u.GetDlgItem(preview,identifier);assert button
-        bounds=w.RECT();u.GetWindowRect(button,c.byref(bounds));assert rect.left<=bounds.left<bounds.right<=rect.right and rect.top<=bounds.top<bounds.bottom<=rect.bottom,(identifier,tuple(getattr(bounds,k)for k in('left','top','right','bottom')))
-    capture_window(preview,output/'labels-preview-narrow.bmp')
-    saved=output/'labels-preview-first.pdf';choose_file(process,saved,keep_preview=True)
-    wait_for(lambda:saved.is_file()and u.IsWindowEnabled(preview),'preview explicit Save',process)
-    assert not u.IsWindowEnabled(main)and pdf_text(binary.parent/'pdfium.dll',saved).count('PREVIEW-AUDIT')==2
-    printed=print_to_virtual_pdf(process,preview,lambda:click(preview,3),output/'labels-native-printed-page-2.pdf',output)
-    assert printed.read_bytes().startswith(b'%PDF-')
-    assert len(pdf_text(binary.parent/'pdfium.dll',printed,by_page=True))==1,'Page range was not honored'
-    ow,oh,op=pdf_pixels(binary.parent/'pdfium.dll',printed,0);rw,rh,rp=pdf_pixels(binary.parent/'pdfium.dll',saved,1)
-    assert(ow,oh)==(rw,rh)==(595,842),'Label job did not default to A4'
-    def ink_bounds(width,height,pixels):
-        points=[(i%width,i//width)for i in range(width*height)if min(pixels[i*4:i*4+3])<160]
-        assert len(points)>15,'Printed label is blank'
-        return(min(x for x,y in points),min(y for x,y in points),max(x for x,y in points),max(y for x,y in points))
-    actual=ink_bounds(ow,oh,op);expected=ink_bounds(rw,rh,rp)
-    assert all(abs(a-b)<=2 for a,b in zip(actual,expected)),('Native printer changed physical label placement/scale',actual,expected)
-    assert not u.IsWindowEnabled(main)
-    results['checks'].append('real Print button supports Cancel and Microsoft Print to PDF output, restricts to page 2, defaults to A4 and preserves independently measured actual-size label ink bounds')
-    click(preview,4);settings=modal(process,title='Create Label Sheet',native_class='Suite42InputDialog');click(settings,2)
-    wait_for(lambda:u.IsWindowEnabled(preview),'preview settings Cancel',process)
-    click(preview,4);finish_prompt(process,'Create Label Sheet',['UPDATED-PREVIEW','','QR','70, 37, 0, 0','1, 1'])
-    wait_for(ready(1,1),'regenerated preview page',process)
-    updated=output/'labels-preview-updated.pdf';choose_file(process,updated,keep_preview=True)
-    wait_for(lambda:updated.is_file()and u.IsWindowEnabled(preview),'updated preview Save',process)
-    contents=pdf_text(binary.parent/'pdfium.dll',updated);assert contents.count('UPDATED-PREVIEW')==1 and'PREVIEW-AUDIT'not in contents
-    click(preview,2);wait_for(lambda:not u.IsWindow(preview)and u.IsWindowEnabled(main),'preview Close',process)
-    assert text(main)==caption
-    results['checks'].append('embedded label preview renders/navigates pages, zooms, keeps controls onscreen in a narrow window, saves without closing, cancels/reapplies settings and regenerates exact PDF text without changing the parent document')
-
-
 def audit_pdf_vector_print(process,main,binary,output,results):
     source=output/'native-vector-print-source.pdf'
     def stream(content,extra=''):
@@ -4228,7 +4022,17 @@ def audit_pdf_vector_print(process,main,binary,output,results):
     if not ready:click(prompt,7);wait_for(lambda:source.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main),'normal print source after discard',process)
     fill_prompt(process,main,84,'Go to Page',['2']);u.SendMessageW(main,WM_COMMAND,10,0)
     fill_prompt(process,main,21,'Crop page (PDF points)',['20','20','575','820'])
-    wait_for(lambda:not(u.GetMenuState(u.GetMenu(main),117,0)&3),'rotated/cropped print page rendered',process)
+    # Crop drops the previous page image, so the on-screen green annotation reappears only after the new render.
+    # Crop drops the previous page image; until the new one arrives the canvas paints only its off-white backdrop
+    # (#F8F9FB), so a pure white page sheet on the repainted canvas means the cropped page has rendered.
+    u.RedrawWindow.argtypes=[w.HWND,c.c_void_p,w.HANDLE,w.UINT]
+    def page_painted():
+        canvas=next((h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas'),None)
+        if not canvas:return False
+        u.SetForegroundWindow(main);u.RedrawWindow(canvas,None,None,0x185)
+        shot=output/'PDF42-print-source-canvas.bmp';capture_window(canvas,shot);raster=shot.read_bytes()[54:]
+        return sum(raster[i]==255 and raster[i+1]==255 and raster[i+2]==255 for i in range(0,len(raster),16))>2000
+    wait_for(page_painted,'rotated/cropped print page rendered',process)
     command(main,18);wait_for(lambda:any('Tool: Rectangle'in text(h)for h in windows(process.pid,main)),'print annotation tool',process)
     canvas=next(h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas')
     u.SendMessageW(canvas,0x201,1,page_point(canvas,90,180));u.SendMessageW(canvas,0x200,1,page_point(canvas,190,260));u.SendMessageW(canvas,0x202,0,page_point(canvas,190,260))
@@ -4290,7 +4094,7 @@ def audit_common_print_command(process,main,app,results):
     results['checks'].append('File Print and actual Ctrl+P reach the native printer dialog; Cancel preserves the document')
 
 
-def audit(binary, output, extended, pictures=False, technical=False, labels=False, pages=False, host_commands=False, engineering=False, text_exports=False, extended_formulas=False, rich_search=False, preset_shapes=False, pdf_decorations=False, statistical_formulas=False, pdf_comparison=False, pdf_merge=False, pdf_batch_headers=False, array_formulas=False, ocr=False, ocr_only=False, label_artwork=False, label_preview=False, native_print=False):
+def audit(binary, output, extended, pictures=False, technical=False, pages=False, host_commands=False, engineering=False, text_exports=False, extended_formulas=False, rich_search=False, preset_shapes=False, pdf_decorations=False, statistical_formulas=False, pdf_comparison=False, pdf_merge=False, pdf_batch_headers=False, array_formulas=False, ocr=False, ocr_only=False, native_print=False):
     startup = None
     if extended:
         if binary.stem.lower() == "pdf42":
@@ -4397,33 +4201,7 @@ def audit(binary, output, extended, pictures=False, technical=False, labels=Fals
         width, height = struct.unpack_from(">II", png.read_bytes(), 16)
         assert width > 100 and height > 20
         results["checks"].append("barcode created through native dialog and saved as PNG")
-        pdf = output / f"{binary.stem}-labels.pdf"
-        fields = (["1", "2, 0, 1", "Code 128", "100, 140, 2, 2", "1, 4"]
-            if binary.stem.lower() == "xls42" else
-            ["Board 0007", "PCB-0007", "Code 128", "100, 140, 2, 2", "2, 4"])
-        if binary.stem.lower()=="pdf42":
-            command(main,65518);finish_prompt(process,"Label Source",["Custom Text"]);finish_prompt(process,"Create Label Sheet",fields)
-        else:
-            fill_prompt(process, main, 65518, "Create Label Sheet", fields)
-        choose_file(process, pdf)
-        output_ready(process, main, pdf, b"%PDF-")
-        results["checks"].append("label sheet created through native dialog and saved as PDF")
         if extended:
-            preset = output / f"{binary.stem}-stock.pdf"
-            fields[3] = "AVERY L4732 — 35.6 × 16.9 mm"
-            fields[2] = "QR"
-            fields[4] = "1, 1"
-            if binary.stem.lower() == "xls42":
-                fields[0], fields[1] = "1", "0, 0, 1"
-            else:
-                fields[0], fields[1] = "Board", ""
-            if binary.stem.lower()=="pdf42":
-                command(main,65518);finish_prompt(process,"Label Source",["Custom Text"]);finish_prompt(process,"Create Label Sheet",fields)
-            else:
-                fill_prompt(process, main, 65518, "Create Label Sheet", fields)
-            choose_file(process, preset)
-            output_ready(process, main, preset, b"%PDF-")
-            results["checks"].append("named stock selected through the native combo box")
             symbol = output / f"{binary.stem}-symbol.png"
             fill_prompt(process, main, 65514, "Symbol or Code", ["Protective earth", "", "20", "no"])
             choose_file(process, symbol)
@@ -4440,8 +4218,6 @@ def audit(binary, output, extended, pictures=False, technical=False, labels=Fals
             audit_sheet_pictures(process, main, output, results)
         if technical:
             audit_technical_objects(process, main, binary, output, results)
-        if labels and binary.stem.lower() == "doc42":
-            audit_table_labels(process, main, binary, output, results)
         if rich_search and binary.stem.lower() == "doc42":
             audit_rich_search(process, main, binary, output, results)
             audit_doc_navigator(process, main, output, results)
@@ -4480,12 +4256,6 @@ def audit(binary, output, extended, pictures=False, technical=False, labels=Fals
             audit_pdf_batch_headers(process,main,binary,output,results)
         if ocr and binary.stem.lower()=='pdf42':
             audit_bundled_ocr(process,main,binary,output,results)
-        if label_artwork and binary.stem.lower()=='pdf42':
-            audit_pdf_label_artwork(process,main,binary,output,results)
-        if label_artwork and binary.stem.lower()=='doc42':
-            audit_doc_picture_labels(process,main,binary,output,results)
-        if label_preview and binary.stem.lower()=='pdf42':
-            audit_label_preview(process,main,binary,output,results)
         if native_print and binary.stem.lower()=='pdf42':audit_pdf_vector_print(process,main,binary,output,results)
         return results
     finally:
@@ -5448,7 +5218,6 @@ def main():
     parser.add_argument("--extended", action="store_true")
     parser.add_argument("--pictures", action="store_true")
     parser.add_argument("--technical-objects", action="store_true")
-    parser.add_argument("--label-sources", action="store_true")
     parser.add_argument("--languages", action="store_true")
     parser.add_argument("--recents", action="store_true")
     parser.add_argument("--multiwindow", action="store_true")
@@ -5464,8 +5233,6 @@ def main():
     parser.add_argument("--array-formulas", action="store_true")
     parser.add_argument("--ocr", action="store_true")
     parser.add_argument("--ocr-only", action="store_true")
-    parser.add_argument("--label-artwork", action="store_true")
-    parser.add_argument("--label-preview", action="store_true")
     parser.add_argument("--recovery",action="store_true")
     parser.add_argument("--native-print",action="store_true")
     parser.add_argument("--page-exports", action="store_true")
@@ -5481,7 +5248,7 @@ def main():
     try:
         for app in (["PDF42","IMG42","SCN42"] if args.ocr_only else ["DOC42", "XLS42", "PDF42", "IMG42", "PPT42", "SCN42"]):
             try:
-                results.append(audit(args.bin_dir / (app + ".exe"), args.output, args.extended, args.pictures, args.technical_objects, args.label_sources, args.page_exports, args.host_commands, args.engineering, args.text_exports, args.extended_formulas, args.rich_search, args.preset_shapes, args.pdf_decorations, args.statistical_formulas, args.pdf_comparison, args.pdf_merge, args.pdf_batch_headers, args.array_formulas, args.ocr, args.ocr_only, args.label_artwork, args.label_preview,args.native_print))
+                results.append(audit(args.bin_dir / (app + ".exe"), args.output, args.extended, args.pictures, args.technical_objects, args.page_exports, args.host_commands, args.engineering, args.text_exports, args.extended_formulas, args.rich_search, args.preset_shapes, args.pdf_decorations, args.statistical_formulas, args.pdf_comparison, args.pdf_merge, args.pdf_batch_headers, args.array_formulas, args.ocr, args.ocr_only,args.native_print))
             except Exception as error:
                 results.append({"app": app, "error": str(error), "traceback": traceback.format_exc()})
             print(json.dumps(results[-1]), flush=True)

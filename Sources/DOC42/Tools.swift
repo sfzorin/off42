@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Format painter state: the attributes picked up and whether it stays on (double click).
 final class PainterState {
@@ -141,7 +141,7 @@ extension DocWindowController {
         let p = (currentAttributes[.paragraphStyle] as? NSParagraphStyle) ?? .default
         let k = DocRuler.cm
         func field(_ v: CGFloat, _ unit: CGFloat) -> NSTextField {
-            let f = NSTextField(string: String(format: "%.2f", v / unit).replacingOccurrences(of: ".00", with: ""))
+            let f = NSTextField(string: LocalizedDecimal.localize(String(format: "%.2f", v / unit).replacingOccurrences(of: ".00", with: "")))
             return f
         }
         let alignment = NSPopUpButton(frame: .zero, pullsDown: false)

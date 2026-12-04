@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Decoded pictures by media name, with full data identity across documents.
 enum MediaCache {

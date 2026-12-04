@@ -88,7 +88,7 @@ def main():
         for row in strings.table_rows(ROOT / 'Sources/PDF42/Strings.swift'):
             if row[0] == key:
                 values.update(row[1:])
-        for path in (ROOT / 'Sources/Kit42/Resources/Translations').glob('*.json'):
+        for path in (ROOT / 'Sources/Shared/Resources/Translations').glob('*.json'):
             value = json.loads(path.read_text()).get(key)
             if value:
                 values.add(value)

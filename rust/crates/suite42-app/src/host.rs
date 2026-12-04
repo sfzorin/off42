@@ -376,6 +376,10 @@ pub trait App {
     fn dialog_result(&mut self, _id: u16, _result: DialogResult) -> Result<(), String> {
         Err("Unsupported dialog action".into())
     }
+    /// The font of the selection, shown first by a host's own Font dialog (`DialogRequest::Font`).
+    fn font_choice(&self, _id: u16) -> Option<FontChoice> {
+        None
+    }
     /// Use a multiline first field in the native input dialog.
     fn multiline_input(&self, _id: u16) -> bool {
         false

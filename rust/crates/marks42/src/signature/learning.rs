@@ -1,4 +1,4 @@
-//! A signature learned from the user's own samples (port of Kit42 `SignatureSample`, `LearnedSignature` and
+//! A signature learned from the user's own samples (port of Shared `SignatureSample`, `LearnedSignature` and
 //! `SignatureLearning`).
 //!
 //! - Learned from pictures (scans, photos): every copy is made from the ink of one sample, bent the way a hand
@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
 use tiny_skia::Pixmap;
 
-/// Most samples in one learned signature (Kit42 `SignatureLearning.maximumSamples`).
+/// Most samples in one learned signature (Shared `SignatureLearning.maximumSamples`).
 pub const MAXIMUM_SAMPLES: usize = 64;
 
 /// One signature written by the user: strokes of `[x, y, time, pressure, band]` (y up; time in seconds, −1 when

@@ -248,12 +248,7 @@ pub fn edit_technical_request(element: &label42::TechnicalElement) -> InputReque
         .as_ref()
         .and_then(|id| label42::symbols().iter().find(|symbol| symbol.id == *id))
         .map(mark_label)
-        .unwrap_or_else(|| match element.code_type {
-            Format::Qr => "QR",
-            Format::DataMatrix => "Data Matrix",
-            Format::Code128 => "Code 128",
-            Format::Aztec => "Aztec",
-        }.into());
+        .unwrap_or_else(|| element.code_type.name().into());
     let mut request = technical_request();
     request.fields[0].1 = kind.into();
     request.fields[1].1 = element.value.clone();

@@ -1,6 +1,6 @@
 import AppKit
 import ImageIO
-import Kit42
+import Shared
 
 /// Reflowable EPUB 3 interchange. Layout, CSS, scripts and interactive content are not imported.
 enum EPUBFormat {

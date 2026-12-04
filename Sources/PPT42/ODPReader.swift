@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Reads an OpenDocument presentation (.odp): pages, frames, custom shapes, lines, pictures, tables, groups,
 /// text with lists, notes, transitions and backgrounds. Text formatting is resolved through the style chain

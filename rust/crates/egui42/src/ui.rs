@@ -23,6 +23,11 @@ fn tr(source: &str) -> String {
     localization::text(source)
 }
 
+#[cfg(feature = "kittest")]
+pub(crate) fn tr_pub(source: &str) -> String {
+    tr(source)
+}
+
 /// Menu and command titles without Windows mnemonics.
 fn clean(title: &str) -> String {
     let t = title.replace("&&", "\u{1}").replace('&', "").replace('\u{1}', "&");
@@ -54,6 +59,11 @@ enum Dialog {
     Info { title: String, text: String },
     Choices { id: u16, values: Vec<String>, checked: Option<usize> },
     Color { id: u16, color: [u8; 3] },
+    /// Family, size and style of the selection; the families offered are the installed font pack's and the
+    /// selection's own.
+    Font { id: u16, choice: suite42_app::FontChoice },
+    /// Status of the optional font pack, with Download and Remove.
+    FontPack { status: String },
 }
 
 enum DocumentAction {
@@ -68,6 +78,17 @@ enum Kind {
     Table,
     Image,
     Slides,
+    /// The whole working surface is the app's canvas scene and takes pointer and key events (LBL42).
+    Canvas,
+}
+
+/// Host command ID of Open, which an app may request through `take_pending_command`.
+pub(crate) const OPEN: u16 = 1;
+
+/// Apps whose window is one interactive canvas scene and whose start screen is that canvas (LBL42's gallery of
+/// finished labels) rather than the host's home screen.
+fn interactive_canvas(app: &dyn App) -> bool {
+    app.name() == "LBL42"
 }
 
 pub struct Host {
@@ -103,6 +124,19 @@ pub struct Host {
     styled: bool,
     /// Whether the recent-documents list is read from and written to the user's data folder.
     persist: bool,
+    /// The primary button went down on the interactive canvas and has not been released yet.
+    canvas_pressed: bool,
+}
+
+#[cfg(feature = "kittest")]
+impl Host {
+    /// Whether the host home screen is shown (tests of apps outside this crate).
+    pub fn is_home(&self) -> bool {
+        self.home
+    }
+    pub fn app(&self) -> &dyn App {
+        self.app.as_ref()
+    }
 }
 
 impl Host {
@@ -114,13 +148,14 @@ impl Host {
     pub fn with_storage(app: Box<dyn App>, file: Option<PathBuf>, persist: bool) -> Self {
         let info = theme::app_info(app.name());
         let recent = if persist { recents::load(app.name()) } else { Vec::new() };
+        let starts_in_canvas = interactive_canvas(app.as_ref());
         let mut host = Host {
             app,
             info,
             path: None,
             opened_version: None,
             save_conflict: false,
-            home: file.is_none(),
+            home: file.is_none() && !starts_in_canvas,
             text: String::new(),
             text_edited: false,
             edited_at: None,
@@ -145,6 +180,7 @@ impl Host {
             recent,
             styled: false,
             persist,
+            canvas_pressed: false,
         };
         host.zoom = host.default_zoom();
         if let Some(file) = file {
@@ -230,7 +266,9 @@ impl Host {
     }
 
     fn kind(&self) -> Kind {
-        if self.app.table().is_some() || self.app.sparse_table().is_some() {
+        if interactive_canvas(self.app.as_ref()) {
+            Kind::Canvas
+        } else if self.app.table().is_some() || self.app.sparse_table().is_some() {
             Kind::Table
         } else if self.app.has_image() {
             Kind::Image
@@ -514,6 +552,7 @@ impl Host {
                     | DialogRequest::RichTextStatistics { .. }
                     | DialogRequest::GridChoices { .. }
                     | DialogRequest::Color(_)
+                    | DialogRequest::Font
             ),
         }
     }
@@ -553,6 +592,13 @@ impl Host {
                 }
                 DialogRequest::GridChoices { values, checked } => Some(Dialog::Choices { id, values, checked }),
                 DialogRequest::Color(color) => Some(Dialog::Color { id, color }),
+                DialogRequest::Font => match self.app.font_choice(id) {
+                    Some(choice) => Some(Dialog::Font { id, choice }),
+                    None => {
+                        self.notify(tr("Select text within one paragraph"));
+                        None
+                    }
+                },
                 _ => {
                     self.notify(tr("This command needs a dialog that is not available on Linux yet"));
                     None
@@ -676,7 +722,13 @@ impl Host {
             self.open_path(&path);
         }
         if let Some(id) = self.app.take_pending_command() {
-            self.command(&ctx, id);
+            if id == OPEN {
+                self.choose_open();
+            } else if self.app.file_actions().iter().any(|a| a.id == id) {
+                self.file_action(id);
+            } else {
+                self.command(&ctx, id);
+            }
         }
         if self.text_edited && self.edited_at.is_some_and(|t| t.elapsed() > Duration::from_millis(900)) {
             let _ = self.commit_text(); // The idle editor stays available on rejection.
@@ -1162,6 +1214,9 @@ impl Host {
                 self.formula_bar(root, p);
                 egui::CentralPanel::default().frame(Frame::new().fill(p.grid_cell)).show(root, |ui| self.grid(ui, p));
             }
+            Kind::Canvas => {
+                egui::CentralPanel::default().frame(Frame::new().fill(p.bg)).show(root, |ui| self.interactive_canvas(ui, p));
+            }
             Kind::Slides => {
                 self.slide_strip(root, p);
                 egui::CentralPanel::default().frame(Frame::new().fill(p.bg)).show(root, |ui| self.slide_canvas(ui, p));
@@ -1273,6 +1328,10 @@ impl Host {
             ui.menu_button(tr("Help"), |ui| {
                 if self.menu_item(ui, Some(Icon::Info), &format!("{} {}", tr("About"), self.app.name()), None, true, false).clicked() {
                     self.about = true;
+                    ui.close();
+                }
+                if self.menu_item(ui, None, &tr("Font Pack…"), None, true, false).clicked() {
+                    self.dialog = Some(Dialog::FontPack { status: font_pack_status() });
                     ui.close();
                 }
             });
@@ -1541,7 +1600,7 @@ impl Host {
             .width(70.0)
             .icon(|_, _, _, _| {})
             .show_ui(ui, |ui| {
-                if matches!(kind, Kind::Image | Kind::Slides) && ui.selectable_label(self.zoom.is_none(), tr("Fit")).clicked() {
+                if matches!(kind, Kind::Image | Kind::Slides | Kind::Canvas) && ui.selectable_label(self.zoom.is_none(), tr("Fit")).clicked() {
                     chosen = Some(None);
                 }
                 for z in [0.5f32, 0.75, 0.9, 1.0, 1.25, 1.5, 2.0] {
@@ -1663,6 +1722,63 @@ impl Host {
             ui.painter().image(texture.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             Self::landmark(ui, rect, Role::Image, "Picture");
         });
+    }
+
+    /// The app's scene fitted to the window (or at the chosen zoom, scrolled), with pointer and key events in
+    /// scene coordinates.
+    fn interactive_canvas(&mut self, ui: &mut Ui, p: &Palette) {
+        let Some(scene) = self.app.canvas_scene() else { return };
+        let size = scene::scene_size(&scene);
+        let area = ui.available_size() - Vec2::splat(16.0);
+        let fit = (area.x / size.x).min(area.y / size.y).max(0.1);
+        let scale = self.zoom.unwrap_or(fit);
+        let mut events = Vec::new();
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+            let shown = size * scale;
+            let full = Vec2::new(shown.x.max(ui.available_width()), shown.y.max(ui.available_height()));
+            let (outer, response) = ui.allocate_exact_size(full, Sense::click_and_drag());
+            let rect = Rect::from_center_size(outer.center(), shown);
+            ui.painter().add(theme::paper_shadow(p.dark).as_shape(rect, 0.0));
+            scene::paint(ui, &mut self.scenes, &scene, rect);
+            Self::landmark(ui, rect, Role::Document, "Label canvas");
+            let point = |pos: Pos2| suite42_app::Point { x: f64::from((pos.x - rect.min.x) / scale), y: f64::from((pos.y - rect.min.y) / scale) };
+            let (pressed, released, position, moved) = ui.input(|i| {
+                (i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.interact_pos(), i.pointer.delta() != Vec2::ZERO)
+            });
+            if let Some(pos) = position {
+                if pressed && response.hovered() && rect.contains(pos) {
+                    self.canvas_pressed = true;
+                    events.push(suite42_app::CanvasEvent::PointerDown(point(pos)));
+                }
+                if response.double_clicked() && rect.contains(pos) {
+                    events.push(suite42_app::CanvasEvent::DoubleClick(point(pos)));
+                }
+                if self.canvas_pressed && moved && !pressed {
+                    events.push(suite42_app::CanvasEvent::PointerMove(point(pos)));
+                }
+                if self.canvas_pressed && released {
+                    self.canvas_pressed = false;
+                    events.push(suite42_app::CanvasEvent::PointerUp(point(pos)));
+                }
+            } else if self.canvas_pressed && released {
+                self.canvas_pressed = false;
+                events.push(suite42_app::CanvasEvent::Cancel);
+            }
+            let typing = ui.ctx().memory(|m| m.focused().is_some()) && ui.ctx().egui_wants_keyboard_input();
+            if response.hovered() && !typing {
+                // Windows virtual-key codes, as the Win32 host sends them.
+                for (key, code) in [(Key::Delete, 0x2e), (Key::ArrowLeft, 0x25), (Key::ArrowUp, 0x26), (Key::ArrowRight, 0x27), (Key::ArrowDown, 0x28), (Key::Escape, 0x1b)] {
+                    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                        events.push(suite42_app::CanvasEvent::Key { code, modifiers: 0 });
+                    }
+                }
+            }
+        });
+        for event in events {
+            if let Err(error) = self.app.canvas_event(event) {
+                self.snack = Some(Snack { text: error, error: true, at: Instant::now() });
+            }
+        }
     }
 
     fn slide_canvas(&mut self, ui: &mut Ui, p: &Palette) {
@@ -2406,6 +2522,73 @@ impl Host {
                         }
                     });
                 }
+                Dialog::Font { id, choice } => {
+                    ui.label(RichText::new(tr("Font")).font(theme::semibold(18.0)));
+                    ui.add_space(8.0);
+                    let mut families: Vec<String> = theme::document_fonts().iter().map(|f| f.name.clone()).collect();
+                    if !families.contains(&choice.family) {
+                        families.insert(0, choice.family.clone());
+                    }
+                    egui::ComboBox::from_label(tr("Family"))
+                        .selected_text(choice.family.as_str())
+                        .height(360.0)
+                        .show_ui(ui, |ui| {
+                            for family in &families {
+                                let (font, _) = theme::document_font(family, false, false, 15.0);
+                                let text = RichText::new(family.as_str()).font(font);
+                                ui.selectable_value(&mut choice.family, family.clone(), text);
+                            }
+                        });
+                    if families.len() == 1 {
+                        ui.label(RichText::new(tr("Install the font pack (Help ▸ Font Pack…) for more fonts.")).color(p.muted));
+                    }
+                    ui.add(egui::DragValue::new(&mut choice.points).range(1.0..=400.0).speed(0.5).suffix(" pt"));
+                    ui.checkbox(&mut choice.bold, tr("Bold"));
+                    ui.checkbox(&mut choice.italic, tr("Italic"));
+                    ui.checkbox(&mut choice.underline, tr("Underline"));
+                    let (font, slant) = theme::document_font(&choice.family, choice.bold, choice.italic, 22.0);
+                    let mut sample = egui::text::LayoutJob::default();
+                    let mut format = egui::TextFormat::simple(font, p.text);
+                    format.italics = slant;
+                    sample.append("AaBbCc АаБбВв 123", 0.0, format);
+                    ui.add_space(6.0);
+                    ui.label(sample);
+                    ui.add_space(12.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if primary_button(ui, &tr("OK"), p).clicked() {
+                            done = Some(Some((*id, DialogResult::Font(choice.clone()))));
+                        }
+                        if ui.add(egui::Button::new(tr("Cancel")).corner_radius(16).min_size(Vec2::new(88.0, 32.0))).clicked() {
+                            done = Some(None);
+                        }
+                    });
+                }
+                Dialog::FontPack { status } => {
+                    ui.label(RichText::new(tr("Font Pack")).font(theme::semibold(18.0)));
+                    ui.add_space(8.0);
+                    ui.label(tr("Open-source fonts (SIL Open Font License) that stand in for Calibri, Cambria, Arial, Times New Roman and Courier New with the same metrics, so documents keep their line and page breaks, plus more families for documents. About 20 MB."));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(status.as_str()).color(p.muted));
+                    ui.add_space(12.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if primary_button(ui, &tr("Download"), p).clicked() {
+                            *status = install_font_pack(ctx);
+                        }
+                        if ui.add(egui::Button::new(tr("Remove")).corner_radius(16).min_size(Vec2::new(88.0, 32.0))).clicked() {
+                            *status = match theme::font_pack_dir().map(|d| fonts42::pack::remove(&d)) {
+                                Some(Ok(())) => {
+                                    theme::install(ctx);
+                                    tr("The font pack was removed.")
+                                }
+                                Some(Err(e)) => e,
+                                None => tr("This computer has no folder for the font pack."),
+                            };
+                        }
+                        if ui.add(egui::Button::new(tr("Close")).corner_radius(16).min_size(Vec2::new(88.0, 32.0))).clicked() {
+                            done = Some(None);
+                        }
+                    });
+                }
                 Dialog::Color { id, color } => {
                     ui.label(RichText::new(tr("Color")).font(theme::semibold(18.0)));
                     ui.add_space(8.0);
@@ -2554,5 +2737,36 @@ mod tests {
         assert_eq!(parse_accelerator("Ctrl+B"), Some((Modifiers::COMMAND, Key::B)));
         assert_eq!(parse_accelerator("Ctrl+Shift+E"), Some((Modifiers::COMMAND | Modifiers::SHIFT, Key::E)));
         assert_eq!(parse_accelerator("F5"), Some((Modifiers::NONE, Key::F5)));
+    }
+}
+
+/// How many fonts of the pack are installed, and where.
+fn font_pack_status() -> String {
+    let Some(dir) = theme::font_pack_dir() else { return tr("This computer has no folder for the font pack.") };
+    let faces = fonts42::pack::installed(&dir);
+    if faces.is_empty() {
+        return tr("The font pack is not installed.");
+    }
+    let families: std::collections::BTreeSet<&str> = faces.iter().map(|f| f.id.as_str()).collect();
+    format!("{} {} ({})", families.len(), tr("font families installed"), dir.display())
+}
+
+/// Installs the pack (from OFF42_FONT_PACK_SOURCE, a folder laid out like fonts42/dist, when set; otherwise downloaded
+/// from the web site, every file checked against the manifest) and registers it with egui.
+fn install_font_pack(ctx: &egui::Context) -> String {
+    let Some(dir) = theme::font_pack_dir() else { return tr("This computer has no folder for the font pack.") };
+    let result = match std::env::var_os("OFF42_FONT_PACK_SOURCE") {
+        Some(source) => fonts42::pack::install_from_dir(std::path::Path::new(&source), &dir),
+        None => fonts42::pack::download(
+            &std::env::var("OFF42_FONT_PACK_URL").unwrap_or_else(|_| fonts42::pack::DEFAULT_URL.to_string()),
+            &dir,
+        ),
+    };
+    match result {
+        Ok(_) => {
+            theme::install(ctx);
+            font_pack_status()
+        }
+        Err(e) => e,
     }
 }

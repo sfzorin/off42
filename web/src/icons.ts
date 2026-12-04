@@ -27,6 +27,7 @@ const ICONS: Record<string, string> = {
   zoomOut: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z M20 20l-3.5-3.5 M8 11h6',
   stats: 'M5 20V10 M10 20V4 M15 20v-7 M20 20v-4 M3 20h18',
   panel: 'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M15 4v16',
+  inspector: 'M4 5h16v14H4z M15 5v14 M17.5 9h0.01 M17.5 12h0.01',
   bookmark: 'M7 3h10v18l-5-4-5 4z',
   attach: 'M16 8l-6.5 6.5a2 2 0 0 0 2.8 2.8L19 10.6a4 4 0 0 0-5.7-5.7L6.6 11.6a6 6 0 0 0 8.5 8.5L20 15',
   field: 'M3 7h18v10H3z M7 10v4',
@@ -68,6 +69,49 @@ const ICONS: Record<string, string> = {
   copy: 'M9 9h11v11H9z M5 15H4V4h11v1',
   paste: 'M8 3h8v3H8z M6 5H5v16h14V5h-1 M9 12h6 M9 16h6',
   calendar: 'M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5',
+  sheet: 'M5 3h14v18H5z M5 9h14 M5 15h14 M12 3v18',
+  text: 'M5 6V5h14v1 M12 5v14 M9 19h6',
+  frame: 'M5 5h14v14H5z',
+  line: 'M5 19 19 5',
+  mark: 'M12 3.5 21 19H3z M12 10v4 M12 16.5h.01',
+  // Images markup and editing tools.
+  pointer: 'M6 3l12 9-5.5 1.2L16 19.5 13.7 21l-3.4-6.3L6 18.5z',
+  hand: 'M8 13V5.5a1.5 1.5 0 0 1 3 0V12 M11 11V4.5a1.5 1.5 0 0 1 3 0V12 M14 11.5V6a1.5 1.5 0 0 1 3 0v8c0 4-2.5 7-6.5 7-2.6 0-4.1-1.3-5.4-3.5L3.6 14a1.5 1.5 0 0 1 2.6-1.5L8 15',
+  crop: 'M6 2v16h16 M2 6h16v16',
+  pen: 'M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z M14.5 6.5l3 3',
+  highlighter: 'M9 15l-4 4h6l1-1 M8.5 14.5 16 4l4 4-10.5 7.5z M4 21h16',
+  eraser: 'M8 20h12 M4.6 15.4 13.4 6.6a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L12 20H8.6L4.6 16a.4.4 0 0 1 0-.6z M9 11l5.5 5.5',
+  arrow: 'M5 19 19 5 M10 5h9v9',
+  ellipse: 'M12 5c4.4 0 8 3.1 8 7s-3.6 7-8 7-8-3.1-8-7 3.6-7 8-7z',
+  adjust: 'M4 7h9 M17 7h3 M15 4.5v5 M4 17h3 M11 17h9 M9 14.5v5',
+  resize: 'M4 4h7 M4 4v7 M4 4l7 7 M20 20h-7 M20 20v-7 M20 20l-7-7',
+  // PDF markup, signing and document tools.
+  sign: 'M3 17c2.5-3 4-7 5.5-7S8 17 10 17s2.5-5 4-5 1 4 2.5 4 2-2 3.5-2 M3 21h18',
+  stamp: 'M9 4h6l-1 7h4a2 2 0 0 1 2 2v3H4v-3a2 2 0 0 1 2-2h4z M5 20h14',
+  strike: 'M5 12h14 M16 7.5A4 3 0 0 0 12 5c-2.2 0-4 1.2-4 3s2 2.6 4 3 M8.2 16.5A4 3 0 0 0 12 19c2.2 0 4-1.2 4-3',
+  whiteout: 'M4 7h16v10H4z M8 11h8',
+  redact: 'F:M3 8h18v8H3z',
+  textBox: 'M4 5h16v14H4z M8 9h8 M12 9v7',
+  compress: 'M12 3v6 M9 6l3 3 3-3 M12 21v-6 M9 18l3-3 3 3 M4 12h16',
+  // Spreadsheets
+  textColor: 'M7 16l5-12 5 12 M8.7 12h6.6 M5 20h14',
+  fillColor: 'M5 11l7-7 7 7-7 7z M5 11h14 M20 15c0 1.2-.8 2-1.5 2s-1.5-.8-1.5-2c0-.8 1.5-2.5 1.5-2.5S20 14.2 20 15z M4 21h16',
+  borderAll: 'M4 4h16v16H4z M12 4v16 M4 12h16',
+  borderOuter: 'M4 4h16v16H4z',
+  borderInside: 'M12 4v16 M4 12h16 M4 4h.01 M20 4h.01 M4 20h.01 M20 20h.01',
+  borderTop: 'M4 4h16 M4 12h.01 M20 12h.01 M12 12h.01 M4 20h.01 M12 20h.01 M20 20h.01',
+  borderBottom: 'M4 20h16 M4 4h.01 M12 4h.01 M20 4h.01 M4 12h.01 M12 12h.01 M20 12h.01',
+  borderLeft: 'M4 4v16 M12 4h.01 M20 4h.01 M12 12h.01 M20 12h.01 M12 20h.01 M20 20h.01',
+  borderRight: 'M20 4v16 M4 4h.01 M12 4h.01 M4 12h.01 M12 12h.01 M4 20h.01 M12 20h.01',
+  borderNone: 'M4 4h.01 M12 4h.01 M20 4h.01 M4 12h.01 M12 12h.01 M20 12h.01 M4 20h.01 M12 20h.01 M20 20h.01',
+  merge: 'M4 5h16v14H4z M7 12h10 M9 10l-2 2 2 2 M15 10l2 2-2 2',
+  wrap: 'M4 6h16 M4 12h13a3 3 0 0 1 0 6h-4 M15 16l-2 2 2 2 M4 18h5',
+  valignTop: 'M4 4h16 M12 20V8 M8 12l4-4 4 4',
+  valignMiddle: 'M4 12h16 M12 3v5 M9 6l3 2 3-2 M12 21v-5 M9 18l3-2 3 2',
+  valignBottom: 'M4 20h16 M12 4v12 M8 12l4 4 4-4',
+  function: 'M14 4h-1.5A2.5 2.5 0 0 0 10 6.5V18a2.5 2.5 0 0 1-2.5 2.5H6 M7 11h7 M15 13l5 6 M20 13l-5 6',
+  chart: 'M4 20h16 M7 16v-5 M11 16V6 M15 16v-7 M19 16v-3',
+  filter: 'M4 5h16l-6 7v6l-4 2v-8z',
 };
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -94,30 +138,33 @@ export function icon(name: string, className = 'icon'): SVGSVGElement {
   return svg;
 }
 
-// App logos on a 28 × 32 grid: the sheet, its folded corner (a lighter tint) and a white glyph.
-const LOGOS: Record<string, { color: string; fold: string; glyph: string }> = {
-  doc: { color: '#2f6fde', fold: '#a9c2f2', glyph: '<path d="M8 15h12M8 19h12M8 23h8" stroke="#fff" stroke-width="2"/>' },
-  xls: { color: '#1e8e4f', fold: '#9fd6b5', glyph: '<path d="M7.5 14h13v10h-13zM7.5 19h13M14 14v10" stroke="#fff" stroke-width="1.8" fill="none"/>' },
-  img: { color: '#7360b7', fold: '#c9bdea', glyph: '<path d="m7 23 5-7 3 4 3-3 3 6z" fill="white"/>' },
-  ppt: { color: '#e0891b', fold: '#f6cf98', glyph: '<rect x="7.5" y="14" width="13" height="9" rx="1" stroke="#fff" stroke-width="1.8" fill="none"/>' },
-  pdf: { color: '#d23f31', fold: '#f2aaa2', glyph: '<path d="M8 14h12M8 18h8" stroke="#fff" stroke-width="2"/><rect x="7" y="21" width="14" height="4.5" rx="1" fill="#fff"/>' },
-  labels: { color: '#0b8a8a', fold: '#95d3d0', glyph: '<path d="M8 14h4v4H8zM16 14h4v4h-4zM8 22h4v4H8z" fill="#fff"/><path d="M16 22h1.6v1.6H16zM18.4 24.4H20V26h-1.6z" fill="#fff"/>' },
-  signatures: { color: '#7b4fc4', fold: '#c9b4ea', glyph: '<path d="M6.5 24c2 0 3-4.5 4.6-4.5S10.4 23.5 12.5 23.5s2.3-3 4-3 1.2 2.2 2.6 2.2 1.8-1.4 3-1.4" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/><path d="M14 18.5l5.5-5.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/>' },
+// App logos are the same icons the desktop apps use: drawn once by scripts/make_icon.swift and exported by
+// scripts/export-app-icons.sh to public/app-icons (64 and 128 px, for 1× to 4× displays at bar sizes).
+const LOGOS: Record<string, string> = {
+  doc: 'doc42',
+  xls: 'xls42',
+  img: 'img42',
+  ppt: 'ppt42',
+  pdf: 'pdf42',
+  labels: 'lbl42',
+  signatures: 'sig42',
 };
 
-export const APP_COLORS = Object.fromEntries(Object.entries(LOGOS).map(([id, logo]) => [id, logo.color]));
-
-export function appLogo(app: string, size = 28): SVGSVGElement {
+export function appLogo(app: string, size = 28): HTMLImageElement {
   const logo = LOGOS[app] ?? LOGOS.doc;
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 28 32');
-  svg.setAttribute('width', String(Math.round((size * 28) / 32)));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('class', 'app-logo');
-  svg.setAttribute('aria-hidden', 'true');
-  // Static markup from this file only.
-  svg.innerHTML = `<path d="M3 2h15l7 7v21H3z" fill="${logo.color}"/><path d="M18 2v7h7" fill="${logo.fold}"/>${logo.glyph}`;
-  return svg;
+  const img = document.createElement('img');
+  const base = `${import.meta.env.BASE_URL}app-icons/${logo}`;
+  img.src = `${base}-64.png`;
+  img.srcset = `${base}-64.png 64w, ${base}-128.png 128w`;
+  img.sizes = `${size}px`;
+  img.width = size;
+  img.height = size;
+  img.alt = '';
+  img.decoding = 'async';
+  img.draggable = false;
+  img.className = 'app-logo';
+  img.setAttribute('aria-hidden', 'true');
+  return img;
 }
 
 /** Fills every `[data-icon]` placeholder below `root` with its icon (`[data-logo]` with an app logo). */

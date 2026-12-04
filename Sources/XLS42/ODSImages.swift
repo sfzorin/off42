@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension ODS {
     static func embeddedImageData(_ data: Data) -> Data {

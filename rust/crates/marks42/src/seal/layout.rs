@@ -1,4 +1,4 @@
-//! Stamp layout families (Kit42 `SealGenerator` private drawing): every stamp becomes a list of filled outlines and
+//! Stamp layout families (Shared `SealGenerator` private drawing): every stamp becomes a list of filled outlines and
 //! strokes in CoreGraphics (y-up) layout units, with the canvas size. Rendering and pressing are in `mod.rs`.
 
 use super::catalog::{

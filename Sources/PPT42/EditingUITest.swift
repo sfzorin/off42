@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DeckWindowController {
     /// Native edit commands and pointer/key events; the harness supplies a private pasteboard.

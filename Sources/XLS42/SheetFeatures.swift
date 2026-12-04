@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Editing features beyond typing: fill handle, hiding, filters, names,
 /// comments, conditional formatting, pictures and charts.

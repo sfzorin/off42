@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Dashed frame shown over a link in the editor; never saved or printed.

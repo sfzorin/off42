@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// SmartArt: shown and edited as the shapes of its drawing part (dsp:drawing); the diagram parts are kept for writing back.
 final class DiagramSource: Equatable {

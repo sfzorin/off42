@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// The spreadsheet canvas: draws cells like Excel (fills, gridlines, overflow text, borders,
 /// merged cells) and handles selection, keyboard navigation and in-cell editing.

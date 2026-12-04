@@ -221,6 +221,10 @@ pub(super) fn clone_style(
         updates.push(("borderId", index.to_string()));
         updates.push(("applyBorder", "1".into()));
     }
+    if old.align != new.align || old.valign != new.valign || old.wrap != new.wrap {
+        xf = alignment(&xf, new)?;
+        updates.push(("applyAlignment", "1".into()));
+    }
     if old.number_format != new.number_format {
         let id = if new.number_format.is_empty() {
             0
@@ -254,4 +258,55 @@ pub(super) fn clone_style(
     let index = section_count(&doc, "cellXfs", "xf")?;
     doc = append(&doc, "cellXfs", "xf", &xf)?;
     Ok((doc, index))
+}
+
+/// Sets horizontal, vertical and wrapText on the XF's `<alignment>` (kept first, as CT_Xf orders it), preserving its
+/// other attributes such as indent or rotation.
+fn alignment(xf: &str, style: &CellStyle) -> Result<String, Error> {
+    let (horizontal, vertical, wrap) = super::office::xlsx_alignment(style);
+    let d = xml(xf)?;
+    let root = d.root_element();
+    let p = prefix(xf);
+    let existing: Vec<_> = root.children().filter(|n| n.has_tag_name("alignment")).collect();
+    if existing.len() > 1 {
+        return Err(Error::Invalid("Unsupported duplicate style properties"));
+    }
+    let mut attributes: Vec<(String, String)> = existing
+        .first()
+        .map(|n| {
+            n.attributes()
+                .filter(|a| !matches!(a.name(), "horizontal" | "vertical" | "wrapText"))
+                .map(|a| (a.name().to_owned(), a.value().to_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(h) = horizontal {
+        attributes.push(("horizontal".into(), h.into()));
+    }
+    if let Some(v) = vertical {
+        attributes.push(("vertical".into(), v.into()));
+    }
+    if wrap {
+        attributes.push(("wrapText".into(), "1".into()));
+    }
+    let element = format!(
+        "<{p}alignment{}/>",
+        attributes.iter().map(|(k, v)| format!(" {k}=\"{}\"", escape_xml(v))).collect::<String>()
+    );
+    let start = root.range().start;
+    if let Some(node) = existing.first() {
+        let r = node.range();
+        let mut out = xf.to_owned();
+        out.replace_range(r.start - start..r.end - start, &element);
+        return Ok(out);
+    }
+    let original = &xf[root.range()];
+    let opening = original.find('>').ok_or(Error::Invalid("invalid XLSX style"))?;
+    if original.as_bytes().get(opening.wrapping_sub(1)) == Some(&b'/') {
+        let name = root.tag_name().name();
+        return Ok(format!("{}>{element}</{p}{name}>", &original[..opening - 1]));
+    }
+    let mut out = original.to_owned();
+    out.insert_str(opening + 1, &element);
+    Ok(out)
 }

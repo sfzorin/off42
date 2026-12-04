@@ -2,7 +2,7 @@
 
 [Back to OFF42](../README.md) · [Build and install](#build-and-install-on-macos) · [Known limitations](#known-limitations) · [Regression checks](#regression-checks)
 
-The following format table and app guides describe the macOS source build. The apps are written in Swift and share Kit42 for menus, toolbars, language selection, signatures and stamps. They use Apple's system frameworks and a bundled bwip-js barcode encoder. Remote signing, trusted timestamps and certificate validation-data retrieval require a connection. Optional GOST signing uses a separately installed CryptoPro CSP.
+The following format table and app guides describe the macOS source build. The apps are written in Swift and share the Shared module (`Sources/Shared`) for menus, toolbars, language selection, signatures and stamps. They use Apple's system frameworks and a bundled bwip-js barcode encoder. Remote signing, trusted timestamps and certificate validation-data retrieval require a connection. Optional GOST signing uses a separately installed CryptoPro CSP.
 
 | App | For | Opens | Saves |
 |---|---|---|---|
@@ -21,7 +21,7 @@ The following format table and app guides describe the macOS source build. The a
   Labels. QR, Data Matrix, Code 128 and Aztec codes retain editable values after saving. Label sheets use selected
   spreadsheet rows, document content/tables or a PDF page/region; printer calibration lives in the native print panel.
   These commands are optional toolbar items.
-- **Twenty languages across all six apps.** Bundled translations, native language names in the welcome-screen
+- **Twenty languages across all seven apps.** Bundled translations, native language names in the welcome-screen
   picker, shared language preference and localized Quick Look previews. Interface language is independent of
   document content, OCR language support and formula syntax.
 - **Your signature, from your samples.** Draw in the signature pad or import a scan or photo, then create new copies
@@ -534,6 +534,23 @@ The capabilities below describe the current source. The regression scenarios bel
   styles and page settings; other formats retain only the features they support. Markdown: GitHub tables, nested lists,
   code, links, strikethrough, pictures by relative path. TXT contains plain text. UTF-8/UTF-16/Windows-1251 are detected;
   the original text encoding is retained when all characters fit, otherwise saving uses UTF-8.
+- Markdown and HTML files are edited as their own text. The shared Rust core (`doc42-core` `markup`, also behind
+  `off42 markup`) parses the file; every character of the formatted view knows its exact source range, and every
+  formatting run knows its delimiters or tags. Typing, deleting, pasting, Enter, Bold/Italic/Strikethrough
+  (Underline in HTML), Heading/Quote/Normal styles, bulleted/numbered lists and Replace All become edits of the file
+  text at those positions, after which it is parsed again. Saving writes that text with its byte order mark and
+  encoding, so everything that was not edited — front matter, comments, link definitions, `<head>`, scripts,
+  attributes, spacing, line endings — stays byte for byte. Typed Markdown characters are escaped only where they
+  would otherwise become markup. Markdown cannot store an empty paragraph: after Enter at the end of a paragraph the
+  new one exists in the view until something is typed into it. Commands the source cannot express (fonts, colours,
+  alignment, tables, pictures, comments, fields, track changes) are disabled for these files; Enter inside a table
+  cell beeps. The status bar's Formatted | Markup switch and View › Markup View (⌥⌘U) show the file text in a
+  highlighted, editable view (find and toolbar search work there); its edits become one undo step ("Edit Markup")
+  when the formatted view returns and are applied before saving. Undo in the formatted view restores source text;
+  characters typed in a row are one step. Save As another format turns the file into an ordinary document. DOC42
+  built without the core (plain `swift build` before `scripts/build-mac.sh` has built `libdoc42_core.a`) converts
+  Markdown/HTML on opening instead. SwiftPM caches the manifest, so a library built after the first `swift build` is
+  picked up by `scripts/build-mac.sh` (which passes it explicitly) or after `Package.swift` changes.
 - Export: PDF (paginated A4/Letter), Word .docx/.doc, RTF, ODT, HTML, Markdown, text.
 - Real pages on screen (text flows across sheets), paper size, orientation, margins, header/footer, page numbers —
   printing and PDF export use the document's page settings. Table rows/columns insert/delete.
@@ -572,6 +589,11 @@ The capabilities below describe the current source. The regression scenarios bel
   supported in headers/footers target that editor; drop caps are available only in the body.
 - Links (⌘K: insert, edit, remove; saved in docx/odt/rtf/md/html), special characters, Paragraph dialog (indents, spacing,
   exact line height), Clone Formatting (⌥⌘C; double-click keeps it on), Statistics (document and selection).
+- Format panel (⌥⌘I, toolbar Format button, View › Format Panel): the third page of the right-hand side panel, beside
+  Styles and Navigator. Paragraph: alignment, line spacing (single, 1.15, 1.5, double), spacing before/after in points
+  and left/right/first-line indents in centimetres, each with a stepper; Paragraph… opens the full dialog. Page:
+  portrait/landscape, margin presets (Custom Margins… opens Document Setup) and one to three columns. Each change is one
+  undo step; fields that were not edited create none. The format bar no longer carries margins, orientation and columns.
 - Styles panel (⌘T or F11, also Format › Styles): paragraph styles (Body, Title, Heading 1–6, Quote, List, Caption,
   TOC 1–3, Footnote, custom) and character styles (Emphasis, Strong, Code, custom), each shown in its look; click to
   apply; New Style from Selection, Update Style to Match Selection, Modify Style (font, size, bold/italic/underline,
@@ -649,9 +671,9 @@ The capabilities below describe the current source. The regression scenarios bel
 - Panels (View menu, each with a check mark; state remembered): Markup Toolbar ⇧⌘A, Filmstrip ⌥⌘F (lazy cached
   thumbnails, click to jump), Info Panel ⌘I (file, dimensions, format, colour profile, camera, lens, exposure, ISO,
   GPS with Show in Maps, all EXIF/IPTC/TIFF fields in a collapsible All Metadata section), Adjust Colour ⌥⌘C, Hide All Panels ⇧⌘\.
-- Toolbar like Preview's: Previous/Next · Zoom − 1:1 + · Highlight ▾ (colour) · Remove Background, Rotate · Markup ·
+- Toolbar like Preview's: Previous/Next · Zoom − 1:1 + · Highlight ▾ (colour) · Rotate ← → · Markup ·
   Adjust · Info · Share · Search (Live Text: words are recognised with Vision and highlighted, Return goes to the next
-  match; Edit › Copy Text in Image ⇧⌘C).
+  match; Edit › Copy Text in Image ⇧⌘C). Remove Background is in the Image menu and in Customize Toolbar.
 - Live Text like Preview (VisionKit): text in the image is recognised in the background when it is shown (cached per
   image; Russian, English, Turkish and your preferred languages, plus automatic detection) and can be selected with the
   mouse while viewing or in the Select tool — I-beam over text, drag across words and lines (rotated text too),
@@ -675,8 +697,9 @@ The capabilities below describe the current source. The regression scenarios bel
   edge inside the stroke — colour edges across the band, a two-region fit and Vision's subject mask, joined into one
   closed path by dynamic programming. Then Crop / Delete / Copy / Invert as with any selection. Excessive or invalid
   strokes are rejected; contour resampling is bounded to 20,000 points.
-- Adjust panel (Core Image, live, non-destructive): exposure, brightness, contrast, highlights, shadows, saturation,
-  vibrance, temperature, tint, sharpness, vignette; looks (Black & White, Noir, Sepia, Invert); Auto Enhance; double-click
+- Adjust panel (Core Image, live, non-destructive) with a histogram of the displayed image, grouped into Tone (exposure,
+  brightness, contrast, highlights, shadows), Colour (saturation, vibrance, temperature, tint) and Detail (sharpness,
+  vignette), each group with its own reset button; values can be typed (comma or point); sliders fill from zero; looks (Black & White, Noir, Sepia, Invert); Auto Enhance; double-click
   a slider resets it; hold Show Original to compare; Reset All. One undo step per slider drag; keyboard/accessibility
   changes also create undoable edits. Both positive and negative Highlights values affect rendered pixels.
 - Image: Rotate ⌘L / ⌘R and Flip — untouched JPEG/HEIC/PNG/TIFF files get a new orientation tag (no re-encoding, undoable);
@@ -760,7 +783,8 @@ The capabilities below describe the current source. The regression scenarios bel
 - Editing like Impress/Keynote: thumbnails sidebar, New Slide with a layout picker, canvas with zoom, handles to move /
   resize / rotate with snapping guides, align/distribute, arrange, group, copy/paste, drag & drop of images; text in
   place with the format bar (formatting while editing is its own undo step); tables; Inspector (⌥⌘I) with Slide,
-  Shape, Text, Animation and Comments tabs; six built-in themes; Outline, Slide Sorter and Notes Page views; Find and
+  Shape, Text, Animation and Comments tabs (layouts chosen from thumbnails, transition duration stepper; theme and
+  slide size are in the Format menu); six built-in themes; Outline, Slide Sorter and Notes Page views; Find and
   Replace. Find Next/Previous visits each occurrence in text, individual table cells and notes. Replace All can match
   across formatting runs, preserves surrounding formatting, inherits the first matched character's formatting for the
   replacement, and leaves dynamic fields intact. Individual replacement works in table cells; notes replacement updates
@@ -807,10 +831,10 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
 
 - Scanners: devices made available by Image Capture (ImageCaptureCore: USB, network/Bonjour, AirScan/eSCL), picked in the
   toolbar and remembered; status in plain words (connecting, warming up, busy, feeder empty or jammed, needs a driver…).
-  The **Source** menu above the preview shows the current choice and lets you switch between the flatbed, document feeder and film unit as available.
-  Select **Document Feeder** for a stack of pages, then **Both sides (duplex)** in Settings if the feeder supports it. **Scan with iPhone or iPad** (Continuity Camera: Take Photo,
+  **Source** in the Settings panel (Glass / Feeder / Film, as the device announces them) shows the current choice; a scanner
+  with one source shows its name instead. Select **Feeder** for a stack of pages, then **Both sides (duplex)** if the feeder supports it. **Scan with iPhone or iPad** (Continuity Camera: Take Photo,
   Scan Documents) from the toolbar, File menu or welcome window — no scanner needed.
-- Settings: presets Document, Photo, Receipt, Draft plus your own (Scan › Save Settings as Preset…, ⌃⌘1…); colour
+- Settings: presets Document, Photo, Receipt, Draft plus your own (Scan › Save Settings as Preset…, ⌃⌘1…); source, colour
   (colour / gray / B&W), resolution, paper size (Auto, A4, Letter, Legal, A5, A6, business card, custom). More Options:
   bit depth, brightness, contrast, B&W threshold, descreen. Device source selection completes before using that source's
   resolution, duplex and paper capabilities; pending selection preserves the requested DPI/duplex. Switching source
@@ -965,6 +989,9 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
   ±2°; round stamps 2–8°, rectangular 0.3–2°), uneven pad pressure, grain, skips and sometimes a faint double
   strike. `PDF42 --mark-samples DIR` writes a sample sheet of every form, style and an imported SVG.
 - Interface language is chosen from 20 native language names on the welcome screen and shared by all apps.
+  The welcome window's first action is the default (Return) and every action shows its keyboard shortcut; recent
+  files show their folder and modification date. App icons show each app's tool (signature and seal, pen nib, chart,
+  photos, presentation screen, scanner).
   Changing it restarts the current app; already running sister apps pick up the choice at their next launch.
   Translations are bundled and work offline. System panels (Print, Save, toolbar items) use the chosen language
   where macOS provides it; Quick Look follows the system language. Arabic text is supported, while document
@@ -973,7 +1000,15 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
 - Any panel can be hidden: View › Hide All Panels (⇧⌘\\) leaves only the document; View › Show Toolbar (⌥⌘T),
   Show Toolbar Labels (icons only makes the toolbar half as tall) and each app's own bars. Default toolbars carry
   frequent actions only; View › Customize Toolbar offers the rest (for example DOC42's Footnote, Track Changes, Zoom,
-  Print and Export as PDF, SCN42's Overview, Delete and Enhance). In full screen (⌃⌘F) the
+  Print and Export as PDF, PDF42's Print, SCN42's Scan, Overview, Delete and Enhance, IMG42's Remove Background).
+  The format bar is toggled in the View menu (DOC42, XLS42, PPT42); a toolbar button labelled Format always opens a
+  panel (DOC42's Format panel), and PPT42's toolbar keeps a single Inspector button. Toolbars show icons only until
+  View › Show Toolbar Labels is chosen. PDF42 groups Signatures and Stamps, Sign and Verify under one Sign button. XLS42's Sort toolbar button opens a menu
+  with Sort Ascending, Sort Descending and Sort…. SCN42's Scan button lives at the bottom of the settings inspector
+  (⌘B in the menu).
+  Decimal values in editable fields (PPT42 position, size, line width, transition and animation timing; DOC42 page,
+  paragraph, table, image and style measurements) use the macOS region's decimal comma or point; both are accepted when
+  typing. Toolbar layouts saved by earlier versions are reset once to the new defaults. In full screen (⌃⌘F) the
   bars slide in only when the pointer reaches the top edge.
 - PDF42, DOC42, XLS42 and PPT42 use AppKit autosave with a 30-second delay to a backup location. This does not save
   every keystroke immediately. IMG42 and SCN42 (which have no NSDocument) keep a crash-recovery record of unsaved work
@@ -992,12 +1027,12 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
 - `scripts/check_strings.py` — checks all 20 languages for missing strings, duplicate/empty catalog entries,
   unsafe format substitutions, changed shortcuts and broken template/formula/command examples.
 - Distribution to other Macs: `DEVELOPER_ID="Developer ID Application: …" VERSION=… ./scripts/sign_and_notarize.sh`
-  signs all six apps with the hardened runtime and a secure timestamp (P11Bridge42 with library validation off, so it
+  signs all seven apps with the hardened runtime and a secure timestamp (P11Bridge42 with library validation off, so it
   can load the card vendor's module; SCN42 with the camera entitlement), builds `build/dist/off42-<VERSION>-arm64.dmg`,
   signs, notarizes and staples it. `STAPLE_APPS=1` also staples each app; `DMG=0` gives one notarized ZIP per app.
   Needs an Apple Developer account and stored notarization credentials (script header). Not yet run: there is no
   Developer ID certificate yet.
-- Mac App Store variant: `scripts/build-app-store.sh` builds sandboxed copies of the six apps into `build/app-store`
+- Mac App Store variant: `scripts/build-app-store.sh` builds sandboxed copies of the seven apps into `build/app-store`
   (Swift condition `APP_STORE`, separate `.build/app-store` folder; `./build.sh` and the DMG are unchanged).
   What changes inside the sandbox, the signing variables and the App Store Connect steps are in
   [appstore/README.md](../appstore/README.md).
@@ -1115,7 +1150,7 @@ python3 scripts/audit-scans-cli.py --binary .build/debug/SCN42
 # Smart cards: needs `brew install softhsm opensc`.
 python3 scripts/audit-document-signatures.py
 python3 scripts/audit-eimza.py
-swiftc -module-cache-path .build/ModuleCache Sources/Kit42/Zip.swift Sources/Kit42/TextDecoding.swift \
+swiftc -module-cache-path .build/ModuleCache Sources/Shared/Zip.swift Sources/Shared/TextDecoding.swift \
   scripts/audit-documents-regressions.swift -o .build/audit-documents-regressions
 .build/audit-documents-regressions
 python3 scripts/check_strings.py

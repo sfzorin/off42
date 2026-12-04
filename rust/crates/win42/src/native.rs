@@ -45,7 +45,6 @@ const EDIT: usize = 101;
 const TABLE: usize = 102;
 const TOOLBAR_MORE: u16 = 65520;
 const CANCEL_OPEN: u16 = 65519;
-const CREATE_LABEL_SHEET: u16 = crate::CREATE_LABEL_SHEET_COMMAND;
 const CREATE_BARCODE: u16 = 65517;
 const IMPORT_MARK: u16 = 65516;
 const INSERT_MARK: u16 = 65515;
@@ -1872,88 +1871,19 @@ unsafe fn apply_requested_rich_selection() {
     }
 }
 unsafe fn production_command(hwnd: HWND, id: u16) -> Result<(), String> {
-    use crate::{production, LabelSource};
-    let is_sheet = id == CREATE_LABEL_SHEET;
-    let source_override = if is_sheet {
-        STATE.with(|state| state.borrow_mut().as_mut().unwrap().app.take_label_source_override())?
-    } else { None };
-    let source = if let Some(source) = source_override { source } else if is_sheet {
-        let mut sources =
-            STATE.with(|state| state.borrow().as_ref().unwrap().app.label_sources())?;
-        if sources.is_empty() {
-            return Err("There are no label sources in this document".into());
-        }
-        let rich_selection=STATE.with(|state|{
-            let state=state.borrow();let state=state.as_ref().unwrap();
-            let width=state.app.label_rich_selection_width()?;
-            if state.edit.is_null(){return None;}
-            let range=crate::rich_edit::selection(state.edit);
-            (range.0<range.1).then_some((state.edit,range,width))
-        });
-        // Native offsets include table delimiters and object characters that are absent
-        // from the model's plain-text projection. Use the actual selected text here.
-        if let Some((edit,_,_))=rich_selection {
-            let bytes=crate::rich_edit::extract_selection(edit,false)?;
-            if bytes.len()%2!=0||bytes.len()>2*1024*1024{return Err("Selected label text exceeds one million characters".into());}
-            let units=bytes.chunks_exact(2).map(|b|u16::from_le_bytes([b[0],b[1]])).collect::<Vec<_>>();
-            let selected=String::from_utf16(&units).map_err(|_|"Select complete text characters")?.replace('\u{fffc}',"").replace("\r\n","\n").replace('\r',"\n");
-            for(_,source)in &mut sources {if let LabelSource::Text(text)=source{*text=selected.clone();}}
-        }
-        let index = if sources.len() == 1&&rich_selection.is_none() {
-            0
-        } else {
-            let mut choices = sources
-                .iter()
-                .map(|(title, _)| title.clone())
-                .collect::<Vec<_>>();
-            if rich_selection.is_some(){choices.push("Selected Content Artwork".into());}
-            let request = crate::InputRequest {
-                title: "Label Source",
-                fields: vec![("Source", choices[0].clone())],
-            };
-            let Some(values) =
-                crate::prompt::show_choices(hwnd, &request, false, false, &[(0, choices.clone())])
-            else {
-                return Ok(());
-            };
-            choices
-                .iter()
-                .position(|choice| choice == &values[0])
-                .ok_or("Choose a label source")?
-        };
-        if index==sources.len(){
-            let(edit,range,width)=rich_selection.ok_or("Select document content first")?;
-            if crate::rich_edit::selection(edit)!=range{return Err("The selection changed; select the label content again".into());}
-            crate::rich_artwork::capture(edit,width)?
-        }else{sources.remove(index).1}
-    } else {
-        LabelSource::Text(String::new())
-    };
-    let mut request = if is_sheet {
-        production::sheet_request(&source)?
-    } else if id == EXPORT_TECHNICAL {
+    use crate::production;
+    // Label sheets moved to LBL42; the Production menu keeps barcodes and symbols or codes.
+    let request = if id == EXPORT_TECHNICAL {
         production::technical_request()
     } else {
         production::barcode_request(String::new())
     };
-    let app_name = STATE.with(|state| state.borrow().as_ref().unwrap().app.name());
-    let preferences = crate::label_preferences::directory();
-    if is_sheet {
-        if let Some(directory) = &preferences {
-            let _ = crate::label_preferences::restore(directory, app_name, &source, &mut request);
-        }
-    }
-    let multiline = is_sheet && matches!(&source, LabelSource::Text(_));
-    let choices = if matches!(&source,LabelSource::PdfArtwork{..}|LabelSource::PictureArtwork{..}) {
-        production::artwork_choices()?
-    } else if is_sheet {
-        production::sheet_choices()?
-    } else if id == EXPORT_TECHNICAL {
+    let choices = if id == EXPORT_TECHNICAL {
         production::technical_choices()
     } else {
         production::barcode_choices()
     };
-    let Some(fields) = crate::prompt::show_choices(hwnd, &request, multiline, false, &choices)
+    let Some(fields) = crate::prompt::show_choices(hwnd, &request, false, false, &choices)
     else {
         return Ok(());
     };
@@ -1992,34 +1922,6 @@ unsafe fn production_command(hwnd: HWND, id: u16) -> Result<(), String> {
             suite42_core::write_new(&path, &output)
                 .map_err(|error| format!("Could not save the technical object: {error}"))?;
         }
-        return Ok(());
-    }
-    if is_sheet {
-        use crate::pdf_preview::{Action,Update};
-        let mut fields=fields;
-        let mut output:std::sync::Arc<[u8]>=production::sheet_output(&source,&fields)?.into();
-        crate::pdf_preview::show(hwnd,output.clone(),|action,owner|{
-            match action {
-                Action::Save=>{
-                    if let Some(path)=dialog(owner,true,"pdf","PDF label sheet","*.pdf") {
-                        if !path.extension().is_some_and(|extension|extension.eq_ignore_ascii_case("pdf")){return Err("Choose a file name ending in .pdf".into());}
-                        suite42_core::write_new(&path,&output).map_err(|e|e.to_string())?;
-                        if let Some(directory)=&preferences{let _=crate::label_preferences::save(directory,app_name,&source,&fields);}
-                        return Ok(Update::Message(crate::localization::text("Saved %@").replacen("%@",&path.file_name().unwrap_or_default().to_string_lossy(),1)));
-                    }
-                },
-                Action::Print=>print_job(owner,&crate::PrintJob::ActualSizePdf(output.clone()))?,
-                Action::Settings=>{
-                    let mut request=production::sheet_request(&source)?;
-                    for ((_,value),current)in request.fields.iter_mut().zip(&fields){*value=current.clone();}
-                    if let Some(values)=crate::prompt::show_choices(owner,&request,multiline,false,&choices){
-                        let replacement:std::sync::Arc<[u8]>=production::sheet_output(&source,&values)?.into();
-                        fields=values;output=replacement.clone();return Ok(Update::Replace(replacement));
-                    }
-                }
-            }
-            Ok(Update::Keep)
-        })?;
         return Ok(());
     }
     let output=production::barcode_output(&fields)?;
@@ -3078,8 +2980,7 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
             }
             if matches!(
                 id,
-                CREATE_LABEL_SHEET
-                    | CREATE_BARCODE
+                CREATE_BARCODE
                     | IMPORT_MARK
                     | INSERT_MARK
                     | CREATE_SIGNATURE
@@ -3090,7 +2991,7 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
                     | EDIT_TECHNICAL
             ) {
                 let result = match id {
-                    CREATE_LABEL_SHEET | CREATE_BARCODE | EXPORT_TECHNICAL => {
+                    CREATE_BARCODE | EXPORT_TECHNICAL => {
                         production_command(hwnd, id)
                     }
                     INSERT_TECHNICAL | EDIT_TECHNICAL => {
@@ -3758,7 +3659,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             if !crate::report::is_open() && IsWindowEnabled(h)!=0 {
                 let command=STATE.with(|s|s.borrow_mut().as_mut().and_then(|s|s.app.take_pending_command()));
-                if let Some(id)=command.filter(|id|crate::application_command_id(*id)||*id==CREATE_LABEL_SHEET) { PostMessageW(h,WM_COMMAND,id as usize,0); }
+                // OPEN lets a canvas (LBL42's gallery card) ask for the ordinary Open dialog.
+                if let Some(id)=command.filter(|id|crate::application_command_id(*id)||*id==OPEN) { PostMessageW(h,WM_COMMAND,id as usize,0); }
             }
             sync_rulers(h);
             if crate::rich_pages::due() {
@@ -4400,9 +4302,6 @@ pub fn run(app: Box<dyn App>) {
                 item(menu, CREATE_BARCODE, "Create Barcode…");
             }
             item(menu, EXPORT_TECHNICAL, "Create Symbol or Code…");
-            if app.supports_production() {
-                item(menu, CREATE_LABEL_SHEET, "Create Label Sheet…");
-            }
             if app.supports_technical_elements() {
                 item(menu, INSERT_TECHNICAL, "Insert Symbol or Code…");
                 item(menu, EDIT_TECHNICAL, "Edit Symbol or Code…");
@@ -5178,7 +5077,7 @@ unsafe extern "system" fn canvas_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
             DRAGGING.with(|d| d.set(false));
             ReleaseCapture();
             let command=STATE.with(|slot|slot.borrow_mut().as_mut().and_then(|state|state.app.take_pending_command()));
-            if let Some(id)=command.filter(|id|crate::application_command_id(*id)||*id==CREATE_LABEL_SHEET){PostMessageW(GetAncestor(h,GA_ROOT),WM_COMMAND,id as usize,0);}
+            if let Some(id)=command.filter(|id|crate::application_command_id(*id)||*id==OPEN){PostMessageW(GetAncestor(h,GA_ROOT),WM_COMMAND,id as usize,0);}
         }
         return 0;
     }
@@ -7052,12 +6951,21 @@ unsafe fn draw_app_mark(dc: HDC, area: RECT, accent: crate::chrome::Rgb, app: &s
             c.stroke(&[at(5.5, 21.0), at(22.5, 21.0)], width, false);
             c.stroke(&[at(8.0, 26.0), at(16.0, 26.0)], width, false);
         }
+        // LBL42: a white tag; its string hole and two text lines follow in the accent colour.
+        "LBL42" => c.polygon(&[at(6.5, 15.0), at(17.0, 15.0), at(22.0, 20.5), at(17.0, 26.0), at(6.5, 26.0)]),
         _ => {
             for (y, end) in [(16.0, 20.0), (20.5, 20.0), (25.0, 16.0)] {
                 c.stroke(&[at(8.0, y), at(end, y)], width, false);
             }
         }
     });
+    if app == "LBL42" {
+        ui::paint(dc, area, accent, 255, |c| {
+            c.circle(at(16.8, 20.5).0, at(16.8, 20.5).1, 1.5 * s);
+            c.stroke(&[at(9.0, 19.0), at(13.5, 19.0)], 1.4 * s, false);
+            c.stroke(&[at(9.0, 22.0), at(12.5, 22.0)], 1.4 * s, false);
+        });
+    }
 }
 
 /// Chrome colours for the side list, status line and the formula-bar editor.

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// UI tests of the function wizard, validation, protection, grouping, find & replace,
 /// paste special and pivot tables, driven through the window controller.

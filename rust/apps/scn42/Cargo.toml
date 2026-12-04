@@ -2,6 +2,8 @@
 name = "scn42"
 version = "0.1.0"
 edition = "2021"
+build = "../../scripts/windows-icon-build.rs"
+
 [dependencies]
 suite42-pdf-raster = { path = "../../crates/suite42-pdf-raster" }
 win42 = { path = "../../crates/win42" }

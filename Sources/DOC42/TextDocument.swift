@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 @objc(TextDocument)
@@ -33,7 +33,7 @@ final class TextDocument: NSDocument {
     override class var autosavesInPlace: Bool { false }
 
     override var isDocumentEdited: Bool {
-        super.isDocumentEdited || editor?.headerEditor?.hasChanges == true
+        super.isDocumentEdited || editor?.headerEditor?.hasChanges == true || editor?.markupSource?.hasChanges == true
     }
 
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
@@ -49,7 +49,7 @@ final class TextDocument: NSDocument {
         if let root = controller.window?.contentView { signatureState.install(in: root) }
     }
 
-    // MARK: Digital signatures (Office/OpenDocument XMLDSig, Kit42)
+    // MARK: Digital signatures (Office/OpenDocument XMLDSig, Shared)
 
     lazy var signatureState = DocumentSignatureState(document: self)
 
@@ -96,8 +96,13 @@ final class TextDocument: NSDocument {
 
     /// Encoding of an opened plain-text file: saved back the same way.
     var textEncoding: String.Encoding = .utf8
+    /// The opened text file began with a UTF-8 byte order mark: kept when saving.
+    var utf8BOM = false
     /// Folder of the file being read: Markdown pictures are relative to it.
-    private var readingFrom: URL?
+    var readingFrom: URL?
+    /// An opened Markdown or HTML file, edited as its own text through the shared core (MarkupCore.swift).
+    var markup: MarkupSession?
+    override var fileType: String? { didSet { editor?.markupKindDidChange() } }
 
     override func read(from url: URL, ofType typeName: String) throws {
         readingFrom = url.deletingLastPathComponent()
@@ -109,6 +114,7 @@ final class TextDocument: NSDocument {
     private var packageSource: OfficePackageSource?
 
     override func read(from data: Data, ofType typeName: String) throws {
+        editor?.closeMarkupSource(apply: false)
         try readContents(data, ofType: typeName)
         let type = Self.documentType(for: typeName)
         packageSource = nil
@@ -125,6 +131,7 @@ final class TextDocument: NSDocument {
             return
         }
         if Self.isMarkdown(typeName) {
+            if readMarkup(data, kind: .markdown) { return }
             let (md, encoding) = TextDecoding.decode(data)
             let text = MarkdownReader.read(md, baseURL: readingFrom ?? fileURL?.deletingLastPathComponent())
             applyImportedSettings(DocxStyles.Extras())
@@ -133,10 +140,12 @@ final class TextDocument: NSDocument {
             return
         }
         let type = Self.documentType(for: typeName)
+        if type == .html, readMarkup(data, kind: .html) { return }
         if type == .plain {
             let (text, encoding) = TextDecoding.decode(data)
             applyImportedSettings(DocxStyles.Extras())
             textEncoding = encoding
+            utf8BOM = data.starts(with: [0xEF, 0xBB, 0xBF])
             storage.setAttributedString(NSAttributedString(string: text, attributes: Styles.normal.attributes))
             return
         }
@@ -174,7 +183,7 @@ final class TextDocument: NSDocument {
     }
 
     /// Reading also implements Revert: replace document-level state only after parsing succeeded.
-    private func applyImportedSettings(_ extras: DocxStyles.Extras) {
+    func applyImportedSettings(_ extras: DocxStyles.Extras) {
         if let editor, let pending = editor.headerEditor {
             editor.headerEditor = nil
             pending.card.editing = nil
@@ -190,28 +199,32 @@ final class TextDocument: NSDocument {
         watermark = extras.watermark
         hyphenate = extras.hyphenate
         textEncoding = .utf8
+        utf8BOM = false
+        markup = nil
         editor?.rebuildStylePopup()
     }
 
     override func data(ofType typeName: String) throws -> Data {
         commitPendingEdits()
         if Self.isEPUB(typeName) { return try epubData() }
+        if let kind = Self.markupKind(typeName), let markup, markup.kind == kind { return encode(markup.source) }
         if Self.isMarkdown(typeName) { return markdownData() }
         return try exportData(Self.documentType(for: typeName))
     }
 
     /// Plain text in the file's own encoding when every character fits, else UTF-8.
-    private func encode(_ s: String) -> Data {
+    func encode(_ s: String) -> Data {
         if textEncoding != .utf8, let d = s.data(using: textEncoding, allowLossyConversion: false) {
             if textEncoding == .utf16LittleEndian { return Data([0xFF, 0xFE]) + d }
             if textEncoding == .utf16BigEndian { return Data([0xFE, 0xFF]) + d }
             return d
         }
-        return Data(s.utf8)
+        return (utf8BOM ? Data([0xEF, 0xBB, 0xBF]) : Data()) + Data(s.utf8)
     }
 
     /// Save/export/print must include text still being edited in a header or footer.
     func commitPendingEdits() {
+        editor?.applyMarkupSource()
         editor?.headerEditor?.commit()
         editor?.textView.breakUndoCoalescing()
     }
@@ -223,6 +236,7 @@ final class TextDocument: NSDocument {
 
     func markdownData() -> Data {
         commitPendingEdits()
+        if let markup, markup.kind == .markdown { return encode(markup.source) }
         return encode(MarkdownWriter.write(Fields.flatten(Revisions.accepted(storage), info: fieldInfo)))
     }   // footnotes as [^n]
 

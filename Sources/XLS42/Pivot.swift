@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension PivotSpec.Aggregate {
     var title: String { [L("Sum"), L("Count"), L("Average"), L("Min"), L("Max")][rawValue] }

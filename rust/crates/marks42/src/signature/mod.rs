@@ -1,4 +1,4 @@
-//! Generated handwritten signatures (port of Kit42 `SignatureGenerator`, `PenAlphabet`, `Kinematics`, `PenRenderer`,
+//! Generated handwritten signatures (port of Shared `SignatureGenerator`, `PenAlphabet`, `Kinematics`, `PenRenderer`,
 //! `SignatureWarp`).
 //!
 //! Signatures are written with a pen by a kinematic model of the hand (no fonts). Letters are hand-drawn centre
@@ -40,12 +40,12 @@ use tiny_skia::Pixmap;
 pub const MAXIMUM_RENDER_SAMPLES: usize = 100_000;
 /// Largest capital height in pixels: 130 px (the preview) at up to 8× for insertion.
 pub const MAXIMUM_PIXEL_HEIGHT: f64 = 130.0 * 8.0;
-/// Most via-points accepted in one signature (Kit42 `SignatureLearning.maximumSamplePoints`).
+/// Most via-points accepted in one signature (Shared `SignatureLearning.maximumSamplePoints`).
 pub const MAXIMUM_SAMPLE_POINTS: usize = 32_768;
 /// Capital height of the usual preview in pixels.
 pub const DEFAULT_PIXEL_HEIGHT: f64 = 130.0;
 
-/// How much of the name a signature shows (Kit42 `SignatureForm`, same raw values).
+/// How much of the name a signature shows (Shared `SignatureForm`, same raw values).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SignatureForm {
     #[default]

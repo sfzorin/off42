@@ -1,9 +1,9 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation, NSToolbarItemValidation {
-    private let storage: NSTextStorage
+    private(set) var storage: NSTextStorage
     private(set) lazy var paged = PagedView(storage: storage, setup: PageSetup()) { [unowned self] tv in self.configureTextView(tv) }
     /// Text views of all pages share selection and typing attributes; the first one stands for all.
     var textView: NSTextView { paged.textViews[0] }
@@ -26,6 +26,14 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         var statusScheduled = false
         var renumberScheduled = false
         var panelsBefore: (ruler: Bool, comments: Bool, sidebar: DocSidebar.Page?, status: Bool)?
+        /// Markup view of a Markdown/HTML file and the panels it covered (MarkupSource.swift).
+        var markup: MarkupSourcePane?
+        var markupPanels: (strip: Bool, sidebar: DocSidebar.Page?)?
+        /// Input method composition changed the text natively; reconciled with the source when it ends.
+        var markupDirty = false
+        /// The core's change is being shown (not a user edit or caret move).
+        var markupApplying = false
+        var markupTyping: MarkupUndoRun?
     }
     let extras = Extras()
     let extras2 = EditorExtras2()
@@ -56,8 +64,14 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         stylePopup.removeAllItems()
         stylePopup.addItems(withTitles: sorted.map(\.displayName))
     }
-    private lazy var fontPopup = stripPopUp(["Helvetica Neue", "Arial", "Times New Roman", "Georgia", "Palatino", "Avenir Next", "Calibri", "Courier New", "Menlo"],
-                                            width: 128, toolTip: L("Font"), target: self, action: #selector(fontChanged(_:)))
+    private lazy var fontPopup: NSPopUpButton = {
+        let p = stripPopUp([], width: 128, toolTip: L("Font"), target: self, action: #selector(fontChanged(_:)))
+        DispatchQueue.main.async { [weak self] in self?.rebuildFontPopup() }
+        NotificationCenter.default.addObserver(forName: FontLibrary.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuildFontPopup() }
+        }
+        return p
+    }()
     private lazy var sizeStepper: SizeStepper = {
         let s = SizeStepper(toolTip: L("Font size"))
         s.target = self
@@ -80,17 +94,12 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
                                                menu: commandMenu([Cmd.alignLeft, Cmd.alignCenter, Cmd.alignRight, Cmd.justify]))
     private lazy var listButton = StripButton(symbol: "list.bullet", toolTip: L("Lists"),
                                               menu: commandMenu([Cmd.bulletList, Cmd.numberedList]))
-    private lazy var marginsButton = StripButton(symbol: "rectangle.center.inset.filled", toolTip: L("Margins"), menu: commandMenu(Cmd.margins))
-    private lazy var orientationButton = StripButton(symbol: "rectangle.landscape.rotate", toolTip: L("Orientation"),
-                                                     menu: commandMenu([Cmd.portrait, Cmd.landscape]))
-    private lazy var columnsButton = StripButton(symbol: "rectangle.split.2x1", toolTip: L("Columns"), menu: commandMenu(Cmd.columns))
     private lazy var formatStrip = ToolStrip([
         .group([.view(stylePopup)]),
         .group([.view(fontPopup), .view(sizeStepper)]),
         .buttons([Cmd.bold, Cmd.italic, Cmd.underline, Cmd.strike]),
         .group([.view(textColorButton), .view(highlightButton)]),
         .group([.view(alignButton), .view(listButton), .command(Cmd.outdent), .command(Cmd.indent)]),
-        .group([.view(marginsButton), .view(orientationButton), .view(columnsButton)]),
         .buttons([Cmd.formatPainter]),
     ])
 
@@ -215,6 +224,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         statusBar.isHidden = !statusShown
         statusBar.onZoom = { [weak self] z in self?.scrollView.magnification = z }
         statusBar.onLayout = { [weak self] m in self?.setViewMode(m) }
+        statusBar.onMarkup = { [weak self] on in self?.setMarkupSource(shown: on) }
         let rulerShown = UserDefaults.standard.object(forKey: "doc.ruler") as? Bool ?? true
         rulerHeight = ruler.heightAnchor.constraint(equalToConstant: rulerShown ? DocRuler.height : 0)
         rulerWidth = verticalRuler.widthAnchor.constraint(equalToConstant: rulerShown ? DocRuler.height : 0)
@@ -279,6 +289,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     }
 
     func textDidChange(_ notification: Notification) {
+        if extras.markupDirty { DispatchQueue.main.async { [weak self] in self?.markupReconcile() } }
         markPendingInsertion()
         updateRevisionMarkup()
         updateStatus()
@@ -305,6 +316,24 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         UserDefaults.standard.set(sidebar.isHidden ? -1 : sidebar.page.rawValue, forKey: "doc.sidebar")
     }
 
+    /// Places the markup view over the rulers and pages; the side panel and status bar stay beside it.
+    func embedMarkupPane(_ pane: NSView) {
+        guard let root = window?.contentView else { return }
+        pane.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(pane)
+        NSLayoutConstraint.activate([
+            pane.topAnchor.constraint(equalTo: ruler.topAnchor),
+            pane.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            pane.trailingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            pane.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+        ])
+    }
+
+    var formatStripShown: Bool {
+        get { formatStrip.isShown }
+        set { formatStrip.isShown = newValue }
+    }
+
     func setSidebar(_ page: DocSidebar.Page?) {
         sidebar.isHidden = page == nil
         sidebarWidth?.constant = page == nil ? 0 : DocSidebar.width
@@ -323,15 +352,18 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
 
     /// Track changes: user edits that remove text keep it as a deletion (see Revisions.swift).
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        trackEdit(textView, affectedCharRange, replacementString)
+        if let handled = markupShouldChange(textView, affectedCharRange, replacementString) { return handled }
+        return trackEdit(textView, affectedCharRange, replacementString)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        markupSelectionChanged()
         syncControls()
         syncRuler()
         syncRulerSetup()
         layoutComments()
         sidebar.styles.syncSelection()
+        sidebar.format.sync()
         scheduleStatusBar()
         if let i = extras2.imageIndex {
             let sel = textView.selectedRange()
@@ -349,6 +381,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
             if view.location != at { view.location = at }
         }
         refreshRulers()
+        sidebar.format.sync()   // page setup and text changes (including Undo/Redo) refresh the Format panel
     }
 
     func refreshRulers() {
@@ -402,7 +435,11 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         let attrs = currentAttributes
         if let font = attrs[.font] as? NSFont {
             let family = font.familyName ?? font.fontName
-            if fontPopup.item(withTitle: family) == nil { fontPopup.addItem(withTitle: family) }
+            if fontPopup.item(withTitle: family) == nil {
+                let item = NSMenuItem(title: family, action: nil, keyEquivalent: "")
+                item.representedObject = family
+                fontPopup.menu?.insertItem(item, at: 0)
+            }
             fontPopup.selectItem(withTitle: family)
             sizeStepper.value = font.pointSize
             if popupStyles.isEmpty { rebuildStylePopup() }
@@ -501,15 +538,17 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         applyFont { has ? NSFontManager.shared.convert($0, toNotHaveTrait: trait) : NSFontManager.shared.convert($0, toHaveTrait: trait) }
     }
 
-    @objc func toggleBold(_ sender: Any?) { toggleTrait(.boldFontMask) }
-    @objc func toggleItalic(_ sender: Any?) { toggleTrait(.italicFontMask) }
+    @objc func toggleBold(_ sender: Any?) { if !markupFormat("strong") { toggleTrait(.boldFontMask) } }
+    @objc func toggleItalic(_ sender: Any?) { if !markupFormat("emphasis") { toggleTrait(.italicFontMask) } }
 
     @objc func toggleUnderline(_ sender: Any?) {
+        if markupFormat("underline") { return }
         let on = (currentAttributes[.underlineStyle] as? Int ?? 0) != 0
         applyAttribute(.underlineStyle, on ? nil : NSUnderlineStyle.single.rawValue)
     }
 
     @objc func toggleStrike(_ sender: Any?) {
+        if markupFormat("strike") { return }
         let on = (currentAttributes[.strikethroughStyle] as? Int ?? 0) != 0
         applyAttribute(.strikethroughStyle, on ? nil : NSUnderlineStyle.single.rawValue)
     }
@@ -547,6 +586,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     }
 
     private func applyStyle(_ style: Styles) {
+        if let i = Styles.all.firstIndex(where: { $0.name == style.name }), markupParagraphStyle(Styles.wordIds[i] ?? "Normal") { return }
         let textView = activeTextView
         guard let storage = textView.textStorage else { return }
         let ranges = paragraphRanges.filter { $0.length > 0 }
@@ -568,8 +608,46 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     }
 
     @objc private func fontChanged(_ sender: NSPopUpButton) {
-        guard let family = sender.titleOfSelectedItem else { return }
+        if sender.selectedItem?.tag == Self.fontPackTag {
+            syncControls()
+            FontLibrary.shared.showPanel(over: window)
+            return
+        }
+        guard let family = sender.selectedItem?.representedObject as? String ?? sender.titleOfSelectedItem else { return }
         applyFont { NSFontManager.shared.convert($0, toFamily: family) }
+    }
+
+    private static let fontPackTag = 4242
+    private static let baseFonts = ["Helvetica Neue", "Arial", "Times New Roman", "Georgia", "Palatino", "Avenir Next", "Calibri", "Courier New", "Menlo"]
+
+    /// The Mac's usual families, then the installed font pack's by category (each drawn in itself), then Font Pack….
+    func rebuildFontPopup() {
+        let menu = NSMenu()
+        let add = { (family: String, shown: String?) in
+            let item = NSMenuItem(title: family, action: nil, keyEquivalent: "")
+            item.representedObject = family
+            if let shown, let font = NSFont(name: shown, size: 13) ?? NSFontManager.shared.font(withFamily: shown, traits: [], weight: 5, size: 13) {
+                item.attributedTitle = NSAttributedString(string: family, attributes: [.font: font])
+            }
+            menu.addItem(item)
+        }
+        for family in Self.baseFonts {
+            if let shown = FontLibrary.shared.available(family) { add(family, shown) }
+        }
+        let library = FontLibrary.shared.families.filter { !Self.baseFonts.contains($0.name) }
+        for category in FontLibrary.categories {
+            let fonts = library.filter { $0.category == category }
+            guard !fonts.isEmpty else { continue }
+            menu.addItem(.separator())
+            menu.addItem(NSMenuItem.sectionHeader(title: L(["sans": "Sans serif", "serif": "Serif", "mono": "Monospace", "display": "Display", "script": "Handwriting"][category] ?? category)))
+            for f in fonts { add(f.name, f.name) }
+        }
+        menu.addItem(.separator())
+        let pack = NSMenuItem(title: L("Font Pack…"), action: nil, keyEquivalent: "")
+        pack.tag = Self.fontPackTag
+        menu.addItem(pack)
+        fontPopup.menu = menu
+        syncControls()
     }
 
     @objc private func sizeChanged(_ sender: SizeStepper) {
@@ -590,8 +668,8 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
 
     // MARK: - Lists
 
-    @objc func bulletListAction(_ sender: Any?) { toggleList(NSTextList(markerFormat: .disc, options: 0)) }
-    @objc func numberedListAction(_ sender: Any?) { toggleList(NSTextList(markerFormat: .decimal, options: 0)) }
+    @objc func bulletListAction(_ sender: Any?) { if !markupList(ordered: false) { toggleList(NSTextList(markerFormat: .disc, options: 0)) } }
+    @objc func numberedListAction(_ sender: Any?) { if !markupList(ordered: true) { toggleList(NSTextList(markerFormat: .decimal, options: 0)) } }
 
     /// Adds or removes list markers ("\t•\t") on the selected paragraphs, like TextEdit.
     private func toggleList(_ list: NSTextList) {
@@ -733,12 +811,14 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     }
 
     @objc func findAction(_ sender: Any?) {
+        if let pane = markupSource { pane.find(.showFindInterface); return }
         finder.performAction(.showFindInterface)
     }
 
     @objc func searchChanged(_ sender: NSSearchField) {
         let q = sender.stringValue
         guard !q.isEmpty else { return }
+        if let pane = markupSource { pane.search(q); return }
         let ns = textView.string as NSString
         let start = NSMaxRange(textView.selectedRange())
         var found = ns.range(of: q, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: start, length: ns.length - start))
@@ -829,6 +909,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let allowed = validateInMarkup(item) { return allowed }
         // These commands operate on body structures; do not silently edit the body while the
         // user is selecting text in a header/footer. Ordinary text formatting remains available.
         if headerEditor != nil {
@@ -857,7 +938,6 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         let traits = font.map { NSFontManager.shared.traits(of: $0) } ?? []
         switch item.action {
         case #selector(editTechnicalElementAction(_:)): return selectedTechnicalElement != nil
-        case #selector(createLabelsAction(_:)): return hasLabelSource
         case #selector(toggleBold(_:)): item.state = traits.contains(.boldFontMask) ? .on : .off
         case #selector(toggleItalic(_:)): item.state = traits.contains(.italicFontMask) ? .on : .off
         case #selector(toggleUnderline(_:)): item.state = (attrs[.underlineStyle] as? Int ?? 0) != 0 ? .on : .off
@@ -873,6 +953,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         case #selector(togglePageNumbersAction(_:)): item.state = hasPageNumbers ? .on : .off
         case #selector(toggleStylesAction(_:)): item.state = !sidebar.isHidden && sidebar.page == .styles ? .on : .off
         case #selector(toggleNavigatorAction(_:)): item.state = !sidebar.isHidden && sidebar.page == .navigator ? .on : .off
+        case #selector(toggleFormatPanelAction(_:)): item.state = !sidebar.isHidden && sidebar.page == .format ? .on : .off
         case #selector(toggleStatusBarAction(_:)): item.title = statusBar.isHidden ? L("Show Status Bar") : L("Hide Status Bar")
         case #selector(viewModeAction(_:)): item.state = paged.viewMode.rawValue == item.tag ? .on : .off
         case #selector(mergeCellsAction(_:)), #selector(splitCellsAction(_:)), #selector(sortTableAction(_:)), #selector(tableFormulaAction(_:)),

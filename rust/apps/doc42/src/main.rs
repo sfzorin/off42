@@ -585,83 +585,6 @@ impl App for Doc {
     fn supports_production(&self) -> bool {
         true
     }
-    fn label_sources(&self) -> Result<Vec<(String, suite42_app::LabelSource)>, String> {
-        let mut sources = Vec::new();
-        for table in self.doc.state().blocks.iter().filter_map(|block| {
-            if let Block::Table(table) = block {
-                Some(table)
-            } else {
-                None
-            }
-        }) {
-            if table.rows.len() > 5000 || table.rows.iter().any(|row| row.len() > 200) {
-                return Err("Use a table with up to 5,000 rows and 200 columns for labels".into());
-            }
-            let rows = table
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    let values = row
-                        .iter()
-                        .map(|cell| {
-                            if cell.row_span == 0 || cell.col_span == 0 {
-                                return String::new();
-                            }
-                            cell.paragraphs
-                                .iter()
-                                .map(|paragraph| {
-                                    paragraph
-                                        .runs
-                                        .iter()
-                                        .map(|run| run.text.as_str())
-                                        .collect::<String>()
-                                })
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        })
-                        .collect();
-                    (index + 1, values)
-                })
-                .collect();
-            sources.push((
-                format!("Table {}", sources.len() + 1),
-                suite42_app::LabelSource::Rows(rows),
-            ));
-        }
-        for (index,image) in self.doc.state().blocks.iter().filter_map(|block|if let Block::Image(image)=block{Some(image)}else{None}).enumerate() {
-            sources.push((format!("Picture {} Artwork",index+1),suite42_app::LabelSource::PictureArtwork{bytes:image.data.clone(),width_points:f64::from(image.width_twips)/20.,height_points:f64::from(image.height_twips)/20.}));
-        }
-        sources.push((
-            if self.selection.0 != self.selection.1 {
-                "Selected Text"
-            } else {
-                "Custom Text"
-            }
-            .into(),
-            self.label_source()?,
-        ));
-        Ok(sources)
-    }
-    fn label_rich_selection_width(&self)->Option<u32>{
-        let page=&self.doc.state().sections.first()?.page;
-        page.width_twips.checked_sub(page.margin_left)?.checked_sub(page.margin_right)
-    }
-    fn label_source(&self) -> Result<suite42_app::LabelSource, String> {
-        let (start, end) = self.selection;
-        let text = if end > start {
-            let units: Vec<u16> = self
-                .visible_text()
-                .encode_utf16()
-                .skip(start)
-                .take((end - start).min(4096))
-                .collect();
-            String::from_utf16(&units).map_err(|_| "Select complete text characters.")?
-        } else {
-            String::new()
-        };
-        Ok(suite42_app::LabelSource::Text(text))
-    }
     fn default_print_command(&self)->Option<u16>{Some(315)}
     fn toolbar_command_visible(&self,id:u16)->bool{matches!(id,300..=303|305|306|313)}
     fn rich_format_command(&self,id:u16)->Option<suite42_app::RichFormatCommand>{
@@ -2316,6 +2239,21 @@ impl App for Doc {
             None
         }
     }
+    fn font_choice(&self, id: u16) -> Option<suite42_app::FontChoice> {
+        if id != 303 {
+            return None;
+        }
+        let (_, _, style, _) = self.selection_style().ok()?;
+        let c = style.color.unwrap_or(0);
+        Some(suite42_app::FontChoice {
+            family: style.font.clone(),
+            points: f64::from(style.size_half_points) / 2.0,
+            bold: style.bold,
+            italic: style.italic,
+            underline: style.underline,
+            color: [(c >> 16) as u8, (c >> 8) as u8, c as u8],
+        })
+    }
     fn dialog_request(&self, id: u16) -> Option<DialogRequest> {
         match id {
             360 => Some(DialogRequest::RichTextStatistics {
@@ -3850,66 +3788,6 @@ mod command_dispatch_regression {
 }
 
 #[cfg(test)]
-mod table_label_regression {
-    use super::*;
-    #[test]
-    fn labels_snapshot_an_explicit_table_and_leave_covered_slots_empty() {
-        let mut app = Doc::new();
-        app.input_action(313, &["3".into(), "3".into()]).unwrap();
-        let mut table_id = 0;
-        app.doc
-            .transact(|state| {
-                let table = state
-                    .blocks
-                    .iter_mut()
-                    .find_map(|block| {
-                        if let Block::Table(table) = block {
-                            Some(table)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap();
-                table_id = table.id;
-                for (row, values) in [
-                    ["Name", "Code", "Copies"],
-                    ["Board α", "PCB-0007", "2"],
-                    ["Board β", "PCB-0008", "1"],
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    for (col, value) in values.into_iter().enumerate() {
-                        table.rows[row][col].paragraphs[0].runs[0].text = value.into();
-                    }
-                }
-                Ok(())
-            })
-            .unwrap();
-        let original = app.doc.snapshot();
-        let (_, suite42_app::LabelSource::Rows(rows)) = app.label_sources().unwrap().remove(0) else {
-            panic!("table source expected");
-        };
-        assert_eq!(
-            rows[1],
-            (2, vec!["Board α".into(), "PCB-0007".into(), "2".into()])
-        );
-        assert_eq!(rows[2].1[1], "PCB-0008");
-        assert_eq!(app.doc.snapshot(), original);
-        app.doc.merge_table_cells(table_id, 1, 0, 2).unwrap();
-        let (_, suite42_app::LabelSource::Rows(rows)) = app.label_sources().unwrap().remove(0) else {
-            panic!("table source expected");
-        };
-        assert!(rows[1].1[1].is_empty());
-        app.doc.undo();
-        let (_, suite42_app::LabelSource::Rows(rows)) = app.label_sources().unwrap().remove(0) else {
-            panic!("table source expected");
-        };
-        assert_eq!(rows[1].1[1], "PCB-0007");
-    }
-}
-
-#[cfg(test)]
 mod statistics_tests {
     use super::*;
     #[test]
@@ -3928,20 +3806,6 @@ mod statistics_tests {
         assert!(app.status().starts_with("8 words"));
         assert_eq!(app.doc.encode(Format::Project).unwrap(), before);
         assert!(!app.doc.can_undo());
-    }
-}
-
-#[cfg(test)]
-mod picture_label_source_tests {
-    use super::*;
-    #[test]
-    fn picture_sources_retain_encoded_pixels_and_display_aspect_without_document_edits(){
-        use image::ImageEncoder;
-        let mut bytes=Vec::new();image::codecs::png::PngEncoder::new(&mut bytes).write_image(&[255,0,0,255,0,0,255,128],2,1,image::ExtendedColorType::Rgba8).unwrap();
-        let mut app=Doc::new();app.doc.transact(|state|{let id=state.next_id;state.next_id+=1;state.blocks.push(Block::Image(Image{id,mime:"image/png".into(),data:bytes.clone(),width_twips:30,height_twips:15,alt:"private alternate text".into()}));Ok(())}).unwrap();let before=app.doc.state().clone();let dirty=app.dirty();
-        let sources=app.label_sources().unwrap();let source=&sources.iter().find(|(name,_)|name=="Picture 1 Artwork").unwrap().1;
-        let suite42_app::LabelSource::PictureArtwork{bytes:encoded,width_points,height_points}=source else{panic!("Missing picture artwork")};assert_eq!(encoded,&bytes);assert_eq!((*width_points,*height_points),(1.5,0.75));
-        assert_eq!(app.doc.state(),&before);assert_eq!(app.dirty(),dirty);
     }
 }
 

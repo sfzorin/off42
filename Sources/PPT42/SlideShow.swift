@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import QuartzCore
 
 /// Borderless full-screen window that takes keys.

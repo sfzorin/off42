@@ -1,6 +1,6 @@
 import AppKit
 import CoreImage
-import Kit42
+import Shared
 
 extension NSTextAttachment {
     /// The attachment's picture (with an ImageCell the cell holds it: a set `image` would replace the cell).

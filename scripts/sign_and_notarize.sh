@@ -25,7 +25,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${DEVELOPER_ID:?Set DEVELOPER_ID to your 'Developer ID Application: …' identity}"
 PROFILE=${NOTARY_PROFILE:-suite42}
-APPS=(${@:-PDF42 DOC42 XLS42 IMG42 PPT42 SCN42})
+APPS=(${@:-PDF42 DOC42 XLS42 IMG42 PPT42 SCN42 LBL42})
 MAKE_DMG=${DMG:-1}
 VERSION=${VERSION:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/PDF42/Info.plist)}
 ARCH=$(uname -m)

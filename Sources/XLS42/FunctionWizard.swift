@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Insert Function dialog: searchable, grouped list of the supported functions, argument fields
 /// with a live preview of the result. `done` receives the finished formula ("=ROUND(A1;2)").

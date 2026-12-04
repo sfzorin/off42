@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// OpenDocument charts: the embedded chart sub-document ("Object N/content.xml", chart: namespace) of a draw:object.
 enum ChartODF {

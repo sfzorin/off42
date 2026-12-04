@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// One viewer window: an image set (folder or chosen files) with next/previous navigation.
@@ -61,7 +61,9 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     var imageDPI: CGFloat = 72
     var originalDPI: CGFloat = 72
     var autoFilters: [CIFilter]?
-    var displayed: CGImage?
+    var displayed: CGImage? {
+        didSet { if displayed !== oldValue, inspectorShows === adjustPanel { adjustPanel.histogram.show(displayed) } }
+    }
     var confirmedOverwrite = false
     var showingOriginal = false
     var renderWork: DispatchWorkItem?
@@ -536,7 +538,7 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             ])
         }
         if panel === infoPanel { infoPanel.show(url: url, loaded: loaded) }
-        if panel === adjustPanel { adjustPanel.set(adjustments) }
+        if panel === adjustPanel { adjustPanel.set(adjustments); adjustPanel.histogram.show(displayed) }
         if inspectorItem.isCollapsed { inspectorItem.isCollapsed = false }
         if remember { rememberPanels() }
     }

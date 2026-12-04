@@ -47,6 +47,24 @@ export const documentTasks = [
     ],
   },
   {
+    id: 'doc-color-two-lines-ru', lang: 'ru',
+    prompt: 'Раскрась первую строку стихотворения цветом #A31F2A, вторую — #2468A3. Сохрани текст и выделение курсивом.',
+    make: () => makeDoc([{ text: 'Кот сидел у моря,' }, { runs: [{ text: 'Море ' }, { text: 'пело', italic: true }, { text: ' коту.' }] }]),
+    grade(f, reply, initial) {
+      const expected = ['#a31f2a', '#2468a3'];
+      if (JSON.stringify(texts(f)) !== JSON.stringify(texts(initial))) return fail('text changed');
+      for (const [i, p] of f.paragraphs.entries()) {
+        if (!p.runs.every(run => run.color?.toLowerCase() === expected[i])) return fail('incorrect line color');
+      }
+      const italic = f.paragraphs[1].runs.filter(run => run.italic).map(run => run.text).join('');
+      return italic === 'пело' ? ok() : fail('italic emphasis changed');
+    },
+    oracle: [
+      ['apply_text_style', { ids: [1], color: '#A31F2A' }],
+      ['apply_text_style', { ids: [2], color: '#2468A3' }],
+    ],
+  },
+  {
     id: 'doc-heading-ru', lang: 'ru',
     prompt: 'Сделай первую строку заголовком первого уровня.',
     make: () => makeDoc([{ text: 'Отчёт о продажах за третий квартал' }, { text: 'Продажи выросли на 12% по сравнению со вторым кварталом.' }, { text: 'Основной рост дал онлайн-канал.' }]),

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 import UniformTypeIdentifiers
 
@@ -87,7 +87,7 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
 
     private func image(for page: PDFPage) -> NSImage {
         if let i = cache[ObjectIdentifier(page)] { return i }
-        let i = page.thumbnail(of: NSSize(width: 220, height: 280), for: .cropBox)
+        let i = page.thumbnail(of: NSSize(width: 360, height: 460), for: .cropBox)
         cache[ObjectIdentifier(page)] = i
         return i
     }
@@ -103,24 +103,32 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
         if let page = pdfView?.document?.page(at: indexPath.item) {
             let n = indexPath.item + 1
             let label = labelProvider?(indexPath.item).flatMap { $0 == "\(n)" ? nil : $0 }
-            item.configure(image: image(for: page), number: label.map { "\($0) (\(n))" } ?? "\(n)", size: Self.pictureSize(page))
+            item.configure(image: image(for: page), number: label.map { "\($0) (\(n))" } ?? "\(n)", size: Self.pictureSize(page, fitting: pictureBox))
         }
         return item
     }
 
     /// Thumbnail keeps the page's proportions: landscape pages are wide, portrait ones tall.
-    static func pictureSize(_ page: PDFPage) -> NSSize {
+    /// Pages grow with the sidebar, so a wide sidebar shows readable pages instead of small ones in empty space.
+    var pictureBox: NSSize {
+        let inset = (collection.collectionViewLayout as? NSCollectionViewFlowLayout).map { $0.sectionInset.left + $0.sectionInset.right } ?? 12
+        let w = min(240, max(104, collection.bounds.width - inset - 28))
+        return NSSize(width: w, height: (w * 1.3).rounded())
+    }
+
+    static func pictureSize(_ page: PDFPage, fitting box: NSSize = NSSize(width: 118, height: 136)) -> NSSize {
         let b = page.bounds(for: .cropBox).size
         let s = page.rotation % 180 == 0 ? b : NSSize(width: b.height, height: b.width)
         guard s.width > 0, s.height > 0 else { return NSSize(width: 110, height: 136) }
-        let maxW: CGFloat = 118, maxH: CGFloat = 136
+        let maxW = box.width, maxH = box.height
         let k = min(maxW / s.width, maxH / s.height)
         return NSSize(width: (s.width * k).rounded(), height: (s.height * k).rounded())
     }
 
     func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> NSSize {
-        let picture = pdfView?.document?.page(at: indexPath.item).map(Self.pictureSize) ?? NSSize(width: 110, height: 136)
+        let box = pictureBox
+        let picture = pdfView?.document?.page(at: indexPath.item).map { Self.pictureSize($0, fitting: box) } ?? NSSize(width: 110, height: 136)
         // One centred column at any sidebar width: a two-column flow staggered pages of different heights.
         let inset = (collectionViewLayout as? NSCollectionViewFlowLayout).map { $0.sectionInset.left + $0.sectionInset.right } ?? 12
         return NSSize(width: max(130, collectionView.bounds.width - inset), height: picture.height + 32)
@@ -133,6 +141,11 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
         if abs(width - laidOutWidth) > 0.5 {
             laidOutWidth = width
             collection.collectionViewLayout?.invalidateLayout()
+            let box = pictureBox
+            for path in collection.indexPathsForVisibleItems() {
+                guard let item = collection.item(at: path) as? ThumbnailItem, let page = pdfView?.document?.page(at: path.item) else { continue }
+                item.resize(to: Self.pictureSize(page, fitting: box))
+            }
         }
     }
 
@@ -218,6 +231,11 @@ final class ThumbnailItem: NSCollectionViewItem {
         pictureWidth?.constant = size.width
         pictureHeight?.constant = size.height
         label.stringValue = number
+    }
+
+    func resize(to size: NSSize) {
+        pictureWidth?.constant = size.width
+        pictureHeight?.constant = size.height
     }
 
     override var isSelected: Bool {

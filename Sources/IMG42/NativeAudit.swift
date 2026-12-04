@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Isolated native scenarios run by `IMG42 --audit NAME`.
 @MainActor enum ImageNativeAudit {

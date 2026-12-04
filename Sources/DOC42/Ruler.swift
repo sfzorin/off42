@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Page margins and paragraph indents in centimetres. Margin boundaries have a separate
 /// central hit area, so zero paragraph indents cannot cover them. One drag is one undoable edit.

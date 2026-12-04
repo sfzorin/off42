@@ -37,7 +37,7 @@ let scn42Strings: [[String]] = [
     ["Share", "Поделиться", "Paylaş"],
     ["Scanner", "Сканер", "Tarayıcı"],
     ["iPhone", "iPhone", "iPhone"],
-    ["Rotate", "Повернуть", "Döndür"],
+    ["Rotate", "Поворот", "Döndür"],
 
     // Empty states and status
     ["Nothing on the glass yet", "На стекле пока ничего нет", "Camda henüz bir şey yok"],

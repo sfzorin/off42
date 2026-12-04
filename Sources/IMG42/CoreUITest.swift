@@ -1,6 +1,6 @@
 import AppKit
 import CoreText
-import Kit42
+import Shared
 
 extension ImageWindowController {
     @MainActor func auditCore() async -> Bool {

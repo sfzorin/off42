@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Every PDF42 action, defined once and reused by menus, toolbar and markup bar.
 enum Cmd {
@@ -16,8 +16,6 @@ enum Cmd {
     static let formTools = tools.filter { Tool(rawValue: $0.tag)?.isFormField ?? false }
 
     // File
-    static let createLabels = Command(L("Create Labels…"), #selector(W.createLabelsAction(_:)), symbol: "tag")
-    static let labelRegion = Command(L("Page Region for Labels…"), #selector(W.selectLabelRegionAction(_:)), symbol: "viewfinder")
     static let exportProtected = Command(L("Export with Password…"), #selector(W.exportWithPasswordAction(_:)), symbol: "lock.doc")
     static let exportImages = Command(L("Export Pages as Images…"), #selector(W.exportPNGAction(_:)), symbol: "photo")
     static let exportAs = Command(L("Export As…"), #selector(W.exportAsAction(_:)), symbol: "square.and.arrow.up",
@@ -158,7 +156,7 @@ enum Cmd {
 
     static var menuBar: MenuBarSpec {
         var spec = MenuBarSpec(appName: "PDF42")
-        spec.fileExtras = [.command(properties), .command(createLabels), .separator,
+        spec.fileExtras = [.command(properties), .separator,
                            .command(importPrinterFile), .command(exportPrinterFile), .separator,
                            .command(exportAs), .command(exportPDFA), .command(exportImages), .command(exportProtected), .command(scannedCopy), .command(reduceSize), .separator,
                            .command(createFromImages), .command(mergeFiles), .command(split), .separator,
@@ -198,16 +196,16 @@ enum Cmd {
         return spec
     }
 
-    static let toolbarOptional: [ToolbarElement] = [.command(technicalElement), .command(createLabels)]
+    // Print lives in File (⌘P) as in the other apps; it stays available in Customize Toolbar.
+    static let toolbarOptional: [ToolbarElement] = [.command(print), .command(stamps), .command(sign), .command(technicalElement)]
     static let toolbar: [ToolbarElement] = [
         .toggleSidebar, .sidebarSeparator,
         .flexibleSpace,
         .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
-        .command(rotateLeft),
+        .group(id: "rotate", label: L("Rotate"), [rotateLeft, rotateRight]),
         .command(markupBar),
-        .command(stamps),
-        .command(sign),
-        .command(print),
+        // One Sign button: a visual signature/stamp and a certificate signature are two ways of signing, not two tools.
+        .menu(id: "sign", label: L("Sign"), symbol: "signature", toolTip: L("Sign"), [stamps, sign, nil, verify]),
         .search(id: "search", placeholder: L("Search"), action: #selector(W.searchChanged(_:))),
     ]
 }

@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// Tools › Solver model: an objective cell to maximise/minimise/reach, variable cells and constraints.
 struct SolverModel: Equatable {

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Sheet parts beyond cells: autofilter, conditional formatting, comments, pictures and charts.
 extension XLSX {

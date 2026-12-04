@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
-import { toolResult } from '../src/assistant-context.ts';
+import { readTools, sheetAfterCommand, toolCommand, toolResult } from '../src/assistant-context.ts';
+import { validate } from '../../assistant/eval/lib/schema.mjs';
 import * as off42 from '../src/wasm/off42_wasm.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -27,6 +28,86 @@ function check(name, fn) {
     process.exit(1);
   }
 }
+
+check('assistant tools expose the edit engine commands in both editors', () => {
+  for (const [kind, source] of [['document', 'document'], ['spreadsheet', 'spreadsheet']]) {
+    const definitions = JSON.parse(text(repoFile('assistant/tools/' + kind + '.json')));
+    const names = definitions.map(def => def.function.name);
+    assert.equal(new Set(names).size, names.length, kind + ' has duplicate tool names');
+    const rust = text(repoFile('rust/crates/edit42/src/' + source + '.rs'));
+    const commands = rust.split('enum Command {')[1].split('\n}')[0];
+    const variants = Array.from(commands.matchAll(/^    ([A-Z]\w+)\s*\{/gm), match => match[1]);
+    assert.ok(variants.length >= 13);
+    for (const variant of variants) {
+      const command = variant.replace(/[A-Z]/g, c => '_' + c.toLowerCase()).slice(1);
+      assert.ok(names.includes(command), kind + ' assistant is missing ' + command);
+    }
+  }
+});
+
+check('assistant can edit Unicode ranges, split paragraphs, align and style them in one transaction', () => {
+  const doc = off42.editNew('document');
+  const schema = JSON.parse(text(repoFile('assistant/tools/document.json')));
+  const writes = [];
+  const draft = off42.editFork(doc);
+  function invoke(name, args) {
+    const parameters = schema.find(def => def.function.name === name).function.parameters;
+    assert.deepEqual(validate(parameters, args), []);
+    const command = toolCommand(name, args);
+    const result = JSON.parse(off42.editApply(draft, JSON.stringify(command)));
+    if (!readTools.has(name)) writes.push(command);
+    return result;
+  }
+  try {
+    const [{ id }] = invoke('get_outline', {}).paragraphs;
+    const point = offset => ({ id, offset });
+    invoke('insert_text', { at: point(0), text: '☀️ яркий день' });
+    invoke('delete', { from: point(3), to: point(9) });
+    const { caret } = invoke('split_paragraph', { at: point(3) });
+    invoke('set_alignment', { ids: [caret.id], alignment: 'center' });
+    invoke('apply_text_style', { from: caret, to: { ...caret, offset: 4 }, bold: true, color: '#993344' });
+    const read = invoke('read_range', { ids: [id, caret.id] }).paragraphs;
+    assert.deepEqual(read.map(p => p.text), ['☀️ ', 'день']);
+    assert.equal(read[1].alignment, 'center');
+    assert.equal(read[1].spans[0].color.toLowerCase(), '#993344');
+    assert.ok(read[1].spans[0].bold);
+    off42.editApply(doc, JSON.stringify(writes));
+    assert.ok(JSON.parse(off42.editUndo(doc)).changed);
+    assert.equal(JSON.parse(off42.editApply(doc, '{"command":"get_outline"}')).paragraphs[0].text, '');
+  } finally {
+    off42.editClose(draft);
+    off42.editClose(doc);
+  }
+});
+
+check('assistant keeps the original target worksheet as tabs are moved and deleted', () => {
+  const reorder = (sheet, index) => ({ command: 'reorder_sheet', sheet, index });
+  const del = sheet => ({ command: 'delete_sheet', sheet });
+  assert.equal(sheetAfterCommand(1, reorder(0, 2), '{}'), 0);
+  assert.equal(sheetAfterCommand(1, reorder(2, 0), '{}'), 2);
+  assert.equal(sheetAfterCommand(1, reorder(1, 2), '{}'), 2);
+  assert.equal(sheetAfterCommand(1, del(0), '{"sheet_count":2}'), 0);
+  assert.equal(sheetAfterCommand(2, del(2), '{"sheet_count":2}'), 1);
+});
+
+check('assistant can target another worksheet without changing the editor tab', () => {
+  const book = off42.editOpen(fixture('sheets.xlsx'), 'xlsx');
+  try {
+    const command = (name, args) => toolCommand(name, args, 0);
+    const run = (name, args) => JSON.parse(off42.editApply(book, JSON.stringify(command(name, args))));
+    const info = run('get_sheet_info', {});
+    assert.ok(info.sheets.length > 1);
+    assert.equal(info.sheet_index, 0);
+    const next = run('get_sheet_info', { sheet: 1 });
+    assert.equal(next.name, info.sheets[1]);
+    const original = run('read_cells', { sheet: 0, range: 'D8' });
+    run('set_cells', { sheet: 1, range: 'D8', values: [[42]] });
+    assert.deepEqual(run('read_cells', { sheet: 1, range: 'D8' }).values, [['42']]);
+    assert.deepEqual(run('read_cells', { sheet: 0, range: 'D8' }), original);
+  } finally {
+    off42.editClose(book);
+  }
+});
 
 check('version', () => assert.match(off42.version(), /^\d+\.\d+\.\d+$/));
 
@@ -120,7 +201,9 @@ check('PDF fixture info', () => {
 check('codes: QR PNG, Code 128 SVG', () => {
   assert.ok(starts(off42.barcodePng('qr', 'https://off42.cc', 30), '\x89PNG'));
   assert.ok(off42.barcodeSvg('code128', 'OFF42-001', 50, true).startsWith('<svg'));
-  assert.throws(() => off42.barcodePng('ean13', '1', 30), /Choose QR/);
+  // label42 now encodes EAN-13 (with its digit check); an unknown format is refused with the list of formats.
+  assert.throws(() => off42.barcodePng('nope', '1', 30), /Choose QR/);
+  assert.throws(() => off42.barcodePng('ean13', '1', 30), /EAN-13 needs 12 digits/);
 });
 check('label sheet PDF from a catalogue stock', () => {
   const stocks = JSON.parse(off42.labelStocks());
@@ -139,6 +222,39 @@ check('product marks', () => {
   assert.notEqual(chinese.find((m) => m.id === 'kc').name, marks.find((m) => m.id === 'kc').name);
   assert.ok(off42.productMarkSvg('ce', 20).startsWith('<svg'));
   assert.ok(starts(off42.productMarkPng('ce', 20), '\x89PNG'));
+});
+
+check('LBL42 through labelCall: gallery, sheet preview, used places, import, sheet PDF, printer file', () => {
+  const label = (name, request = {}) => JSON.parse(off42.labelCall(name, JSON.stringify(request)));
+  const templates = label('templates', { lang: 'en' });
+  assert.deepEqual([...new Set(templates.map((t) => t.shelf))], ['home', 'pro']);
+  assert.ok(label('stocks', { query: '70x37' }).length >= 5);
+  assert.ok(label('stock', { id: 'apli-01212' }).analogs.length > 0);
+  assert.equal(label('printers').length, 6);
+  const doc = label('template', { id: 'stock-items', lang: 'en' });
+  // The core reports text in a font that is not registered yet; the app loads the template's fonts first.
+  assert.ok(label('check', { document: doc }).problems.some((p) => /still loading/.test(p.message)));
+  for (const font of label('neededFonts', { document: doc })) {
+    const [regular, bold] = font.files.map((file) => readFileSync(join(here, '..', 'public', 'fonts', 'lbl42', file)));
+    off42.labelRegisterFont(font.id, regular, bold);
+  }
+  const report = label('check', { document: doc });
+  assert.deepEqual([report.labels, report.pages, report.perPage, report.free, report.problems.length], [6, 1, 24, 18, 0]);
+  doc.output.used = [0, 1];
+  const preview = label('sheetPreview', { document: doc, index: 0 });
+  assert.ok(preview.svg.startsWith('<svg'));
+  assert.deepEqual(preview.slots.slice(0, 3), [null, null, 0]);
+  assert.equal(label('check', { document: doc }).skipped, 2);
+  const table = label('import', { name: 'parts.csv', data: Buffer.from('SKU;Name;Qty\n000742;Bolt;1\n').toString('base64') });
+  assert.equal(table.rows[0][0], '000742');
+  assert.ok(label('labelSvg', { document: doc, index: 0 }).startsWith('<svg'));
+  assert.ok(starts(Buffer.from(label('sheetPdf', { document: doc, test: true }), 'base64'), '%PDF'));
+  assert.ok(starts(Buffer.from(label('sheetPdf', { document: doc }), 'base64'), '%PDF'));
+  const roll = label('template', { id: 'location', lang: 'en' });
+  const file = label('printerFile', { document: roll });
+  assert.equal(file.extension, 'zpl');
+  assert.ok(starts(Buffer.from(file.data, 'base64'), '^XA'));
+  assert.throws(() => off42.labelCall('check', JSON.stringify({ document: { label: { width: 1, height: 1 } } })), /between 5 and 500 mm/);
 });
 
 // Signatures and stamps
@@ -226,6 +342,26 @@ check('IMG42 rotates pixels and Undo restores their original dimensions', () => 
   assert.equal(info('undo').width,1200);
   assert.equal(info('redo').width,630);
   off42.imageClose(id);off42.imageClose(reopened);
+});
+check('Images editor handle: crop, resize, adjust, markup and marks are separate Undo steps; preview leaves the image alone', () => {
+  const id=off42.imgOpen(fixture('landscape.jpg'));
+  const apply=op=>JSON.parse(off42.imgApply(id,JSON.stringify(op)));
+  const frame=bytes=>[new DataView(bytes.buffer,bytes.byteOffset).getUint32(0,true),new DataView(bytes.buffer,bytes.byteOffset).getUint32(4,true)];
+  assert.deepEqual(frame(off42.imgPreview(id,'{"brightness":40}',300)),[300,158]);
+  assert.equal(JSON.parse(off42.imgInfo(id)).canUndo,false);
+  const ops=[{op:'crop',x:100,y:50,width:600,height:400},{op:'resize',width:300,height:200,quality:'lanczos'},
+    {op:'adjust',contrast:20,temperature:10},{op:'stroke',points:[[0,0],[50,50]],width:4,color:[255,0,0,255]}];
+  for (const op of ops) apply(op);
+  JSON.parse(off42.imgPlace(id,new Uint8Array([0,0,255,255]),1,1,10,10,20,20));
+  JSON.parse(off42.imgErase(id,new Uint8Array([1]),0,199,1,1));
+  const [w,h]=frame(off42.imgPixels(id));
+  assert.deepEqual([w,h],[300,200]);
+  for (let i=0;i<ops.length+2;i++) apply({op:'undo'});
+  const state=JSON.parse(off42.imgInfo(id));
+  assert.deepEqual([state.width,state.height,state.canUndo,state.dirty],[1200,630,false,false]);
+  assert.ok(off42.imgSave(id,'jpeg',30,false).length<off42.imgSave(id,'jpeg',95,false).length);
+  assert.throws(()=>apply({op:'crop',x:1190,y:0,width:20,height:20}));
+  off42.imgClose(id);
 });
 check('assistant returns complete JSON for oversized reads and completed writes', () => {
   const large = JSON.stringify({text:'😀'.repeat(5000)});

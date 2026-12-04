@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// File round trips of the Solver model, split window, named cell styles and legacy array formulas (.xlsx and .ods).
 extension SelfTest {

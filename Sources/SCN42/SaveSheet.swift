@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 func pagesText(_ n: Int) -> String { n == 1 ? L("1 page") : L("%d pages", n) }
 

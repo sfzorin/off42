@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// `IMG42 --uitest`: real controls/controllers, temporary images, no external UI automation.
 @MainActor enum UITest {

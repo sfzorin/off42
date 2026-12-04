@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension UITest {
     /// Native editing regressions; the outer UI harness preserves the clipboard.

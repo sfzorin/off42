@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// `XLS42 --uitest`: drives a real window through the controller and checks the results.
 enum UITest {

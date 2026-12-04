@@ -18,6 +18,8 @@ pub use sorting::{SortKey,SortOptions};
 mod capacity_tests;
 #[cfg(test)]
 mod batch_tests;
+#[cfg(test)]
+mod alignment_tests;
 pub use analytics::{Chart, ChartData, ChartKind, ChartSeries, Pivot, PivotAggregate};
 mod formula;
 mod office;
@@ -86,6 +88,15 @@ pub struct CellStyle {
     pub background: Option<u32>,
     pub number_format: String,
     pub borders: u8,
+    /// Horizontal alignment: 0 general (numbers right, text left), 1 left, 2 center, 3 right.
+    #[serde(default)]
+    pub align: u8,
+    /// Vertical alignment: 0 bottom (the default), 1 top, 2 middle.
+    #[serde(default)]
+    pub valign: u8,
+    /// Wrap text onto several lines within the cell.
+    #[serde(default)]
+    pub wrap: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Range {
@@ -205,6 +216,15 @@ struct Sheet {
     source_structure: bool,
     source_edits: Vec<StructuralEdit>,
 }
+/// A structural change on the worksheet grid, including unallocated coordinates.
+#[derive(Clone, Copy)]
+pub enum GridEdit {
+    InsertRows,
+    DeleteRows,
+    InsertColumns,
+    DeleteColumns,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct StructuralEdit {
     rows: bool,
@@ -1033,6 +1053,21 @@ impl Workbook {
         Ok(read(&self.copy_with_state(state)))
     }
 
+    /// Stops patching the opened Office file: later saves write the workbook from its own model, so structural and
+    /// layout edits (fill, charts, filters, conditional formats…) become available. Parts of the original file that the
+    /// model does not represent are not written again. Signed and read-only workbooks stay as they are.
+    pub fn detach_external_source(&mut self) -> Result<bool, Error> {
+        self.require_editable()?;
+        if self.external_source.is_none() {
+            return Ok(false);
+        }
+        self.external_source = None;
+        self.external_baseline = None;
+        self.external_format = None;
+        self.external_cache.clear();
+        Ok(true)
+    }
+
     /// A private editing copy with the same cell identities and Office fidelity checks.
     pub fn editing_copy(&self) -> Self {
         self.copy_with_state(self.history.current().clone())
@@ -1120,24 +1155,54 @@ impl Workbook {
         self.history.current().sheet().protected
     }
     pub fn insert_rows(&mut self, at: usize, count: usize) -> Result<(), Error> {
-        self.structure(true, at, count, false)
+        self.structure(GridEdit::InsertRows, at, count, false)
+            .map(|_| ())
     }
     pub fn delete_rows(&mut self, at: usize, count: usize) -> Result<(), Error> {
-        self.structure(true, at, count, true)
+        self.structure(GridEdit::DeleteRows, at, count, false)
+            .map(|_| ())
     }
     pub fn insert_columns(&mut self, at: usize, count: usize) -> Result<(), Error> {
-        self.structure(false, at, count, false)
+        self.structure(GridEdit::InsertColumns, at, count, false)
+            .map(|_| ())
     }
     pub fn delete_columns(&mut self, at: usize, count: usize) -> Result<(), Error> {
-        self.structure(false, at, count, true)
+        self.structure(GridEdit::DeleteColumns, at, count, false)
+            .map(|_| ())
     }
+
+    /// Shift cells and references on the full Excel grid without allocating its empty tail.
+    pub fn edit_grid(&mut self, edit: GridEdit, at: usize, count: usize) -> Result<bool, Error> {
+        self.structure(edit, at, count, true)
+    }
+
     fn structure(
         &mut self,
-        rows: bool,
+        edit: GridEdit,
         at: usize,
         count: usize,
-        delete: bool,
-    ) -> Result<(), Error> {
+        full_grid: bool,
+    ) -> Result<bool, Error> {
+        let rows = matches!(edit, GridEdit::InsertRows | GridEdit::DeleteRows);
+        let delete = matches!(edit, GridEdit::DeleteRows | GridEdit::DeleteColumns);
+        let size = if rows { self.rows() } else { self.cols() };
+        let max = if rows { MAX_ROWS } else { MAX_COLS };
+        if count == 0 || at.checked_add(count).is_none_or(|end| end > max) {
+            return Err(Error::Bounds);
+        }
+        if !full_grid && (at > size || delete && (count >= size || at + count > size)) {
+            return Err(Error::Bounds);
+        }
+        let new_size = if delete {
+            size.saturating_sub(count.min(size.saturating_sub(at)))
+                .max(1)
+        } else if full_grid && at >= size {
+            size
+        } else {
+            size.checked_add(count)
+                .filter(|n| *n <= max)
+                .ok_or(Error::Bounds)?
+        };
         self.require_editable()?;
         if self.has_external_source()
             && !matches!(self.external_format.as_deref(), Some("xlsx" | "ods"))
@@ -1181,18 +1246,6 @@ impl Workbook {
         }
         let external = self.has_external_source();
         let s = st.sheet_mut();
-        if external {
-            if s.source_edits.len() >= 4096 {
-                return Err(Error::Limit);
-            }
-            s.source_structure = true;
-            s.source_edits.push(StructuralEdit {
-                rows,
-                at,
-                count,
-                delete,
-            });
-        }
         if !s.validations.is_empty()
             || !s.conditional_formats.is_empty()
             || !s.charts.is_empty()
@@ -1207,16 +1260,9 @@ impl Workbook {
         if s.protected {
             return Err(Error::Protected);
         }
-        let size = if rows { s.rows } else { s.cols };
-        let max = if rows { MAX_ROWS } else { MAX_COLS };
-        if count == 0
-            || at > size
-            || delete && (at >= size || count >= size || at + count > size)
-            || !delete && size.checked_add(count).is_none_or(|n| n > max)
-        {
-            return Err(Error::Bounds);
+        if let Some(model) = s.solver.take() {
+            s.solver = solver::shift(model, rows, at, count, delete);
         }
-        if let Some(model)=s.solver.take(){s.solver=solver::shift(model,rows,at,count,delete);}
         for table in &mut s.tables {
             table.range = shift_range(table.range, rows, at, count, delete)
                 .ok_or(Error::Invalid("Deleting a whole table is not supported"))?;
@@ -1227,27 +1273,23 @@ impl Workbook {
             .filter_map(|range| shift_range(*range, rows, at, count, delete))
             .filter(|range| range.top != range.bottom || range.left != range.right)
             .collect();
-        let old = std::mem::take(&mut s.cells);
-        for ((r, c), mut cell) in old {
-            let n = if rows { r } else { c };
-            if delete && n >= at && n < at + count {
-                continue;
+        if at < size {
+            let old = std::mem::take(&mut s.cells);
+            for ((r, c), cell) in old {
+                let n = if rows { r } else { c };
+                if delete && n >= at && n < at + count {
+                    continue;
+                }
+                let n = if n < at {
+                    n
+                } else if delete {
+                    n - count
+                } else {
+                    n + count
+                };
+                let key = if rows { (n, c) } else { (r, n) };
+                s.cells.insert(key, cell);
             }
-            let n = if delete && n >= at + count {
-                n - count
-            } else if !delete && n >= at {
-                n + count
-            } else {
-                n
-            };
-            let (r, c) = if rows { (n, c) } else { (r, n) };
-            let raw = cell.text.raw();
-            if matches!(cell.text, CellContent::Formula(_)) {
-                cell.text = CellContent::from_raw(adjust_formula_refs(
-                    raw, &name, true, rows, at, count, delete,
-                ));
-            }
-            s.cells.insert((r, c), cell);
         }
         let hidden = if rows {
             &mut s.view.hidden_rows
@@ -1279,10 +1321,10 @@ impl Workbook {
             *frozen = frozen.checked_add(count).ok_or(Error::Limit)?;
         }
         if rows {
-            s.rows = if delete { size - count } else { size + count };
+            s.rows = new_size;
             shift_geometry(&mut s.row_heights, at, count, delete)
         } else {
-            s.cols = if delete { size - count } else { size + count };
+            s.cols = new_size;
             shift_geometry(&mut s.col_widths, at, count, delete)
         }
         for image in &mut s.images {
@@ -1306,20 +1348,41 @@ impl Workbook {
                 "Structural edit conflicts with frozen or hidden view",
             ));
         }
-        for sheet in st.sheets.iter_mut().filter(|sheet| sheet.id != active) {
+        for sheet in &mut st.sheets {
             for cell in sheet.cells.values_mut() {
                 if matches!(cell.text, CellContent::Formula(_)) {
-                    cell.text = CellContent::from_raw(adjust_formula_refs(
-                        cell.text.raw(),
+                    let raw = cell.text.raw();
+                    let shifted = adjust_formula_refs(
+                        raw,
                         &name,
-                        false,
+                        sheet.id == active,
                         rows,
                         at,
                         count,
                         delete,
-                    ));
+                    );
+                    if shifted != raw {
+                        cell.text = CellContent::from_raw(shifted);
+                    }
                 }
             }
+        }
+        let unchanged = new_size == size && &st == self.history.current();
+        if external {
+            let sheet = st.sheet_mut();
+            if sheet.source_edits.len() >= 4096 {
+                return Err(Error::Limit);
+            }
+            sheet.source_structure = true;
+            sheet.source_edits.push(StructuralEdit {
+                rows,
+                at,
+                count,
+                delete,
+            });
+        }
+        if unchanged && !self.external_metadata_shifted(&st)? {
+            return Ok(false);
         }
         st.selection = Range {
             top: 0,
@@ -1330,8 +1393,7 @@ impl Workbook {
         if self.has_external_source() {
             self.validate_external_rename(&st)?;
         }
-        self.history.apply(st);
-        Ok(())
+        Ok(self.history.apply(st))
     }
 }
 impl Workbook {
@@ -1679,7 +1741,7 @@ fn parse_a1_endpoint(input: &str, start: usize) -> Option<(usize, usize, usize, 
         return None;
     }
     let row = input[begin..i].parse::<usize>().ok()?;
-    if row == 0 || col == 0 {
+    if !(1..=MAX_ROWS).contains(&row) || !(1..=MAX_COLS).contains(&col) {
         return None;
     }
     Some((i, row, col, abs_col, abs_row))
@@ -1728,7 +1790,7 @@ fn parse_axis_range(input: &str, start: usize) -> Option<(usize, usize, usize, b
                 })?;
             i += 1;
         }
-        if i == begin || !rows && i - begin > 3 || value == 0 {
+        if i == begin || !(1..=if rows { MAX_ROWS } else { MAX_COLS }).contains(&value) {
             return None;
         }
         Some((i, value - 1, absolute, rows))
@@ -1782,6 +1844,11 @@ fn adjust_axis_range(
     } else {
         (range.left, range.right)
     };
+    let max = if rows { MAX_ROWS } else { MAX_COLS };
+    if lo >= max {
+        return Some("#REF!".into());
+    }
+    let hi = hi.min(max - 1);
     let (first, last) = if first <= last { (lo, hi) } else { (hi, lo) };
     let part = |v: usize, absolute: bool| -> String {
         let mut result = String::new();
@@ -1871,19 +1938,20 @@ fn adjust_formula_refs(
                     name.push(ch);
                 }
             }
-        } else if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
-            i += 1;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'.'))
-            {
-                i += 1;
-            }
-            name.push_str(&input[start..i]);
         } else {
             let ch = input[i..].chars().next().unwrap();
-            text.push(ch);
             i += ch.len_utf8();
-            continue;
+            if !ch.is_alphanumeric() && ch != '_' {
+                text.push(ch);
+                continue;
+            }
+            for ch in input[i..].chars() {
+                if !ch.is_alphanumeric() && !matches!(ch, '_' | '.') {
+                    break;
+                }
+                i += ch.len_utf8();
+            }
+            name.push_str(&input[start..i]);
         }
         if bytes.get(i) != Some(&b'!') {
             text.push_str(&input[start..i]);
@@ -1905,7 +1973,11 @@ fn adjust_formula_refs(
             }
         }
         let reference = &input[ref_start..end];
-        let replacement = if name.eq_ignore_ascii_case(target) {
+        // In [Other.xlsx]Data!A1 the workbook qualifier was already copied verbatim.
+        let external = start > 0 && bytes[start - 1] == b']';
+        let same_sheet =
+            name.eq_ignore_ascii_case(target) || name.to_lowercase() == target.to_lowercase();
+        let replacement = if !external && same_sheet {
             if axis {
                 adjust_axis_range(reference, rows, at, count, delete)
                     .unwrap_or_else(|| reference.to_owned())
@@ -1959,134 +2031,60 @@ fn adjust_refs(input: &str, rows: bool, at: usize, count: usize, delete: bool) -
                 && b[i - 1] != b'!'
                 && b[i - 1] != b'.');
         if boundary {
-            let mut j = i;
-            let abs_col = j < b.len() && b[j] == b'$';
-            if abs_col {
-                j += 1
-            }
-            let cs = j;
-            while j < b.len() && b[j].is_ascii_alphabetic() {
-                j += 1
-            }
-            let ce = j;
-            let abs_row = j < b.len() && b[j] == b'$';
-            if abs_row {
-                j += 1
-            }
-            let rs = j;
-            while j < b.len() && b[j].is_ascii_digit() {
-                j += 1
-            }
-            if ce > cs
-                && ce - cs <= 3
-                && j > rs
-                && (j == b.len()
-                    || (!b[j].is_ascii_alphanumeric()
-                        && b[j] != b'_'
-                        && b[j] != b'!'
-                        && b[j] != b'('))
-            {
-                let mut col = 0usize;
-                for ch in &b[cs..ce] {
-                    col = col * 26 + (ch.to_ascii_uppercase() - b'A' + 1) as usize
+            if let Some((end, first, last, _, _, axis_rows)) = parse_axis_range(input, i) {
+                let reference = &input[i..end];
+                if axis_rows == rows && first.max(last) >= at {
+                    out.push_str(&adjust_axis_range(reference, rows, at, count, delete).unwrap());
+                } else {
+                    out.push_str(reference);
                 }
-                let row = input[rs..j].parse::<usize>().unwrap_or(0);
-                if row > 0 && col > 0 {
-                    if j < b.len() && b[j] == b':' {
-                        if let Some((end, row2, col2, abs_col2, abs_row2)) =
-                            parse_a1_endpoint(input, j + 1)
-                        {
-                            let a = if rows { row - 1 } else { col - 1 };
-                            let z = if rows { row2 - 1 } else { col2 - 1 };
-                            let lo = a.min(z);
-                            let hi = a.max(z);
-                            let shifted = if delete {
-                                let last = at + count - 1;
-                                if lo >= at && hi <= last {
-                                    None
-                                } else {
-                                    let new_lo = if lo >= at && lo <= last {
-                                        at
-                                    } else if lo > last {
-                                        lo - count
-                                    } else {
-                                        lo
-                                    };
-                                    let new_hi = if hi >= at && hi <= last {
-                                        at.saturating_sub(1)
-                                    } else if hi > last {
-                                        hi - count
-                                    } else {
-                                        hi
-                                    };
-                                    Some(if a <= z {
-                                        (new_lo, new_hi)
-                                    } else {
-                                        (new_hi, new_lo)
-                                    })
-                                }
-                            } else {
-                                Some((
-                                    if a >= at { a + count } else { a },
-                                    if z >= at { z + count } else { z },
-                                ))
-                            };
-                            if let Some((first, second)) = shifted {
-                                let (r1, c1) = if rows {
-                                    (first + 1, col)
-                                } else {
-                                    (row, first + 1)
-                                };
-                                let (r2, c2) = if rows {
-                                    (second + 1, col2)
-                                } else {
-                                    (row2, second + 1)
-                                };
-                                write_a1_endpoint(&mut out, r1, c1, abs_col, abs_row);
-                                out.push(':');
-                                write_a1_endpoint(&mut out, r2, c2, abs_col2, abs_row2);
-                            } else {
-                                out.push_str("#REF!");
-                            }
-                            i = end;
-                            continue;
+                i = end;
+                continue;
+            }
+            if let Some((end, r1, c1, ac1, ar1)) = parse_a1_endpoint(input, i) {
+                let second = if b.get(end) == Some(&b':') {
+                    parse_a1_endpoint(input, end + 1)
+                } else {
+                    None
+                };
+                let (end, r2, c2, ac2, ar2) = second.unwrap_or((end, r1, c1, ac1, ar1));
+                let (first, last, max) = if rows {
+                    (r1, r2, MAX_ROWS)
+                } else {
+                    (c1, c2, MAX_COLS)
+                };
+                if first.max(last) <= at {
+                    out.push_str(&input[i..end]);
+                } else {
+                    let range = Range {
+                        top: r1.min(r2) - 1,
+                        bottom: r1.max(r2) - 1,
+                        left: c1.min(c2) - 1,
+                        right: c1.max(c2) - 1,
+                    };
+                    let shifted = shift_range(range, rows, at, count, delete).and_then(|r| {
+                        let (lo, hi) = if rows {
+                            (r.top, r.bottom)
+                        } else {
+                            (r.left, r.right)
+                        };
+                        (lo < max).then_some((lo + 1, hi.min(max - 1) + 1))
+                    });
+                    if let Some((lo, hi)) = shifted {
+                        let (a, z) = if first <= last { (lo, hi) } else { (hi, lo) };
+                        let (r, c) = if rows { (a, c1) } else { (r1, a) };
+                        write_a1_endpoint(&mut out, r, c, ac1, ar1);
+                        if second.is_some() {
+                            out.push(':');
+                            let (r, c) = if rows { (z, c2) } else { (r2, z) };
+                            write_a1_endpoint(&mut out, r, c, ac2, ar2);
                         }
-                    }
-                    let coord = if rows { row - 1 } else { col - 1 };
-                    if delete && coord >= at && coord < at + count {
-                        out.push_str("#REF!")
                     } else {
-                        let adjusted = if delete && coord >= at + count {
-                            coord - count
-                        } else if !delete && coord >= at {
-                            coord + count
-                        } else {
-                            coord
-                        };
-                        let (r, c) = if rows {
-                            (adjusted + 1, col)
-                        } else {
-                            (row, adjusted + 1)
-                        };
-                        if abs_col {
-                            out.push('$')
-                        }
-                        let mut n = c;
-                        let mut letters = Vec::new();
-                        while n > 0 {
-                            n -= 1;
-                            letters.push((b'A' + (n % 26) as u8) as char);
-                            n /= 26
-                        }
-                        out.extend(letters.iter().rev());
-                        if abs_row {
-                            out.push('$')
-                        }
-                        out.push_str(&r.to_string());
+                        out.push_str("#REF!");
                     }
-                    i = j;
-                    continue;
                 }
+                i = end;
+                continue;
             }
         }
         out.push(b[start] as char);
@@ -2094,6 +2092,7 @@ fn adjust_refs(input: &str, rows: bool, at: usize, count: usize, delete: bool) -
     }
     out
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2119,6 +2118,14 @@ mod tests {
             adjust_formula_refs("Data!$1:$3,Data!$A:$B", "Data", false, true, 0, 1, false),
             "Data!$2:$4,Data!$A:$B"
         );
+    }
+    #[test]
+    fn reference_shifts_respect_grid_edges_axis_ranges_and_formula_strings() {
+        assert_eq!(adjust_refs("=SUM($100:$110)+$A$10", true, 99, 2, false), "=SUM($102:$112)+$A$10");
+        assert_eq!(adjust_refs("=SUM(Y:Z)", false, 24, 1, true), "=SUM(Y:Y)");
+        assert_eq!(adjust_refs("=XFD1", false, 500, 2, false), "=#REF!");
+        assert_eq!(adjust_refs("=SUM(Z1:XFD1)", false, 500, 2, false), "=SUM(Z1:XFD1)");
+        assert_eq!(adjust_refs("=a1&\"Z100\"", true, 40, 1, false), "=a1&\"Z100\"");
     }
     #[test]
     fn csv_edit_dimensions_history_roundtrip() {

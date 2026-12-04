@@ -24,6 +24,7 @@ struct ObjectSource {
 }
 #[derive(Clone)]
 struct SlideSource {
+    unsupported_visual: Option<String>,
     slide_id: u64,
     path: String,
     presentation_entry: String,
@@ -52,6 +53,10 @@ pub struct Source {
     notes_master: Option<notes::Master>,
 }
 impl Source {
+    /// First visual element the portable scene cannot place on this slide.
+    pub fn unsupported_visual(&self, slide: u64) -> Option<&str> {
+        self.slides.iter().find(|entry| entry.slide_id == slide)?.unsupported_visual.as_deref()
+    }
     pub fn outline_role(&self, slide: u64, object: u64) -> Option<OutlineRole> {
         self.slides.iter().find(|entry| entry.slide_id == slide)?
             .objects.iter().find(|entry| entry.object_id == object)?.outline_role
@@ -1198,7 +1203,30 @@ pub fn import(bytes: &[u8]) -> Result<(Presentation, Source), String> {
             .and_then(|name| read(&mut z, name).ok())
             .and_then(|bytes| notes::read(&bytes).ok())
             .unwrap_or_default();
+        let represented: HashSet<_> = objects.iter().map(|o| o.xml_id.as_str()).collect();
+        let unsupported_visual = tree.descendants().filter(|n| n.is_element()).find_map(|n| {
+            let name = n.tag_name().name();
+            if matches!(name, "gradFill" | "pattFill" | "custGeom" | "videoFile" | "audioFile" | "oleObj")
+                || (name == "srcRect" && n.attributes().any(|a| a.value() != "0"))
+                || (name == "blipFill" && !n.ancestors().any(|a| a.is_element() && a.tag_name().name() == "pic"))
+            {
+                return Some(name.to_owned());
+            }
+            let in_tree = n.parent_element().is_some_and(|p| matches!(p.tag_name().name(), "spTree" | "grpSp"));
+            if in_tree && !matches!(name, "nvGrpSpPr" | "grpSpPr" | "grpSp" | "extLst") {
+                let id = local(n, "cNvPr").and_then(|tag| attr(tag, "id"));
+                if id.is_none_or(|id| !represented.contains(id)) {
+                    return Some(format!("{name} {}", id.unwrap_or("")));
+                }
+            }
+            None
+        }).or_else(|| [layout_doc.as_ref(), master_doc.as_ref()].into_iter().flatten().find_map(|doc| {
+            doc.descendants().find(|n| n.is_element() && (matches!(n.tag_name().name(), "pic" | "graphicFrame" | "cxnSp")
+                || n.tag_name().name() == "bg" && n.descendants().any(|child| child.is_element() && matches!(child.tag_name().name(), "gradFill" | "blipFill" | "pattFill"))))
+                .map(|n| format!("master/layout {}", n.tag_name().name()))
+        }));
         slides.push(SlideSource {
+            unsupported_visual,
             slide_id: deck.slides()[index].id,
             path,
             presentation_entry,

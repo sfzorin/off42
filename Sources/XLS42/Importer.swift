@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// Picks the reader by file contents: OLE2 → .xls, ZIP with OpenDocument mimetype → .ods,
 /// other ZIP → .xlsx, anything else → CSV/TSV text.

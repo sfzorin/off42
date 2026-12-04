@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Right panel: Slide / Shape / Text tabs.
 final class InspectorController: NSViewController {
@@ -23,10 +23,9 @@ final class InspectorController: NSViewController {
     private let bgAll = NSButton(title: L("Apply to All Slides"), target: nil, action: nil)
     private let transKind = NSPopUpButton()
     private let transDuration = NSTextField()
+    private let transStepper = NSStepper()
     private let transDirection = NSPopUpButton()
     private let hideSlide = NSButton(checkboxWithTitle: L("Hide slide in the show"), target: nil, action: nil)
-    private let themePopup = NSPopUpButton()
-    private let sizePopup = NSPopUpButton()
 
     // Shape
     private let posX = NSTextField(), posY = NSTextField(), width = NSTextField(), height = NSTextField(), rotation = NSTextField()
@@ -40,12 +39,12 @@ final class InspectorController: NSViewController {
     private let opacity = NSSlider(value: 100, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let corner = NSSlider(value: 16, minValue: 0, maxValue: 50, target: nil, action: nil)
     private let shadow = NSButton(checkboxWithTitle: L("Shadow"), target: nil, action: nil)
-    private let mediaHeader = NSTextField(labelWithString: L("MEDIA"))
+    private let mediaHeader = NSTextField(labelWithString: L("Media"))
     private let mediaAutoplay = NSButton(checkboxWithTitle: L("Play automatically"), target: nil, action: nil)
     private let mediaLoop = NSButton(checkboxWithTitle: L("Loop"), target: nil, action: nil)
     private var mediaGrid = NSGridView()
     // Chart
-    private let chartHeader = NSTextField(labelWithString: L("CHART"))
+    private let chartHeader = NSTextField(labelWithString: L("Chart"))
     private var chartGrid = NSGridView()
     private let chartType = NSPopUpButton(), chartStack = NSPopUpButton(), chartLegend = NSPopUpButton(), chartLabels = NSPopUpButton()
     private let chartTitle = NSTextField(), catTitle = NSTextField(), valTitle = NSTextField()
@@ -137,14 +136,14 @@ final class InspectorController: NSViewController {
 
     private func header(_ s: String) -> NSTextField {
         let t = NSTextField(labelWithString: s)
-        t.font = .systemFont(ofSize: 11, weight: .semibold)
-        t.textColor = .secondaryLabelColor
+        t.font = .systemFont(ofSize: 13, weight: .bold)
+        t.textColor = .labelColor
         return t
     }
 
     private func grid(_ rows: [(String, [NSView])]) -> NSGridView {
         let g = NSGridView(views: rows.map { r -> [NSView] in
-            let l = NSTextField(labelWithString: r.0)
+            let l = NSTextField(labelWithString: r.0.trimmingCharacters(in: CharacterSet(charactersIn: ":：")))
             l.font = .systemFont(ofSize: 12)
             l.textColor = .secondaryLabelColor
             let stack = NSStackView(views: r.1)
@@ -187,7 +186,7 @@ final class InspectorController: NSViewController {
     }
 
     private func buildSlidePane() {
-        popup(layoutPopup, [], #selector(layoutChanged))
+        popup(layoutPopup, [], #selector(layoutChanged), width: 190)
         popup(bgKind, [L("Master"), L("None"), L("Colour"), L("Gradient"), L("Picture…")], #selector(backgroundChanged), width: 110)
         for b in [bgColor, bgColor2] { b.target = self; b.action = #selector(backgroundChanged) }
         field(bgAngle, #selector(backgroundChanged), width: 44)
@@ -197,17 +196,21 @@ final class InspectorController: NSViewController {
         bgAll.bezelStyle = .rounded
         popup(transKind, TransitionKind.allCases.map(Transitions.name), #selector(transitionChanged), width: 110)
         field(transDuration, #selector(transitionChanged), width: 44)
+        transStepper.minValue = 0.1
+        transStepper.maxValue = 10
+        transStepper.increment = 0.1
+        transStepper.valueWraps = false
+        transStepper.target = self
+        transStepper.action = #selector(transitionStepped)
+        transStepper.toolTip = L("Duration")
         popup(transDirection, [L("From Right"), L("From Left"), L("From Bottom"), L("From Top")], #selector(transitionChanged), width: 140)
         hideSlide.target = self
         hideSlide.action = #selector(hideChanged)
-        popup(themePopup, Themes.names, #selector(themeChanged))
-        popup(sizePopup, [L("Widescreen 16:9"), L("Standard 4:3")], #selector(sizeChanged))
         slidePane.setViews([
-            header(L("LAYOUT")), grid([(L("Layout:"), [layoutPopup])]),
-            header(L("BACKGROUND")), grid([(L("Fill:"), [bgKind, bgColor, bgColor2]), (L("Angle:"), [bgAngle, unit("°")]), ("", [bgAll])]),
-            header(L("TRANSITION")), grid([(L("Effect:"), [transKind]), (L("Duration:"), [transDuration, unit(L("s"))]), (L("Direction:"), [transDirection])]),
+            header(L("Layout")), grid([(L("Layout:"), [layoutPopup])]),
+            header(L("Background")), grid([(L("Fill:"), [bgKind, bgColor, bgColor2]), (L("Angle:"), [bgAngle, unit("°")]), ("", [bgAll])]),
+            header(L("Transition")), grid([(L("Effect:"), [transKind]), (L("Duration:"), [transDuration, transStepper, unit(L("s"))]), (L("Direction:"), [transDirection])]),
             hideSlide,
-            header(L("PRESENTATION")), grid([(L("Theme:"), [themePopup]), (L("Slide size:"), [sizePopup])]),
         ], in: .top)
     }
 
@@ -250,24 +253,24 @@ final class InspectorController: NSViewController {
         chartData.target = self; chartData.action = #selector(chartDataClicked)
         chartData.bezelStyle = .rounded
         chartData.controlSize = .small
-        chartHeader.font = .systemFont(ofSize: 11, weight: .semibold)
-        chartHeader.textColor = .secondaryLabelColor
+        chartHeader.font = .systemFont(ofSize: 13, weight: .bold)
+        chartHeader.textColor = .labelColor
         chartGrid = grid([(L("Type:"), [chartType]), (L("Stacking:"), [chartStack]), (L("Title:"), [chartTitle]), (L("Legend:"), [chartLegend]),
                           (L("Data labels:"), [chartLabels]), (L("Category axis:"), [catTitle]), (L("Value axis:"), [valTitle]),
                           ("", [chartGridlines]), ("", [chartData])])
-        mediaHeader.font = .systemFont(ofSize: 11, weight: .semibold)
-        mediaHeader.textColor = .secondaryLabelColor
+        mediaHeader.font = .systemFont(ofSize: 13, weight: .bold)
+        mediaHeader.textColor = .labelColor
         for b in [mediaAutoplay, mediaLoop] { b.target = self; b.action = #selector(mediaChanged) }
         mediaGrid = grid([("", [mediaAutoplay]), ("", [mediaLoop])])
         shapePane.setViews([
             noSelection,
             mediaHeader, mediaGrid,
             chartHeader, chartGrid,
-            header(L("SIZE AND POSITION")),
+            header(L("Size and Position")),
             grid([(L("Position:"), [posX, posY, unit(L("cm"))]), (L("Size:"), [width, height, unit(L("cm"))]), (L("Rotation:"), [rotation, unit("°")])]),
-            header(L("FILL")), grid([(L("Fill:"), [fillKind, fillColor, fillColor2])]),
-            header(L("LINE")), grid([(L("Colour:"), [lineColor, lineWidth, unit(L("pt"))]), (L("Dash:"), [lineDash]), (L("Start:"), [headPopup]), (L("End:"), [tailPopup])]),
-            header(L("EFFECTS")), grid([(L("Opacity:"), [opacity]), (L("Corners:"), [corner]), ("", [shadow])]),
+            header(L("Fill")), grid([(L("Fill:"), [fillKind, fillColor, fillColor2])]),
+            header(L("Line")), grid([(L("Colour:"), [lineColor, lineWidth, unit(L("pt"))]), (L("Dash:"), [lineDash]), (L("Start:"), [headPopup]), (L("End:"), [tailPopup])]),
+            header(L("Effects")), grid([(L("Opacity:"), [opacity]), (L("Corners:"), [corner]), ("", [shadow])]),
         ], in: .top)
     }
 
@@ -308,11 +311,11 @@ final class InspectorController: NSViewController {
         noText.preferredMaxLayoutWidth = 220
         textPane.setViews([
             noText,
-            header(L("FONT")),
+            header(L("Font")),
             grid([(L("Font:"), [fontPopup]), (L("Size:"), [sizeStepper, textColor]), (L("Style:"), [styleButtons])]),
-            header(L("PARAGRAPH")),
+            header(L("Paragraph")),
             grid([(L("Align:"), [alignSeg]), (L("Vertical:"), [anchorSeg]), (L("Bullets:"), [bulletPopup]), (L("Spacing:"), [spacingPopup])]),
-            header(L("TEXT BOX")), grid([(L("Autofit:"), [autofitPopup])]),
+            header(L("Text Box")), grid([(L("Autofit:"), [autofitPopup])]),
         ], in: .top)
     }
 
@@ -341,7 +344,7 @@ final class InspectorController: NSViewController {
 
     // MARK: - Reading the selection
 
-    private func cm(_ v: CGFloat) -> String { String(format: "%.2f", v / pointsPerCm) }
+    private func cm(_ v: CGFloat) -> String { LocalizedDecimal.string(Double(v / pointsPerCm), fractionDigits: 2) }
     private func number(_ f: NSTextField) -> CGFloat? {
         guard let value = Double(f.stringValue.replacingOccurrences(of: ",", with: ".")), value.isFinite else { return nil }
         return CGFloat(value)
@@ -369,6 +372,8 @@ final class InspectorController: NSViewController {
         // Slide
         layoutPopup.removeAllItems()
         layoutPopup.addItems(withTitles: deck.layouts.map(Themes.displayName))
+        // Each layout shows its placeholder arrangement, so the choice is made by picture, not by name.
+        for (item, layout) in zip(layoutPopup.itemArray, deck.layouts) { item.image = LayoutIcons.icon(layout, deck: deck, width: 36) }
         if let s = slide { layoutPopup.selectItem(at: s.layout) }
         layoutPopup.isEnabled = !master && slide != nil
         let bg: Fill? = master ? deck.master.background : slide?.background
@@ -391,16 +396,15 @@ final class InspectorController: NSViewController {
         bgAll.isEnabled = !master && slide != nil
         let t = slide?.transition ?? Transition()
         transKind.selectItem(at: TransitionKind.allCases.firstIndex(of: t.kind) ?? 0)
-        transDuration.stringValue = String(format: "%.1f", t.duration)
+        transDuration.stringValue = LocalizedDecimal.string(Double(t.duration), fractionDigits: 1)
         transDirection.selectItem(at: ["l", "r", "u", "d"].firstIndex(of: t.direction) ?? 0)
         transKind.isEnabled = !master && slide != nil
         transDuration.isEnabled = !master && slide != nil
+        transStepper.isEnabled = transDuration.isEnabled
+        transStepper.doubleValue = Double(t.duration)
         transDirection.isEnabled = !master && slide != nil && [.push, .wipe, .cover].contains(t.kind)
         hideSlide.state = slide?.hidden == true ? .on : .off
         hideSlide.isEnabled = !master && slide != nil
-        themePopup.selectItem(at: Themes.all.firstIndex { $0.theme.name == deck.theme.name } ?? -1)
-        if themePopup.indexOfSelectedItem < 0 { themePopup.setTitle(deck.theme.name) }
-        sizePopup.selectItem(at: abs(deck.size.width / deck.size.height - 4.0 / 3) < 0.02 ? 1 : 0)
 
         // Shape
         let objs = owner.selectedObjects
@@ -431,7 +435,7 @@ final class InspectorController: NSViewController {
             fillColor.isHidden = fillKind.indexOfSelectedItem == 0
             fillColor2.isHidden = fillKind.indexOfSelectedItem != 2
             lineColor.color = (appearance.table != nil ? appearance.table?.borderColor : appearance.line.color)?.resolved(deck.theme)
-            lineWidth.stringValue = String(format: "%.1f", appearance.table?.borderWidth ?? appearance.line.width)
+            lineWidth.stringValue = LocalizedDecimal.string(Double(appearance.table?.borderWidth ?? appearance.line.width), fractionDigits: 1)
             lineDash.selectItem(at: [Dash.solid, .dash, .dot, .dashDot, .lgDash].firstIndex(of: appearance.line.dash) ?? 0)
             lineDash.isEnabled = appearance.table == nil
             headPopup.selectItem(at: Arrowhead.allCases.firstIndex(of: o.line.head) ?? 0)
@@ -557,9 +561,12 @@ final class InspectorController: NSViewController {
         }
     }
 
+    @objc private func transitionStepped() {
+        transDuration.stringValue = LocalizedDecimal.string((transStepper.doubleValue * 10).rounded() / 10, fractionDigits: 1)
+        transitionChanged()
+    }
+
     @objc private func hideChanged() { if !updating { owner?.hideSlideAction(nil) } }
-    @objc private func themeChanged() { if !updating { owner?.themeAction(NSMenuItem.tagged(themePopup.indexOfSelectedItem)) } }
-    @objc private func sizeChanged() { if !updating { owner?.slideSizeAction(NSMenuItem.tagged(sizePopup.indexOfSelectedItem)) } }
 
     // MARK: - Shape actions
 

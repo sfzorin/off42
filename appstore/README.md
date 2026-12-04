@@ -6,7 +6,7 @@ variant of the same Swift sources. The DMG stays, signed with Developer ID and n
 | What | Where |
 | --- | --- |
 | Sandboxed variant | Swift compile condition `APP_STORE`, built by `scripts/build-app-store.sh` into `build/app-store` (Swift build folder `.build/app-store`) |
-| Variant-only code | `Sources/Kit42/AppStoreEdition.swift` (whole file under `#if APP_STORE`) and small `#if APP_STORE` blocks at the call sites |
+| Variant-only code | `Sources/Shared/AppStoreEdition.swift` (whole file under `#if APP_STORE`) and small `#if APP_STORE` blocks at the call sites |
 | Entitlements | `Resources/<App>/AppStore.entitlements`, `Resources/QuickLook/AppStore.entitlements` |
 | Privacy manifests | `Resources/<App>/PrivacyInfo.xcprivacy` (copied into `Contents/Resources` of the App Store bundles only) |
 | DMG signing, notarization | `scripts/sign_and_notarize.sh`, `Resources/DeveloperID/*.entitlements` |
@@ -76,7 +76,7 @@ declaration) App Store Connect asks for.
 
 ## Privacy
 
-The optional file assistant runs in the web document and spreadsheet editors. The native store builds do not include its network integration. The website privacy policy describes its consent flow, data sent to OpenRouter and daily usage accounting.
+The optional assistant runs in all seven web editors, including the label designer and signature and stamp generator. The native store builds do not include its network integration. The website privacy policy describes its consent flow, data sent to OpenRouter and daily usage accounting.
 
 - Privacy Policy URL: `https://off42.cc/en/privacy/` (localized at `/<lang>/privacy/`); Support URL:
   `https://off42.cc/en/support/`; contact: tr.zorin@gmail.com.

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// Everything that can be undone: the working image, its marks, adjustments and description.

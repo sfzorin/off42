@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension SelfTest {
     /// Import must preserve editable values and metadata, not merely produce a readable first sheet.

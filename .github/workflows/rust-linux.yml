@@ -42,8 +42,8 @@ jobs:
           if cargo tree --locked --target x86_64-pc-windows-msvc -p win42 -p doc42 -e normal -i eframe 2>/dev/null | grep -q eframe; then
             echo "eframe is in the Windows dependency tree"; exit 1
           fi
-      - name: Build the off42 CLI and six experimental app windows
-        run: cargo build --locked --release -p off42-cli -p img42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p scn42
+      - name: Build the off42 CLI and seven experimental app windows
+        run: cargo build --locked --release -p off42-cli -p img42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p scn42 -p lbl42
       - name: Stage the Linux bundle
         run: |
           set -euo pipefail
@@ -52,7 +52,7 @@ jobs:
           cp target/debug/deps/libpdfium.so "$out/"
           cp -R target/debug/deps/licenses/pdfium "$out/licenses/"
           install -m 755 target/release/off42 "$out/off42"
-          for app in img42 doc42 xls42 ppt42 pdf42 scn42; do
+          for app in img42 doc42 xls42 ppt42 pdf42 scn42 lbl42; do
             install -m 755 "target/release/$app" "$out/$(echo "$app" | tr a-z A-Z)"
           done
           cargo metadata --locked --format-version 1 --filter-platform x86_64-unknown-linux-gnu > build/metadata.json
@@ -61,6 +61,8 @@ jobs:
           cp crates/doc42-layout-probe/fixtures/OFL.txt "$out/licenses/NotoSans-OFL.txt"
           cp crates/egui42/fonts/Inter-OFL.txt "$out/licenses/Inter-OFL.txt"
           cp scripts/linux/README-LINUX.txt "$out/README-LINUX.txt"
+          mkdir -p "$out/icons"
+          for app in pdf42 doc42 xls42 ppt42 img42 scn42 lbl42; do cp "resources/app-icons/$app-256.png" "$out/icons/$app.png"; done
           cp scripts/linux/install.sh "$out/install.sh"
           chmod 755 "$out/install.sh"
           printf 'Commit: %s\nProfile: release\nWorkflow: %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$out/BUILD-IDENTITY.txt"
@@ -167,7 +169,8 @@ jobs:
           XLSX/ODS/CSV and PPTX/ODP, export them to plain-layout PDF, print text, merge and extract PDF pages, make
           QR/Data Matrix/Code 128/Aztec barcodes and A4 label sheets, render 97 product and conformity marks, and
           generate handwritten signatures and stamps (\`off42 --help\`).
-          PDF42, DOC42, XLS42, PPT42, IMG42 and SCN42 include desktop windows for X11 and Wayland.
+          PDF42, DOC42, XLS42, PPT42, IMG42, SCN42 and LBL42 include desktop windows for X11 and Wayland.
+          LBL42 makes labels for A4 sheets and label printer rolls from 15 ready designs and table data.
           PDF42 renders pages with PDFium and extracts individual pages. DOC42 displays styled text, tables and images.
           SCN42 can recognize imported pages with an installed Tesseract language pack and export a searchable PDF.
           SCN42 acquires pages from flatbeds and document feeders through an installed SANE backend and scanimage.

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 // Presentation model. Value types throughout: a whole Deck is the undo snapshot.
 // Geometry is in points (1 pt = 12 700 EMU), origin at the slide's top-left corner, y down.

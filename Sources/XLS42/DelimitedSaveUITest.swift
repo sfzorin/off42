@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension UITest {
     @MainActor static func delimitedSave() async -> Int {

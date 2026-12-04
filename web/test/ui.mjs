@@ -3,7 +3,7 @@
 // (Playwright) and checks the loading screen, the app shell (drawer, language menu, help, home screens with recent
 // files), every editor through its menus and toolbar (documents, spreadsheets, presentations, PDF), conversions and
 // downloads, printing, creating and editing documents and spreadsheets (typing, styles, formulas, rows, Undo/Redo,
-// Edited/Saved, downloads checked by reopening them through the engine), the tool screens (labels & codes, signatures & stamps), languages and right-to-left layout,
+// Edited/Saved, downloads checked by reopening them through the engine), the tool screens (LBL42 labels; signatures and stamps through PDF ▸ Sign), languages and right-to-left layout,
 // the dark theme and the phone layout, and that the page makes no request outside its own origin.
 // Run after `npm run build`; pass `--dir release/app` to test the copy published on the site,
 // `--url <app URL>` to test an app served elsewhere (for example `npx wrangler dev` in the site checkout), and
@@ -17,8 +17,13 @@ import assert from 'node:assert/strict';
 import { serveApp } from './serve.mjs';
 import { chromium } from 'playwright';
 import { checkDocumentSaveQueue } from './document-save.mjs';
-import { checkChatButton, checkDocumentChat } from './assistant-chat.mjs';
 import { documentComposition, fullSheetPrint, printWorkbookLayout, pickBeforeEngine } from './editor-regressions.mjs';
+import { checkChatButton, checkDocumentChat } from './assistant-chat.mjs';
+import { checkUtilityChats } from './assistant-utilities.mjs';
+import { checkAssistantObjects } from './assistant-objects.mjs';
+import { checkImageChat, checkPdfChat, checkSlideChat } from './assistant-file-actions.mjs';
+import { checkImageEditor, checkImageFilmstrip, checkImagePhone } from './images-ui.mjs';
+import { checkDocumentEditor } from './documents-ui.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = join(root, 'test', 'fixtures');
@@ -66,7 +71,33 @@ const clearOf = async (page, a, b) => {
     && boxA.y < boxB.y + boxB.height && boxB.y < boxA.y + boxA.height;
   assert.ok(!overlap, `${a} ${JSON.stringify(boxA)} overlaps ${b} ${JSON.stringify(boxB)}`);
 };
+/** Waits for a slide drawing whose title (the heading of its SVG text) is exactly `text`. */
+const slideHeading = (page, text, scope = '#presentations .slide-svg-host') =>
+  page.locator(scope).getByRole('heading', { name: text, exact: true }).waitFor();
+/** Share of dark pixels and the number of distinct colours (4 bits a channel) in a screenshot of an element. */
+const slidePixels = async (page, selector) => {
+  const png = await page.locator(selector).screenshot();
+  return page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const canvas = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height });
+    const g = canvas.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, img.width, img.height).data;
+    let dark = 0;
+    const colors = new Set();
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] + d[i + 1] + d[i + 2] < 300) dark++;
+      colors.add(((d[i] >> 4) << 8) | ((d[i + 1] >> 4) << 4) | (d[i + 2] >> 4));
+    }
+    return { dark: dark / (d.length / 4), colors: colors.size };
+  }, png.toString('base64'));
+};
+// --only <regex>: run only the steps whose names match (steps that build on earlier ones may then fail).
+const only = arg('--only') ? new RegExp(arg('--only')) : undefined;
 const step = async (name, fn) => {
+  if (only && !only.test(name)) return;
   await fn();
   console.log(`ok   ${name}`);
 };
@@ -139,7 +170,7 @@ try {
     const drawer = page.locator('#drawer');
     await page.click('#documents .menu-button');
     await page.waitForSelector('#drawer[open]');
-    assert.equal(await page.locator('#drawer .drawer-app').count(), 7);
+    assert.equal(await page.locator('#drawer .drawer-app').count(), 6, 'six editors; signatures and stamps live in PDF');
     assert.equal(await page.getAttribute('#drawer .drawer-app[data-app="documents"]', 'aria-current'), 'page');
     assert.match(await page.getAttribute('#drawer-download', 'href'), /^\/en\/download\/$/);
     assert.match(await page.textContent('#drawer .engine-version'), /OFF42 engine \d+\.\d+\.\d+ · WebAssembly/);
@@ -367,7 +398,10 @@ try {
     assert.equal(await page.textContent('#spreadsheets .namebox'), 'B2:C4');
     assert.equal(await page.textContent('#spreadsheets .status-chip'), 'Sum: 16 · Count: 6');
     assert.equal(await page.locator('#spreadsheets .grid td.in-range').count(), 6);
-    assert.ok((await page.locator('#spreadsheets .grid-scroll').boundingBox()).width > 1400, 'full-width grid');
+    // Full-bleed grid: the whole width beside the inspector.
+    const gridWidth = (await page.locator('#spreadsheets .grid-scroll').boundingBox()).width;
+    const inspectorWidth = (await page.locator('#spreadsheets .workspace-inspector').boundingBox())?.width ?? 0;
+    assert.ok(gridWidth >= 1440 - inspectorWidth - 2 && gridWidth > 1100, `full-width grid (${gridWidth} px)`);
     assert.equal(await page.locator('#spreadsheets .sheet-tab').count(), 1);
     const xlsx = await downloadAs('spreadsheets', 'Microsoft Excel');
     assert.equal(xlsx.name, 'sample.xlsx');
@@ -672,34 +706,272 @@ try {
     } finally { await tab.context().close(); }
   });
 
-  await step('Presentations: slide strip with selection ring, 16:9 slide, notes, arrow keys; PPTX → ODP → reopened', async () => {
+  await step('Spreadsheets: AutoFill, functions, colours, alignment, borders, merge, wrap, sizes, freeze, find, filter, rules, chart, sheets; Undo/Redo; XLSX and ODS reopened', async () => {
+    await go('spreadsheets');
+    const blank = page.locator('#spreadsheets .home:not([hidden]) button[aria-label="Blank spreadsheet"]');
+    if (await blank.count()) await blank.click();
+    else await menu('spreadsheets', ['File', 'New spreadsheet']);
+    await page.waitForFunction(() => document.querySelector('#spreadsheets .file-name')?.value === 'Untitled spreadsheet');
+    const td = (ref) => `#spreadsheets td[data-ref="${ref}"]`;
+    const settled = (ref, text) => page.waitForSelector(`${td(ref)}:text-is("${text}")`);
+    const style = (ref, prop) => page.$eval(td(ref), (n, p) => getComputedStyle(n)[p], prop);
+    const rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+    const type = async (ref, values) => {
+      await page.click(td(ref));
+      for (const value of values) {
+        await page.keyboard.type(value);
+        await page.keyboard.press('Enter');
+      }
+    };
+    const tabs = () => page.locator('#spreadsheets .sheet-tab').allTextContents();
+    await type('A1', ['Item', 'Apple', 'Pear', 'Fig', 'Kiwi']);
+    await type('B1', ['Qty', '10', '20']);
+    await settled('B3', '20');
+    // AutoFill: dragging the fill handle of B2:B3 to B5 continues the series (one Undo step).
+    await page.click(td('B2'));
+    await page.click(td('B3'), { modifiers: ['Shift'] });
+    const handle = await page.locator('#spreadsheets .fill-handle').boundingBox();
+    const target = await page.locator(td('B5')).boundingBox();
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + 10, target.y + 10, { steps: 6 });
+    await page.mouse.up();
+    await settled('B5', '40');
+    assert.equal(await page.textContent(td('B4')), '30');
+    await page.keyboard.press('ControlOrMeta+z');
+    await settled('B5', '');
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await settled('B5', '40');
+    // Insert ▸ Function: searchable list, signature, argument fields and the computed result before inserting.
+    await page.click(td('B6'));
+    await menu('spreadsheets', ['Insert', 'Insert function']);
+    await page.fill('.xls-dialog input[type="search"]', 'average');
+    await page.click('.xls-dialog .fn-item[data-name="AVERAGE"]');
+    assert.match(await page.textContent('.xls-dialog .fn-signature'), /^AVERAGE\(number1/);
+    await page.fill('.xls-dialog .fn-args input >> nth=0', 'B2:B5');
+    await page.waitForSelector('.xls-dialog .fn-preview:has-text("→ 25")');
+    await page.click('.xls-dialog button[type="submit"]');
+    await settled('B6', '25');
+    assert.equal(await page.textContent('#spreadsheets .valuebox'), '=AVERAGE(B2:B5)');
+    // Typing a formula shows the argument hint; clicking a cell inserts its reference.
+    await page.click(td('C2'));
+    await page.keyboard.type('=ROUND(');
+    await page.waitForSelector('#spreadsheets .formula-hint:not([hidden]) .current-arg:text-is("number")');
+    await page.click(td('B3'));
+    assert.equal(await page.inputValue('#spreadsheets .cell-editor'), '=ROUND(B3');
+    await page.keyboard.type('/3,1)');
+    await page.keyboard.press('Enter');
+    await settled('C2', '6.7');
+    // Text and fill colours, centring and all borders on the header row.
+    await page.click(td('A1'));
+    await page.click(td('B1'), { modifiers: ['Shift'] });
+    await page.click('#spreadsheets .toolbar button[aria-label="Text colour"]');
+    await page.click('.kit-palette .kit-swatch[title="#d81e35"]');
+    await page.waitForFunction((sel) => getComputedStyle(document.querySelector(sel)).color === 'rgb(216, 30, 53)', td('B1'));
+    await page.click('#spreadsheets .toolbar button[aria-label="Fill colour"]');
+    await page.click('.kit-palette .kit-swatch[title="#fae29a"]');
+    await page.waitForFunction((sel) => getComputedStyle(document.querySelector(sel)).backgroundColor === 'rgb(250, 226, 154)', td('A1'));
+    await page.click('#spreadsheets .toolbar button[aria-label="Center"]');
+    await page.waitForFunction((sel) => getComputedStyle(document.querySelector(sel)).textAlign === 'center', td('B1'));
+    await menu('spreadsheets', ['Format', 'Borders', 'All borders']);
+    await page.waitForFunction((sel) => document.querySelector(sel).style.getPropertyValue('--edges').includes('inset'), td('A1'));
+    // Merge, wrap, a number format and a date.
+    await type('A8', ['A long heading that wraps']);
+    await page.click(td('A8'));
+    await page.click(td('B8'), { modifiers: ['Shift'] });
+    await menu('spreadsheets', ['Format', 'Merge cells']);
+    await page.waitForFunction((sel) => document.querySelector(sel).colSpan === 2, td('A8'));
+    assert.equal(await style('B8', 'display'), 'none');
+    await menu('spreadsheets', ['Format', 'Wrap text']);
+    await page.waitForSelector(`${td('A8')}.wrap`);
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.waitForSelector(`${td('A8')}:not(.wrap)`);
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.waitForFunction((sel) => document.querySelector(sel).colSpan === 1, td('A8'));
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await page.waitForSelector(`${td('A8')}.wrap`);
+    assert.equal(await page.$eval(td('A8'), (n) => n.colSpan), 2);
+    await page.click(td('B6'));
+    await page.click('#spreadsheets .toolbar button[aria-label="Number formats"]');
+    await page.click('.menu .menu-item:has(.menu-label:text-is("Scientific"))');
+    await settled('B6', '2.50E+01');
+    await type('D2', ['46000']);
+    await page.click(td('D2'));
+    await page.click('#spreadsheets .toolbar button[aria-label="Number formats"]');
+    await page.click('.menu .menu-item:has(.menu-label:text-is("Date"))');
+    await settled('D2', '12/9/2025');
+    // Column width by value, row height by dragging, frozen top row.
+    await page.click('#spreadsheets .grid thead th[data-col="1"]');
+    assert.equal(await page.textContent('#spreadsheets .namebox'), 'B1:B40');
+    await menu('spreadsheets', ['Format', 'Column width…']);
+    await page.fill('.xls-dialog input[type="number"]', '160');
+    await page.click('.xls-dialog button[type="submit"]');
+    await page.waitForFunction(() => document.querySelectorAll('#spreadsheets .grid colgroup col')[2].style.width === '160px');
+    const rowEdge = await page.locator('#spreadsheets .grid tbody th[data-row="1"] .row-resize').boundingBox();
+    await page.mouse.move(rowEdge.x + 10, rowEdge.y + rowEdge.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rowEdge.x + 10, rowEdge.y + rowEdge.height / 2 + 20, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForFunction(() => /^4[0-9]px$/.test(document.querySelectorAll('#spreadsheets .grid tbody tr')[1].style.height));
+    await menu('spreadsheets', ['View', 'Freeze top row']);
+    await page.waitForSelector(`${td('A1')}.frozen-row`);
+    // Find and replace across the sheet.
+    await menu('spreadsheets', ['Edit', 'Find and replace']);
+    await page.fill('#spreadsheets .find-bar .find-input', 'pear');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.textContent('#spreadsheets .namebox'), 'A3');
+    await page.fill('#spreadsheets .find-bar .replace-input', 'Plum');
+    await page.click('#spreadsheets .find-bar button:text-is("Replace all")');
+    await settled('A3', 'Plum');
+    await page.waitForSelector('#spreadsheets .find-status:text-is("Replaced in 1 cells")');
+    await page.click('#spreadsheets .find-bar button[aria-label="Close"]');
+    // Filter rows, then clear it.
+    await page.click(td('A2'));
+    await menu('spreadsheets', ['Data', 'Filter…']);
+    await page.fill('.xls-dialog .xls-field:has-text("Data range") input', 'A1:B5');
+    await page.selectOption('.xls-dialog select', 'A');
+    await page.fill('.xls-dialog .xls-field:has-text("Contains") input', 'i');
+    await page.click('.xls-dialog button[type="submit"]');
+    await page.waitForFunction(() => document.querySelectorAll('#spreadsheets .grid tbody tr')[1].hidden);
+    assert.equal(await page.$eval('#spreadsheets .grid tbody', (b) => b.rows[3].hidden), false, 'Fig stays');
+    assert.match(await page.textContent('#spreadsheets .sheet-note'), /Filter: 2 rows hidden/);
+    await menu('spreadsheets', ['Data', 'Clear filter']);
+    await page.waitForFunction(() => !document.querySelectorAll('#spreadsheets .grid tbody tr')[1].hidden);
+    // Conditional formatting: quantities above 25 get a red fill.
+    await page.click(td('B2'));
+    await page.click(td('B5'), { modifiers: ['Shift'] });
+    await menu('spreadsheets', ['Format', 'Conditional formatting…']);
+    await page.fill('.xls-dialog .xls-field:has-text("Value") input', '25');
+    await page.click('.xls-dialog button[type="submit"]');
+    await page.waitForFunction((sel) => getComputedStyle(document.querySelector(sel)).backgroundColor === 'rgb(244, 163, 173)', td('B4'));
+    assert.notEqual(await style('B2', 'backgroundColor'), rgb('#f4a3ad'));
+    // A column chart of the table; the inspector edits its title.
+    await page.click(td('A1'));
+    await page.click(td('B5'), { modifiers: ['Shift'] });
+    await menu('spreadsheets', ['Insert', 'Chart', 'Column']);
+    await page.waitForSelector('#spreadsheets .chart-frame svg');
+    assert.equal(await page.locator('#spreadsheets .chart-frame .chart-bar').count(), 4);
+    await page.click('#spreadsheets .chart-frame');
+    await page.fill('#spreadsheets .xls-inspector input[aria-label="Title"]', 'Fruit');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#spreadsheets .chart-frame .chart-title:text-is("Fruit")');
+    // Sheets: add, rename in place; Undo and Redo both.
+    await page.click('#spreadsheets .sheet-bar button[aria-label="New sheet"]');
+    await page.waitForFunction(() => document.querySelectorAll('#spreadsheets .sheet-tab').length === 2);
+    await page.dblclick('#spreadsheets .sheet-tab >> nth=1');
+    await page.fill('#spreadsheets .sheet-tab-input', 'Data');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#spreadsheets .sheet-tab:text-is("Data")');
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.waitForSelector('#spreadsheets .sheet-tab:text-is("Sheet 2")');
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.waitForFunction(() => document.querySelectorAll('#spreadsheets .sheet-tab').length === 1);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await page.waitForSelector('#spreadsheets .sheet-tab:text-is("Data")');
+    await page.click('#spreadsheets .sheet-tab >> nth=0');
+    await settled('B6', '2.50E+01');
+    await shoot(page, '24-spreadsheet-formatting');
+    // Saved as XLSX and reopened: every change above survives.
+    const saved = await downloadBytes(() => page.click('#spreadsheets .download-pill'));
+    assert.equal(saved.name, 'Untitled spreadsheet.xlsx');
+    const reopened = async (name, rules = true, [average, date] = ['2.50E+01', '12/9/2025']) => {
+      await opened('spreadsheets', name);
+      await settled('B6', average);
+      assert.deepEqual(await tabs(), ['Sheet1', 'Data']);
+      assert.deepEqual(await Promise.all(['A3', 'B5', 'C2', 'D2'].map((r) => page.textContent(td(r)))), ['Plum', '40', '6.7', date]);
+      assert.equal(await style('B1', 'color'), 'rgb(216, 30, 53)');
+      assert.equal(await style('A1', 'backgroundColor'), 'rgb(250, 226, 154)');
+      assert.equal(await style('B1', 'textAlign'), 'center');
+      assert.match(await page.$eval(td('A1'), (n) => n.style.getPropertyValue('--edges')), /inset/);
+      assert.equal(await page.$eval(td('A8'), (n) => n.colSpan), 2);
+      assert.equal(await page.locator(`${td('A8')}.wrap`).count(), 1);
+      assert.equal(await page.$eval('#spreadsheets .grid colgroup', (g) => g.children[2].style.width), '160px');
+      assert.equal(await page.locator(`${td('A1')}.frozen-row`).count(), 1);
+      if (rules) assert.equal(await style('B4', 'backgroundColor'), 'rgb(244, 163, 173)');
+    };
+    await open('spreadsheets', 'formatted.xlsx', saved.bytes);
+    await reopened('formatted.xlsx');
+    await page.waitForSelector('#spreadsheets .chart-frame .chart-title:text-is("Fruit")');
+    assert.equal(await page.locator('#spreadsheets .chart-frame .chart-bar').count(), 4);
+    // ODS cannot carry charts or conditional formats yet (the engine refuses rather than dropping them): converting
+    // reports that; delete the chart and the rule, then convert.
+    await menu('spreadsheets', ['File', 'Download as', 'OpenDocument spreadsheet']);
+    await page.waitForSelector('#snackbar:has-text("not yet supported")');
+    await page.click('#spreadsheets .chart-frame');
+    await page.keyboard.press('Delete');
+    await page.waitForFunction(() => !document.querySelector('#spreadsheets .chart-frame'));
+    await page.click(td('B2'));
+    await page.click(td('B5'), { modifiers: ['Shift'] });
+    await menu('spreadsheets', ['Format', 'Clear conditional formatting']);
+    await page.waitForFunction((sel) => getComputedStyle(document.querySelector(sel)).backgroundColor !== 'rgb(244, 163, 173)', td('B4'));
+    // ODS number styles cover number, currency and percent patterns, not dates or scientific notation yet.
+    for (const ref of ['B6', 'D2']) {
+      await page.click(td(ref));
+      await page.click('#spreadsheets .toolbar button[aria-label="Number formats"]');
+      await page.click('.menu .menu-item:has(.menu-label:text-is("Automatic"))');
+    }
+    await settled('D2', '46000');
+    const ods = await downloadAs('spreadsheets', 'OpenDocument spreadsheet');
+    await open('spreadsheets', 'formatted.ods', ods.bytes);
+    await reopened('formatted.ods', false, ['25', '46000']);
+  });
+
+  await step('Presentations: rendered slides (text, fonts, pixels), slide strip, notes, arrow keys, slide show; PPTX → ODP → reopened', async () => {
     await go('presentations');
     await open('presentations', 'sample.pptx');
     await opened('presentations', 'sample.pptx');
-    assert.equal(await page.locator('#presentations .thumb').count(), 2);
-    await page.waitForSelector('#presentations .slide-stage h2:text-is("Quarterly review")');
-    assert.equal(await page.textContent('#presentations .notes-text'), 'Thank the team.');
-    assert.equal(await page.getAttribute('#presentations .thumb >> nth=0', 'aria-current'), 'true');
-    const box = await page.locator('#presentations .slide-stage .slide-card').boundingBox();
+    const thumbs = page.locator('#presentations .thumb');
+    const heading = (text) => slideHeading(page, text);
+    assert.equal(await thumbs.count(), 2);
+    await heading('Quarterly review');
+    assert.equal(await page.inputValue('#presentations .notes-text'), 'Thank the team.');
+    assert.equal(await page.getAttribute('#presentations .thumb >> nth=0', 'aria-selected'), 'true');
+    await page.waitForSelector('#presentations .thumb >> nth=1 >> svg');
+    const box = await page.locator('#presentations .slide-surface').boundingBox();
     assert.ok(Math.abs(box.width / box.height - 16 / 9) < 0.02, 'slides are 16:9');
     assert.ok(box.width > 800, `the slide fills the stage (${box.width})`);
+    assert.ok(await page.locator('#presentations .slide-svg-host span[data-font]').count() > 0, 'text runs carry their font');
+    const pixels = await slidePixels(page, '#presentations .slide-svg-host');
+    assert.ok(pixels.dark > 0.001 && pixels.colors > 2, `the slide is drawn, not blank ${JSON.stringify(pixels)}`);
     await shoot(page, '08-presentation');
+    await page.locator('#presentations .slide-stage').click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('ArrowRight');
-    await page.waitForSelector('#presentations .slide-stage h2:text-is("Next steps")');
-    assert.equal(await page.getAttribute('#presentations .thumb >> nth=1', 'aria-current'), 'true');
+    await heading('Next steps');
+    assert.equal(await page.getAttribute('#presentations .thumb >> nth=1', 'aria-selected'), 'true');
     assert.equal(await page.textContent('#presentations .slide-position'), 'Slide 2 of 2');
     await page.keyboard.press('ArrowLeft');
-    await page.waitForSelector('#presentations .slide-stage h2:text-is("Quarterly review")');
+    await heading('Quarterly review');
     await page.keyboard.press('End');
-    await page.waitForSelector('#presentations .slide-stage h2:text-is("Next steps")');
+    await heading('Next steps');
     await menu('presentations', ['Slide', 'First slide']);
-    await page.waitForSelector('#presentations .slide-stage h2:text-is("Quarterly review")');
+    await heading('Quarterly review');
     await page.click('#presentations .toolbar button[aria-label="Next slide"]');
-    await page.waitForSelector('#presentations .slide-stage h2:text-is("Next steps")');
+    await heading('Next steps');
     await menu('presentations', ['View', 'Speaker notes']);
     await page.waitForSelector('#presentations .slide-notes', { state: 'hidden' });
     await page.click('#presentations .toolbar button[aria-label="Speaker notes"]');
     await page.waitForSelector('#presentations .slide-notes');
+
+    // Slide show from the first slide: keys move through the visible slides, presenter view shows the next one and notes.
+    await menu('presentations', ['Slide', 'Play from the first slide']);
+    const show = page.locator('.slideshow');
+    await slideHeading(page, 'Quarterly review', '.slideshow .show-slide');
+    await page.keyboard.press('ArrowRight');
+    await slideHeading(page, 'Next steps', '.slideshow .show-slide');
+    await page.keyboard.press('b');
+    await show.locator('.show-blank.black').waitFor();
+    await page.keyboard.press('Home');
+    await slideHeading(page, 'Quarterly review', '.slideshow .show-slide');
+    await page.keyboard.press('Escape');
+    await show.waitFor({ state: 'detached' });
+    await menu('presentations', ['Slide', 'Presenter view']);
+    await show.locator('.show-next [role="heading"]').waitFor();
+    assert.match(await show.locator('.show-notes').textContent(), /Thank the team\.|\S/);
+    await page.keyboard.press('Escape');
+    await show.waitFor({ state: 'detached' });
+
     const odp = await downloadAs('presentations', 'OpenDocument presentation');
     assert.equal(odp.name, 'sample.odp');
     assert.equal(odp.bytes.subarray(0, 2).toString(), 'PK');
@@ -707,72 +979,190 @@ try {
     assert.equal(pptx.bytes.subarray(0, 2).toString(), 'PK');
     await open('presentations', 'sample.odp', odp.bytes);
     await opened('presentations', 'sample.odp');
-    assert.equal(await page.locator('#presentations .thumb').count(), 2);
-    await page.evaluate(() => (window.print = () => (window.__printed = document.querySelectorAll('#print-root .print-slide').length)));
+    assert.equal(await thumbs.count(), 2);
+    await heading('Quarterly review');
+    await page.waitForFunction(() => document.querySelectorAll('#print-root .print-slide, #presentations .thumb svg').length >= 2);
+    await page.evaluate(() => (window.print = () => (window.__printed = document.querySelectorAll('#print-root .print-slide svg').length)));
+    await page.waitForTimeout(500);
     await menu('presentations', ['File', 'Print']);
     assert.equal(await page.evaluate(() => window.__printed), 2, 'every slide is printed');
     await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   });
 
-  await step('edit imported slides, preserve embedded artwork, undo, add a slide and reopen the saved deck', async () => {
+  await step('edit slides in place: text, formatting, objects, notes and slides as Undo steps; pictures survive; PDF; reopen the saved deck', async () => {
     await open('presentations', 'slide-picture.pptx');
     await opened('presentations', 'slide-picture.pptx');
-    const image = page.locator('#presentations .slide-stage img').first();
-    await image.waitFor();
-    await page.waitForFunction(() => document.querySelector('#presentations .slide-stage img')?.naturalWidth > 0);
-    const src = await image.getAttribute('src');
-    const edit = () => page.click('#presentations .toolbar button[aria-label="Edit"]');
-    const dialog = page.locator('dialog.slide-edit-dialog');
-    await edit();
-    await dialog.locator('input').fill('Снимок на слайде');
-    await dialog.locator('textarea').last().fill('Проверка иллюстрации');
-    await dialog.locator('[type="submit"]').click();
-    await dialog.waitFor({state:'detached'});
-    assert.equal(await image.getAttribute('src'), src);
-    await menu('presentations', ['Edit', 'Undo']);
-    await page.waitForFunction(() => !document.querySelector('#presentations .notes-text')?.textContent.includes('Проверка иллюстрации'));
-    await menu('presentations', ['Edit', 'Redo']);
-    await page.waitForSelector('#presentations .notes-text:text-is("Проверка иллюстрации")');
+    const stage = page.locator('#presentations .slide-svg-host');
+    const picture = stage.locator('image').first();
+    await page.waitForFunction(() => document.querySelector('#presentations .slide-svg-host image')?.getAttribute('href')?.startsWith('blob:'));
+    const objects = () => stage.locator('g[data-object]').count();
+    const before = await objects();
+    const count = (n) => page.waitForFunction((n) => document.querySelectorAll('#presentations .slide-svg-host g[data-object]').length === n, n);
+    const editor = page.locator('#presentations .slide-text-editor');
+    const bold = () => page.evaluate(() => [...document.querySelectorAll('#presentations .slide-svg-host [role="heading"] span[data-font]')]
+      .some((s) => /font-weight: (bold|700)/.test(s.getAttribute('style'))));
+
+    // Insert › Text box opens the new box for typing; the slide's first text becomes its title.
+    await menu('presentations', ['Insert', 'Text box']);
+    await editor.waitFor();
+    await page.keyboard.type('Снимок на слайде');
+    await page.keyboard.press('Escape');
+    await editor.waitFor({ state: 'detached' });
+    await slideHeading(page, 'Снимок на слайде');
+    await count(before + 1);
+
+    // Bold through the Format menu on the selected box.
+    const id = await stage.locator('g[data-object]:has([role="heading"])').getAttribute('data-object');
+    await page.locator(`#presentations .kit-box[data-id="${id}"]`).click();
+    await menu('presentations', ['Format', 'Bold']);
+    await page.waitForFunction(() => [...document.querySelectorAll('#presentations .slide-svg-host [role="heading"] span[data-font]')]
+      .some((s) => /font-weight: (bold|700)/.test(s.getAttribute('style'))));
+
+    // Double-click opens a box again: replace its text in place.
+    await page.locator(`#presentations .kit-box[data-id="${id}"]`).dblclick();
+    await editor.waitFor();
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await page.keyboard.press('Escape');
+    await slideHeading(page, 'Снимок на слайде!');
+    assert.ok(await bold(), 'typing keeps the bold run');
+
+    // A second box and the notes.
+    await page.click('#presentations .toolbar button[aria-label="Text box"]');
+    await editor.waitFor();
+    await page.keyboard.type('Подпись');
+    await page.keyboard.press('Escape');
+    await stage.locator('span:text-is("Подпись")').waitFor();
+    await page.fill('#presentations .notes-text', 'Проверка иллюстрации');
+    await page.locator('#presentations .notes-text').blur();
+
+    // Every request is an Undo step: notes, text, insert, typing, bold, text, insert. Redo brings them all back.
+    const undo = () => menu('presentations', ['Edit', 'Undo']);
+    const redo = () => menu('presentations', ['Edit', 'Redo']);
+    await undo();
+    await page.waitForFunction(() => document.querySelector('#presentations .notes-text').value !== 'Проверка иллюстрации');
+    await undo();
+    await undo();
+    await count(before + 1);
+    await undo();
+    await slideHeading(page, 'Снимок на слайде');
+    await undo();
+    await page.waitForFunction(() => !document.querySelector('#presentations .slide-svg-host [role="heading"] span[style*="font-weight: 700"], #presentations .slide-svg-host [role="heading"] span[style*="font-weight: bold"]'));
+    await undo();
+    await undo();
+    await count(before);
+    for (let i = 0; i < 7; i++) await redo();
+    await page.waitForFunction(() => document.querySelector('#presentations .notes-text').value === 'Проверка иллюстрации');
+    await slideHeading(page, 'Снимок на слайде!');
+    assert.ok(await bold(), 'Redo restores the bold run');
+    await stage.locator('span:text-is("Подпись")').waitFor();
+    assert.match(await picture.getAttribute('href'), /^blob:/);
     await shoot(page, 'presentation-picture');
-    const count = await page.locator('#presentations .thumb').count();
-    await page.click('#presentations .toolbar button[aria-label="Add slide"]');
-    await dialog.locator('input').fill('Последний слайд');
-    await dialog.locator('[type="submit"]').click();
-    await dialog.waitFor({state:'detached'});
-    const pptx = await downloadAs('presentations','Microsoft PowerPoint');
+
+    // A new slide with a layout, typed into its title prompt.
+    const slides = await page.locator('#presentations .thumb').count();
+    await menu('presentations', ['Slide', 'New slide', 'Title and content']);
+    await page.waitForFunction((n) => document.querySelectorAll('#presentations .thumb').length === n + 1, slides);
+    await page.waitForSelector('#presentations .slide-svg-host .slide-prompt');
+    const prompt = await stage.locator('g[data-object]:has(.slide-prompt)').first().getAttribute('data-object');
+    await page.locator(`#presentations .kit-box[data-id="${prompt}"]`).dblclick();
+    await editor.waitFor();
+    await page.keyboard.type('Последний слайд');
+    await page.keyboard.press('Escape');
+    await slideHeading(page, 'Последний слайд');
+
+    const pdf = await downloadAs('presentations', 'PDF (slide images)');
+    assert.equal(pdf.bytes.subarray(0, 5).toString(), '%PDF-');
+    assert.match(pdf.bytes.toString('latin1'), new RegExp(`/Count ${slides + 1}\\b`));
+    // The first page is the edited slide drawn as a picture: its text and artwork are in the pixels.
+    const raw = pdf.bytes.toString('latin1');
+    const start = raw.indexOf('stream\n', raw.indexOf('/DCTDecode')) + 7;
+    const jpeg = pdf.bytes.subarray(start, raw.indexOf('\nendstream', start));
+    const page1 = await page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/jpeg;base64,${b64}`;
+      await img.decode();
+      const canvas = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height });
+      const g = canvas.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, img.width, img.height).data;
+      let dark = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 200) dark++;
+      return { width: img.width, dark: dark / (d.length / 4) };
+    }, jpeg.toString('base64'));
+    assert.ok(page1.width >= 1440 && page1.dark > 0.002, `the PDF page shows the slide ${JSON.stringify(page1)}`);
+
+    const pptx = await downloadAs('presentations', 'Microsoft PowerPoint');
     await open('presentations', 'edited-artwork.pptx', pptx.bytes);
     await opened('presentations', 'edited-artwork.pptx');
-    assert.equal(await page.locator('#presentations .thumb').count(), count + 1);
-    assert.equal(await image.getAttribute('src'), src);
+    assert.equal(await page.locator('#presentations .thumb').count(), slides + 1);
+    await slideHeading(page, 'Снимок на слайде!');
+    await stage.locator('span:text-is("Подпись")').waitFor();
+    assert.equal(await page.inputValue('#presentations .notes-text'), 'Проверка иллюстрации');
+    await page.waitForFunction(() => document.querySelector('#presentations .slide-svg-host image')?.getAttribute('href')?.startsWith('blob:'));
+    const shown = await slidePixels(page, '#presentations .slide-svg-host');
+    assert.ok(shown.colors > 8, `the picture is drawn ${JSON.stringify(shown)}`);
     await page.locator('#presentations .thumb').last().click();
-    await page.waitForSelector('#presentations .slide-stage h2:text-is("Последний слайд")');
+    await slideHeading(page, 'Последний слайд');
   });
 
-  await step('PDF: real page pixels, navigation and a toggleable side panel', async () => {
+  // PDF: every page in one scrolling column, edited through the shared pdf42 core (one Undo step per command) and
+  // drawn from the engine's current snapshot, so what is shown is what downloads.
+  const pdfPages = (n) => page.waitForFunction((n) => document.querySelectorAll('#pdf .pdf-page').length === n
+    && document.querySelector('#pdf .pdf-page.ready'), n);
+  const pdfBoxes = (i) => page.locator('#pdf .pdf-page').nth(i).locator('.kit-box').count();
+  const waitBoxes = (i, n) => page.waitForFunction(([i, n]) => document.querySelectorAll('#pdf .pdf-page')[i]
+    ?.querySelectorAll('.kit-box').length === n, [i, n]);
+  const pdfTool = (id) => page.click(`#pdf .toolbar button[data-tool="${id}"]`);
+  /** Drags across page `i` between two points given as fractions of the page. */
+  const pdfDrag = async (i, [x0, y0], [x1, y1]) => {
+    const target = page.locator('#pdf .pdf-page').nth(i);
+    await target.scrollIntoViewIfNeeded();
+    const b = await target.boundingBox();
+    await page.mouse.move(b.x + x0 * b.width, b.y + y0 * b.height);
+    await page.mouse.down();
+    await page.mouse.move(b.x + x1 * b.width, b.y + y1 * b.height, { steps: 8 });
+    await page.mouse.up();
+  };
+  const pageShapes = () => page.locator('#pdf .pdf-page').evaluateAll(ps => ps.map(p => p.offsetWidth > p.offsetHeight ? 'wide' : 'tall'));
+  const latin = (bytes) => bytes.toString('latin1');
+  const subtypes = (bytes, name) => (latin(bytes).match(new RegExp(`/Subtype\\s*/${name}\\b`, 'g')) ?? []).length;
+
+  await step('PDF: all pages in a column with thumbnails, go to page, zoom, search highlights and the document inspector', async () => {
     await go('pdf');
     await open('pdf', 'sample.pdf');
     await opened('pdf', 'sample.pdf');
-    await page.waitForSelector('#pdf .pdf-canvas[aria-busy="false"] canvas:visible');
-    const pixels = () => page.locator('#pdf .pdf-paper').evaluate(canvas => canvas.toDataURL());
-    const first = await pixels();
-    assert.equal(await page.textContent('#pdf .pdf-position'), '1 / 2');
-    await page.locator('#pdf .pdf-position + button').click();
-    await page.waitForSelector('#pdf .pdf-canvas[aria-busy="false"] canvas:visible');
-    assert.equal(await page.textContent('#pdf .pdf-position'), '2 / 2');
-    assert.notEqual(await pixels(), first, 'second page renders different pixels');
-    await page.waitForSelector('#pdf .pdf-panel .facts dd:text-is("OFF42 test")');
+    await pdfPages(2);
+    // Both fixture pages carry the same heading; page 1 also has the "Approved by" field, which the editor shows as an
+    // input over the page instead of in the canvas pixels.
+    const ink = (i) => page.locator('#pdf .pdf-page canvas.pdf-paper').nth(i).evaluate(c => {
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let dark = 0;
+      for (let k = 0; k < d.length; k += 4) if (d[k] < 128 && d[k + 3] > 0) dark++;
+      return dark;
+    });
+    await page.waitForFunction(() => document.querySelectorAll('#pdf .pdf-page.ready').length === 2);
+    assert.ok(await ink(0) > 500 && await ink(1) > 500, 'both pages render their text');
+    assert.equal(await page.inputValue('#pdf .pdf-page >> nth=0 >> .pdf-field'), 'Anna Smith');
+    assert.equal(await page.locator('#pdf .kit-rail .kit-thumb').count(), 2);
+    await page.fill('#pdf .pdf-goto', '2');
+    await page.press('#pdf .pdf-goto', 'Enter');
+    await page.waitForFunction(() => document.querySelector('#pdf .kit-thumb[aria-selected="true"] .kit-thumb-number')?.textContent === '2');
+    const width = await page.locator('#pdf .pdf-page').first().evaluate(p => p.offsetWidth);
+    await menu('pdf', ['View', 'Zoom in']);
+    await page.waitForFunction((w) => document.querySelector('#pdf .pdf-page').offsetWidth > w, width);
+    await menu('pdf', ['View', 'Fit width']);
+    await page.waitForFunction((w) => Math.abs(document.querySelector('#pdf .pdf-page').offsetWidth - w) < 2, width);
+    await page.fill('#pdf .pdf-search', 'quarterly');
+    await page.press('#pdf .pdf-search', 'Enter');
+    await page.waitForSelector('#pdf .pdf-hit.current');
+    await page.waitForFunction(() => document.querySelector('#pdf .pdf-search-count')?.textContent === '1 / 2');
+    await page.press('#pdf .pdf-search', 'Escape');
+    await page.waitForFunction(() => [...document.querySelectorAll('#pdf .pdf-inspector input')].some(i => i.value === 'OFF42 test'));
+    await page.waitForSelector('#pdf .pdf-bookmarks .link-button:text-is("Revenue")');
+    await page.waitForSelector('#pdf .pdf-attachments .link-button:text-is("notes.txt")');
+    await page.waitForSelector('#pdf .pdf-field[aria-label="Approved by"]');
     await shoot(page, '09-pdf');
-    await page.click('#pdf .panel-tab[data-section="bookmarks"]');
-    assert.equal(await page.textContent('#pdf .pdf-panel .tree > li > ul > li'), 'Revenue');
-    await page.click('#pdf .toolbar button:has-text("Attachments")');
-    await page.waitForSelector('#pdf .pdf-panel .plain-list li:text-is("notes.txt")');
-    await page.click('#pdf .panel-tab[data-section="fields"]');
-    await page.waitForSelector('#pdf .pdf-panel .fields td:text-is("Approved by")');
-    await page.click('#pdf .panel-toggle');
-    await page.waitForSelector('#pdf .pdf-panel', { state: 'hidden' });
-    assert.equal(await page.getAttribute('#pdf .panel-toggle', 'aria-pressed'), 'false');
-    await menu('pdf', ['View', 'Document details']);
-    await page.waitForSelector('#pdf .pdf-panel');
     await page.click('#pdf .menubar-item:text-is("File")');
     assert.equal(await page.locator('.menu .menu-item:has-text("Download as")').isEnabled(), true);
     assert.equal(await page.locator('.menu .menu-item:has-text("Print")').count(), 0, 'native PDF printing is separate from canvas preview');
@@ -780,104 +1170,482 @@ try {
     const pdf = await downloadBytes(() => page.click('#pdf .download-pill'));
     assert.equal(pdf.name, 'sample.pdf');
     assert.equal(pdf.bytes.subarray(0, 4).toString(), '%PDF');
-    const source = readFileSync(join(root,'../rust/apps/pdf42/fixtures/page-export.pdf'));
-    await open('pdf','export-pages.pdf',source);
-    await opened('pdf','export-pages.pdf');
-    const paper = page.locator('#pdf canvas.pdf-paper');
-    await page.waitForSelector('#pdf .pdf-canvas[aria-busy="false"] canvas:visible');
-    const initial = await paper.evaluate(c => [c.width,c.height]);
-    await page.click('#pdf .toolbar button[aria-label="Rotate clockwise"]');
-    await page.waitForFunction(() => { const c=document.querySelector('#pdf canvas'); return !c.hidden && c.width > c.height; });
-    await menu('pdf',['Edit','Undo']);
-    await page.waitForFunction(() => { const c=document.querySelector('#pdf canvas'); return !c.hidden && c.width < c.height; });
-    await menu('pdf',['Edit','Redo']);
-    await page.waitForFunction(() => { const c=document.querySelector('#pdf canvas'); return !c.hidden && c.width > c.height; });
-    const rotated = await downloadBytes(() => page.click('#pdf .download-pill'));
-    assert.ok(!rotated.bytes.equals(source));
-    const single = await downloadAs('pdf','Save current page as PDF');
-    await open('pdf',single.name,single.bytes);
-    await opened('pdf',single.name);
-    await page.waitForSelector('#pdf .pdf-canvas[aria-busy="false"] canvas:visible');
-    assert.equal(await page.textContent('#pdf .pdf-position'), '1 / 1');
-    const result = await paper.evaluate(c => [c.width,c.height]);
-    assert.ok(initial[1] > initial[0] && result[0] > result[1]);
+  });
+
+  await step('PDF: markup, a form value and PDF ▸ Sign as Undo steps; the signature moves; download and reopen keep all of it', async () => {
+    await open('pdf', 'multi-page.pdf');
+    await opened('pdf', 'multi-page.pdf');
+    await pdfPages(5);
+    await pdfTool('highlight');
+    await pdfDrag(0, [0.115, 0.132], [0.62, 0.134]);
+    await waitBoxes(0, 1);
+    await pdfTool('rectangle');
+    await pdfDrag(0, [0.7, 0.3], [0.9, 0.4]);
+    await waitBoxes(0, 2);
+    await pdfTool('pen');
+    await pdfDrag(0, [0.2, 0.45], [0.5, 0.5]);
+    await waitBoxes(0, 3);
+    // Undo pressed while nothing is pending, and again right after a new stroke: both are applied in order.
+    await menu('pdf', ['Edit', 'Undo']);
+    await waitBoxes(0, 2);
+    await menu('pdf', ['Edit', 'Redo']);
+    await waitBoxes(0, 3);
+    // Sign from the PDF editor: a generated handwritten signature placed on the page and selected.
+    await menu('pdf', ['Insert', 'Sign…']);
+    const marks = page.locator('.marks-dialog');
+    await marks.locator('input[autocomplete="name"]').fill('Demo Writer');
+    await marks.locator('.marks-grid .marks-tile').first().waitFor();
+    await marks.locator('.marks-grid .marks-tile').first().click();
+    await marks.locator('.pill-button:has-text("Insert")').click();
+    await waitBoxes(0, 4);
+    const signature = page.locator('#pdf .pdf-page').first().locator('.kit-box.selected, .kit-box[aria-selected="true"]').first();
+    await signature.waitFor();
+    const before = await signature.boundingBox();
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2 + 120, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForFunction((y) => {
+      const box = document.querySelector('#pdf .pdf-page .kit-box.selected, #pdf .pdf-page .kit-box[aria-selected="true"]');
+      return box && box.getBoundingClientRect().y > y + 80;
+    }, before.y);
+    // A stamp from the same dialog, placed on the current page.
+    await page.fill('#pdf .pdf-goto', '1');
+    await page.press('#pdf .pdf-goto', 'Enter');
+    await menu('pdf', ['Insert', 'Stamp…']);
+    await marks.locator('.pill-button:has-text("Insert")').waitFor();
+    await page.waitForFunction(() => !document.querySelector('.marks-dialog .pill-button')?.disabled);
+    await marks.locator('.pill-button:has-text("Insert")').click();
+    await waitBoxes(0, 5);
+    // A form field filled on the page.
+    await page.locator('#pdf .pdf-field[aria-label="Reviewer"]').scrollIntoViewIfNeeded();
+    await page.fill('#pdf .pdf-field[aria-label="Reviewer"]', 'Jane Roe');
+    await page.press('#pdf .pdf-field[aria-label="Reviewer"]', 'Tab');
+    await shoot(page, '13-pdf-sign');
+    const saved = await downloadBytes(() => page.click('#pdf .download-pill'));
+    assert.equal(saved.name, 'multi-page.pdf');
+    assert.equal(subtypes(saved.bytes, 'Stamp'), 2, 'signature and stamp are image stamps');
+    assert.equal(subtypes(saved.bytes, 'Highlight'), 1);
+    assert.equal(subtypes(saved.bytes, 'Square'), 1);
+    assert.equal(subtypes(saved.bytes, 'Ink'), 1);
+    assert.match(latin(saved.bytes), /\/V\s*\(Jane Roe\)/);
+    await open('pdf', 'reopened.pdf', saved.bytes);
+    await opened('pdf', 'reopened.pdf');
+    await pdfPages(5);
+    await waitBoxes(0, 5);
+    assert.equal(await page.inputValue('#pdf .pdf-field[aria-label="Reviewer"]'), 'Jane Roe');
+  });
+
+  await step('PDF: page commands (thumbnail menu, drag reorder, insert pages from a PDF), watermark and page numbers with Undo', async () => {
+    await open('pdf', 'multi-page.pdf');
+    await opened('pdf', 'multi-page.pdf');
+    await pdfPages(5);
+    await page.locator('#pdf .kit-thumb').nth(1).click({ button: 'right' });
+    await page.locator('.menu .menu-item:has(.menu-label:text-is("Rotate right"))').click();
+    await page.waitForFunction(() => document.querySelectorAll('#pdf .pdf-page')[1]?.offsetWidth > document.querySelectorAll('#pdf .pdf-page')[1]?.offsetHeight);
+    assert.deepEqual(await pageShapes(), ['tall', 'wide', 'tall', 'tall', 'tall']);
+    await menu('pdf', ['Edit', 'Undo']);
+    await page.waitForFunction(() => document.querySelectorAll('#pdf .pdf-page')[1]?.offsetWidth < document.querySelectorAll('#pdf .pdf-page')[1]?.offsetHeight);
+    await menu('pdf', ['Edit', 'Redo']);
+    await page.waitForFunction(() => document.querySelectorAll('#pdf .pdf-page')[1]?.offsetWidth > document.querySelectorAll('#pdf .pdf-page')[1]?.offsetHeight);
+    // Drag the rotated page to the end.
+    await page.evaluate(() => {
+      // HTML5 drag and drop between thumbnails (Playwright's mouse drag does not start one in this rail).
+      const thumbs = [...document.querySelectorAll('#pdf .kit-thumb')];
+      const data = new DataTransfer(), target = thumbs[4], y = target.getBoundingClientRect().bottom - 4;
+      thumbs[1].dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data }));
+      target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data, clientY: y }));
+      target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data, clientY: y }));
+      thumbs[1].dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: data }));
+    });
+    await page.waitForFunction(() => document.querySelectorAll('#pdf .pdf-page')[1]?.offsetWidth < document.querySelectorAll('#pdf .pdf-page')[1]?.offsetHeight);
+    const shapes = await pageShapes();
+    assert.equal(shapes.indexOf('wide') >= 3, true, `the rotated page moved down: ${shapes}`);
+    // Insert ▸ Insert pages from PDF: the three pages of the export fixture after the current page. (A PDF with its
+    // own bookmarks or attachments is refused by the core with a message, as on the desktop.)
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), menu('pdf', ['Insert', 'Insert pages from PDF…'])]);
+    await chooser.setFiles(join(root, '../rust/apps/pdf42/fixtures/page-export.pdf'));
+    await pdfPages(8);
+    await menu('pdf', ['Tools', 'Watermark…']);
+    await page.locator('.pdf-dialog input').first().fill('DRAFT QA');
+    await page.locator('.pdf-dialog .pill-button').click();
+    await page.waitForFunction(() => !document.querySelector('.pdf-dialog[open]'));
+    await menu('pdf', ['Tools', 'Page numbers…']);
+    await page.locator('.pdf-dialog .pill-button').click();
+    await page.waitForFunction(() => !document.querySelector('.pdf-dialog[open]'));
+    const decorated = await downloadBytes(() => page.click('#pdf .download-pill'));
+    assert.match(latin(decorated.bytes), /\/Count 8\b/);
+    assert.match(latin(decorated.bytes), /\/Rotate 90\b/);
+    await menu('pdf', ['Edit', 'Undo']);
+    await menu('pdf', ['Edit', 'Undo']);
+    await menu('pdf', ['Edit', 'Undo']);
+    await pdfPages(5);
+    // Undo moved away from the downloaded state, so opening another file asks first.
+    await open('pdf', 'decorated.pdf', decorated.bytes);
+    await page.waitForSelector('#confirm[open]');
+    await page.click('#confirm-ok');
+    await opened('pdf', 'decorated.pdf');
+    await pdfPages(8);
+    // Watermark and page numbers are baked into the saved pages as outlines in form XObjects (not searchable text):
+    // the reopened first page shows the red watermark.
+    assert.match(latin(decorated.bytes), /Off42Decoration/);
+    await page.waitForFunction(() => {
+      const c = document.querySelector('#pdf .pdf-page.ready canvas.pdf-paper');
+      if (!c) return false;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let red = 0;
+      for (let k = 0; k < d.length; k += 4) if (d[k] - d[k + 1] > 40 && d[k] - d[k + 2] > 40) red++;
+      return red > 2000;
+    });
+  });
+
+  await step('PDF: redaction is refused with a reason where the core cannot do it, asks first, and removes the text; Protect with password reopens only with the password', async () => {
+    await open('pdf', 'multi-page.pdf');
+    await opened('pdf', 'multi-page.pdf');
+    await pdfPages(5);
+    // Bookmarks and form fields: the page cannot be rebuilt as an image, and the tool says so instead of starting.
+    await menu('pdf', ['Tools', 'Redact area']);
+    await page.waitForSelector('#snackbar:has-text("Redaction is not available for this PDF")');
+    assert.equal(await page.getAttribute('#pdf .toolbar button[data-tool="select"]', 'aria-pressed'), 'true');
+    // A page whose fonts are shared with other pages: the core refuses and nothing changes.
+    await open('pdf', 'page-export.pdf', readFileSync(join(root, '../rust/apps/pdf42/fixtures/page-export.pdf')));
+    await opened('pdf', 'page-export.pdf');
+    await pdfPages(3);
+    await menu('pdf', ['Tools', 'Redact area']);
+    await pdfDrag(0, [0.05, 0.02], [0.95, 0.3]);
+    await page.waitForSelector('#confirm[open]');
+    await page.click('#confirm-ok');
+    await page.waitForSelector('#snackbar:has-text("cannot be redacted without leaving the hidden content")');
+    assert.equal(await page.locator('#pdf .menubar-item:text-is("Edit")').count(), 1);
+    // A self-contained page: cancel first (the text stays searchable), then confirm.
+    await open('pdf', 'redact-one-page.pdf');
+    await opened('pdf', 'redact-one-page.pdf');
+    await pdfPages(1);
+    await menu('pdf', ['Tools', 'Redact area']);
+    await pdfDrag(0, [0.05, 0.02], [0.95, 0.15]);
+    await page.waitForSelector('#confirm[open]');
+    assert.match(await page.textContent('#confirm-text'), /removed for good/);
+    await page.click('#confirm-cancel');
+    await page.fill('#pdf .pdf-search', '4242-SECRET');
+    await page.press('#pdf .pdf-search', 'Enter');
+    await page.waitForSelector('#pdf .pdf-hit.current');
+    await page.press('#pdf .pdf-search', 'Escape');
+    await menu('pdf', ['Tools', 'Redact area']);
+    await pdfDrag(0, [0.05, 0.02], [0.95, 0.15]);
+    await page.waitForSelector('#confirm[open]');
+    await page.click('#confirm-ok');
+    await page.waitForSelector('#snackbar:has-text("Area redacted")');
+    const redacted = await downloadBytes(() => page.click('#pdf .download-pill'));
+    assert.ok(!latin(redacted.bytes).includes('SECRET'), 'the hidden text is not in the file');
+    await open('pdf', 'redacted.pdf', redacted.bytes);
+    await opened('pdf', 'redacted.pdf');
+    await pdfPages(1);
+    await page.fill('#pdf .pdf-search', '4242-SECRET');
+    await page.press('#pdf .pdf-search', 'Enter');
+    await page.waitForFunction(() => document.querySelector('#pdf .pdf-search-count')?.textContent === 'No matches');
+    await page.press('#pdf .pdf-search', 'Escape');
+    // Protect with password downloads an encrypted copy; opening it asks for the password.
+    const protectedFile = await downloadBytes(async () => {
+      await menu('pdf', ['File', 'Download as', 'Protect with password…']);
+      const fields = page.locator('.pdf-dialog input[type="password"]');
+      await fields.nth(0).fill('s3cret-42');
+      await fields.nth(1).fill('s3cret-42');
+      await page.locator('.pdf-dialog .pill-button').click();
+    });
+    assert.match(latin(protectedFile.bytes), /\/Encrypt\b/);
+    await open('pdf', 'locked.pdf', protectedFile.bytes);
+    await page.waitForSelector('.pdf-dialog input[type="password"]');
+    await page.fill('.pdf-dialog input[type="password"]', 'wrong');
+    await page.locator('.pdf-dialog .pill-button').click();
+    await page.waitForSelector('.pdf-dialog[open] p:text-is("That password is not correct. Try again.")');
+    await page.fill('.pdf-dialog input[type="password"]', 's3cret-42');
+    await page.locator('.pdf-dialog .pill-button').click();
+    await opened('pdf', 'locked.pdf');
+    await pdfPages(1);
     await menu('pdf', ['File', 'Close']);
-    await page.waitForSelector('#pdf .recent-row:has-text("sample.pdf")');
+    await page.waitForSelector('#pdf .recent-row:has-text("multi-page.pdf")');
   });
 
-  await step('Labels & codes: flat settings/canvas layout, live code preview, PNG/SVG, label sheet PDF, marks', async () => {
-    await go('labels');
-    await page.waitForSelector('#labels .topbar .app-title h1:text-is("Labels & codes")');
-    await page.waitForSelector('#code-preview img');
-    const settings = await page.locator('#labels .pane[data-pane="codes"] .settings').boundingBox();
-    const canvas = await page.locator('#labels .pane[data-pane="codes"] .canvas').boundingBox();
-    assert.ok(canvas.x >= settings.x + settings.width - 1, 'settings left, canvas right');
-    assert.equal(await page.locator('#labels .card').count(), 0, 'no cards');
-    const first = await page.getAttribute('#code-preview img', 'src');
-    await page.fill('#code-value', 'OFF42-0001');
-    await page.waitForFunction((src) => document.querySelector('#code-preview img')?.getAttribute('src') !== src, first);
-    await page.click('#code-format button[data-value="code128"]');
-    await page.waitForFunction(() => document.querySelector('#code-format [aria-checked="true"]')?.dataset.value === 'code128');
-    await shoot(page, '10-codes');
-    const png = await downloadBytes(() => page.click('#code-png'));
-    assert.equal(png.bytes.subarray(1, 4).toString(), 'PNG');
-    const svg = await downloadBytes(() => page.click('#code-svg'));
-    assert.match(svg.bytes.toString(), /<svg/);
-    await page.fill('#code-value', '');
-    await page.waitForSelector('#code-preview .error-note');
+  await step('LBL42: home gallery with both shelves and the sheet to buy, designs that fit a pack, a template on the real A4 sheet, used '
+    + 'stickers, text/fill/outline/shape editing, move and resize on the canvas with Undo/Redo, palette and layouts, list import keeping '
+    + '000742, problems in place, test sheet, calibration, PDF, printer file, .lbl42 round trip', async () => {
+    await go('lbl42');
+    await page.waitForSelector('#lbl42 .topbar .app-title h1:text-is("Labels")');
+    const summary = (pattern) => page.waitForFunction((source) => new RegExp(source).test(document.querySelector('#lbl42 .lbl-summary')?.textContent ?? ''),
+      pattern.source);
+    // The shared home: Blank label and Open tiles, then two shelves, every card with a sample drawn by the core.
+    assert.deepEqual(await page.locator('#lbl42 .home .tile-label').allTextContents(), ['Blank label', 'Open from device']);
+    await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-shelf .lbl-card .lbl-sample img').length === 15, null, { timeout: 30_000 });
+    assert.deepEqual(await page.locator('#lbl-shelf-home .lbl-card').evaluateAll((cards) => cards.map((c) => c.dataset.template)),
+      ['jars', 'moving', 'addresses', 'names', 'wifi', 'prices', 'blank']);
+    assert.deepEqual(await page.locator('#lbl-shelf-pro .lbl-card').evaluateAll((cards) => cards.map((c) => c.dataset.template)),
+      ['stock-items', 'location', 'component', 'reel', 'asset', 'cable-flag', 'serials', 'gs1']);
+    assert.equal(await page.textContent('#lbl-shelf-pro h2'), 'Warehouse and production');
+    // Which sheet to buy: labels per sheet, size, the pack and the same die-cut from other packs; roll labels name the printer.
+    const stockCard = '#lbl-shelf-pro .lbl-card[data-template="stock-items"]';
+    await page.waitForSelector(`${stockCard} .lbl-pack`);
+    assert.equal(await page.textContent(`${stockCard} .lbl-buy`), '24 per sheet · 70 × 37.03 mm');
+    assert.match(await page.textContent(`${stockCard} .lbl-pack`), /^APLI 01212 · also fits: APLI 01273, /);
+    assert.equal(await page.textContent('#lbl-shelf-pro .lbl-card[data-template="location"] .lbl-buy'), 'Label printer · 100 × 50 mm roll');
+    // A sheet the person already has: the pack search, then every design laid out for that sticker (core `gallery`).
+    const search = page.locator('#lbl42 .lbl-find input[type="search"]');
+    await search.fill('zzzz');
+    await page.waitForSelector('#lbl42 .lbl-find .lbl-empty');
+    await search.fill('70x37');
+    await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-find .lbl-stock-row').length >= 5);
+    await search.fill('01284');
+    await page.click('#lbl42 .lbl-stock-row[data-stock="apli-01284"]');
+    await page.waitForSelector('#lbl42 .lbl-fits h3:text-is("Fits APLI 01284")');
+    await page.waitForFunction(() => !document.querySelector('#lbl42 .lbl-fits-wait')
+      && document.querySelectorAll('#lbl42 .lbl-fits .lbl-card .lbl-sample img').length >= 6, null, { timeout: 60_000 });
+    assert.ok(await page.locator('#lbl42 .lbl-fits .lbl-card[data-template="moving"]').count() === 1, 'the moving label has a layout for 52.5 × 21.17 mm');
+    await shoot(page, '10-lbl42-gallery');
+    await page.click('#lbl42 .lbl-clear');
+    await page.waitForFunction(() => !document.querySelector('#lbl42 .lbl-fits .lbl-card'));
 
-    await page.click('[data-tabs="labels"] [data-pane="sheets"]');
-    await page.waitForSelector('#sheet-preview .slot');
-    assert.equal(await page.locator('#sheet-preview .slot.filled').count(), 4, 'Box 1 ×2, Box 2, Spare parts');
-    await page.fill('#sheet-first', '3');
-    await page.waitForFunction(() => document.querySelectorAll('#sheet-preview .slot.used').length === 2);
-    await shoot(page, '11-label-sheet');
-    const pdf = await downloadBytes(() => page.click('#sheet-pdf'));
+    // A template opens in the editor frame on its real sheet at A4 proportions.
+    await page.click(stockCard);
+    await opened('lbl42', 'Stock items with Data Matrix.lbl42');
+    await page.waitForSelector('#lbl42 .lbl-sheet img');
+    await summary(/^Labels: 6 · sheets: 1 · free left: 18$/);
+    assert.equal(await page.locator('#lbl42 .lbl-place').count(), 24);
+    assert.equal(await page.locator('#lbl42 .lbl-place.filled').count(), 6);
+    const sheet = await page.locator('#lbl42 .lbl-sheet').boundingBox();
+    assert.ok(Math.abs(sheet.width / sheet.height - 210 / 297) < 0.005, 'A4 proportions');
+    await page.waitForFunction(() => /APLI 01212.*24 per sheet.*also fits: APLI 01273/.test(document.querySelector('#lbl42 .lbl-stock-info')?.textContent ?? ''));
+    assert.match(await page.textContent('#lbl42 .lbl-sheet-button'), /APLI 01212 · 24/);
+    // Each different: clicking a label selects its row and shows it on the canvas.
+    await page.click('#lbl42 .lbl-place[data-slot="3"]');
+    await page.waitForSelector('#lbl42 .lbl-table tr.current[data-row="1"]');
+    assert.equal(await page.textContent('#lbl42 .lbl-caption'), 'Label 4 of 6 · row 3 · 70 × 37.03 mm');
+    // Stickers already peeled off are skipped and counted.
+    await page.click('#lbl42 .lbl-used-toggle');
+    await page.click('#lbl42 .lbl-place[data-slot="0"]');
+    await summary(/skipped: 1 · free left: 17$/);
+    await page.click('#lbl42 .lbl-place[data-slot="1"]');
+    await summary(/skipped: 2 · free left: 16$/);
+    assert.equal(await page.locator('#lbl42 .lbl-place.used').count(), 2);
+    await page.click('#lbl42 .lbl-place[data-slot="1"]');
+    await summary(/skipped: 1 · free left: 17$/);
+    await page.click('#lbl42 .lbl-used-toggle');
+
+    // Elements: select in the layer list, edit with a column chip.
+    const canvasImage = () => page.getAttribute('#lbl42 .lbl-canvas.small .lbl-art-image', 'src');
+    await page.click('#lbl42 .lbl-layer[data-element="e3"]');
+    const before = await canvasImage();
+    await page.fill('#lbl42 .lbl-content', 'Item ');
+    await page.click('#lbl42 .lbl-columns .lbl-chip[data-column="Description"]');
+    assert.equal(await page.inputValue('#lbl42 .lbl-content'), 'Item {Description}');
+    await page.waitForFunction((src) => document.querySelector('#lbl42 .lbl-canvas.small .lbl-art-image')?.getAttribute('src') !== src, before);
+    assert.equal(await page.getAttribute('#lbl42 .toolbar button[aria-label^="Undo"]', 'disabled'), null, 'typing is an Undo step');
+
+    // Graphics: a star with a gradient fill and a dotted outline, then moved and resized on the label canvas.
+    const layers = () => page.locator('#lbl42 .lbl-layer').count();
+    const count0 = await layers();
+    await menu('lbl42', ['Insert', 'Shape', 'Star']);
+    await page.waitForFunction((n) => document.querySelectorAll('#lbl42 .lbl-layer').length === n + 1, count0);
+    assert.equal(await page.textContent('#lbl42 .lbl-layer[aria-selected="true"] .lbl-layer-name'), 'Star');
+    assert.equal(await page.inputValue('#lbl42 .lbl-fill-kind'), 'solid');
+    await page.selectOption('#lbl42 .lbl-fill-kind', 'linear');
+    await page.waitForSelector('#lbl42 .lbl-wells .kit-well');
+    await page.click('#lbl42 .workspace-inspector [role="radio"][aria-label="Dots"]');
+    const xField = '#lbl42 .workspace-inspector .kit-number-field:has(.kit-number-label:text-is("X")) input';
+    const wField = '#lbl42 .workspace-inspector .kit-number-field:has(.kit-number-label:text-is("W")) input';
+    const until = async (test) => {
+      for (let i = 0; i < 100; i++) { if (await test()) return; await page.waitForTimeout(100); }
+      throw new Error('timed out waiting for the inspector field');
+    };
+    const x0 = Number(await page.inputValue(xField));
+    const w0 = Number(await page.inputValue(wField));
+    const box = await page.locator('#lbl42 .lbl-canvas.small .kit-box.selected').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 15, box.y + box.height / 2 + 4, { steps: 6 });
+    await page.mouse.up();
+    await until(async () => Number(await page.inputValue(xField)) > x0);
+    const x1 = Number(await page.inputValue(xField));
+    const handle = await page.locator('#lbl42 .lbl-canvas.small .kit-box.selected .kit-handle.e').boundingBox();
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 20, handle.y + handle.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await until(async () => Number(await page.inputValue(wField)) > w0);
+    const w1 = Number(await page.inputValue(wField));
+    // Undo: the resize, then the move, one gesture each; Redo brings both back.
+    const undo = () => page.click('#lbl42 .toolbar button[aria-label^="Undo"]');
+    const redo = () => page.click('#lbl42 .toolbar button[aria-label^="Redo"]');
+    await undo();
+    await until(async () => Number(await page.inputValue(wField)) === w0);
+    assert.equal(Number(await page.inputValue(xField)), x1);
+    await undo();
+    await until(async () => Number(await page.inputValue(xField)) === x0);
+    await redo();
+    await redo();
+    await until(async () => Number(await page.inputValue(wField)) === w1);
+    assert.equal(Number(await page.inputValue(xField)), x1);
+    await shoot(page, '11-lbl42-editor');
+    await page.click('#lbl42 .lbl-delete');
+    await page.waitForFunction((n) => document.querySelectorAll('#lbl42 .lbl-layer').length === n, count0);
+
+    // Nothing selected: the template's layouts for this sticker and the palettes.
+    await page.keyboard.press('Escape');
+    await page.click('#lbl42 .lbl-sheet');
+    await page.waitForSelector('#lbl42 .lbl-variant img');
+    await page.click('#lbl42 .kit-section-header:has-text("Palettes")');
+    const sheetBefore = await page.getAttribute('#lbl42 .lbl-sheet > img', 'src');
+    await page.click('#lbl42 .lbl-palette[data-palette="sea"]');
+    await page.waitForFunction((src) => document.querySelector('#lbl42 .lbl-sheet > img')?.getAttribute('src') !== src, sheetBefore);
+    await undo();
+
+    // A CSV list keeps cells as written: 000742 stays 000742.
+    await page.setInputFiles('#lbl42 input[type="file"][accept*=".csv"]', { name: 'parts.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('SKU;Description;Quantity\n000742;Bolt M6;2\n000099;Nut M6;1\n') });
+    await summary(/^Labels: 3 · /);
+    assert.equal(await page.inputValue('#lbl42 .lbl-table tbody tr[data-row="0"] input'), '000742');
+    assert.equal(await page.inputValue('#lbl42 .lbl-table tbody tr[data-row="1"] input'), '000099');
+    assert.equal(await page.textContent('#lbl42 .lbl-modes [aria-checked="true"]'), 'From a list');
+    // A pasted list with an empty code: the label is outlined on the sheet, the row is marked, the status names it.
+    await page.click('#lbl42 .lbl-paste-toggle');
+    await page.fill('#lbl42 .lbl-paste', 'SKU\tDescription\tQuantity\n000742\tBolt\t1\n\tNo code\t1\n');
+    await page.click('#lbl42 .lbl-use-paste');
+    await summary(/^Labels: 2 · /);
+    await page.waitForSelector('#lbl42 .lbl-problems-button:not([hidden])');
+    await page.waitForSelector('#lbl42 .lbl-table tr.problem[data-row="1"]');
+    assert.ok(await page.locator('#lbl42 .lbl-place.problem').count() >= 1, 'the problem label is outlined on the sheet');
+    await page.click('#lbl42 .lbl-problems-button');
+    assert.match(await page.textContent('.menu'), /Label 2, row 3: /);
+    await page.keyboard.press('Escape');
+    await page.fill('#lbl42 .lbl-table tbody tr[data-row="1"] input', '000743');
+    await page.waitForSelector('#lbl42 .lbl-problems-button[hidden]', { state: 'attached' });
+    assert.equal(await page.locator('#lbl42 .lbl-place.problem').count(), 0);
+
+    // Print: a test sheet, nudges kept for this viewer, the PDF.
+    await page.click('#lbl42 .lbl-print-button');
+    const test = await downloadBytes(() => page.click('.lbl-print-dialog .lbl-test'));
+    assert.equal(test.name, 'Stock items with Data Matrix-test-sheet.pdf');
+    assert.equal(test.bytes.subarray(0, 4).toString(), '%PDF');
+    await page.click('.lbl-print-dialog .lbl-nudge.next');
+    await page.click('.lbl-print-dialog .lbl-nudge.down');
+    await page.click('.lbl-print-dialog .lbl-nudge.down');
+    assert.equal(await page.textContent('.lbl-print-dialog .lbl-offset'), 'Shift: across +0.5 mm, down +1 mm');
+    assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('off42.lbl42.calibration'))), { offsetX: 0.5, offsetY: 1 });
+    const pdf = await downloadBytes(() => page.click('.lbl-print-dialog .lbl-pdf'));
+    assert.equal(pdf.name, 'Stock items with Data Matrix.pdf');
     assert.equal(pdf.bytes.subarray(0, 4).toString(), '%PDF');
-    assert.match(await page.textContent('#sheet-status'), /4 labels on 1 page/);
+    await page.keyboard.press('Escape');
+    // Download saves the .lbl42: the list as written, the used place, the correction and the edited text.
+    const saved = await downloadBytes(() => page.click('#lbl42 .download-pill'));
+    assert.equal(saved.name, 'Stock items with Data Matrix.lbl42');
+    const json = JSON.parse(saved.bytes.toString());
+    assert.deepEqual(json.data.rows.map((row) => row[0]), ['000742', '000743']);
+    assert.deepEqual(json.output.used, [0]);
+    assert.deepEqual([json.output.calibration.offsetX, json.output.calibration.offsetY], [0.5, 1]);
+    assert.equal(json.elements.find((e) => e.id === 'e3').content, 'Item {Description}');
+    assert.ok(!json.elements.some((e) => e.type === 'star'), 'the deleted star is gone');
+    await page.waitForSelector('#lbl42 .save-state:text-is("Saved")');
 
-    await page.click('[data-tabs="labels"] [data-pane="marks"]');
-    await page.waitForFunction(() => document.querySelectorAll('.mark-tile img').length > 50);
-    const all = await page.locator('.mark-tile').count();
-    await page.locator('#marks-category button').nth(1).click();
-    assert.ok((await page.locator('.mark-tile').count()) < all, 'category filter');
-    await page.locator('#marks-category button').first().click();
-    await page.fill('#marks-search', 'CE');
-    await page.locator('.mark-tile').first().click();
-    await page.waitForSelector('#marks-detail h3');
-    await page.waitForSelector('#marks-detail .mark-preview img');
-    await shoot(page, '12-marks');
-    const markPng = await downloadBytes(() => page.click('#marks-detail button:has-text("Download PNG")'));
-    assert.equal(markPng.bytes.subarray(1, 4).toString(), 'PNG');
-    await page.fill('#marks-search', 'zzzz-no-such-mark');
-    await page.waitForSelector('#marks-grid .empty-line');
+    // Label printer: the roll in feed order and a printer command file per printer language.
+    await page.click('#lbl42 .lbl-switch button:nth-child(2)');
+    await summary(/^Labels: 2 · on the roll$/);
+    await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-roll-label img').length === 2);
+    assert.equal(await page.locator('#lbl42 .lbl-printer option').count(), 6);
+    await page.click('#lbl42 .lbl-print-button');
+    const zpl = await downloadBytes(() => page.click('.lbl-print-dialog .lbl-printer-file'));
+    assert.equal(zpl.name, 'Stock items with Data Matrix.zpl');
+    assert.match(zpl.bytes.toString(), /^\^XA/);
+    await page.keyboard.press('Escape');
+    await page.selectOption('#lbl42 .lbl-printer', 'tsc-te200-203');
+    const tspl = await downloadBytes(() => menu('lbl42', ['Print…', 'Save printer file']));
+    assert.equal(tspl.name, 'Stock items with Data Matrix.tspl');
+    assert.ok(tspl.bytes.length > 100);
+    await page.selectOption('#lbl42 .lbl-printer', 'brother-ql800-300');
+    await page.waitForSelector('#lbl42 .lbl-media');
+    await shoot(page, '12-lbl42-roll');
+
+    // Close (the roll switch is not downloaded: the frame asks), then the saved file reopens as it was.
+    await menu('lbl42', ['File', 'Close']);
+    await page.click('#confirm-ok');
+    await page.waitForSelector('#lbl42 .home:not([hidden])');
+    await open('lbl42', 'shelf.lbl42', saved.bytes);
+    await opened('lbl42', 'shelf.lbl42');
+    await page.waitForSelector('#lbl42 .lbl-sheet img');
+    await summary(/^Labels: 2 · sheets: 1 · skipped: 1 · free left: 21$/);
+    assert.equal(await page.locator('#lbl42 .lbl-place.used').count(), 1);
+    await page.click('#lbl42 .lbl-layer[data-element="e3"]');
+    assert.equal(await page.inputValue('#lbl42 .lbl-content'), 'Item {Description}');
+    await menu('lbl42', ['File', 'Close']);
+    await page.waitForSelector('#lbl42 .home:not([hidden])');
   });
 
-  await step('Signatures & stamps: six variants, pen and ink, new impressions, live stamp editor, PNG downloads', async () => {
-    await go('signatures');
-    await page.waitForFunction(() => document.querySelectorAll('#sig-results .signature-paper img').length === 6);
-    const before = await page.getAttribute('#sig-results .signature-paper img', 'src');
-    await page.click('#sig-ink button[data-value="green"]');
-    await page.click('#sig-pen button[data-value="2"]');
-    await page.waitForFunction((src) => document.querySelector('#sig-results .signature-paper img')?.getAttribute('src') !== src, before);
-    await page.waitForFunction(() => document.querySelectorAll('#sig-results .signature-paper img').length === 6);
-    await shoot(page, '13-signatures');
-    const one = await page.getAttribute('#sig-results .signature-paper img', 'src');
-    await page.locator('#sig-results .variant').first().locator('button[aria-label="New impression"]').click();
-    await page.waitForFunction((src) => document.querySelector('#sig-results .signature-paper img')?.getAttribute('src') !== src, one);
-    const sig = await downloadBytes(() => page.locator('#sig-results .variant').nth(2).locator('button[aria-label="Download PNG"]').click());
-    assert.equal(sig.bytes.subarray(1, 4).toString(), 'PNG');
-    await page.click('#sig-generate');
-    await page.waitForFunction(() => document.querySelectorAll('#sig-results .signature-paper img').length === 6);
+  await step('PDF ▸ Sign: six handwritten variants, pen and ink, new variants, the live stamp editor; the old signatures path opens PDF', async () => {
+    await page.goto(`${app}en/signatures/`);
+    await ready(page);
+    assert.equal(new URL(page.url()).pathname, '/app/en/pdf/');
+    await open('pdf', 'multi-page.pdf');
+    await opened('pdf', 'multi-page.pdf');
+    await pdfPages(5);
+    await menu('pdf', ['Insert', 'Sign…']);
+    const marks = page.locator('.marks-dialog');
+    await marks.locator('input[autocomplete="name"]').fill('Demo Writer');
+    await page.waitForFunction(() => document.querySelectorAll('.marks-dialog .marks-grid .marks-tile img').length === 6);
+    const first = () => page.getAttribute('.marks-dialog .marks-grid .marks-tile img', 'src');
+    const before = await first();
+    await marks.locator('.marks-inks button').nth(4).click();
+    await page.waitForFunction((src) => {
+      const img = document.querySelector('.marks-dialog .marks-grid .marks-tile img');
+      return img && img.getAttribute('src') !== src;
+    }, before);
+    const inked = await first();
+    await marks.locator('button:has-text("New variants")').click();
+    await page.waitForFunction((src) => {
+      const imgs = document.querySelectorAll('.marks-dialog .marks-grid .marks-tile img');
+      return imgs.length === 6 && imgs[0].getAttribute('src') !== src;
+    }, inked);
+    await shoot(page, '14-pdf-signature');
+    await marks.locator('.marks-grid .marks-tile').nth(2).click();
+    await marks.locator('.pill-button:has-text("Insert")').click();
+    await waitBoxes(0, 1);
+    // The stamp editor: a field change redraws the preview; the impression is inserted on the page.
+    await menu('pdf', ['Insert', 'Stamp…']);
+    await page.waitForSelector('.marks-dialog .marks-paper.stamp img');
+    const stamp = await page.getAttribute('.marks-dialog .marks-paper.stamp img', 'src');
+    await marks.locator('.fields-stack input, .fields-stack textarea').first().fill('OFF42 TEST');
+    await page.waitForFunction((src) => document.querySelector('.marks-dialog .marks-paper.stamp img')?.getAttribute('src') !== src, stamp);
+    await shoot(page, '15-pdf-stamp');
+    await page.waitForFunction(() => !document.querySelector('.marks-dialog .pill-button')?.disabled);
+    await marks.locator('.pill-button:has-text("Insert")').click();
+    await waitBoxes(0, 2);
+    const saved = await downloadBytes(() => page.click('#pdf .download-pill'));
+    assert.equal(subtypes(saved.bytes, 'Stamp'), 2);
+    await menu('pdf', ['File', 'Close']);
+  });
 
-    await page.click('[data-tabs="signatures"] [data-pane="stamp"]');
-    await page.waitForSelector('#stamp-preview img');
-    const stamp = await page.getAttribute('#stamp-preview img', 'src');
-    await page.locator('#stamp-fields input, #stamp-fields textarea').first().fill('OFF42 TEST');
-    await page.waitForFunction((src) => document.querySelector('#stamp-preview img')?.getAttribute('src') !== src, stamp);
-    await shoot(page, '14-stamp');
-    const png = await downloadBytes(() => page.click('#stamp-download'));
-    assert.equal(png.bytes.subarray(1, 4).toString(), 'PNG');
+  await step('utility assistants configure and export LBL42 sheets, printer files and .lbl42 files; the PDF assistant signs and stamps', async () => {
+    const utility = await newPage();
+    try { await checkUtilityChats(utility,{app, ready, driver}); }
+    finally { await utility.context().close(); }
+  });
+
+  await step('document chat writes a poem, remembers a follow-up, and clears history for a new file or withdrawn consent', async () => {
+    const doc = await newPage();
+    try { await checkDocumentChat(doc, { app, ready, shoot }); }
+    finally { await doc.context().close(); }
+  });
+
+  await step('assistant embeds a picture, credit and Word table, then Undo, Redo and reopening preserve the result', async () => {
+    const doc = await newPage();
+    try { await checkAssistantObjects(doc, {app, ready, fixtures, driver}); }
+    finally { await doc.context().close(); }
+  });
+
+  for (const [name, check] of [
+    ['image chat rotates and flips every pixel, exports PNG and reopens it', checkImageChat],
+    ['PDF chat rotates only the selected page and exports all three pages', checkPdfChat],
+    ['presentation chat edits slide text and notes, adds slides and preserves imported pictures in PPTX', checkSlideChat],
+  ]) await step(name, async () => {
+    const tab = await newPage();
+    try { await check(tab, {app,ready,driver,fixtures}); }
+    finally { await tab.context().close(); }
   });
 
   await step('document chat writes a poem, remembers a follow-up, and clears history for a new file or withdrawn consent', async () => {
@@ -975,16 +1743,28 @@ try {
     await page.goto(app+'ru/presentations/');
     await ready(page);
     await page.click('#presentations .blank-tile');
-    await page.getByRole('textbox',{name:'Заголовок слайда'}).fill('Отчёт');
-    await page.getByRole('textbox',{name:'Текст слайда'}).fill('Выручка и расходы');
+    await page.waitForSelector('#presentations .slide-svg-host .slide-prompt');
+    const type = async (text) => {
+      const box = await page.locator('#presentations .slide-svg-host g[data-object]:has(.slide-prompt)').first().getAttribute('data-object');
+      await page.locator(`#presentations .kit-box[data-id="${box}"]`).dblclick();
+      await page.locator('#presentations .slide-text-editor').waitFor();
+      await page.keyboard.type(text);
+      await page.keyboard.press('Escape');
+      await page.locator('#presentations .slide-text-editor').waitFor({state:'detached'});
+    };
+    await type('Отчёт');
+    await type('Выручка и расходы');
     await page.getByRole('textbox',{name:'Заметки докладчика'}).fill('Показать итоги.');
     await page.getByRole('button',{name:'Добавить слайд',exact:true}).click();
-    await page.getByRole('textbox',{name:'Заголовок слайда'}).fill('Итоги');
+    await page.locator('.menu .menu-item:has(.menu-label:text-is("Заголовок и текст"))').click();
+    await page.waitForFunction(() => document.querySelectorAll('#presentations .thumb').length === 2);
+    await type('Итоги');
     await shoot(page,'presentation-create-ru');
     const deck=await downloadBytes(()=>page.click('#presentations .download-pill'));
     await open('presentations',deck.name,deck.bytes);
-    await page.waitForSelector('#presentations .slide-stage h2:text-is("Отчёт")');
-    assert.equal(await page.textContent('#presentations .notes-text'),'Показать итоги.');
+    await slideHeading(page, 'Отчёт');
+    await page.waitForSelector('#presentations .slide-svg-host span:text-is("Выручка и расходы")');
+    assert.equal(await page.inputValue('#presentations .notes-text'),'Показать итоги.');
     assert.equal(await page.locator('#presentations .thumb').count(),2);
   });
 
@@ -992,23 +1772,35 @@ try {
     await page.goto(app+'ru/images/');
     await ready(page);
     await open('images','landscape.jpg',readFileSync(join(root,'test/fixtures/landscape.jpg')));
-    await page.waitForSelector('#images .image-stage img');
-    assert.equal(await page.textContent('#images .slide-position'),'1200 × 630');
+    await page.waitForSelector('#images .image-canvas');
+    assert.equal(await page.textContent('#images .image-dimensions'),'1200 × 630');
     await page.getByRole('button',{name:'Повернуть по часовой стрелке'}).click();
-    await page.waitForSelector('#images .slide-position:text-is("630 × 1200")');
+    await page.waitForSelector('#images .image-dimensions:text-is("630 × 1200")');
     await page.getByRole('button',{name:'Отменить',exact:true}).click();
-    await page.waitForSelector('#images .slide-position:text-is("1200 × 630")');
+    await page.waitForSelector('#images .image-dimensions:text-is("1200 × 630")');
     await page.getByRole('button',{name:'Повторить',exact:true}).click();
-    await page.waitForSelector('#images .slide-position:text-is("630 × 1200")');
+    await page.waitForSelector('#images .image-dimensions:text-is("630 × 1200")');
     await page.getByRole('button',{name:'Повернуть влево',exact:true}).click();
-    await page.waitForSelector('#images .slide-position:text-is("1200 × 630")');
+    await page.waitForSelector('#images .image-dimensions:text-is("1200 × 630")');
     await page.getByRole('button',{name:'Отразить по вертикали',exact:true}).click();
     await page.getByRole('button',{name:'Повернуть по часовой стрелке',exact:true}).click();
-    await page.waitForSelector('#images .slide-position:text-is("630 × 1200")');
+    await page.waitForSelector('#images .image-dimensions:text-is("630 × 1200")');
     await shoot(page,'image-editor-ru');
     const jpg=await downloadBytes(()=>page.click('#images .download-pill'));
     await open('images',jpg.name,jpg.bytes);
-    await page.waitForSelector('#images .slide-position:text-is("630 × 1200")');
+    await page.waitForSelector('#images .image-dimensions:text-is("630 × 1200")');
+  });
+
+  for (const [name, check, options] of [
+    ['documents: Word review (show, accept, reject, Track Changes off), find and replace, size, colour, highlight, strikethrough, table cells and structure, new table, picture, signature, page setup, Undo/Redo, DOCX reopened', checkDocumentEditor, {}],
+    ['images: zoom, crop frame and presets, resize, live adjustments, every markup tool, signature, full Undo/Redo, PNG/JPEG reopened', checkImageEditor, {}],
+    ['images: several pictures in the filmstrip, each with its own history, keyboard navigation, closing one', checkImageFilmstrip, {}],
+    ['images on a phone: overlay inspector, tool strip within the screen, drawing with the pen', checkImagePhone,
+      { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
+  ]) await step(name, async () => {
+    const tab = await newPage(options);
+    try { await check(tab, { app, ready, driver }); }
+    finally { await tab.context().close(); }
   });
 
   await step('German from ?lang=: no English before the catalog, translated shell; the language menu switches', async () => {
@@ -1019,7 +1811,7 @@ try {
       await held;
       await route.continue();
     });
-    await page.goto(`${app}de/signatures/`);
+    await page.goto(`${app}de/pdf/`);
     await page.waitForSelector('#splash');
     await page.waitForTimeout(300);
     assert.equal(await page.textContent('#splash-text'), '');
@@ -1028,23 +1820,23 @@ try {
     assert.equal((await ready(page)).text, 'Die OFF42-Engine wird geladen… 100 %');
     await page.unrouteAll();
     assert.equal(await page.getAttribute('html', 'lang'), 'de');
-    await page.waitForSelector('#sig-pen button');
-    assert.notEqual(await page.textContent('#sig-pen button'), 'Ballpoint pen');
-    await page.click('#signatures .menu-button');
+    await page.waitForSelector('#pdf .menu-button');
+    assert.notEqual(await page.textContent('#pdf .strip-head h2'), 'Open a PDF');
+    await page.click('#pdf .menu-button');
     assert.equal(await page.textContent('#drawer .drawer-app[data-app="documents"]'), 'Dokumente');
     assert.notEqual(await page.textContent('#drawer-download'), 'Download for Mac, Windows, Linux');
     await page.keyboard.press('Escape');
-    await page.click('#signatures .language-button');
+    await page.click('#pdf .language-button');
     assert.equal(await page.textContent('.menu [role="menuitemradio"][aria-checked="true"]'), 'Deutsch');
     await Promise.all([page.waitForURL(/\/app\/fr\//), page.click('.menu .menu-item:has-text("Français")')]);
     await ready(page);
     assert.equal(await page.getAttribute('html', 'lang'), 'fr');
-    assert.match(page.url(), /\/signatures\/$/, 'the app survives a language change');
+    assert.match(page.url(), /\/pdf\/$/, 'the app survives a language change');
     await open('documents', 'sample.md');
     await page.waitForSelector('#documents .menubar-item:text-is("Fichier")');
   });
 
-  await step('Arabic is right-to-left (drawer, bar, menus); Japanese mark and Russian stamp names come from the cores', async () => {
+  await step('Arabic is right-to-left (drawer, bar, menus); the old labels path opens LBL42 with Russian templates; Russian stamp names come from the cores', async () => {
     await page.goto(`${app}ar/documents/`);
     await ready(page);
     assert.equal(await page.getAttribute('html', 'dir'), 'rtl');
@@ -1063,16 +1855,23 @@ try {
     assert.ok(Math.abs(list.x + list.width - (file.x + file.width)) < 2, 'the menu is aligned to the right edge of its title');
     await page.keyboard.press('Escape');
     await shoot(page, '15-arabic-rtl');
-    await page.goto(`${app}ja/labels/`);
+    // The former labels path opens LBL42; its templates come from the core in Russian.
+    await page.goto(`${app}ru/labels/`);
     await ready(page);
-    await page.click('[data-tabs="labels"] [data-pane="marks"]');
-    await page.waitForSelector('.mark-tile');
-    assert.ok(await page.locator('.mark-name', { hasText: /[぀-ヿ一-鿿]/ }).count() > 10, 'Japanese mark names');
-    await page.goto(`${app}ru/signatures/`);
+    assert.equal(new URL(page.url()).pathname, '/app/ru/lbl42/');
+    await page.waitForSelector('#lbl-shelf-pro .lbl-card-title');
+    assert.equal(await page.textContent('#lbl-shelf-pro h2'), 'Склад и производство');
+    assert.equal(await page.textContent('#lbl-shelf-pro .lbl-card[data-template="stock-items"] .lbl-card-title'), 'Склад: артикул и Data Matrix');
+    // Stamp templates in the PDF editor's Sign dialog come from the core in Russian.
+    await page.goto(`${app}ru/pdf/`);
     await ready(page);
-    await page.click('[data-tabs="signatures"] [data-pane="stamp"]');
-    await page.waitForSelector('#stamp-preview img');
-    assert.match(await page.textContent('#stamp-template option'), /[а-яё]/i);
+    await open('pdf', 'multi-page.pdf');
+    await opened('pdf', 'multi-page.pdf');
+    await page.click('#pdf .pdf-sign-button');
+    await page.locator('.marks-head button').nth(2).click();
+    await page.waitForSelector('.marks-dialog .marks-paper.stamp img');
+    assert.match(await page.textContent('.marks-dialog .marks-settings select option'), /[а-яё]/i);
+    await page.keyboard.press('Escape');
     await page.context().close();
   });
 
@@ -1091,9 +1890,8 @@ try {
     const background = await dark.evaluate(() => getComputedStyle(document.body).backgroundColor);
     assert.equal(background, 'rgb(27, 28, 31)', 'dark background');
     await dark.setInputFiles('#file-input-presentations', join(fixtures, 'sample.pptx'));
-    await dark.waitForSelector('#presentations .slide-stage h2');
-    assert.equal(await dark.evaluate(() => getComputedStyle(document.querySelector('#presentations .slide-stage .slide-card')).backgroundColor),
-      'rgb(255, 255, 255)');
+    await dark.waitForSelector('#presentations .slide-svg-host [role="heading"]');
+    assert.equal(await dark.getAttribute('#presentations .slide-svg-host .slide-bg', 'fill'), '#ffffff');
     assert.equal(await dark.evaluate(() => getComputedStyle(document.querySelector('#presentations .editor')).backgroundColor), 'rgb(31, 32, 35)');
     await shoot(dark, '16-dark-presentation');
     await dark.context().close();
@@ -1174,6 +1972,17 @@ try {
     await clearOf(phone, '#snackbar', '#spreadsheets .sheet-bar');
     await clearOf(phone, '#snackbar', '#spreadsheets .toolbar');
     await shoot(phone, '21-phone-spreadsheet-snackbar');
+    // LBL42 on a phone: the gallery and the editor fit the width.
+    await phone.goto(`${app}en/lbl42/`);
+    await ready(phone);
+    await phone.waitForSelector('#lbl42 .lbl-card[data-template="blank"]');
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
+    await phone.click('#lbl42 .lbl-card[data-template="blank"]');
+    await phone.waitForSelector('#lbl42 .editor .lbl-sheet img');
+    const phoneSheet = await phone.locator('#lbl42 .lbl-sheet').boundingBox();
+    assert.ok(phoneSheet.x >= 0 && phoneSheet.x + phoneSheet.width <= 391, `sheet ${JSON.stringify(phoneSheet)}`);
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
+    await shoot(phone, '22-phone-lbl42');
     await phone.context().close();
   });
 

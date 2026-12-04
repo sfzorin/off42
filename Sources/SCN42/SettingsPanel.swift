@@ -1,12 +1,12 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Flipped container so stacked settings start at the top of the scroll view.
 final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// The settings inspector: a few clear choices (preset, colour, resolution, paper, clean-up),
+/// The settings inspector: a few clear choices (preset, source, colour, resolution, paper, clean-up),
 /// the rest behind "More Options", and one big Scan button at the bottom.
 final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
     private(set) var settings = Store.settings
@@ -14,6 +14,9 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
     var onPreset: ((Int) -> Void)?
 
     let preset = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// Glass / Feeder / Film as the scanner announces them; one source is shown as text instead (`sourceName`).
+    let source = NSSegmentedControl()
+    let sourceName = NSTextField(labelWithString: "")
     let duplex = NSButton(checkboxWithTitle: L("Both sides (duplex)"), target: nil, action: nil)
     let color = NSSegmentedControl()
     let resolution = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -36,6 +39,8 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
     let scanButton = NSButton(title: L("Scan"), target: nil, action: #selector(ScanWindowController.scanAction(_:)))
     let overviewButton = NSButton(title: L("Overview"), target: nil, action: #selector(ScanWindowController.overviewAction(_:)))
     let hint = NSTextField(wrappingLabelWithString: "")
+    /// One line under the preset saying what it does ("300 dpi · In colour · A4").
+    let summary = NSTextField(labelWithString: "")
     private var resolutions = ScanSettings.resolutions
     private(set) var sources: [ScanSource] = []
     // Some drivers announce the glass before the feeder. Remember the user's choice across that interval.
@@ -58,6 +63,12 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         preset.target = self
         preset.action = #selector(presetChanged)
         preset.toolTip = L("Ready-made settings for documents, photos, receipts and drafts")
+
+        source.segmentStyle = .rounded
+        source.trackingMode = .selectOne
+        source.target = self
+        source.action = #selector(sourceChanged)
+        source.setAccessibilityLabel(L("Source"))
 
         color.segmentCount = ColorMode.allCases.count
         for m in ColorMode.allCases {
@@ -134,8 +145,12 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         advanced.alignment = .leading
         advanced.spacing = 8
 
+        summary.font = .systemFont(ofSize: 11)
+        summary.textColor = .secondaryLabelColor
+        summary.lineBreakMode = .byTruncatingTail
         let main = grid([
-            (L("Preset"), preset), ("", duplex), (L("Colour"), color), (L("Resolution"), resolution),
+            (L("Preset"), preset), ("", summary), (L("Source"), source), (L("Source"), sourceName), ("", duplex),
+            (L("Colour"), color), (L("Resolution"), resolution),
             (L("Paper size"), paper), ("", customRow),
         ])
         mainGrid = main
@@ -153,6 +168,7 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         }
         advancedGrid.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
         color.segmentDistribution = .fillEqually
+        source.segmentDistribution = .fillEqually
         // One label width for all sections, so the controls line up.
         let all = [main, cleanup, advancedGrid]
         let labelWidth = all.flatMap { g in (0..<g.numberOfRows).compactMap { g.cell(atColumnIndex: 0, rowIndex: $0).contentView?.fittingSize.width } }.max() ?? 80
@@ -184,19 +200,25 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         scanButton.imagePosition = .imageLeading
         // Default button in the system accent, like the segmented controls next to it; the app colour stays on the icon.
         scanButton.toolTip = Cmd.scan.fullToolTip
-        overviewButton.bezelStyle = .push
-        overviewButton.controlSize = .large
+        // Scan is the one prominent button; Overview is secondary, so it reads as a link beside the hint.
+        overviewButton.isBordered = false
+        overviewButton.contentTintColor = .linkColor
+        overviewButton.attributedTitle = NSAttributedString(string: L("Overview"), attributes: [
+            .foregroundColor: NSColor.linkColor, .font: NSFont.systemFont(ofSize: 11, weight: .medium)])
         overviewButton.toolTip = Cmd.overview.fullToolTip
+        overviewButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        overviewButton.setContentHuggingPriority(.required, for: .horizontal)
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .secondaryLabelColor
-        hint.alignment = .center
-        let buttons = NSStackView(views: [overviewButton, scanButton])
-        buttons.distribution = .fill
-        buttons.spacing = 8
-        scanButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let bottom = NSStackView(views: [buttons, hint])
+        hint.alignment = .natural
+        let buttons = NSStackView(views: [scanButton])
+        let footer = NSStackView(views: [hint, overviewButton])
+        footer.alignment = .firstBaseline
+        footer.spacing = 8
+        hint.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let bottom = NSStackView(views: [buttons, footer])
         bottom.orientation = .vertical
-        bottom.spacing = 6
+        bottom.spacing = 8
         bottom.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 14, right: 16)
         let line = separator()
 
@@ -212,7 +234,8 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
             bottom.leadingAnchor.constraint(equalTo: root.leadingAnchor), bottom.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             buttons.widthAnchor.constraint(equalTo: bottom.widthAnchor, constant: -32),
-            hint.widthAnchor.constraint(equalTo: bottom.widthAnchor, constant: -32),
+            footer.widthAnchor.constraint(equalTo: bottom.widthAnchor, constant: -32),
+            scanButton.widthAnchor.constraint(equalTo: buttons.widthAnchor),
             root.widthAnchor.constraint(greaterThanOrEqualToConstant: 280),
         ])
         view = root
@@ -221,10 +244,10 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         advanced.isHidden = true
     }
 
+    /// Section title in sentence case and bold, as in Pages and Keynote inspectors.
     private func header(_ s: String) -> NSTextField {
-        let t = NSTextField(labelWithString: s.uppercased())
-        t.font = .systemFont(ofSize: 10.5, weight: .semibold)
-        t.textColor = .secondaryLabelColor
+        let t = NSTextField(labelWithString: s)
+        t.font = .systemFont(ofSize: 13, weight: .bold)
         return t
     }
 
@@ -286,6 +309,14 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         resolution.removeAllItems()
         for r in resolutions { resolution.addItem(withTitle: L("%d dpi", r)) }
         paper.isEnabled = scanner != nil
+        source.segmentCount = sources.count
+        for (i, src) in sources.enumerated() {
+            source.setLabel(src == .flatbed ? L("Glass") : src == .feeder ? L("Feeder") : L("Film"), forSegment: i)
+            source.setToolTip(src.title, forSegment: i)
+            source.setWidth(0, forSegment: i)
+        }
+        sourceName.stringValue = sources.count == 1 ? (source.label(forSegment: 0) ?? "") : ""
+        sourceName.toolTip = sources.first?.title
         supportsDuplex = capabilitiesKnown && scanner?.supportsDuplex == true
         apply(s)
     }
@@ -300,12 +331,15 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         if s.source != .feeder || (capabilitiesKnown && !supportsDuplex) { s.duplex = false }
         settings = s
         duplex.state = s.duplex ? .on : .off
-        mainGrid?.row(at: 1).isHidden = s.source != .feeder || sources.isEmpty
+        source.selectedSegment = sources.firstIndex(of: s.source) ?? -1
+        mainGrid?.row(at: 2).isHidden = sources.count < 2
+        mainGrid?.row(at: 3).isHidden = sources.count != 1
+        mainGrid?.row(at: 4).isHidden = s.source != .feeder || sources.isEmpty
         color.selectedSegment = s.colorMode.rawValue
         let r = resolutions.min { abs($0 - s.resolution) < abs($1 - s.resolution) } ?? s.resolution
         resolution.selectItem(at: resolutions.firstIndex(of: r) ?? 0)
         paper.selectItem(at: s.paper.rawValue)
-        mainGrid?.row(at: 5).isHidden = s.paper != .custom
+        mainGrid?.row(at: 8).isHidden = s.paper != .custom
         customW.doubleValue = (s.customWidth * 2.54 * 10).rounded() / 10
         customH.doubleValue = (s.customHeight * 2.54 * 10).rounded() / 10
         crop.state = s.autoCrop ? .on : .off
@@ -320,6 +354,9 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         contrast.doubleValue = s.contrast
         threshold.doubleValue = s.threshold
         threshold.isEnabled = s.colorMode == .bw
+        let shown = resolutions.min { abs($0 - s.resolution) < abs($1 - s.resolution) } ?? s.resolution
+        summary.stringValue = [L("%d dpi", shown), [L("In colour"), L("Grey"), L("B&W")][s.colorMode.rawValue], s.paper.title]
+            .joined(separator: " · ")
         hint.stringValue = s.source == .feeder ? L("Every page in the feeder is scanned and added to the document.")
             : L("Each scan adds pages to the document. Drag on the overview to scan only a part.")
     }
@@ -368,6 +405,15 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
     @objc private func changed() {
         guard hasValidInput else { onChange?(settings); return }
         saveChanges(read())
+    }
+
+    /// Which source row the panel shows: the segmented choice (two or more sources) or the name (exactly one).
+    var showsSourceChoice: Bool { mainGrid?.row(at: 2).isHidden == false }
+    var showsSourceName: Bool { mainGrid?.row(at: 3).isHidden == false }
+
+    @objc private func sourceChanged() {
+        guard sources.indices.contains(source.selectedSegment) else { return }
+        chooseSource(sources[source.selectedSegment])
     }
 
     func chooseSource(_ source: ScanSource) {

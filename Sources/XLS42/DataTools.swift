@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Data commands on the workbook model (no UI): sorting, standard/advanced filters, subtotals,
 /// duplicates, text to columns, series, goal seek. The dialogs in DataDialogs.swift call these.

@@ -1,13 +1,15 @@
 //! Document commands over doc42-core. Positions are `{id, offset}`: a body paragraph id and an offset in Unicode
 //! characters (code points) within its text; the core works in UTF-8 bytes and the conversion happens here.
 
-use crate::Result;
+use crate::{Result, Rgb};
 use doc42_core::rich::{
     ops, Alignment, Block, Error as DocError, Format, ListMarker, Paragraph, ParagraphStyle, Position, RichDocument,
     Run, Selection, State, TextStyle,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+mod objects;
 
 pub fn format(name: &str) -> Result<Format> {
     Ok(match name.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
@@ -30,7 +32,7 @@ pub struct Pos {
     pub offset: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Marks {
     #[serde(default)]
@@ -39,10 +41,56 @@ struct Marks {
     italic: Option<bool>,
     #[serde(default)]
     underline: Option<bool>,
+    /// Text colour, or "none" for the automatic colour.
+    #[serde(default)]
+    color: Option<Paint>,
+    /// Font family name, stored as written (the library's substitutes apply only when drawing).
+    #[serde(default)]
+    font: Option<String>,
+    #[serde(default)]
+    strike: Option<bool>,
+    /// Font size in points (1–400).
+    #[serde(default)]
+    size: Option<f64>,
+    /// Highlight colour, or "none" to remove it.
+    #[serde(default)]
+    highlight: Option<Paint>,
+}
+
+/// A colour that may also be "none" (highlight off).
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(try_from = "String")]
+enum Paint {
+    None,
+    Rgb(u32),
+}
+
+impl TryFrom<String> for Paint {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        if value.eq_ignore_ascii_case("none") {
+            return Ok(Self::None);
+        }
+        Rgb::try_from(value).map(|Rgb(c)| Self::Rgb(c)).map_err(|_| "Expected a color in #RRGGBB format or \"none\"")
+    }
+}
+
+fn half_points(size: f64) -> Result<u16> {
+    if !(1.0..=400.0).contains(&size) {
+        return Err("Font size must be between 1 and 400 points".into());
+    }
+    Ok((size * 2.0).round() as u16)
 }
 
 impl Marks {
-    fn apply(self, style: &TextStyle) -> TextStyle {
+    fn check(&self) -> Result<()> {
+        if let Some(size) = self.size {
+            half_points(size)?;
+        }
+        Ok(())
+    }
+    fn apply(&self, style: &TextStyle) -> TextStyle {
         let mut s = style.clone();
         if let Some(v) = self.bold {
             s.bold = v;
@@ -53,10 +101,40 @@ impl Marks {
         if let Some(v) = self.underline {
             s.underline = v;
         }
+        if let Some(paint) = self.color {
+            s.color = match paint {
+                Paint::None => None,
+                Paint::Rgb(rgb) => Some(rgb),
+            };
+            s.theme_color = None;
+            s.theme_tint = None;
+            s.theme_shade = None;
+        }
+        if let Some(font) = &self.font {
+            s.font = font.clone();
+        }
+        if let Some(v) = self.strike {
+            s.strike = v;
+        }
+        if let Some(size) = self.size {
+            s.size_half_points = (size * 2.0).round().clamp(2.0, 800.0) as u16;
+        }
+        match self.highlight {
+            Some(Paint::None) => s.highlight = None,
+            Some(Paint::Rgb(c)) => s.highlight = Some(c),
+            None => {}
+        }
         s
     }
-    fn is_empty(self) -> bool {
-        self.bold.is_none() && self.italic.is_none() && self.underline.is_none()
+    fn is_empty(&self) -> bool {
+        self.bold.is_none()
+            && self.italic.is_none()
+            && self.underline.is_none()
+            && self.color.is_none()
+            && self.font.is_none()
+            && self.strike.is_none()
+            && self.size.is_none()
+            && self.highlight.is_none()
     }
 }
 
@@ -91,7 +169,7 @@ struct NewParagraph {
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     /// Replace the range `at`..`to` (or insert at `at`) with text; line breaks start new paragraphs. `marks`
-    /// overrides bold/italic/underline of the inserted text; `typing` joins consecutive typing into one Undo step.
+    /// overrides the formatting of the inserted text; `typing` joins consecutive typing into one Undo step.
     InsertText {
         at: Pos,
         #[serde(default)]
@@ -112,8 +190,7 @@ enum Command {
     },
     SetParagraphStyle { ids: Vec<u64>, style: StyleName },
     SetAlignment { ids: Vec<u64>, alignment: Align },
-    /// Bold/italic/underline on (true) or off (false): over `from`..`to`, or occurrences of `find` (in `ids` or
-    /// everywhere), or the whole text of `ids`.
+    /// Apply the supplied marks over `from`..`to`, or occurrences of `find` (in `ids` or everywhere), or all of `ids`.
     ApplyTextStyle {
         #[serde(default)]
         from: Option<Pos>,
@@ -131,6 +208,16 @@ enum Command {
         italic: Option<bool>,
         #[serde(default)]
         underline: Option<bool>,
+        #[serde(default)]
+        color: Option<Paint>,
+        #[serde(default)]
+        font: Option<String>,
+        #[serde(default)]
+        strike: Option<bool>,
+        #[serde(default)]
+        size: Option<f64>,
+        #[serde(default)]
+        highlight: Option<Paint>,
     },
     /// With id and find: every occurrence in that paragraph; find only: everywhere; id only: the whole paragraph.
     ReplaceText {
@@ -139,9 +226,38 @@ enum Command {
         #[serde(default)]
         find: Option<String>,
         replace: String,
+        /// Whether `find` everywhere compares letter case (default true).
+        #[serde(default)]
+        match_case: Option<bool>,
     },
+    /// Replace `length` characters at `offset` of one paragraph (body or table cell); the replacement takes the style
+    /// of the first replaced character.
+    ReplaceRange { id: u64, offset: usize, length: usize, text: String },
     /// New paragraphs after `after_id` (0: at the start).
     InsertParagraphs { after_id: u64, paragraphs: Vec<NewParagraph> },
+    InsertTable { after_id: u64, rows: Vec<Vec<String>> },
+    /// A picture after `after_id`: with credit and source (stock pictures) a caption paragraph follows it; without
+    /// them (the user's own picture, a signature or stamp) it stands alone, `width_pt` wide or at its natural size.
+    InsertImage { after_id: u64, picture: objects::Picture },
+    /// Page size and margins in millimetres, for every section.
+    SetPageSetup {
+        width_mm: f64,
+        height_mm: f64,
+        margin_top_mm: f64,
+        margin_right_mm: f64,
+        margin_bottom_mm: f64,
+        margin_left_mm: f64,
+    },
+    AcceptRevision { id: u64 },
+    RejectRevision { id: u64 },
+    ResolveAllRevisions { accept: bool },
+    SetTrackChanges { on: bool },
+    ResizeImage { id: u64, width_px: u32 },
+    RemoveObject { id: u64 },
+    ReadTable { id: u64, row: Option<usize>, col: Option<usize>, rows: Option<usize>, cols: Option<usize> },
+    EditTableStructure { id: u64, axis: objects::Axis, operation: objects::Operation, index: usize },
+    MergeTableCells { id: u64, top: usize, left: usize, bottom: usize, right: usize },
+    SplitTableCell { id: u64, row: usize, col: usize },
     DeleteParagraphs { ids: Vec<u64> },
     DocumentContext { start: Option<Pos>, end: Option<Pos> },
     GetOutline { offset: Option<usize>, limit: Option<usize> },
@@ -150,12 +266,22 @@ enum Command {
         text: String,
         #[serde(default)]
         match_case: bool,
+        /// Most matches to return (default 50, at most 1000).
+        #[serde(default)]
+        limit: Option<usize>,
     },
 }
 
 impl Command {
     fn reads_only(&self) -> bool {
-        matches!(self, Self::DocumentContext { .. } | Self::GetOutline { .. } | Self::ReadRange { .. } | Self::Find { .. })
+        matches!(self, Self::DocumentContext { .. } | Self::GetOutline { .. } | Self::ReadRange { .. } | Self::Find { .. } | Self::ReadTable { .. })
+    }
+    /// Review commands work in documents with tracked changes, which are otherwise read-only here.
+    fn reviews(&self) -> bool {
+        matches!(
+            self,
+            Self::AcceptRevision { .. } | Self::RejectRevision { .. } | Self::ResolveAllRevisions { .. } | Self::SetTrackChanges { .. }
+        ) || self.reads_only()
     }
 }
 
@@ -194,7 +320,7 @@ impl DocumentSession {
     pub fn read_only_reason(&self) -> Option<&'static str> {
         let s = self.doc.state();
         if s.track_changes || !s.revisions.is_empty() {
-            Some("This document has tracked changes; editing them is not available in the browser yet.")
+            Some("This document has tracked changes. Accept or reject them (Review) and turn off Track Changes to edit it.")
         } else {
             None
         }
@@ -218,7 +344,7 @@ impl DocumentSession {
         if commands.iter().all(Command::reads_only) {
             return commands.iter().map(|c| read(self.doc.state(), c)).collect();
         }
-        if let Some(reason) = self.read_only_reason() {
+        if let Some(reason) = self.read_only_reason().filter(|_| !commands.iter().all(Command::reviews)) {
             return Err(reason.into());
         }
         // Consecutive typing at the caret the previous typing left joins its Undo step.
@@ -263,7 +389,8 @@ impl DocumentSession {
     /// bytes), the selection, statistics and whether it can be edited.
     pub(crate) fn snapshot(&self) -> Value {
         let s = self.doc.state();
-        let blocks: Vec<Value> = s.blocks.iter().map(block_json).collect();
+        let spans = revision_spans(s);
+        let blocks: Vec<Value> = s.blocks.iter().map(|b| block_json(b, &spans)).collect();
         let selection = match (&s.selection.anchor, &s.selection.focus) {
             (Some(a), Some(f)) => json!({ "anchor": from_position(s, a), "focus": from_position(s, f) }),
             _ => Value::Null,
@@ -276,6 +403,9 @@ impl DocumentSession {
             "reason": reason,
             "blocks": blocks,
             "selection": selection,
+            "page": page_json(s),
+            "trackChanges": s.track_changes,
+            "revisions": revisions_json(s),
             "stats": {
                 "words": stats.words,
                 "characters": stats.characters,
@@ -355,11 +485,17 @@ fn order(s: &State, p: &Pos) -> Result<(usize, usize)> {
     Ok((index, p.offset))
 }
 
+/// Reading-order index of a paragraph (body and table-cell paragraphs).
+fn reading_index(s: &State, id: u64) -> Result<usize> {
+    ops::paragraphs(s).position(|p| p.id == id).ok_or_else(|| format!("No paragraph {id}"))
+}
+
 fn ordered(s: &State, a: &Pos, b: &Pos) -> Result<(Pos, Pos)> {
     if a.id == b.id {
         return Ok(if a.offset <= b.offset { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) });
     }
-    Ok(if order(s, a)? <= order(s, b)? { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) })
+    let (x, y) = ((reading_index(s, a.id)?, a.offset), (reading_index(s, b.id)?, b.offset));
+    Ok(if x <= y { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) })
 }
 
 fn delete_between(s: &mut State, from: &Pos, to: &Pos) -> Result<Pos> {
@@ -392,20 +528,28 @@ fn body_paragraph(s: &State, index: usize) -> Option<&Paragraph> {
     }
 }
 
-/// Applies a named style to body paragraphs; list paragraphs join an adjacent list of the same kind.
+/// Applies a named style to paragraphs; body list paragraphs join an adjacent list of the same kind, paragraphs of
+/// table cells join a list among themselves.
 fn set_style(s: &mut State, ids: &[u64], name: StyleName) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    let mut indexes = ids
-        .iter()
-        .map(|id| ops::body_index(s, *id).ok_or_else(|| format!("No paragraph {id} in the document body")))
-        .collect::<Result<Vec<_>>>()?;
+    let mut indexes = Vec::new();
+    let mut cells = Vec::new();
+    for id in ids {
+        match ops::body_index(s, *id) {
+            Some(index) => indexes.push(index),
+            None if ops::paragraph(s, *id).is_some() => cells.push(*id),
+            None => return Err(format!("No paragraph {id}")),
+        }
+    }
     indexes.sort_unstable();
-    let list_id = match name {
-        StyleName::BulletList | StyleName::NumberedList => {
-            let numbered = name == StyleName::NumberedList;
-            let same = |p: Option<&Paragraph>| p.and_then(|p| p.style.list.clone()).filter(|l| l.numbered == numbered);
+    let numbered = name == StyleName::NumberedList;
+    let is_list = matches!(name, StyleName::BulletList | StyleName::NumberedList);
+    let same = |p: Option<&Paragraph>| p.and_then(|p| p.style.list.clone()).filter(|l| l.numbered == numbered);
+    let mut targets: Vec<(u64, Option<(u64, bool)>)> = Vec::new();
+    if !indexes.is_empty() {
+        let list_id = if is_list {
             let before = indexes[0].checked_sub(1).and_then(|i| same(body_paragraph(s, i)));
             let after = same(body_paragraph(s, indexes[indexes.len() - 1] + 1));
             let inside = indexes.iter().find_map(|i| same(body_paragraph(s, *i)));
@@ -413,12 +557,28 @@ fn set_style(s: &mut State, ids: &[u64], name: StyleName) -> Result<()> {
                 Some(l) => Some((l.id, numbered)),
                 None => Some((ops::allocate_id(s).map_err(failed)?, numbered)),
             }
+        } else {
+            None
+        };
+        for index in indexes {
+            if let Some(Block::Paragraph(p)) = s.blocks.get(index) {
+                targets.push((p.id, list_id));
+            }
         }
-        _ => None,
-    };
-    for index in indexes {
-        let Some(Block::Paragraph(p)) = s.blocks.get(index) else { continue };
-        let id = p.id;
+    }
+    if !cells.is_empty() {
+        let list_id = if is_list {
+            match cells.iter().find_map(|id| same(ops::paragraph(s, *id))) {
+                Some(l) => Some((l.id, numbered)),
+                None => Some((ops::allocate_id(s).map_err(failed)?, numbered)),
+            }
+        } else {
+            None
+        };
+        targets.extend(cells.into_iter().map(|id| (id, list_id)));
+    }
+    for (id, list_id) in targets {
+        let Some(p) = ops::paragraph(s, id) else { continue };
         let mut style = p.style.clone();
         let level = match name {
             StyleName::Heading1 => Some(0),
@@ -492,16 +652,6 @@ fn matches(text: &str, needle: &str, match_case: bool) -> Vec<std::ops::Range<us
     found
 }
 
-fn body_ids(s: &State) -> Vec<u64> {
-    s.blocks
-        .iter()
-        .filter_map(|b| match b {
-            Block::Paragraph(p) => Some(p.id),
-            _ => None,
-        })
-        .collect()
-}
-
 // MARK: - Commands
 
 /// Runs one command; returns its result and the caret it leaves (if any).
@@ -516,7 +666,8 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
             if text.contains('\0') {
                 return Err("Text cannot contain NUL characters".into());
             }
-            let marks = marks.unwrap_or_default();
+            let marks = marks.clone().unwrap_or_default();
+            marks.check()?;
             let start = to_position(s, &caret)?;
             let base = ops::paragraph(s, caret.id).map(|p| ops::style_at(p, start.offset)).unwrap_or_default();
             let style = marks.apply(&base);
@@ -568,19 +719,32 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
             set_alignment(s, ids, *alignment)?;
             Ok((json!({ "changed": ids.len() }), None))
         }
-        Command::ApplyTextStyle { from, to, ids, find, match_case, bold, italic, underline } => {
-            let marks = Marks { bold: *bold, italic: *italic, underline: *underline };
-            if marks.is_empty() {
-                return Err("Choose bold, italic or underline".into());
+        Command::ApplyTextStyle { from, to, ids, find, match_case, bold, italic, underline, color, font, strike, size, highlight } => {
+            let font = font.as_deref().map(str::trim);
+            if font.is_some_and(|f| f.is_empty() || f.chars().count() > 64 || f.chars().any(char::is_control)) {
+                return Err("A font name must have 1 to 64 printable characters".into());
             }
+            let marks = Marks {
+                bold: *bold,
+                italic: *italic,
+                underline: *underline,
+                color: *color,
+                font: font.map(str::to_string),
+                strike: *strike,
+                size: *size,
+                highlight: *highlight,
+            };
+            if marks.is_empty() {
+                return Err("Choose bold, italic, underline, strikethrough, a text color, highlight, size or a font".into());
+            }
+            marks.check()?;
             let patch = |style: &TextStyle| marks.apply(style);
             let mut spans: Vec<(u64, std::ops::Range<usize>)> = Vec::new();
             match (from, to) {
                 (Some(from), Some(to)) => {
                     let (from, to) = ordered(s, from, to)?;
-                    let (a, b) = (order(s, &from)?.0, order(s, &to)?.0);
-                    for index in a..=b {
-                        let Some(p) = body_paragraph(s, index) else { continue };
+                    let (a, b) = (reading_index(s, from.id)?, reading_index(s, to.id)?);
+                    for (index, p) in ops::paragraphs(s).enumerate().take(b + 1).skip(a) {
                         let text = ops::text(p);
                         let start = if index == a { byte_offset(&text, from.offset)? } else { 0 };
                         let end = if index == b { byte_offset(&text, to.offset)? } else { text.len() };
@@ -590,16 +754,23 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
                     }
                 }
                 (None, None) => {
-                    let targets = ids.clone().unwrap_or_else(|| body_ids(s));
-                    for id in targets {
-                        let text = paragraph_text(s, id)?;
-                        match find {
-                            Some(needle) => {
-                                spans.extend(matches(&text, needle, *match_case).into_iter().map(|r| (id, r)))
-                            }
-                            None if ids.is_some() => spans.push((id, 0..text.len())),
-                            None => return Err("Give a range, paragraph ids or text to find".into()),
+                    let mut add_spans = |p: &Paragraph| {
+                        let text = ops::text(p);
+                        if let Some(needle) = find {
+                            spans.extend(matches(&text, needle, *match_case).into_iter().map(|r| (p.id, r)));
+                        } else {
+                            spans.push((p.id, 0..text.len()));
                         }
+                    };
+                    if let Some(ids) = ids {
+                        for id in ids {
+                            let p = ops::paragraph(s, *id).ok_or_else(|| format!("No paragraph {id}"))?;
+                            add_spans(p);
+                        }
+                    } else if find.is_some() {
+                        ops::paragraphs(s).for_each(add_spans);
+                    } else {
+                        return Err("Give a range, paragraph ids or text to find".into());
                     }
                 }
                 _ => return Err("Give both ends of the range".into()),
@@ -610,44 +781,63 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
             }
             Ok((json!({ "spans": count }), None))
         }
-        Command::ReplaceText { id, find, replace } => {
+        Command::ReplaceText { id, find, replace, match_case } => {
             if replace.contains(['\n', '\r']) {
                 return Err("Use insert_paragraphs for new paragraphs".into());
             }
-            if find.is_none() && id.is_none() {
-                return Err("Give a paragraph id or text to find".into());
-            }
-            let targets = match id {
-                Some(id) => vec![*id],
-                None => body_ids(s),
-            };
-            let mut count = 0;
-            for id in targets {
-                let text = paragraph_text(s, id)?;
-                let ranges = match find {
-                    Some(needle) => matches(&text, needle, true),
-                    None => vec![0..text.len()],
-                };
-                // From the end, so earlier offsets stay valid. The replacement takes the style of the first
-                // replaced character.
-                for range in ranges.into_iter().rev() {
-                    let p = ops::paragraph(s, id).ok_or_else(|| format!("No paragraph {id}"))?;
-                    let style = ops::style_at(p, range.start + usize::from(range.start < range.end));
-                    ops::replace_text(s, id, range, replace, style).map_err(failed)?;
-                    count += 1;
+            let Some(id) = *id else {
+                let needle = find.as_deref().ok_or("Give a paragraph id or text to find")?;
+                if match_case.unwrap_or(true) {
+                    let count = ops::replace_all_in_paragraphs(s, needle, replace).map_err(failed)?;
+                    return Ok((json!({ "replaced": count }), None));
                 }
+                let found: Vec<(u64, Vec<std::ops::Range<usize>>)> = ops::paragraphs(s)
+                    .map(|p| (p.id, matches(&ops::text(p), needle, false)))
+                    .filter(|(_, r)| !r.is_empty())
+                    .collect();
+                let mut count = 0;
+                for (id, ranges) in found {
+                    for range in ranges.into_iter().rev() {
+                        let p = ops::paragraph(s, id).ok_or_else(|| format!("No paragraph {id}"))?;
+                        let style = ops::style_at(p, range.start + usize::from(range.start < range.end));
+                        ops::replace_text(s, id, range, replace, style).map_err(failed)?;
+                        count += 1;
+                    }
+                }
+                return Ok((json!({ "replaced": count }), None));
+            };
+            let text = paragraph_text(s, id)?;
+            let ranges = match find {
+                Some(needle) => matches(&text, needle, true),
+                None => vec![0..text.len()],
+            };
+            let count = ranges.len();
+            // Original offsets stay valid from the end. Use the first replaced character's style.
+            for range in ranges.into_iter().rev() {
+                let p = ops::paragraph(s, id).ok_or_else(|| format!("No paragraph {id}"))?;
+                let style = ops::style_at(p, range.start + usize::from(range.start < range.end));
+                ops::replace_text(s, id, range, replace, style).map_err(failed)?;
             }
             Ok((json!({ "replaced": count }), None))
+        }
+        Command::ReplaceRange { id, offset, length, text } => {
+            if text.contains(['\n', '\r', '\0']) {
+                return Err("The replacement must be one line of text".into());
+            }
+            let all = paragraph_text(s, *id)?;
+            let start = byte_offset(&all, *offset)?;
+            let end = byte_offset(&all, offset.saturating_add(*length))?;
+            let p = ops::paragraph(s, *id).ok_or_else(|| format!("No paragraph {id}"))?;
+            let style = ops::style_at(p, start + usize::from(start < end));
+            ops::replace_text(s, *id, start..end, text, style).map_err(failed)?;
+            let caret = Pos { id: *id, offset: offset + text.chars().count() };
+            Ok((json!({ "caret": caret }), Some(caret)))
         }
         Command::InsertParagraphs { after_id, paragraphs } => {
             if paragraphs.is_empty() || paragraphs.len() > 1000 {
                 return Err("Insert 1 to 1000 paragraphs".into());
             }
-            let mut index = if *after_id == 0 {
-                0
-            } else {
-                ops::body_index(s, *after_id).ok_or_else(|| format!("No paragraph {after_id} in the document body"))? + 1
-            };
+            let mut index = objects::insertion_index(s, *after_id)?;
             let base = match body_paragraph(s, index.saturating_sub(1)).or_else(|| body_paragraph(s, index)) {
                 Some(p) => p.runs.first().map(|r| r.style.clone()).unwrap_or_default(),
                 None => TextStyle::default(),
@@ -698,6 +888,65 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
                 ops::remove_block(s, index, to).map_err(failed)?;
             }
             Ok((json!({ "deleted": ids.len() }), None))
+        }
+        Command::InsertTable { after_id, rows } => Ok((objects::insert_table(s, *after_id, rows)?, None)),
+        Command::InsertImage { after_id, picture } => Ok((objects::insert_image(s, *after_id, picture)?, None)),
+        Command::SetPageSetup { width_mm, height_mm, margin_top_mm, margin_right_mm, margin_bottom_mm, margin_left_mm } => {
+            let twips = |mm: f64| (mm * 1440.0 / 25.4).round() as u32;
+            let values = [*width_mm, *height_mm, *margin_top_mm, *margin_right_mm, *margin_bottom_mm, *margin_left_mm];
+            if values.iter().any(|v| !v.is_finite()) || !(25.0..=600.0).contains(width_mm) || !(25.0..=600.0).contains(height_mm) {
+                return Err("Page width and height must be between 25 and 600 mm".into());
+            }
+            if values[2..].iter().any(|m| *m < 0.0) {
+                return Err("Margins cannot be negative".into());
+            }
+            let (w, h) = (twips(*width_mm), twips(*height_mm));
+            let (top, right, bottom, left) =
+                (twips(*margin_top_mm), twips(*margin_right_mm), twips(*margin_bottom_mm), twips(*margin_left_mm));
+            // At least 12.7 mm of text width and height must remain.
+            if left + right + 720 > w || top + bottom + 720 > h {
+                return Err("The margins leave no room for text".into());
+            }
+            for section in &mut s.sections {
+                let page = &mut section.page;
+                page.width_twips = w;
+                page.height_twips = h;
+                page.margin_top = top;
+                page.margin_right = right;
+                page.margin_bottom = bottom;
+                page.margin_left = left;
+            }
+            Ok((page_json(s), None))
+        }
+        Command::AcceptRevision { id } | Command::RejectRevision { id } => {
+            let accept = matches!(command, Command::AcceptRevision { .. });
+            ops::resolve_revision(s, *id, accept).map_err(failed)?;
+            Ok((json!({ "resolved": 1, "left": s.revisions.len() }), None))
+        }
+        Command::ResolveAllRevisions { accept } => {
+            let count = s.revisions.len();
+            while let Some(id) = s.revisions.first().map(|r| r.id) {
+                ops::resolve_revision(s, id, *accept).map_err(failed)?;
+            }
+            Ok((json!({ "resolved": count, "left": 0 }), None))
+        }
+        Command::SetTrackChanges { on } => {
+            s.track_changes = *on;
+            Ok((json!({ "trackChanges": on }), None))
+        }
+        Command::ResizeImage { id, width_px } => Ok((objects::resize_image(s, *id, *width_px)?, None)),
+        Command::RemoveObject { id } => Ok((objects::remove(s, *id)?, None)),
+        Command::EditTableStructure { id, axis, operation, index } => {
+            ops::edit_table_structure(s, *id, matches!(axis, objects::Axis::Row), matches!(operation, objects::Operation::Insert), *index).map_err(failed)?;
+            Ok((json!({ "id": id }), None))
+        }
+        Command::MergeTableCells { id, top, left, bottom, right } => {
+            ops::merge_table_rectangle(s, *id, *top, *left, *bottom, *right).map_err(failed)?;
+            Ok((json!({ "id": id }), None))
+        }
+        Command::SplitTableCell { id, row, col } => {
+            ops::split_table_cell(s, *id, *row, *col).map_err(failed)?;
+            Ok((json!({ "id": id }), None))
         }
         command => Ok((read(s, command)?, None)),
     }
@@ -814,39 +1063,47 @@ fn read(s: &State, command: &Command) -> Result<Value> {
                     if left < right {
                         text.extend(run.text.chars().skip(left-pos).take(right-left));
                         let st = &run.style;
-                        if st.bold || st.italic || st.underline {
-                            spans.push(json!({"start":left,"end":right,"bold":st.bold,"italic":st.italic,"underline":st.underline}));
+                        if st.bold || st.italic || st.underline || st.color.is_some() {
+                            let mut span = json!({"start":left,"end":right,"bold":st.bold,"italic":st.italic,"underline":st.underline});
+                            if st.color.is_some() {
+                                span["color"] = color(st.color);
+                            }
+                            spans.push(span);
                         }
                     }
                     pos += len;
                 }
-                Ok(json!({"id":id,"style":style_name(p),"text":text,"spans":spans,"start":from,"length":pos,
+                Ok(json!({"id":id,"style":style_name(p),"alignment":alignment_name(&p.style.alignment),"text":text,"spans":spans,"start":from,"length":pos,
                     "next_start":(to<pos).then_some(to)}))
             }).collect::<Result<Vec<_>>>()?;
             Ok(json!({"paragraphs":items}))
         }
-        Command::Find { text, match_case } => {
+        Command::Find { text, match_case, limit } => {
             if text.is_empty() {
                 return Err("Give text to find".into());
             }
+            let limit = limit.unwrap_or(50).clamp(1, 1000);
             let mut found = Vec::new();
-            'outer: for block in &s.blocks {
-                let Block::Paragraph(p) = block else { continue };
+            'outer: for p in ops::paragraphs(s) {
                 let id = p.id;
                 let all = ops::text(p);
                 for range in matches(&all, text, *match_case) {
-                    if found.len() == 50 {
+                    if found.len() == limit {
                         break 'outer;
                     }
                     let offset = char_offset(&all, range.start);
                     let before: String =
                         all[..range.start].chars().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect();
                     let after: String = all[range.end..].chars().take(30).collect();
-                    found.push(json!({ "id": id, "offset": offset, "context": format!("{before}{}{after}", &all[range.clone()]) }));
+                    let length = all[range.clone()].chars().count();
+                    found.push(json!({ "id": id, "offset": offset, "length": length,
+                        "context": format!("{before}{}{after}", &all[range.clone()]) }));
                 }
             }
             Ok(json!({ "matches": found }))
         }
+        Command::ReadTable { id, row, col, rows, cols } =>
+            objects::read_table(s, *id, row.unwrap_or(0), col.unwrap_or(0), rows.unwrap_or(8), cols.unwrap_or(8)),
         _ => Err("Not a document read command".into()),
     }
 }
@@ -857,64 +1114,162 @@ fn color(value: Option<u32>) -> Value {
     value.map_or(Value::Null, |c| format!("#{:06x}", c & 0xff_ffff).into())
 }
 
-fn paragraph_json(p: &Paragraph) -> Value {
-    let runs: Vec<Value> = p
-        .runs
-        .iter()
-        .filter(|r| !r.text.is_empty())
-        .map(|r| {
-            let st = &r.style;
-            let mut run = serde_json::Map::new();
-            run.insert("text".into(), r.text.clone().into());
-            for (key, on) in [("bold", st.bold), ("italic", st.italic), ("underline", st.underline), ("strike", st.strike)] {
-                if on {
-                    run.insert(key.into(), true.into());
-                }
-            }
-            if st.size_half_points != 24 {
-                run.insert("size".into(), (f64::from(st.size_half_points) / 2.0).into());
-            }
-            if !st.font.is_empty() {
-                run.insert("font".into(), st.font.clone().into());
-            }
-            if st.color.is_some() {
-                run.insert("color".into(), color(st.color));
-            }
-            if st.highlight.is_some() {
-                run.insert("highlight".into(), color(st.highlight));
-            }
-            if let Some(link) = &r.link {
-                run.insert("link".into(), link.clone().into());
-            }
-            Value::Object(run)
-        })
-        .collect();
-    let align = match p.style.alignment {
+fn alignment_name(alignment: &Alignment) -> &'static str {
+    match alignment {
         Alignment::Left => "left",
         Alignment::Center => "center",
         Alignment::Right => "right",
         Alignment::Justify => "justify",
-    };
+    }
+}
+
+/// Page size and margins of the first section, in millimetres (one decimal).
+fn page_json(s: &State) -> Value {
+    let page = s.sections.first().map(|x| x.page.clone()).unwrap_or_default();
+    let mm = |t: u32| (f64::from(t) * 254.0 / 1440.0).round() / 10.0;
+    json!({
+        "widthMm": mm(page.width_twips),
+        "heightMm": mm(page.height_twips),
+        "marginTopMm": mm(page.margin_top),
+        "marginRightMm": mm(page.margin_right),
+        "marginBottomMm": mm(page.margin_bottom),
+        "marginLeftMm": mm(page.margin_left),
+    })
+}
+
+/// Byte ranges of tracked changes in each paragraph: (range, revision id, insertion).
+type RevisionSpans = std::collections::HashMap<u64, Vec<(std::ops::Range<usize>, u64, bool)>>;
+
+fn revision_spans(s: &State) -> RevisionSpans {
+    let mut spans = RevisionSpans::new();
+    if s.revisions.is_empty() {
+        return spans;
+    }
+    let paragraphs: Vec<&Paragraph> = ops::paragraphs(s).collect();
+    let order: std::collections::HashMap<u64, usize> = paragraphs.iter().enumerate().map(|(i, p)| (p.id, i)).collect();
+    for r in &s.revisions {
+        let (Some(&a), Some(&b)) = (order.get(&r.start.paragraph), order.get(&r.end.paragraph)) else { continue };
+        for (k, p) in paragraphs.iter().enumerate().take(b + 1).skip(a) {
+            let len = p.runs.iter().map(|r| r.text.len()).sum::<usize>();
+            let start = if k == a { r.start.offset.min(len) } else { 0 };
+            let end = if k == b { r.end.offset.min(len) } else { len };
+            if start < end {
+                spans.entry(p.id).or_default().push((start..end, r.id, r.insertion));
+            }
+        }
+    }
+    spans
+}
+
+/// Tracked changes in reading order, with the changed text (up to 200 characters) for the review list.
+fn revisions_json(s: &State) -> Value {
+    let spans = revision_spans(s);
+    let mut items: Vec<((usize, usize), Value)> = Vec::new();
+    let order: std::collections::HashMap<u64, usize> = ops::paragraphs(s).enumerate().map(|(i, p)| (p.id, i)).collect();
+    for r in &s.revisions {
+        let mut text = String::new();
+        for p in ops::paragraphs(s) {
+            let Some(ranges) = spans.get(&p.id) else { continue };
+            let all = ops::text(p);
+            for (range, id, _) in ranges {
+                if *id == r.id {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(all.get(range.clone()).unwrap_or_default());
+                }
+            }
+        }
+        let text: String = text.chars().take(200).collect();
+        let key = (order.get(&r.start.paragraph).copied().unwrap_or(usize::MAX), r.start.offset);
+        items.push((key, json!({
+            "id": r.id,
+            "insertion": r.insertion,
+            "author": r.author,
+            "date": r.date,
+            "start": from_position(s, &r.start),
+            "end": from_position(s, &r.end),
+            "text": text,
+        })));
+    }
+    items.sort_by_key(|(key, _)| *key);
+    Value::Array(items.into_iter().map(|(_, v)| v).collect())
+}
+
+fn run_json(r: &Run, text: &str, revision: Option<(u64, bool)>) -> Value {
+    let st = &r.style;
+    let mut run = serde_json::Map::new();
+    run.insert("text".into(), text.into());
+    for (key, on) in [("bold", st.bold), ("italic", st.italic), ("underline", st.underline), ("strike", st.strike)] {
+        if on {
+            run.insert(key.into(), true.into());
+        }
+    }
+    if st.size_half_points != 24 {
+        run.insert("size".into(), (f64::from(st.size_half_points) / 2.0).into());
+    }
+    if !st.font.is_empty() {
+        run.insert("font".into(), st.font.clone().into());
+    }
+    if st.color.is_some() {
+        run.insert("color".into(), color(st.color));
+    }
+    if st.highlight.is_some() {
+        run.insert("highlight".into(), color(st.highlight));
+    }
+    if let Some(link) = &r.link {
+        run.insert("link".into(), link.clone().into());
+    }
+    if let Some((id, insertion)) = revision {
+        run.insert("revision".into(), id.into());
+        run.insert(if insertion { "inserted" } else { "deleted" }.into(), true.into());
+    }
+    Value::Object(run)
+}
+
+fn paragraph_json(p: &Paragraph, spans: &RevisionSpans) -> Value {
+    let marks = spans.get(&p.id).map(Vec::as_slice).unwrap_or_default();
+    let mut runs: Vec<Value> = Vec::new();
+    let mut pos = 0;
+    for r in p.runs.iter().filter(|r| !r.text.is_empty()) {
+        let end = pos + r.text.len();
+        // Cut the run where tracked changes start or end inside it.
+        let mut cuts: Vec<usize> = marks
+            .iter()
+            .flat_map(|(range, _, _)| [range.start, range.end])
+            .filter(|c| *c > pos && *c < end && r.text.is_char_boundary(c - pos))
+            .collect();
+        cuts.push(end);
+        cuts.sort_unstable();
+        cuts.dedup();
+        let mut at = pos;
+        for cut in cuts {
+            let revision = marks.iter().find(|(range, _, _)| range.start <= at && at < range.end).map(|(_, id, ins)| (*id, *ins));
+            runs.push(run_json(r, &r.text[at - pos..cut - pos], revision));
+            at = cut;
+        }
+        pos = end;
+    }
     json!({
         "type": "paragraph",
         "id": p.id,
         "style": style_name(p),
         "level": p.style.outline_level,
         "list": p.style.list.as_ref().map(|l| json!({ "id": l.id, "numbered": l.numbered, "level": l.level })),
-        "align": align,
+        "align": alignment_name(&p.style.alignment),
         "indent": p.style.left_twips.max(0) / 20,
         "runs": runs,
     })
 }
 
-fn block_json(block: &Block) -> Value {
+fn block_json(block: &Block, spans: &RevisionSpans) -> Value {
     match block {
-        Block::Paragraph(p) => paragraph_json(p),
+        Block::Paragraph(p) => paragraph_json(p, spans),
         Block::Table(t) => json!({
             "type": "table",
             "id": t.id,
             "rows": t.rows.iter().map(|row| row.iter().map(|cell| json!({
-                "paragraphs": cell.paragraphs.iter().map(paragraph_json).collect::<Vec<_>>(),
+                "paragraphs": cell.paragraphs.iter().map(|p| paragraph_json(p, spans)).collect::<Vec<_>>(),
                 "rowSpan": cell.row_span,
                 "colSpan": cell.col_span,
                 "fill": color(cell.fill),

@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Keys and certificate requests ("Get a Certificate…") from the command line; `SUITE42_KEY_DIR` overrides the key folder.

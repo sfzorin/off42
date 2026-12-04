@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Scanner ▾ · Overview · Scan · iPhone ·  —  · Rotate · Delete · Enhance · OCR · Save · Share
 final class ScanToolbar: NSObject, NSSharingServicePickerDelegate {
@@ -39,7 +39,6 @@ final class ScanToolbar: NSObject, NSSharingServicePickerDelegate {
 
         controller = ToolbarController(identifier: "SCN42.toolbar", elements: [
             .view(id: "scanner", label: L("Scanner"), scanners),
-            .command(Cmd.scan),
             .view(id: "iphone", label: L("iPhone"), phoneButton),
             .flexibleSpace,
             .group(id: "rotate", label: L("Rotate"), [Cmd.rotateLeft, Cmd.rotateRight]),
@@ -47,8 +46,9 @@ final class ScanToolbar: NSObject, NSSharingServicePickerDelegate {
             .command(Cmd.save),
             .view(id: "share", label: L("Share"), share),
         ], optional: [
-            // Overview is the inspector's secondary button; page deletion and enhancement are in the Page menu.
-            .command(Cmd.overview), .command(Cmd.deletePage), .command(Cmd.enhance), .command(Cmd.stamps),
+            // Scan and Overview are the inspector's buttons (one home per action); page deletion and enhancement
+            // are in the Page menu.
+            .command(Cmd.scan), .command(Cmd.overview), .command(Cmd.deletePage), .command(Cmd.enhance), .command(Cmd.stamps),
         ])
     }
 

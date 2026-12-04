@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 import UniformTypeIdentifiers
 
 /// Keeps the text format, allowed destination type and suggested filename in agreement.

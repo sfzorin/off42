@@ -1,6 +1,6 @@
 import Foundation
 import Darwin
-import Kit42
+import Shared
 
 /// Bounded wire-level reader for modern iWork IWA records. No files are extracted.
 enum KeynoteArchiveError: Error { case malformed, limit, unsupported }

@@ -1,12 +1,12 @@
 import AppKit
-import Kit42
+import Shared
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var welcome = WelcomeWindowController(
         app: .doc, tagline: L("Documents: Word, RTF, OpenDocument"),
         actions: [
-            .init(L("Open Document…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
             .init(L("New Document"), symbol: "doc.badge.plus", action: #selector(NSDocumentController.newDocument(_:))),
+            .init(L("Open Document…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
         ])
 
     func applicationWillFinishLaunching(_ notification: Notification) {

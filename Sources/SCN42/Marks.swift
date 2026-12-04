@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 // Signatures and stamps on scanned pages. The mark is placed over the page by hand and then printed into the page
 // pixels (multiplied like ink on paper): it becomes part of the scan, also in a saved PDF, not a separate layer.

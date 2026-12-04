@@ -1,6 +1,6 @@
 import AppKit
 import CoreText
-import Kit42
+import Shared
 import PDFKit
 
 /// Header & footer text in six positions with tokens: <<page>>, <<pages>>, <<label>>, <<date>>, <<file>>, <<bates>>.

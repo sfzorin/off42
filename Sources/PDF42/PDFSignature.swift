@@ -1,7 +1,7 @@
 import CoreGraphics
 import CryptoKit
 import Foundation
-import Kit42
+import Shared
 import PDFKit
 import Security
 

@@ -1,6 +1,6 @@
 import AppKit
 import PDFKit
-import Kit42
+import Shared
 
 extension UITest {
     static func technicalLabels(_ w: SheetWindowController, _ doc: SheetDocument) -> Int {
@@ -110,22 +110,13 @@ extension UITest {
         doc.workbook.sheets[0].filterHidden = [2]
         w.workbookDidChange(); w.grid.select(CellRef("A1")!); w.grid.select(CellRef("B4")!, extend: true)
         check("native label action", NSApp.sendAction(#selector(w.createLabelsAction(_:)), to: w, from: nil))
-        if let source = w.lastCreatedLabelSource {
-            check("source preserves complete displayed rows", source.rows == [["Serial", "Name"], ["0000123", "Controller"], ["0000124", "Hidden"], ["0000125", "Sensor"]])
-            check("visibility and row identity", source.visible == [true, true, false, true] && source.rowNumbers == [1, 2, 3, 4] && source.firstRowIsHeader)
-            do {
-                var options = LabelSheetOptions(stock: try LabelStock.custom(width: 70, height: 37))
-                options.firstRowIsHeader = true; options.textColumns = [0, 1]; options.copies = 2
-                let visible = try LabelSheetRenderer.render(source: source, options: options)
-                check("visible rows and copies", visible.labelCount == 4 && Set(visible.sourceRows) == Set([2, 4]))
-                options.visibleOnly = false
-                let all = try LabelSheetRenderer.render(source: source, options: options)
-                check("all source rows", all.labelCount == 6 && Set(all.sourceRows) == Set([2, 3, 4]))
-                check("label PDF contains identifiers", PDFDocument(data: all.data)?.string?.contains("0000124") == true)
-            } catch { check("label output", false) }
-        } else { check("source captured", false) }
-        w.grid.select(CellRef("A1")!); w.grid.select(CellRef(row: 5_000, col: 0), extend: true)
-        check("oversized source rejected before materialization", w.makeLabelSource() == nil)
+        if let table = w.lastLabelHandoff {
+            check("first row names the columns", table.headers == ["Serial", "Name"])
+            check("displayed values keep leading zeros; hidden rows are left out", table.rows == [["0000123", "Controller"], ["0000125", "Sensor"]])
+            check("labels keep their spreadsheet rows", table.rowNumbers == [2, 4] && table.source.hasSuffix("!A1:B4"))
+        } else { check("range handed to LBL42", false) }
+        w.grid.select(CellRef("A1")!); w.grid.select(CellRef(row: 5_001, col: 0), extend: true)
+        check("oversized range rejected before materialization", w.makeLabelTable() == nil)
 
         // Drive both real Fill Series dialogs through native controls, including the serial mode selection.
         w.grid.select(CellRef("D2")!); w.grid.select(CellRef("D4")!, extend: true)

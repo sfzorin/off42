@@ -1,19 +1,21 @@
 import AppKit
-import Kit42
+import Shared
 
-/// Side panel on the right of the pages, like Writer's sidebar: Styles (⌘T) and Navigator (F5).
+/// Side panel on the right of the pages, like Writer's sidebar: Styles (⌘T), Navigator (F5) and Format (⌥⌘I).
 final class DocSidebar: NSView {
-    enum Page: Int { case styles, navigator }
+    enum Page: Int { case styles, navigator, format }
     static let width: CGFloat = 260
 
-    let switcher = NSSegmentedControl(labels: [L("Styles"), L("Navigator")], trackingMode: .selectOne, target: nil, action: nil)
+    let switcher = NSSegmentedControl(labels: [L("Styles"), L("Navigator"), L("Format")], trackingMode: .selectOne, target: nil, action: nil)
     let styles: StylesPanel
     let navigator: NavigatorPanel
+    let format: FormatPanel
     private(set) var page: Page = .styles
 
     init(editor: DocWindowController) {
         styles = StylesPanel(editor: editor)
         navigator = NavigatorPanel(editor: editor)
+        format = FormatPanel(editor: editor)
         super.init(frame: .zero)
         switcher.target = self
         switcher.action = #selector(switched(_:))
@@ -21,7 +23,7 @@ final class DocSidebar: NSView {
         switcher.segmentStyle = .automatic
         switcher.translatesAutoresizingMaskIntoConstraints = false
         addSubview(switcher)
-        for v in [styles, navigator] as [NSView] {
+        for v in [styles, navigator, format] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
             NSLayoutConstraint.activate([
@@ -52,7 +54,12 @@ final class DocSidebar: NSView {
         switcher.selectedSegment = p.rawValue
         styles.isHidden = p != .styles
         navigator.isHidden = p != .navigator
-        if p == .navigator { navigator.reload() } else { styles.reload() }
+        format.isHidden = p != .format
+        switch p {
+        case .navigator: navigator.reload()
+        case .format: format.sync()
+        case .styles: styles.reload()
+        }
     }
 
     @objc private func switched(_ sender: NSSegmentedControl) { show(Page(rawValue: sender.selectedSegment) ?? .styles) }

@@ -1,4 +1,4 @@
-//! Sigma-lognormal model of rapid handwriting (port of Kit42 `Kinematics.swift`, Plamondon's kinematic theory).
+//! Sigma-lognormal model of rapid handwriting (port of Shared `Kinematics.swift`, Plamondon's kinematic theory).
 //!
 //! A stroke is a sum of overlapping movement components. Each component moves the pen a distance `D` along a
 //! circular arc whose direction turns from `θs` to `θe`, with a lognormal speed profile (fast rise, slower decay).

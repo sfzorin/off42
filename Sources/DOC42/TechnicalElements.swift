@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     /// The PNG owns the recipe, so it survives standard DOCX image round trips.
@@ -96,107 +96,6 @@ extension DocWindowController {
             menu.insertItem(item, at: 0)
             menu.insertItem(.separator(), at: 1)
         }
-        if hasLabelSource {
-            let item = NSMenuItem(title: L("Create Labels…"), action: #selector(createLabelsAction(_:)), keyEquivalent: "")
-            item.target = self
-            menu.addItem(.separator())
-            menu.addItem(item)
-        }
         return menu
-    }
-}
-
-extension DocWindowController {
-    var hasLabelSource: Bool {
-        activeTextView.selectedRange().length > 0 ||
-            (headerEditor == nil && (selectedImageIndex != nil || tableGrid != nil))
-    }
-
-    @objc func createLabelsAction(_ sender: Any?) {
-        guard let window else { return }
-        do {
-            let sources = try labelSources()
-            guard !sources.isEmpty else { NSSound.beep(); return }
-            LabelSheetDialog.present(in: window, sources: sources)
-        } catch { NSApp.presentError(error) }
-    }
-
-    /// Freeze contents before opening the output dialog. It never references the live document.
-    func labelSources() throws -> [LabelSource] {
-        let view = activeTextView
-        guard let storage = view.textStorage else { return [] }
-        var sources: [LabelSource] = []
-        let range = view.selectedRange()
-        let pictureIndex = headerEditor == nil ? selectedImageIndex : nil
-        if let index = pictureIndex, index >= 0, index < storage.length,
-           let attachment = storage.attribute(.attachment, at: index, effectiveRange: nil) as? NSTextAttachment {
-            let content = storage.attributedSubstring(from: NSRange(location: index, length: 1))
-            let width = max(36, attachment.bounds.width > 0 ? attachment.bounds.width : attachment.picture?.size.width ?? 400)
-            sources.append(LabelSource(title: L("Selected Picture"), pdfData: try Self.labelContentPDF(content, width: width, info: doc?.fieldInfo ?? DocInfo())))
-        }
-        if range.location != NSNotFound, range.length > 0, range.location <= storage.length,
-           range.length <= storage.length - range.location {
-            let content = storage.attributedSubstring(from: range)
-            if !(range.length == 1 && pictureIndex == range.location) {
-                sources.append(LabelSource(title: L("Selected Content"), pdfData: try Self.labelContentPDF(content, width: paged.setup(at: range.location).columnWidth, info: doc?.fieldInfo ?? DocInfo())))
-            }
-            let text = Fields.flatten(content, info: doc?.fieldInfo ?? DocInfo()).string.replacingOccurrences(of: "\u{FFFC}", with: "")
-            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                sources.append(LabelSource(title: L("Selected Text"), text: text))
-            }
-        }
-        if headerEditor == nil, let table = try labelTableSnapshot() {
-            sources.append(LabelSource(title: L("Current Table"), headers: table.headers, rows: table.rows,
-                                       rowNumbers: table.rowNumbers, firstRowIsHeader: table.rows.count > 1))
-        }
-        return sources
-    }
-
-    func labelTableSnapshot() throws -> (headers: [String], rows: [[String]], rowNumbers: [Int])? {
-        guard let storage = textView.textStorage, let grid = tableGrid, grid.rows > 0, grid.columns > 0 else { return nil }
-        guard grid.rows <= 5_000, grid.columns <= 200, grid.rows * grid.columns <= 500_000 else {
-            throw LabelSheetError.message(L("Select at most 5,000 rows, 200 columns and 500,000 cells for labels."))
-        }
-        let headers = (0..<grid.columns).map { String(format: L("Column %d"), $0 + 1) }
-        let rows = (0..<grid.rows).map { row in
-            (0..<grid.columns).map { column -> String in
-                guard let cell = grid.cell(row: row, col: column), cell.row == row, cell.col == column else { return "" }
-                return cell.text(in: storage)
-            }
-        }
-        return (headers, rows, Array(1...grid.rows))
-    }
-
-    static func labelContentPDF(_ content: NSAttributedString, width: CGFloat, info: DocInfo = DocInfo()) throws -> Data {
-        let text = NSMutableAttributedString(attributedString: Fields.flatten(content, info: info))
-        // A selected floating picture becomes a normal picture in this standalone snapshot.
-        text.enumerateAttribute(.docImage, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            if let image = value as? DocImage {
-                let props = image.duplicate()
-                props.wrap = .inline
-                text.addAttribute(.docImage, value: props, range: range)
-            }
-        }
-        let storage = NSTextStorage(attributedString: text)
-        let layout = NSLayoutManager()
-        let maximum: CGFloat = 14_400
-        let container = NSTextContainer(containerSize: NSSize(width: max(36, min(maximum, width)), height: maximum))
-        container.lineFragmentPadding = 0
-        layout.addTextContainer(container)
-        storage.addLayoutManager(layout)
-        let snapshot = NSTextView(frame: NSRect(x: 0, y: 0, width: container.size.width, height: maximum), textContainer: container)
-        snapshot.textContainerInset = .zero
-        snapshot.drawsBackground = true
-        snapshot.backgroundColor = .white
-        layout.ensureLayout(for: container)
-        let glyphRange = layout.glyphRange(for: container)
-        guard NSMaxRange(glyphRange) == layout.numberOfGlyphs else {
-            throw NSError(domain: "DOC42.Labels", code: 1, userInfo: [NSLocalizedDescriptionKey: L("The selected content is too large for a label.")])
-        }
-        let used = layout.usedRect(for: container)
-        let bounds = NSRect(x: 0, y: 0, width: max(1, ceil(used.maxX)), height: max(1, ceil(used.maxY)))
-        let result = snapshot.dataWithPDF(inside: bounds)
-        storage.removeLayoutManager(layout)
-        return result
     }
 }

@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import Kit42
+import Shared
 
 /// "Get a Certificate…": PKCS#10 requests, pairing certificates with keys, and Secure Enclave PAdES signing.
 extension PDFSelfTest {

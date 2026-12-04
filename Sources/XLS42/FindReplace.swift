@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// What and where Find & Replace searches.
 struct FindOptions {

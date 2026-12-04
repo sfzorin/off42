@@ -16,17 +16,54 @@ fn extension(mime: &str) -> Result<&'static str, Error> {
         _ => Err(Error::Unsupported(format!("DOCX picture type {mime}"))),
     }
 }
-pub(super) fn paragraph(image: &Image) -> Result<String, Error> {
+pub(super) fn paragraph(image: &Image, slot: u64) -> Result<String, Error> {
     let ext = extension(&image.mime)?;
     let cx = u64::from(image.width_twips) * 635;
     let cy = u64::from(image.height_twips) * 635;
     let id = image.id;
     let alt = esc(&image.alt);
-    Ok(format!("<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"DOC42 Picture {id}\" descr=\"{alt}\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"0\" name=\"image{id}.{ext}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rIdDOC42Image{id}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"))
+    Ok(format!("<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"DOC42 Picture {id}\" descr=\"{alt}\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"0\" name=\"image{id}.{ext}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rIdDOC42Image{slot}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"))
 }
+/// Model ids are assigned afresh when Word files reopen. An old relationship may still own
+/// that number. Pick a free package name, or reuse the original relationship when its bytes match.
+pub(super) fn media_slots(s: &State) -> Result<BTreeMap<u64, u64>, Error> {
+    let mut slots = BTreeMap::new();
+    let pictures: Vec<_> = s.blocks.iter().filter_map(|b| match b {
+        Block::Image(i) => Some(i),
+        _ => None,
+    }).collect();
+    let Some(mut spare) = pictures.iter().map(|i| i.id).max() else { return Ok(slots) };
+    let raw = s.docx_parts.get("word/_rels/document.xml.rels").map(|bytes| std::str::from_utf8(bytes)).transpose().map_err(bad)?;
+    let xml = raw.map(roxmltree::Document::parse).transpose().map_err(bad)?;
+    let relationships: BTreeMap<_, _> = xml.iter().flat_map(|doc| doc.descendants())
+        .filter(|n| n.is_element() && n.tag_name().name() == "Relationship")
+        .filter_map(|n| n.attribute("Id").map(|id| (id, n))).collect();
+    let image_relation = format!("{R}/image");
+    for image in pictures {
+        let ext = extension(&image.mime)?;
+        let mut slot = image.id;
+        loop {
+            let rid = format!("rIdDOC42Image{slot}");
+            let target = format!("media/imageDOC42{slot}.{ext}");
+            let existing = s.docx_parts.get(&format!("word/{target}"));
+            let available = match relationships.get(rid.as_str()) {
+                None => existing.is_none(),
+                Some(r) => r.attribute("TargetMode").is_none() && r.attribute("Type") == Some(image_relation.as_str())
+                    && r.attribute("Target") == Some(target.as_str()) && existing == Some(&image.data),
+            };
+            if available { break; }
+            spare = spare.checked_add(1).ok_or(Error::Limit)?;
+            slot = spare;
+        }
+        slots.insert(image.id, slot);
+    }
+    Ok(slots)
+}
+
 pub(super) fn add_parts(
     parts: &mut BTreeMap<String, Vec<u8>>,
     blocks: &[Block],
+    slots: &BTreeMap<u64, u64>,
 ) -> Result<(), Error> {
     let pictures: Vec<_> = blocks
         .iter()
@@ -52,16 +89,10 @@ pub(super) fn add_parts(
     let mut added = std::collections::HashSet::new();
     for image in pictures {
         let ext = extension(&image.mime)?;
-        let rel = format!("rIdDOC42Image{}", image.id);
-        let file = format!("word/media/imageDOC42{}.{ext}", image.id);
-        let existing_rel = rels.contains(&format!("Id=\"{rel}\""));
-        if existing_rel || parts.contains_key(&file) {
-            if existing_rel && parts.get(&file) == Some(&image.data) {
-                continue;
-            }
-            return Err(Error::Unsupported("picture relationship collision".into()));
-        }
-        add_before_end(&mut rels,&format!("<Relationship Id=\"{rel}\" Type=\"{R}/image\" Target=\"media/imageDOC42{}.{ext}\"/>",image.id))?;
+        let slot = slots[&image.id];
+        let file = format!("word/media/imageDOC42{slot}.{ext}");
+        if parts.contains_key(&file) { continue; } // media_slots verified the relationship and contents
+        add_before_end(&mut rels,&format!("<Relationship Id=\"rIdDOC42Image{slot}\" Type=\"{R}/image\" Target=\"media/imageDOC42{slot}.{ext}\"/>"))?;
         parts.insert(file, image.data.clone());
         if added.insert(ext) && !ct.contains(&format!("Extension=\"{ext}\"")) {
             add_before_end(

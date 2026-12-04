@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     // MARK: - Page setup, header & footer
@@ -69,7 +69,7 @@ extension DocWindowController {
     static let papers: [(String, NSSize)] = [("A4", NSSize(width: 595, height: 842)), ("A5", NSSize(width: 420, height: 595)),
                                              ("Letter", NSSize(width: 612, height: 792)), ("Legal", NSSize(width: 612, height: 1008))]
 
-    static func pageMeasurementText(_ points: CGFloat) -> String { String(format: "%.1f", points / DocRuler.cm) }
+    static func pageMeasurementText(_ points: CGFloat) -> String { LocalizedDecimal.string(Double(points / DocRuler.cm), fractionDigits: 1) }
 
     static func pageMeasurement(_ text: String, original: CGFloat) -> CGFloat? {
         // Display rounding must not modify exact imported measurements on an unchanged Apply.

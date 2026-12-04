@@ -121,15 +121,6 @@ pub fn pdf_info(bytes: &[u8]) -> JsResult<String> {
     js(crate::pdf_info(bytes))
 }
 
-#[wasm_bindgen(js_name = pdfRotatePage)]
-pub fn pdf_rotate_page(bytes: &[u8], index: usize) -> JsResult<Vec<u8>> {
-    js(crate::pdf_page_output(bytes, index, false))
-}
-
-#[wasm_bindgen(js_name = pdfExtractPage)]
-pub fn pdf_extract_page(bytes: &[u8], index: usize) -> JsResult<Vec<u8>> {
-    js(crate::pdf_page_output(bytes, index, true))
-}
 
 #[wasm_bindgen(js_name = barcodePng)]
 pub fn barcode_png(format: &str, value: &str, width_mm: f64) -> JsResult<Vec<u8>> {
@@ -210,3 +201,14 @@ pub fn image_close(id: u32) { crate::media::image_close(id); }
 
 #[wasm_bindgen(js_name = editFork)]
 pub fn edit_fork(id: u32) -> JsResult<u32> { js(crate::edit_fork(id)) }
+
+/// Hands a fetched LBL42 font to the engine (`labelCall("neededFonts")` says which files a label needs).
+#[wasm_bindgen(js_name = labelRegisterFont)]
+pub fn label_register_font(id: &str, regular: Vec<u8>, bold: Option<Vec<u8>>) -> JsResult<bool> {
+    js(label42::fonts::register(id, regular, bold).map(|_| true))
+}
+
+#[wasm_bindgen(js_name = labelCall)]
+pub fn label_call(name: &str, request: &str) -> JsResult<String> {
+    js(crate::label_call(name, request))
+}

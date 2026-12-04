@@ -1,6 +1,6 @@
 import AppKit
 import CryptoKit
-import Kit42
+import Shared
 import PDFKit
 
 /// Offline "certificate of completion": a last page appended as an incremental update, with the SHA-256 of

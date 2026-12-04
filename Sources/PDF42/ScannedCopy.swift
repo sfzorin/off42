@@ -1,7 +1,7 @@
 import CoreGraphics
 import Darwin
 import Foundation
-import Kit42
+import Shared
 import PDFKit
 import zlib
 

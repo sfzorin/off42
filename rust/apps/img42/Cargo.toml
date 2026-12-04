@@ -2,6 +2,7 @@
 name = "img42"
 version = "0.1.0"
 edition = "2021"
+build = "../../scripts/windows-icon-build.rs"
 
 [dependencies]
 suite42-core = { path = "../../crates/suite42-core" }

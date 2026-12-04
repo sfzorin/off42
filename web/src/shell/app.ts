@@ -1,0 +1,783 @@
+// The app shell: app list, drawer, routing, top bar, recent files, the file-app home screen and editor frame,
+// printing, zoom, edit sessions and history controls.
+import { type EditorAction, fileAssistant, surfaceAssistant } from '../assistant';
+import { type Selection as AssistantSelection } from '../assistant-context';
+import { el } from '../dom';
+import { call, json } from '../engine';
+import { LANGUAGES, language, switchLanguage, t } from '../i18n';
+import { appLogo, icon } from '../icons';
+import { type MenuItem, type MenuSpec, SEP, ask, attempt, busy, button, closeMenus, dropdown, menubar, notify, setupDialog, showAbout, tool } from './ui';
+import { $, MAC, MIME, bytesText, download, extension, message, percent, rtl, shortcut, stem } from './util';
+
+// MARK: - Apps, drawer and routing
+
+export type AppId = 'documents' | 'spreadsheets' | 'presentations' | 'images' | 'pdf' | 'lbl42';
+export const APPS: { id: AppId; logo: string; name: () => string }[] = [
+  { id: 'documents', logo: 'doc', name: () => t('nav.documents') },
+  { id: 'spreadsheets', logo: 'xls', name: () => t('nav.spreadsheets') },
+  { id: 'presentations', logo: 'ppt', name: () => t('nav.presentations') },
+  { id: 'images', logo: 'img', name: () => t('nav.images') },
+  { id: 'pdf', logo: 'pdf', name: () => 'PDF' },
+  { id: 'lbl42', logo: 'labels', name: () => t('nav.labels') },
+];
+export const appInfo = (id: AppId) => APPS.find((a) => a.id === id)!;
+export const toolSetup: Partial<Record<AppId, () => void>> = {
+};
+/** Former tool ids that now open another app (old links and bookmarks). Signatures and stamps live in PDF ▸ Sign. */
+export const APP_ALIASES: Record<string, AppId> = { labels: 'lbl42', signatures: 'pdf' };
+export const initialised = new Set<string>();
+export let current: AppId = 'documents';
+
+export function route() {
+  const segment = location.pathname.split('/')[3];
+  const requested = (APP_ALIASES[segment] ?? segment) as AppId;
+  const id = APPS.some((a) => a.id === requested) ? requested : 'documents';
+  current = id;
+  closeMenus(0);
+  document.querySelectorAll<HTMLElement>('#app > .screen').forEach((s) => (s.hidden = s.id !== id));
+  document.querySelectorAll<HTMLElement>('.drawer-app').forEach((a) => {
+    if (a.dataset.app === id) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  const path = toolPath(id);
+  if (location.pathname === '/app/' || location.pathname === '/' || segment in APP_ALIASES) history.replaceState(null, '', path);
+  document.title = appInfo(id).name() + ' – OFF42';
+  document.querySelector('meta[name="description"]')?.setAttribute('content', t('landing.' + id));
+  document.querySelector('link[rel="canonical"]')?.setAttribute('href', location.origin + path);
+  document.querySelectorAll<HTMLLinkElement>('link[hreflang]').forEach(link => {
+    link.href = toolPath(id, link.hreflang === 'x-default' ? 'en' : link.hreflang);
+  });
+  if (!initialised.has(id) && toolSetup[id]) {
+    initialised.add(id);
+    toolSetup[id]!();
+  }
+}
+
+export function toolPath(id: AppId, lang = language) { return '/app/' + lang + '/' + id + '/'; }
+
+export function navigate(id: AppId) {
+  const path = toolPath(id);
+  if (location.pathname === path && current === id) return closeMenus(0);
+  if (location.pathname !== path) history.pushState(null, '', path);
+  route();
+}
+
+export function setupDrawer() {
+  const drawer = $<HTMLDialogElement>('drawer');
+  $('drawer-apps').replaceChildren(...APPS.map((app) => {
+    const link = el('a', { className: 'drawer-app', href: toolPath(app.id), dataset: { app: app.id } }, appLogo(app.logo, 22),
+      el('span', { textContent: app.name() }));
+    link.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      event.preventDefault();
+      drawer.close();
+      navigate(app.id);
+    });
+    return link;
+  }));
+  const site = `/${language}/`;
+  $<HTMLAnchorElement>('drawer-download').href = `${site}download/`;
+  $<HTMLAnchorElement>('drawer-about').href = `${site}about/`;
+  $<HTMLAnchorElement>('drawer-privacy').href = `${site}privacy/`;
+  $<HTMLAnchorElement>('about-site').href = site;
+  $<HTMLAnchorElement>('about-privacy-link').href = `${site}privacy/`;
+  $<HTMLAnchorElement>('about-download').href = `${site}download/`;
+  setupDialog(drawer);
+  // Keep Tab inside the drawer while it is open.
+  drawer.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const focusable = [...drawer.querySelectorAll<HTMLElement>('a[href], button')].filter((n) => n.offsetParent);
+    const first = focusable[0];
+    const last = focusable.at(-1)!;
+    if (e.shiftKey && document.activeElement === first) {
+      last.focus();
+      e.preventDefault();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      first.focus();
+      e.preventDefault();
+    }
+  });
+}
+
+export function openDrawer() {
+  closeMenus(0);
+  const drawer = $<HTMLDialogElement>('drawer');
+  drawer.showModal();
+  (drawer.querySelector<HTMLElement>('.drawer-app[aria-current]') ?? drawer.querySelector<HTMLElement>('.drawer-app'))?.focus();
+}
+
+export function languageItems(): MenuItem[] {
+  return LANGUAGES.map(([code, name]) => ({ label: name, lang: code, checked: code === language, radio: true,
+    run: () => switchLanguage(code) }));
+}
+
+/** The top bar of a home or tool screen: ☰, app logo and name, optional search, language, help and the wordmark. */
+export function topBar(id: AppId, search?: HTMLElement): HTMLElement {
+  const app = appInfo(id);
+  const menuButton = el('button', { type: 'button', className: 'icon-button menu-button', title: t('bar.menu'),
+    aria: { label: t('bar.menu') } }, icon('menu'));
+  menuButton.addEventListener('click', openDrawer);
+  const languageButton = el('button', { type: 'button', className: 'icon-button language-button', title: t('app.language'),
+    aria: { label: t('app.language') } }, icon('globe'));
+  dropdown(languageButton, languageItems, { alignEnd: true, label: t('app.language') });
+  const helpButton = el('button', { type: 'button', className: 'icon-button help-button', title: t('bar.help'),
+    aria: { label: t('bar.help') } }, icon('help'));
+  helpButton.addEventListener('click', showAbout);
+  const wordmark = el('a', { className: 'wordmark small', href: `/${language}/`, dir: 'ltr', aria: { label: 'OFF42' } });
+  wordmark.innerHTML = 'off<span class="wm-n">42<svg class="wm-star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1"/></svg></span>';
+  return el('header', { className: 'topbar' },
+    menuButton,
+    el('div', { className: 'app-title' }, appLogo(app.logo, 32), el('h1', { textContent: app.name() })),
+    el('div', { className: 'topbar-center' }, search ?? ''),
+    el('div', { className: 'topbar-end' }, languageButton, helpButton, wordmark));
+}
+
+// MARK: - Recent files
+//
+// Only names, sizes and times are stored (localStorage, this browser only). The bytes of files opened in this tab
+// stay in memory, so those reopen at once; older entries ask for the file again.
+
+export type Recent = { app: AppId; name: string; size: number; at: number };
+export const RECENT_KEY = 'off42.recent';
+export const sessionFiles = new Map<string, Uint8Array>();
+export const recentKey = (r: { app: string; name: string; size: number }) => `${r.app}\u0000${r.name}\u0000${r.size}`;
+
+export function loadRecent(): Recent[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((r) => r && typeof r.name === 'string' && typeof r.app === 'string'
+      && Number.isFinite(r.size) && Number.isFinite(r.at)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecent(list: Recent[]) {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 40)));
+  } catch {
+    // Storage may be unavailable (private mode, blocked site data): the list then lasts for this tab only.
+  }
+}
+
+export let memoryRecent: Recent[] | null = null;
+export const recentList = () => memoryRecent ?? loadRecent();
+
+export function remember(app: AppId, file: OpenFile) {
+  const entry: Recent = { app, name: file.name, size: file.bytes.length, at: Date.now() };
+  const list = [entry, ...recentList().filter((r) => recentKey(r) !== recentKey(entry))];
+  saveRecent(list);
+  if (loadRecent().length === 0) memoryRecent = list;
+  sessionFiles.delete(recentKey(entry));
+  sessionFiles.set(recentKey(entry), file.bytes);
+  while (sessionFiles.size > 12) sessionFiles.delete(sessionFiles.keys().next().value!);
+}
+
+export function forget(entry: Recent) {
+  const list = recentList().filter((r) => recentKey(r) !== recentKey(entry));
+  saveRecent(list);
+  if (memoryRecent) memoryRecent = list;
+  sessionFiles.delete(recentKey(entry));
+}
+
+export function whenText(at: number): string {
+  const date = new Date(at);
+  const now = new Date();
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(now) - midnight(date)) / 86_400_000);
+  if (days === 0 || days === 1) {
+    const day = new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(-days, 'day');
+    const time = new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit' }).format(date);
+    return t('home.when', { day: day.charAt(0).toLocaleUpperCase(language) + day.slice(1), time });
+  }
+  return new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' }).format(date);
+}
+
+// MARK: - File apps: home screen and editor
+
+/** A file to show; `blank` is a new empty document or workbook (File ▸ New, the Blank tile). */
+export type OpenFile = { name: string; bytes: Uint8Array; blank?: boolean };
+export type Context = {
+  file: OpenFile; kind: string;
+  assistantActions: () => EditorAction[];
+  /** The file name without extension as currently shown in the title row (Rename changes it). */
+  stem: () => string;
+  save: (data: Uint8Array | string, ext: string) => void;
+  print: () => void;
+  /** Editors that edit report their state: shown as "Edited"/"Saved" next to the file name; menus are rebuilt. */
+  changed: () => void;
+};
+export type Editor = {
+  body: HTMLElement;
+  assistant?: HTMLElement;
+  assistantActions?: () => EditorAction[];
+  assistantState?: () => unknown;
+  toolbar: (HTMLElement | 'sep')[];
+  /** Download as ▸ entries. */
+  exports: { label: string; ext: string; run: () => Promise<void> }[];
+  extraExports?: { label: string; run: () => Promise<void> }[];
+  fileItems?: MenuItem[];
+  menus?: MenuSpec[];
+  actions?: HTMLElement[];
+  badge?: { text: string; title: string };
+  printable?: (current: () => boolean) => Node | Promise<Node | undefined>;
+  keydown?: (e: KeyboardEvent) => void;
+  dispose?: () => void;
+  /** Download in the file's own format (the edited content); without it Download returns the file as opened. */
+  download?: () => Promise<void>;
+  /** Changes since the file was opened, created or last downloaded. */
+  dirty?: () => boolean;
+  pendingEdits?: () => boolean;
+  settle?: () => Promise<void>;
+  /** Whether anything was edited in this editor (shows the Edited/Saved state). */
+  edited?: () => boolean;
+  undo?: () => unknown;
+  redo?: () => unknown;
+  /** Left panel: page or slide thumbnails, outline (kit `thumbRail`). The shell adds its show/hide toggle. */
+  sidebar?: HTMLElement;
+  /** Right panel: the inspector for the selection (kit `section`/`row`). The shell adds its show/hide toggle. */
+  inspector?: HTMLElement;
+};
+export type FileApp = {
+  id: AppId; logo: string; extensions: string[]; formats: string;
+  view: (ctx: Context) => Promise<Editor>;
+  section: HTMLElement; home: HTMLElement; editorHost: HTMLElement; input: HTMLInputElement; search: HTMLInputElement;
+  renderRecent: () => void;
+  editor?: { editor: Editor | null; ctx: Context; download: () => unknown; loadWhenReady?: () => Promise<void> };
+  /** File ▸ New and the Blank tile (documents and spreadsheets). */
+  blank?: { label: () => string; menu: () => string; untitled: () => string; ext: string };
+};
+
+export const fileApps: FileApp[] = [];
+export const fileAppFor = (name: string) => fileApps.find((a) => a.extensions.includes(extension(name)));
+
+export async function openFile(file: OpenFile, app = fileAppFor(file.name)) {
+  if (!app) {
+    notify(t('files.unsupported', { extension: extension(file.name) }), 'warn');
+    return;
+  }
+  navigate(app.id);
+  if (!(await mayDiscard(app))) return;
+  remember(app.id, file);
+  app.renderRecent();
+  await openEditor(app, file);
+}
+
+/** A new blank document or workbook (not added to the recent files: it has no bytes until downloaded). */
+export async function createBlank(app: FileApp) {
+  if (!app.blank) return;
+  navigate(app.id);
+  if (!(await mayDiscard(app))) return;
+  await openEditor(app, { name: `${app.blank.untitled()}.${app.blank.ext}`, bytes: new Uint8Array(), blank: true });
+}
+
+/** Before an editor with changes that were not downloaded is replaced or closed: asks whether to discard them. */
+export async function mayDiscard(app: FileApp): Promise<boolean> {
+  const open = app.editor;
+  await open?.editor?.settle?.();
+  if (app.editor !== open) return false;
+  if (!open?.editor?.dirty?.()) return true;
+  return await ask(t('edit.discard', { name: `${open.ctx.stem()}.${open.ctx.kind}` }), t('edit.discardButton')) && app.editor === open;
+}
+
+export async function openPicked(input: HTMLInputElement, app: FileApp) {
+  const picked = input.files?.[0];
+  if (!picked) return;
+  const file = { name: picked.name, bytes: new Uint8Array(await picked.arrayBuffer()) };
+  input.value = '';
+  await openFile(file, fileAppFor(file.name) ?? app);
+}
+
+export function buildFileApp(app: FileApp) {
+  const info = appInfo(app.id);
+  app.input = el('input', { type: 'file', id: `file-input-${app.id}`, className: 'visually-hidden', tabIndex: -1,
+    accept: app.extensions.map((e) => `.${e}`).join(',') });
+  app.input.addEventListener('change', () => openPicked(app.input, app));
+  const pick = () => app.input.click();
+
+  app.search = el('input', { type: 'search', placeholder: t('home.search'), aria: { label: t('home.search') } });
+  const search = el('label', { className: 'search-field large' }, icon('search'), app.search);
+  const openTile = el('button', { type: 'button', className: 'tile open-tile', aria: { label: t('home.openFromDevice') } },
+    icon('open', 'icon tile-icon'), el('span', { className: 'tile-hint', textContent: t('home.orDrag') }));
+  openTile.addEventListener('click', pick);
+  // A blank document or workbook: the first tile, as in the design (documents and spreadsheets only).
+  let blankTile: HTMLElement | null = null;
+  if (app.blank) {
+    const blank = app.blank;
+    const tileButton = el('button', { type: 'button', className: 'tile blank-tile', aria: { label: blank.label() } },
+      el('span', { className: 'blank-sheet' }, icon('plus', 'icon blank-plus')));
+    tileButton.addEventListener('click', () => attempt(() => createBlank(app)));
+    blankTile = el('div', { className: 'tile-box' }, tileButton, el('span', { className: 'tile-label', textContent: blank.label() }));
+  }
+  const list = el('ul', { className: 'recent-list' });
+  const empty = el('p', { className: 'recent-empty' });
+  const head = el('div', { className: 'recent-head', aria: { hidden: 'true' } },
+    el('span', { className: 'recent-title', textContent: t('home.recent') }),
+    el('span', { className: 'col-when', textContent: t('home.opened') }),
+    el('span', { className: 'col-size', textContent: t('home.size') }), el('span'));
+
+  app.renderRecent = () => {
+    const query = app.search.value.trim().toLocaleLowerCase();
+    const mine = recentList().filter((r) => r.app === app.id);
+    app.home.classList.toggle('no-recent-files', mine.length === 0);
+    const shown = query ? mine.filter((r) => r.name.toLocaleLowerCase().includes(query)) : mine;
+    list.replaceChildren(...shown.map((entry) => recentRow(app, entry)));
+    empty.textContent = mine.length === 0 ? t('home.noRecent') : shown.length === 0 ? t('home.noMatch', { query: app.search.value.trim() }) : '';
+    empty.hidden = shown.length > 0;
+  };
+  app.search.addEventListener('input', app.renderRecent);
+
+  app.home = el('div', { className: 'home' },
+    topBar(app.id, search),
+    el('div', { className: 'home-scroll' },
+      el('section', { className: 'open-strip' }, el('div', { className: 'wrap' },
+        el('div', { className: 'strip-head' }, el('h2', { textContent: t(`${app.id}.empty`) }),
+          el('span', { className: 'strip-formats', textContent: app.formats, dir: 'ltr' })),
+        el('div', { className: 'tiles' }, blankTile, el('div', { className: 'tile-box' }, openTile,
+          el('span', { className: 'tile-label', textContent: t('home.openFromDevice') }))))),
+      el('p', { className: 'tool-description wrap', textContent: t('landing.' + app.id) }),
+      el('section', { className: 'recent wrap', aria: { label: t('home.recent') } }, head, list, empty,
+        el('p', { className: 'privacy-line' }, icon('lock'), el('span', { textContent: t('home.privacy') })))));
+  app.editorHost = el('div', { className: 'editor', hidden: true });
+  app.section = el('section', { id: app.id, className: `screen file-screen app-${info.logo}`, hidden: true },
+    app.home, app.editorHost, app.input);
+  $('app').append(app.section);
+  app.renderRecent();
+}
+
+export function recentRow(app: FileApp, entry: Recent): HTMLElement {
+  const inMemory = sessionFiles.has(recentKey(entry));
+  const open = el('button', { type: 'button', className: 'recent-open', title: inMemory ? entry.name : t('home.reopen', { name: entry.name }) },
+    el('span', { className: 'recent-icon' }, appLogo(appInfo(app.id).logo, 22)),
+    el('span', { className: 'recent-name' }, el('span', { className: 'name', textContent: entry.name, dir: 'auto' }),
+      el('span', { className: 'recent-meta', textContent: `${whenText(entry.at)} · ${bytesText(entry.size)}` })),
+    el('span', { className: 'col-when', textContent: whenText(entry.at) }),
+    el('span', { className: 'col-size', textContent: bytesText(entry.size) }));
+  const reopen = () => {
+    const bytes = sessionFiles.get(recentKey(entry));
+    if (bytes) return openFile({ name: entry.name, bytes }, app);
+    // The browser gives a page no access to a file it has not been handed again.
+    notify(t('home.reopen', { name: entry.name }));
+    app.input.click();
+  };
+  open.addEventListener('click', () => attempt(reopen));
+  const more = el('button', { type: 'button', className: 'icon-button recent-more', title: t('recent.actions', { name: entry.name }),
+    aria: { label: t('recent.actions', { name: entry.name }) } }, icon('more'));
+  dropdown(more, () => [
+    { label: t('menu.open'), icon: 'folder', run: reopen },
+    { label: t('recent.remove'), icon: 'close', run: () => { forget(entry); app.renderRecent(); } },
+  ], { alignEnd: true });
+  return el('li', { className: 'recent-row' }, open, more);
+}
+
+export async function closeEditor(app: FileApp) {
+  if (!(await mayDiscard(app))) return;
+  app.editor?.editor?.dispose?.();
+  app.editor = undefined;
+  closeMenus(0);
+  app.editorHost.replaceChildren();
+  app.editorHost.hidden = true;
+  app.home.hidden = false;
+  app.renderRecent();
+}
+
+/** Both the menu and the chat resolve callbacks from the currently open editor. */
+export function menuActions(specs: MenuSpec[]): EditorAction[] {
+  const result: EditorAction[] = [];
+  function visit(items: MenuItem[], path: string[]) {
+    for (const item of items) {
+      if (!('label' in item) || item.disabled) continue;
+      const parts = [...path, item.hint ? item.label + ' (' + item.hint + ')' : item.label];
+      if (item.submenu) visit(item.submenu(), parts);
+      else if (item.run) {
+        const label = parts.join(' › ');
+        result.push({id: item.actionId ?? label, label, gesture:item.gesture, run:item.run});
+      }
+    }
+  }
+  for (const menu of specs) visit(menu.items(), [menu.label]);
+  return result;
+}
+
+export async function openEditor(app: FileApp, file: OpenFile) {
+  app.editor?.editor?.dispose?.();
+  const info = appInfo(app.id);
+  const kind = extension(file.name);
+  const nameInput = el('input', { className: 'file-name', value: stem(file.name), spellcheck: false, aria: { label: t('editor.fileName') } });
+  nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1));
+  nameInput.addEventListener('input', () => (nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1))));
+  nameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === 'Escape') {
+      if (e.key === 'Escape' || !nameInput.value.trim()) nameInput.value = state.ctx.stem() || stem(file.name);
+      nameInput.blur();
+    }
+  });
+  const saveState = el('span', { className: 'save-state', role: 'status' });
+  const ctx: Context = {
+    file, kind,
+    assistantActions: () => {
+      if (app.editor !== state) return [];
+      return [
+        {id:'rename_file', label:t('menu.rename'), value:'New base name, without the extension', run:name => {
+          if (!name?.trim() || name.length>255 || /[\x00-\x1f/\\]/.test(name)) throw new Error('Invalid file name.');
+          nameInput.value=name.trim();
+          nameInput.dispatchEvent(new Event('input'));
+        }},
+        ...(state.editor?.assistantActions?.() ?? []), ...menuActions(specs())
+      ];
+    },
+    stem: () => nameInput.value.trim() || stem(file.name),
+    save: (data, ext) => download(data, `${ctx.stem()}.${ext}`, MIME[ext] ?? 'application/octet-stream'),
+    print: () => printEditor(app),
+    changed: () => render(),
+  };
+  const downloadOriginal = () => ctx.save(file.bytes, kind);
+  // Download in the file's own format: the edited content once the editor edits, otherwise the file as opened.
+  const downloadCurrent = () => (state.editor?.download ?? downloadOriginal)();
+  const state: NonNullable<FileApp['editor']> = { editor: null, ctx, download: downloadCurrent };
+  app.editor = state;
+  const pick = () => app.input.click();
+  const close = () => closeEditor(app);
+
+  const home = el('button', { type: 'button', className: 'logo-button', title: t('bar.home', { app: info.name() }),
+    aria: { label: t('bar.home', { app: info.name() }) } }, appLogo(info.logo, 30));
+  home.addEventListener('click', () => attempt(close));
+  const back = el('button', { type: 'button', className: 'icon-button back-button', title: t('bar.back', { app: info.name() }),
+    aria: { label: t('bar.back', { app: info.name() }) } }, icon(rtl() ? 'next' : 'back'));
+  back.addEventListener('click', () => attempt(close));
+  const downloadPill = el('button', { type: 'button', className: 'download-pill', title: t('menu.download', { format: `.${kind}` }) },
+    icon('download'), el('span', { textContent: t('editor.download') }));
+  downloadPill.addEventListener('click', () => busy(downloadPill, downloadCurrent));
+  const more = el('button', { type: 'button', className: 'icon-button overflow-button', title: t('bar.more'), aria: { label: t('bar.more') } }, icon('more'));
+  const titleRow = el('div', { className: 'title-row' }, nameInput,
+    el('span', { className: 'format-badge', textContent: `.${kind}`, dir: 'ltr' }));
+  const privacy = el('span', { className: 'privacy-state' }, icon('lock'), el('span', { textContent: t('editor.onDevice') }));
+  const actions = el('div', { className: 'editor-actions' });
+  const bar = el('div', { className: 'menubar-slot' });
+  const toolbar = el('div', { className: 'toolbar', role: 'toolbar', aria: { label: t('editor.toolbar') } });
+  const body = el('div', { className: 'editor-body' }, el('div', { className: 'loading' }, el('span', { className: 'spinner' }),
+    el('span', { textContent: t('files.opening', { name: file.name }) })));
+
+  const fileMenu = (): MenuItem[] => {
+    const editor = state.editor;
+    const exports: MenuItem[] = (editor?.exports ?? []).map((x) => ({ label: x.label, hint: `.${x.ext}`, actionId:'export_'+x.ext, run: x.run }));
+    const extra: MenuItem[] = (editor?.extraExports ?? []).map((x) => ({ label: x.label, run: x.run }));
+    const downloadAs = [...exports, ...(exports.length && extra.length ? [SEP] : []), ...extra];
+    return [
+      ...(app.blank ? [{ label: app.blank.menu(), gesture: true, icon: 'newFile', run: () => createBlank(app) }] : []),
+      { label: t('menu.open'), gesture: true, icon: 'folder', shortcut: shortcut('O'), run: pick },
+      SEP,
+      { label: t('menu.download', { format: `.${kind}` }), icon: 'download', actionId:'download', shortcut: shortcut('S'), run: downloadCurrent, disabled: !editor },
+      { label: t('menu.downloadAs'), submenu: () => downloadAs, disabled: !downloadAs.length },
+      { label: t('menu.rename'), icon: 'rename', run: () => { nameInput.focus(); nameInput.select(); }, disabled: !editor },
+      ...(editor?.fileItems?.length || editor?.printable ? [SEP] : []),
+      ...(editor?.fileItems ?? []),
+      ...(editor?.printable ? [{ label: t('menu.print'), icon: 'print', actionId:'print', shortcut: shortcut('P'), run: ctx.print }] : []),
+      SEP,
+      { label: t('files.close'), gesture: true, icon: 'close', run: close },
+    ];
+  };
+  const helpMenu = (): MenuItem[] => [
+    { label: t('app.site'), icon: 'info', run: showAbout },
+    { label: t('menu.website'), gesture: true, icon: 'external', run: () => window.open(`/${language}/`, '_blank', 'noopener') },
+  ];
+  const specs = (): MenuSpec[] => [
+    { label: t('menu.file'), items: fileMenu },
+    ...(state.editor?.menus ?? []),
+    { label: t('menu.help'), items: helpMenu },
+  ];
+  // Phone: the same commands in one overflow menu, grouped under the menu names.
+  dropdown(more, () => specs().flatMap((spec, i) => [...(i ? [SEP] : []), { heading: spec.label }, ...spec.items()]),
+    { alignEnd: true, label: t('bar.more') });
+
+  const render = () => {
+    const editor = state.editor;
+    bar.replaceChildren(menubar(specs()));
+    actions.replaceChildren(...(editor?.actions ?? []), downloadPill, more);
+    downloadPill.disabled = !editor;
+    titleRow.querySelector('.read-only')?.remove();
+    if (editor?.badge) titleRow.append(el('span', { className: 'read-only', textContent: editor.badge.text, title: editor.badge.title }));
+    titleRow.append(privacy);
+    // "Edited" until the changes are downloaded, then "Saved"; nothing before the first edit.
+    const edited = !!editor?.edited?.();
+    const dirty = !!editor?.dirty?.();
+    saveState.textContent = edited ? t(dirty ? 'edit.edited' : 'edit.saved') : '';
+    saveState.className = `save-state${dirty ? ' dirty' : ''}`;
+    saveState.hidden = !edited;
+    titleRow.append(saveState);
+    // The strip: runs of tools between separators become capsule groups, as in the macOS apps.
+    const groups: HTMLElement[] = [];
+    let group: HTMLElement | null = null;
+    const items: (HTMLElement | 'sep')[] = [
+      ...(editor?.sidebar ? [panelToggle('sidebar'), 'sep' as const] : []),
+      ...(editor?.toolbar ?? []),
+      ...(editor?.inspector ? ['sep' as const, el('span', { className: 'strip-spacer' }), panelToggle('inspector')] : []),
+    ];
+    for (const item of items) {
+      if (item === 'sep') { group = null; continue; }
+      if (item.classList.contains('strip-spacer')) { groups.push(item); group = null; continue; }
+      if (!group) { group = el('div', { className: 'tool-group' }); groups.push(group); }
+      group.append(item);
+    }
+    toolbar.replaceChildren(...groups);
+    toolbar.hidden = !editor || items.length === 0;
+  };
+  // Panels remember being hidden per app; on phones they start hidden and open over the canvas.
+  const panelKey = (side: 'sidebar' | 'inspector') => `off42.panel.${app.id}.${side}`;
+  const panelShown = (side: 'sidebar' | 'inspector') => {
+    try {
+      const stored = localStorage.getItem(panelKey(side));
+      if (stored !== null) return stored === '1';
+    } catch { /* storage unavailable */ }
+    return !matchMedia('(max-width: 760px)').matches;
+  };
+  const panelToggle = (side: 'sidebar' | 'inspector') => {
+    const label = t(side === 'sidebar' ? 'kit.sidebar' : 'kit.inspector');
+    const b = el('button', { type: 'button', className: `tool strip-panel-toggle ${side}`, title: label, aria: { label, pressed: String(panelShown(side)) } },
+      icon(side === 'sidebar' ? 'panel' : 'inspector'));
+    b.addEventListener('click', () => {
+      const shown = !workspace.classList.contains(`with-${side}`);
+      workspace.classList.toggle(`with-${side}`, shown);
+      b.setAttribute('aria-pressed', String(shown));
+      try { localStorage.setItem(panelKey(side), shown ? '1' : '0'); } catch { /* storage unavailable */ }
+    });
+    return b;
+  };
+  const workspace = el('div', { className: 'workspace' });
+
+  app.editorHost.replaceChildren(
+    el('header', { className: 'editor-bar' }, back, home,
+      el('div', { className: 'editor-titles' }, titleRow, bar), actions),
+    toolbar, body);
+  app.home.hidden = true;
+  app.editorHost.hidden = false;
+  render();
+
+  const load = async () => {
+    delete state.loadWhenReady;
+    try {
+      const editor = await app.view(ctx);
+      if (app.editor !== state) return editor.dispose?.();
+      state.editor = editor;
+      const center = el('div', { className: 'workspace-center' }, editor.body);
+      workspace.replaceChildren(
+        ...(editor.sidebar ? [el('aside', { className: 'workspace-sidebar', aria: { label: t('kit.sidebar') } }, editor.sidebar)] : []),
+        center,
+        ...(editor.inspector ? [el('aside', { className: 'workspace-inspector', aria: { label: t('kit.inspector') } }, editor.inspector)] : []));
+      workspace.classList.toggle('with-sidebar', !!editor.sidebar && panelShown('sidebar'));
+      workspace.classList.toggle('with-inspector', !!editor.inspector && panelShown('inspector'));
+      body.replaceChildren(editor.sidebar || editor.inspector ? workspace : editor.body);
+      if (!editor.assistant) {
+        const kinds = {documents:'document_view', spreadsheets:'spreadsheet_view', presentations:'presentation', images:'image', pdf:'pdf'} as const;
+        const kind = kinds[app.id as keyof typeof kinds];
+        if (kind) {
+          const panel = surfaceAssistant({kind, actions:ctx.assistantActions, snapshot:() => ({
+            filename:ctx.stem() + '.' + ctx.kind, view:editor.assistantState?.() ?? {badge:editor.badge?.text}
+          })});
+          const dispose = editor.dispose;
+          editor.dispose = () => { panel.dispose(); dispose?.(); };
+          editor.assistant = panel.element;
+        }
+      }
+      if (editor.assistant) body.append(editor.assistant);
+      render();
+    } catch (error) {
+      if (app.editor !== state) return;
+      body.replaceChildren(el('div', { className: 'canvas failed' }, el('div', { className: 'failed-box' },
+        icon('warn', 'icon big'), el('h2', { textContent: t('files.failed') }),
+        el('p', { className: 'error-text', textContent: message(error) }),
+        button(t('files.openFile'), pick, { icon: 'folder', className: 'pill-button' }))));
+    }
+  };
+  if (document.body.dataset.ready) await load();
+  else state.loadWhenReady = load;
+}
+
+// MARK: - Printing: the editor puts printable content in #print-root, print CSS hides everything else.
+
+let printRequest = 0;
+export async function printEditor(app: FileApp) {
+  const state = app.editor;
+  const request = ++printRequest;
+  const stillCurrent = () => request === printRequest && app.editor === state && current === app.id;
+  let content;
+  try {
+    content = await state?.editor?.printable?.(stillCurrent);
+  } catch (error) {
+    notify(message(error), 'warn');
+    return;
+  }
+  if (!content || !stillCurrent()) return;
+  $('print-root').className = `print-root app-${appInfo(app.id).logo}`;
+  $('print-root').replaceChildren(content);
+  document.documentElement.classList.add('printing');
+  window.print();
+}
+
+window.addEventListener('afterprint', () => {
+  document.documentElement.classList.remove('printing');
+  $('print-root').replaceChildren();
+});
+
+// MARK: - Shared editor pieces
+
+/** A zoom menu button for the toolbar plus View menu commands. `0` means "fit" where `fit` is offered. */
+export function zoomControl(levels: number[], initial: number, apply: (zoom: number) => void, fit = false) {
+  let value = initial;
+  const label = el('span', { className: 'zoom-label' });
+  const button = el('button', { type: 'button', className: 'tool with-text zoom-button', title: t('menu.zoom'), aria: { label: t('menu.zoom') } },
+    label, icon('down', 'icon small'));
+  const set = (zoom: number) => {
+    value = zoom;
+    label.textContent = zoom === 0 ? t('menu.fit') : percent(zoom);
+    apply(zoom);
+  };
+  const step = (direction: number) => {
+    const now = value === 0 ? 100 : value;
+    const next = direction > 0 ? levels.find((z) => z > now) : [...levels].reverse().find((z) => z < now);
+    if (next) set(next);
+  };
+  dropdown(button, () => [
+    ...(fit ? [{ label: t('menu.fit'), checked: value === 0, radio: true, run: () => set(0) }] : []),
+    ...levels.map((z) => ({ label: percent(z), checked: value === z, radio: true, run: () => set(z) })),
+  ], { label: t('menu.zoom') });
+  set(initial);
+  return {
+    button,
+    action: (): EditorAction => ({id:'set_zoom', label:t('menu.zoom'), value:[...(fit ? [0] : []), ...levels].join(', '),
+      run:input => {
+        const target=Number(input);
+        if (!(fit && target===0) && !levels.includes(target)) throw new Error('Unsupported zoom level.');
+        set(target);
+      }}),
+    items: (): MenuItem[] => [
+      { label: t('menu.zoomIn'), icon: 'zoomIn', run: () => step(1), disabled: value !== 0 && value >= levels.at(-1)! },
+      { label: t('menu.zoomOut'), icon: 'zoomOut', run: () => step(-1), disabled: value !== 0 && value <= levels[0] },
+      fit ? { label: t('menu.fit'), checked: value === 0, radio: true, run: () => set(0) }
+        : { label: t('menu.actualSize'), checked: value === 100, radio: true, run: () => set(100) },
+    ],
+  };
+}
+
+export function fullScreenItem(): MenuItem[] {
+  if (!document.fullscreenEnabled) return [];
+  return [{ label: t('menu.fullScreen'), gesture: true, icon: 'fullscreen', checked: !!document.fullscreenElement,
+    run: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()) }];
+}
+
+// MARK: - Edit sessions
+//
+// An open document or workbook lives in the engine as an edit session (crates/edit42 through off42-wasm). Every
+// change is a command sent to it, one request per user action (one Undo step); the page redraws from the
+// session's snapshot. Requests run one after another, so fast typing cannot overtake a pending change.
+
+export class EditSession {
+  private queue: Promise<unknown> = Promise.resolve();
+  /** Whether a command has changed anything in this session (Download then saves instead of returning the file). */
+  edited = false;
+  revision = 0;
+  status = { canUndo: false, canRedo: false, dirty: false };
+
+  private constructor(readonly id: number) {}
+
+  static async open(file: OpenFile, kind: 'document' | 'spreadsheet', format: string) {
+    return new EditSession(file.blank ? await call<number>('editNew', kind) : await call<number>('editOpen', file.bytes, format));
+  }
+
+  /** Runs `task` after every task queued before it. */
+  run<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(task, task);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  async apply<T = unknown>(request: unknown): Promise<T> {
+    const result = await json<T>('editApply', this.id, JSON.stringify(request));
+    this.edited = true;
+    this.revision++;
+    return result;
+  }
+
+  async undo() {
+    const result = await json<typeof this.status & { changed: boolean }>('editUndo', this.id);
+    if (result.changed) this.revision++;
+    this.status = { canUndo: result.canUndo, canRedo: result.canRedo, dirty: result.dirty };
+    return result;
+  }
+
+  async redo() {
+    const result = await json<typeof this.status & { changed: boolean }>('editRedo', this.id);
+    if (result.changed) this.revision++;
+    this.status = { canUndo: result.canUndo, canRedo: result.canRedo, dirty: result.dirty };
+    return result;
+  }
+
+  async snapshot<T extends { canUndo: boolean; canRedo: boolean; dirty: boolean }>(options: object = {}): Promise<T> {
+    const snap = await json<T>('editSnapshot', this.id, JSON.stringify(options));
+    this.status = { canUndo: snap.canUndo, canRedo: snap.canRedo, dirty: snap.dirty };
+    return snap;
+  }
+
+  save(ext: string, dropPackageParts = false) {
+    return call<Uint8Array>('editSave', this.id, ext, dropPackageParts);
+  }
+
+  async markSaved() {
+    await call('editMarkSaved', this.id);
+    this.status = { ...this.status, dirty: false };
+  }
+
+  close() {
+    this.revision++;
+    call('editClose', this.id).catch(() => {});
+  }
+}
+
+export function editorAssistant(kind: 'document' | 'spreadsheet', session: EditSession, ctx: Context,
+  context: () => { selection: AssistantSelection; sheet?: number }, redraw: () => Promise<void>) {
+  return fileAssistant({
+    kind, actions:ctx.assistantActions,
+    start: () => {
+      const target = context();
+      return session.run(async () => ({
+        draft: await call<number>('editFork', session.id), version: session.revision, ...target,
+      }));
+    },
+    commit: (commands, version, signal) => session.run(async () => {
+      signal.throwIfAborted();
+      if (version !== session.revision) throw new Error('ai.stale');
+      if (commands.length) {
+        await session.apply(commands);
+        await redraw();
+      }
+    }),
+  });
+}
+
+/** Undo and Redo toolbar buttons and Edit menu items that follow a session's state. */
+export function historyControls(session: EditSession, undo: () => unknown, redo: () => unknown) {
+  const undoButton = tool('undo', `${t('edit.undo')} (${shortcut('Z')})`, undo);
+  const redoButton = tool('redo', `${t('edit.redo')} (${MAC ? '⇧⌘Z' : 'Ctrl+Y'})`, redo);
+  return {
+    buttons: [undoButton, redoButton],
+    update: () => {
+      undoButton.disabled = !session.status.canUndo;
+      redoButton.disabled = !session.status.canRedo;
+    },
+    items: (): MenuItem[] => [
+      { label: t('edit.undo'), icon: 'undo', shortcut: shortcut('Z'), run: undo, disabled: !session.status.canUndo },
+      { label: t('edit.redo'), icon: 'redo', shortcut: MAC ? '⇧⌘Z' : 'Ctrl+Y', run: redo, disabled: !session.status.canRedo },
+    ],
+  };
+}
+
+/** A toolbar toggle (aria-pressed) that runs its action without stealing the editing focus. */
+export function toggleTool(iconName: string, label: string, action: () => unknown): HTMLButtonElement {
+  const b = tool(iconName, label, action);
+  b.setAttribute('aria-pressed', 'false');
+  b.addEventListener('mousedown', (e) => e.preventDefault());
+  return b;
+}
+
+export const isMod = (e: KeyboardEvent) => (MAC ? e.metaKey : e.ctrlKey) && !e.altKey;

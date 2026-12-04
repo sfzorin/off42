@@ -1,6 +1,6 @@
 import AppKit
 import CryptoKit
-import Kit42
+import Shared
 
 /// Command-line signing workflow:
 ///   PDF42 --batch-sign identity.p12 password OUTDIR FILE-OR-FOLDER… [level=B-B|B-T|B-LT|B-LTA|pkcs7] [tsa | tsa=URL]

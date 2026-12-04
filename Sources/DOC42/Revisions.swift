@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 // MARK: - Reading tracked changes from .docx
 

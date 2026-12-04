@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DocWindowController {
     /// Native command regressions on a disposable document, including the actual text-system Undo/Redo.

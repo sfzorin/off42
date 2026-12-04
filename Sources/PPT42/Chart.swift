@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 // Charts: model, package parts kept for round trips, and the native renderer.
 

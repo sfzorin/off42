@@ -148,8 +148,14 @@ fn expect_text(h: &Harness<'static, Host>, text: &str, state: &str) {
 /// model, `sample` is a document to open, and `parts` are labels that the opened document
 /// window must show in addition to the shared chrome (for example "Sheets" or "Slides").
 pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Option<&Path>, parts: &[&str]) {
-    // Home: top bar, create/open strip, recent list.
+    // Home: top bar, create/open strip, recent list. Apps that start on their own canvas (LBL42's gallery)
+    // reach the home screen through the app mark in the title row.
     let mut h = harness(make(), None, false);
+    if !h.state().home {
+        h.get_by_label(&format!("{} — {}", crate::ui::tr_pub("Home"), crate::ui::tr_pub(h.state().info.title))).click();
+        h.run_steps(3);
+        assert!(h.state().home, "the app mark opens the home screen");
+    }
     if let Some(sample) = sample {
         h.state_mut().recent = vec![sample.to_path_buf()];
         h.run_steps(2);
@@ -169,7 +175,7 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
     h.get_by_label("Main menu").click();
     h.run_steps(3);
     expect(&h, "Apps", "app drawer");
-    for app in ["Documents", "Spreadsheets", "Presentations", "PDF", "Images", "Scans"] {
+    for app in ["Documents", "Spreadsheets", "Presentations", "PDF", "Images", "Scans", "Labels"] {
         expect(&h, app, "app drawer");
     }
     shot(&mut h, &format!("{prefix}-03-drawer"));

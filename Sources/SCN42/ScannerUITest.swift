@@ -1,10 +1,13 @@
 import AppKit
-import Kit42
+import Shared
 
 extension ScanWindowController {
     @MainActor func auditScanner(folder: URL) async -> Bool {
         var count = 0, failures = 0
         func check(_ value: Bool, _ name: String) { count += 1; if !value { failures += 1 }; print(value ? "PASS" : "FAIL", "SCN42 scanner:", name); fflush(stdout) }
+        // Source choices made below are persisted; later audit runs must start from the user's saved settings.
+        let storedSettings = Store.settings
+        defer { Store.settings = storedSettings }
         guard let window, let image = Bitmap(width: 160, height: 240, channels: 1, fill: 150).cgImage() else { return false }
         var plain = ScanSettings(); plain.autoCrop = false; plain.deskew = false; plain.autoRotate = false; plain.enhancement = .none; plain.resolution = 100
         let device = AuditScanner(); choose(device); settingsPanel.apply(plain)
@@ -60,8 +63,8 @@ extension ScanWindowController {
         check(overviewResult == true && overview === image && preview.canvas.editsAreas, "successful Overview displays editable scanner glass")
 
         func pickSource(_ index: Int) {
-            sourcePicker.selectItem(at: index)
-            if let action = sourcePicker.action { _ = sourcePicker.sendAction(action, to: sourcePicker.target) }
+            settingsPanel.source.selectedSegment = index
+            if let action = settingsPanel.source.action { _ = settingsPanel.source.sendAction(action, to: settingsPanel.source.target) }
         }
         runOverview { overviewResult = $0 }
         pickSource(1)

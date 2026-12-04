@@ -1,5 +1,5 @@
 import Foundation
-import Kit42
+import Shared
 
 /// Every function the formula engine (`Calculator.call`) implements, with category, argument
 /// signature and a one-line description (localized through `L`). Used by the function wizard,

@@ -1,7 +1,7 @@
 # Product marks used by the Windows apps
 
 `marks.json` and the 97 artworks are the same catalogue the macOS apps ship in
-`Sources/Kit42/Resources/Technical/` (imported from the Lably project with
+`Sources/Shared/Resources/Technical/` (imported from the Lably project with
 `scripts/import-lably-marks/`; copy both together when it changes). Ids are file
 names, so recipes made on either platform resolve to the same mark; the 14 symbol
 ids shipped earlier are unchanged and byte-identical.

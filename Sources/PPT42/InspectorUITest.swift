@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 extension DeckWindowController {
     /// Native inspector controls, with model, rendered-pixel and saved-file checks.

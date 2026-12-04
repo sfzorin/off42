@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Data and Tools menu dialogs (Sort…, Standard/Advanced Filter…, Subtotals…, Remove Duplicates…, Text to Columns…,
 /// Fill › Series…, Goal Seek…, Solver…, Statistics). Each dialog collects its settings and calls an `apply…`

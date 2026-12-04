@@ -19,7 +19,7 @@ def export(source, output):
     source = source.resolve()
     output.mkdir(parents=True, exist_ok=True)
     catalogs = {language: {} for language in LANGUAGES}
-    shared = source / "Kit42"
+    shared = source / "Shared"
     for language in LANGUAGES:
         path = shared / "Resources" / "Translations" / (language + ".json")
         if language not in ("ru", "tr"):

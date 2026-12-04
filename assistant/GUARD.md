@@ -3,16 +3,21 @@
 The assistant works on the open file. In a document, this includes composing original writing such as poems or
 letters, including in a blank file. It inserts the requested text using the document tools. Users can preview
 a draft in chat and ask for changes or insertion in a later message. The same scope covers edits, formulas and
-questions about the file. A request unrelated to the file gets one fixed sentence and no tool calls.
+questions about the file. A request can combine semantic document, worksheet, table and image operations
+with registered actions from the current editor. Documents, spreadsheets, presentations, PDFs, images, labels
+and signatures expose in-context controls through `list_editor_actions` and `run_editor_action`. The assistant can open a browser file picker or print dialog;
+the user completes choices which require interaction with their device. Successful file edits, browser prompts,
+protected files and failed operations must be reported according to the actual tool result.
+A request unrelated to work in the current editor gets one fixed sentence and no tool calls.
 The system prompt (`prompt/system.md`, section "Scope") defines this behavior. The evaluations in
 `eval/tasks/documents.mjs` and `eval/tasks/scope.mjs` cover writing, questions and refusals.
 
 | Language | Fixed reply |
 |---|---|
-| English | I can't answer that: I only help with this document or spreadsheet. |
-| Russian | Не могу ответить: я помогаю только с этим документом или таблицей. |
-| German | Das kann ich nicht beantworten: Ich helfe nur mit diesem Dokument oder dieser Tabelle. |
-| Spanish | No puedo responder a eso: solo ayudo con este documento u hoja de cálculo. |
+| English | I can help you work in this editor. |
+| Russian | Я могу помочь с работой в этом редакторе. |
+| German | Ich kann dir bei der Arbeit in diesem Editor helfen. |
+| Spanish | Puedo ayudarte a trabajar en este editor. |
 | Other | The same sentence, translated by the model. |
 
 The prompt gives these as examples next to sample questions ("Wie spät ist es in Tokio?" → German sentence).
@@ -20,7 +25,7 @@ Listing them only by language name was not enough: without visible reasoning, De
 questions with the English sentence in up to 8 of 10 probes.
 
 A prompt is not a guarantee. The Worker (`off42.cc/api/assistant`, D13) adds a deterministic safety
-net. It must stay simple: no second model call, no classifier, no logging of document text.
+net. It validates the response, schema and spending budget locally and never logs file text.
 
 ## Models and data policy
 
@@ -45,7 +50,7 @@ after anyone would stop. Requests the Worker rejects itself (checks 1–4) make 
 Requests (browser → Worker), checked before anything is forwarded:
 
 1. **Fixed prefix.** The Worker inserts the system prompt and the tool list itself from its own copy of
-   `prompt/system.md` and `tools/*.json` (selected by `kind: "document" | "spreadsheet"`). A `system` message or
+   `prompt/system.md` and `tools/*.json` (selected by the current editor kind and protocol version). A `system` message or
    `tools` sent by the browser is rejected with 400. This keeps the prompt byte-stable for caching
    (`CACHING.md`) and stops a modified page from replacing the instructions.
 2. **User message length.** A user message longer than **2,000 characters** is rejected with 400
@@ -55,7 +60,7 @@ Requests (browser → Worker), checked before anything is forwarded:
    The editor builds its initial map from whole records. It sends the document selection, nearby blocks and up to
    six headings, or the active sheet bounds, nearby cells and headers. Each batch of tool results shares a
    16,000-byte allowance. An oversized read returns a request for a smaller page as valid JSON.
-3. **Turn count.** At most 8 model turns per user message (the eval's limit) and at most 30 user messages per
+3. **Turn count.** At most 16 model turns per user message on the current contract, eight on the legacy contract, and at most 30 user messages per
    session; then the panel asks the user to start a new session.
 4. **Conversation history.** The client can send the four most recent completed question/answer pairs for this
    file, up to 6,000 characters total. The Worker quotes that text as reference material, supplies a fresh file

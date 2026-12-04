@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Master view: the master and each slide layout are edited in turn (placeholders' position, size and text styles),
 /// layouts can be added, duplicated, renamed and deleted, and get placeholders.

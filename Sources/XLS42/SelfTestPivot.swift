@@ -1,5 +1,5 @@
 import AppKit
-import Kit42
+import Shared
 
 /// Self-test of pivot tables saved in files (.xlsx pivot parts, .ods data pilot) and of refresh after reopening.
 extension SelfTest {

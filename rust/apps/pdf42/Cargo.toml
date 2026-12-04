@@ -2,6 +2,8 @@
 name = "pdf42"
 version = "0.1.0"
 edition = "2021"
+build = "../../scripts/windows-icon-build.rs"
+
 [dependencies]
 doc42-core = { path = "../../crates/doc42-core" }
 suite42-pdf-raster = { path = "../../crates/suite42-pdf-raster" }
