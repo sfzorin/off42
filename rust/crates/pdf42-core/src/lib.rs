@@ -394,13 +394,22 @@ fn flatten_pages(doc: &mut Document, root: ObjectId, pages: &[ObjectId]) -> Resu
     node.set("Count", pages.len() as i64);
     Ok(())
 }
-fn referenced_page_objects(doc: &Document, page: ObjectId) -> Result<HashSet<ObjectId>, String> {
+/// What a page draws: its content streams and the XObjects, patterns and shadings of its own resources, with
+/// everything they reference. Raster redaction must remove all of these from the saved file; fonts, colour spaces and
+/// graphics states may stay when other pages use them (they carry no page text).
+fn page_content_objects(doc: &Document, page: ObjectId) -> Result<HashSet<ObjectId>, String> {
     let node = doc.get_dictionary(page).map_err(|e| e.to_string())?;
-    let mut pending: Vec<Object> = node
-        .iter()
-        .filter(|(k, _)| k.as_slice() != b"Parent")
-        .map(|(_, v)| v.clone())
-        .collect();
+    let mut pending: Vec<Object> = node.get(b"Contents").ok().cloned().into_iter().collect();
+    if let Ok(resources) = node.get(b"Resources") {
+        let resources = doc.dereference(resources).map_err(|e| e.to_string())?.1;
+        if let Ok(resources) = resources.as_dict() {
+            for key in [b"XObject".as_slice(), b"Pattern", b"Shading"] {
+                if let Ok(value) = resources.get(key) {
+                    pending.push(value.clone());
+                }
+            }
+        }
+    }
     let mut ids = HashSet::new();
     let mut count = 0;
     while let Some(value) = pending.pop() {
@@ -2835,7 +2844,8 @@ impl PdfDocument {
         rgba: &[u8],
         rect: [u32; 4],
     ) -> Result<(), String> {
-        self.ensure_reorder_safe()?;
+        // The page keeps its object, so bookmarks, links, labels and forms on other pages still point at it.
+        self.ensure_unsigned_edit()?;
         let page = *self
             .history
             .current()
@@ -3083,6 +3093,10 @@ impl PdfDocument {
     }
     pub fn can_reorder(&self) -> bool {
         self.ensure_position_safe().is_ok()
+    }
+    /// Whether a page can be redacted (rebuilt as an image): any editable, unsigned file.
+    pub fn can_redact(&self) -> bool {
+        self.ensure_unsigned_edit().is_ok()
     }
     /// Whether page-tree restructuring is supported, excluding selection boundaries.
     pub fn can_restructure(&self) -> bool {
@@ -3663,8 +3677,16 @@ impl PdfDocument {
                 .set("Rotate", rotation);
         }
         let mut redacted_objects = HashSet::new();
+        if !state.raster_pages.is_empty() {
+            // The tag tree can hold the redacted words (ActualText, Alt) and keep the old content streams alive
+            // (marked-content references), so a redacted file has no tags.
+            let catalog = doc.trailer.get(b"Root").and_then(|r| r.as_reference()).map_err(|e| e.to_string())?;
+            let catalog = doc.get_dictionary_mut(catalog).map_err(|e| e.to_string())?;
+            catalog.remove(b"StructTreeRoot");
+            catalog.remove(b"MarkInfo");
+        }
         for (&id, raster) in &state.raster_pages {
-            redacted_objects.extend(referenced_page_objects(&doc, id)?);
+            redacted_objects.extend(page_content_objects(&doc, id)?);
             let image = doc.add_object(lopdf::Stream::new(lopdf::dictionary!{"Type"=>"XObject", "Subtype"=>"Image", "Width"=>raster.width as i64, "Height"=>raster.height as i64, "ColorSpace"=>"DeviceRGB", "BitsPerComponent"=>8}, raster.rgb.clone()));
             let content = doc.add_object(lopdf::Stream::new(
                 lopdf::dictionary! {},
@@ -4392,7 +4414,7 @@ impl PdfDocument {
             .any(|id| doc.objects.contains_key(id))
         {
             return Err(
-                "Redaction refused: original page objects are shared or still referenced elsewhere"
+                "Redaction refused: the page's original content is also drawn on another page or still referenced elsewhere"
                     .into(),
             );
         }
@@ -4844,6 +4866,66 @@ mod tests {
         assert!(!q.is_dirty());
         assert!(!q.can_undo());
         assert!(!q.can_redo());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    /// Regression (web PDF, 2026-12-04): redaction refused ordinary multi-page PDFs — pages sharing a font, files with
+    /// bookmarks, a form on another page or a tag tree. It now redacts them; the page's own content is gone, the shared
+    /// font and the other pages stay, bookmarks still open the page, and the tags (which held the words) are dropped.
+    #[test]
+    fn raster_redaction_works_on_ordinary_multi_page_files() {
+        let dir = std::env::temp_dir().join(format!("pdf42-redact-multi-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("in.pdf");
+        let output = dir.join("out.pdf");
+        let mut d = Document::with_version("1.7");
+        let root = d.new_object_id();
+        let font = d.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica"});
+        let logo = d.add_object(lopdf::Stream::new(dictionary! {"Type"=>"XObject","Subtype"=>"Form","BBox"=>vec![0.into(),0.into(),10.into(),10.into()]}, b"0 0 10 10 re f".to_vec()));
+        let secret_form = d.add_object(lopdf::Stream::new(dictionary! {"Type"=>"XObject","Subtype"=>"Form","BBox"=>vec![0.into(),0.into(),10.into(),10.into()]}, b"BT (SECRET-FORM) Tj ET".to_vec()));
+        let mut kids = vec![];
+        let mut pages = vec![];
+        for i in 0..3 {
+            let text = if i == 0 { "BT /F1 12 Tf 10 10 Td (SECRET-PAGE) Tj ET /Fx Do".to_string() } else { format!("BT /F1 12 Tf 10 10 Td (Page {i}) Tj ET /Logo Do") };
+            let content = d.add_object(lopdf::Stream::new(dictionary! {}, text.into_bytes()));
+            let xobjects = if i == 0 { dictionary! {"Fx"=>secret_form} } else { dictionary! {"Logo"=>logo} };
+            let page = d.add_object(dictionary! {"Type"=>"Page","Parent"=>root,"MediaBox"=>vec![0.into(),0.into(),200.into(),300.into()],
+                "Resources"=>dictionary!{"Font"=>dictionary!{"F1"=>font},"XObject"=>xobjects},"Contents"=>content,"StructParents"=>i as i64});
+            kids.push(Object::Reference(page));
+            pages.push(page);
+        }
+        d.objects.insert(root, Object::Dictionary(dictionary! {"Type"=>"Pages","Count"=>3,"Kids"=>kids}));
+        // A bookmark to the redacted page, a text field on page 2, and a tag tree with the secret as ActualText.
+        let outlines = d.new_object_id();
+        let item = d.add_object(dictionary! {"Title"=>lopdf::text_string("Intro"),"Parent"=>outlines,"Dest"=>vec![Object::Reference(pages[0]),"Fit".into()]});
+        d.objects.insert(outlines, Object::Dictionary(dictionary! {"Type"=>"Outlines","First"=>item,"Last"=>item,"Count"=>1}));
+        let field = d.add_object(dictionary! {"FT"=>"Tx","T"=>lopdf::text_string("Name"),"Type"=>"Annot","Subtype"=>"Widget","P"=>pages[1],"Rect"=>vec![10.into(),10.into(),90.into(),30.into()]});
+        d.get_dictionary_mut(pages[1]).unwrap().set("Annots", vec![Object::Reference(field)]);
+        let element = d.add_object(dictionary! {"Type"=>"StructElem","S"=>"P","Pg"=>pages[0],"ActualText"=>lopdf::text_string("SECRET-TAG"),"K"=>0});
+        let tags = d.add_object(dictionary! {"Type"=>"StructTreeRoot","K"=>element});
+        let catalog = d.add_object(dictionary! {"Type"=>"Catalog","Pages"=>root,"Outlines"=>outlines,"AcroForm"=>dictionary!{"Fields"=>vec![Object::Reference(field)]},
+            "StructTreeRoot"=>tags,"MarkInfo"=>dictionary!{"Marked"=>true}});
+        d.trailer.set("Root", catalog);
+        d.save(&input).unwrap();
+
+        let mut p = PdfDocument::open(&input).unwrap();
+        let pixels = vec![255; 10 * 10 * 4];
+        p.redact_raster(0, 10, 10, &pixels, [2, 2, 5, 5]).unwrap();
+        let (bytes, _) = p.save_snapshot().unwrap();
+        for secret in [b"SECRET-PAGE".as_slice(), b"SECRET-FORM", b"SECRET-TAG"] {
+            assert!(!bytes.windows(secret.len()).any(|w| w == secret), "{}", String::from_utf8_lossy(secret));
+        }
+        fs::write(&output, &bytes).unwrap();
+        let out = Document::load(&output).unwrap();
+        assert!(out.objects.contains_key(&font), "the font of the other pages stays");
+        assert!(out.objects.contains_key(&logo), "the other pages' XObject stays");
+        let catalog = out.catalog().unwrap();
+        assert!(catalog.get(b"StructTreeRoot").is_err() && catalog.get(b"MarkInfo").is_err());
+        let first = *out.get_pages().get(&1).unwrap();
+        let dest = out.get_dictionary(item).unwrap().get(b"Dest").unwrap().as_array().unwrap()[0].as_reference().unwrap();
+        assert_eq!(dest, first, "the bookmark still opens the redacted page");
+        assert!(out.catalog().unwrap().get(b"AcroForm").is_ok());
+        let reopened = PdfDocument::open(&output).unwrap();
+        assert_eq!(reopened.history.current().pages.len(), 3);
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

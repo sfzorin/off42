@@ -1053,6 +1053,20 @@ try {
   };
   const pageShapes = () => page.locator('#pdf .pdf-page').evaluateAll(ps => ps.map(p => p.offsetWidth > p.offsetHeight ? 'wide' : 'tall'));
   const latin = (bytes) => bytes.toString('latin1');
+  /** A two-page PDF whose pages draw one shared content stream (built here, so its offsets are exact). */
+  const twoPagesOneContent = () => {
+    const stream = 'BT /F1 18 Tf 20 100 Td (DRAWN-TWICE) Tj ET';
+    const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>',
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+    let out = '%PDF-1.4\n';
+    const offsets = objects.map((body, i) => { const at = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return at; });
+    const xref = out.length;
+    out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+    out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return Buffer.from(out, 'latin1');
+  };
   const subtypes = (bytes, name) => (latin(bytes).match(new RegExp(`/Subtype\\s*/${name}\\b`, 'g')) ?? []).length;
 
   await step('PDF: all pages in a column with thumbnails, go to page, zoom, search highlights and the document inspector', async () => {
@@ -1226,15 +1240,33 @@ try {
     });
   });
 
-  await step('PDF: redaction is refused with a reason where the core cannot do it, asks first, and removes the text; Protect with password reopens only with the password', async () => {
+  await step('PDF: redaction works on ordinary multi-page files (bookmarks, forms, shared fonts), is refused where the page content is drawn twice, asks first, and removes the text; Protect with password reopens only with the password', async () => {
+    const search = async (text, found) => {
+      await page.fill('#pdf .pdf-search', text);
+      await page.press('#pdf .pdf-search', 'Enter');
+      if (found) await page.waitForSelector('#pdf .pdf-hit.current');
+      else await page.waitForFunction(() => document.querySelector('#pdf .pdf-search-count')?.textContent === 'No matches');
+      await page.press('#pdf .pdf-search', 'Escape');
+    };
+    // Bookmarks and form fields (regression: the tool used to refuse such files): page 1 is redacted, the other pages,
+    // their text, the form and the bookmarks stay.
     await open('pdf', 'multi-page.pdf');
     await opened('pdf', 'multi-page.pdf');
     await pdfPages(5);
-    // Bookmarks and form fields: the page cannot be rebuilt as an image, and the tool says so instead of starting.
     await menu('pdf', ['Tools', 'Redact area']);
-    await page.waitForSelector('#snackbar:has-text("Redaction is not available for this PDF")');
-    assert.equal(await page.getAttribute('#pdf .toolbar button[data-tool="select"]', 'aria-pressed'), 'true');
-    // A page whose fonts are shared with other pages: the core refuses and nothing changes.
+    await pdfDrag(0, [0.05, 0.02], [0.95, 0.3]);
+    await page.waitForSelector('#confirm[open]');
+    await page.click('#confirm-ok');
+    await page.waitForSelector('#snackbar:has-text("Area redacted")');
+    const multi = await downloadBytes(() => page.click('#pdf .download-pill'));
+    await open('pdf', 'multi-redacted.pdf', multi.bytes);
+    await opened('pdf', 'multi-redacted.pdf');
+    await pdfPages(5);
+    await search('of page 1.', false);
+    await search('of page 3.', true);
+    await page.waitForFunction(() => document.querySelectorAll('#pdf .pdf-bookmarks li').length === 5);
+    assert.match(latin(multi.bytes), /\/AcroForm\b/);
+    // A page whose font is shared with the other pages (regression: refused before): its text goes, the others stay.
     await open('pdf', 'page-export.pdf', readFileSync(join(root, '../rust/apps/pdf42/fixtures/page-export.pdf')));
     await opened('pdf', 'page-export.pdf');
     await pdfPages(3);
@@ -1242,8 +1274,24 @@ try {
     await pdfDrag(0, [0.05, 0.02], [0.95, 0.3]);
     await page.waitForSelector('#confirm[open]');
     await page.click('#confirm-ok');
-    await page.waitForSelector('#snackbar:has-text("cannot be redacted without leaving the hidden content")');
-    assert.equal(await page.locator('#pdf .menubar-item:text-is("Edit")').count(), 1);
+    await page.waitForSelector('#snackbar:has-text("Area redacted")');
+    const shared = await downloadBytes(() => page.click('#pdf .download-pill'));
+    await open('pdf', 'shared-redacted.pdf', shared.bytes);
+    await opened('pdf', 'shared-redacted.pdf');
+    await pdfPages(3);
+    await search('PAGE-ONE', false);
+    await search('PAGE-TWO', true);
+    // Two pages drawing the same content stream: redacting one would leave the words in the file, so the core refuses
+    // and nothing changes.
+    await open('pdf', 'drawn-twice.pdf', twoPagesOneContent());
+    await opened('pdf', 'drawn-twice.pdf');
+    await pdfPages(2);
+    await menu('pdf', ['Tools', 'Redact area']);
+    await pdfDrag(0, [0.05, 0.02], [0.95, 0.3]);
+    await page.waitForSelector('#confirm[open]');
+    await page.click('#confirm-ok');
+    await page.waitForSelector('#snackbar:has-text("also drawn on another page")');
+    assert.equal(await page.getAttribute('#pdf .toolbar button[aria-label^="Undo"]', 'disabled'), '', 'nothing changed');
     // A self-contained page: cancel first (the text stays searchable), then confirm.
     await open('pdf', 'redact-one-page.pdf');
     await opened('pdf', 'redact-one-page.pdf');

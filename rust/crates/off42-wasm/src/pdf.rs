@@ -119,7 +119,7 @@ fn state_json(doc: &PdfDocument) -> Result<Value> {
         "canUndo": doc.can_undo(), "canRedo": doc.can_redo(), "dirty": doc.is_dirty(),
         "editable": doc.allows_changes() && doc.signature_source().is_none(),
         "signed": doc.signature_source().is_some(),
-        "canReorder": doc.can_reorder(), "canRestructure": doc.can_restructure(),
+        "canReorder": doc.can_reorder(), "canRestructure": doc.can_restructure(), "canRedact": doc.can_redact(),
         "protected": doc.was_password_protected(),
         "metadata": metadata,
         "bookmarks": doc.bookmarks().unwrap_or_default(),

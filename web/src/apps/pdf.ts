@@ -23,7 +23,7 @@ type PageInfo = { box: [number, number, number, number]; rotation: number };
 type Widget = { name: string; kind: string; page: number; rect: number[]; value: string; options: string[]; multiline: boolean };
 export type PdfState = {
   pages: PageInfo[]; current: number; canUndo: boolean; canRedo: boolean; dirty: boolean; editable: boolean; signed: boolean;
-  canReorder: boolean; canRestructure: boolean; protected: boolean; metadata: Record<string, string>; bookmarks: string[];
+  canReorder: boolean; canRestructure: boolean; canRedact: boolean; protected: boolean; metadata: Record<string, string>; bookmarks: string[];
   attachments: string[]; formFields: { name: string; kind: string; value: string }[]; widgets: Widget[];
   pageLabels: string[] | null; decorations: { watermark: boolean; pageNumbers: boolean; headerFooter: boolean };
 };
@@ -922,7 +922,7 @@ export async function viewPdf(ctx: Context): Promise<Editor> {
 
   // MARK: Redaction
   const redact = async (i: number, b: Box) => {
-    if (!state.canRestructure) throw new Error(t('pdf.redactUnavailable'));
+    if (!state.canRedact) throw new Error(t('pdf.redactUnavailable'));
     if (annots.get(i)?.length) throw new Error(t('pdf.redactAnnotations'));
     if (!await ask(t('pdf.redactConfirm', { page: i + 1 }), t('pdf.redact'))) return;
     if (!editable()) throw new Error(t('pdf.readOnly'));
@@ -937,7 +937,7 @@ export async function viewPdf(ctx: Context): Promise<Editor> {
           rect: [Math.floor(b.x * k), Math.floor(b.y * k), Math.ceil((b.x + b.w) * k), Math.ceil((b.y + b.h) * k)] }, r.pixels);
       } catch (error) {
         // The core refuses when the page's fonts, images or content are also used elsewhere in the file.
-        throw /shared or still referenced/.test(message(error)) ? new Error(t('pdf.redactShared')) : error;
+        throw /also drawn on another page or still referenced/.test(message(error)) ? new Error(t('pdf.redactShared')) : error;
       }
     });
     notify(t('pdf.redacted'));
@@ -1082,7 +1082,7 @@ export async function viewPdf(ctx: Context): Promise<Editor> {
   const setTool = (id: Tool) => {
     if (id !== 'select' && !['highlight', 'underline', 'strikeout'].includes(id) && !editable()) { notify(state.signed ? t('pdf.signedReadOnly') : t('pdf.readOnly'), 'warn'); id = 'select'; }
     // Redaction rebuilds the page as an image, which the core does only without bookmarks or form fields to remap.
-    if (id === 'redact' && !state.canRestructure) { notify(t('pdf.redactUnavailable'), 'warn'); id = 'select'; }
+    if (id === 'redact' && !state.canRedact) { notify(t('pdf.redactUnavailable'), 'warn'); id = 'select'; }
     activeTool = id;
     for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === id));
     stage.dataset.tool = id;

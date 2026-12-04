@@ -143,7 +143,9 @@ English text appears before another language.
   store and timestamp servers (no CORS) are out of reach of a web page. A signed PDF opens read-only so its signatures
   stay valid. Annotations already in the file can be moved, restyled and deleted but not resized; an arrow is saved as an
   ink line. In-place text editing changes one text object at a time and refuses text inside form XObjects. Redaction turns
-  the page into an image. Any save that adds annotation appearances embeds the core's Noto Sans font in full (about
+  the page into an image and removes the file's accessibility tags (they can hold the hidden words); it works in files
+  with bookmarks, forms and fonts shared between pages, and is refused when the page's content is also drawn on another
+  page or when the page has annotations. Any save that adds annotation appearances embeds the core's Noto Sans font in full (about
   2 MB), the same as the desktop PDF42.
 - The image editor opens and exports PNG, JPEG, BMP, still WebP and single-frame GIF; animated images, TIFF/HEIC/RAW, metadata panels, Live Text, selections (lasso, Instant Alpha) and editable markup objects require the native app. Markup, text and signatures are drawn into the pixels when a gesture or placement is finished (one Undo step each), not kept as movable objects until saving as IMG42 does. Text uses the browser's system font. WebP is written lossless, so the quality choice applies to JPEG only.
 - Documents: one continuous page — no page breaks, headers/footers or footnotes are drawn (they are kept). Pictures,
@@ -226,8 +228,9 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   picture, print of every slide) and PDF (`test/fixtures/sample.pdf` and the five-page `multi-page.pdf`: page column, thumbnails, go to
   page, zoom, search hits, inspector; highlight, rectangle and pen with Undo/Redo; PDF ▸ Sign and Stamp with the
   signature moved; a form value; download and reopen with every annotation and the value; thumbnail menu rotation
-  with Undo/Redo, drag reorder, Insert pages from PDF, watermark and page numbers; redaction cancelled and then
-  confirmed, with the text gone after reopening; Protect with password, a wrong and the right password); one
+  with Undo/Redo, drag reorder, Insert pages from PDF, watermark and page numbers; redaction on the five-page file with bookmarks and a form and on a
+  file with a shared font, refused where two pages draw one content stream, cancelled and then confirmed, with the text
+  gone after reopening; Protect with password, a wrong and the right password); one
   snackbar replacing the previous message; codes, label sheets, marks, signature variants and the stamp editor (through PDF ▸ Sign);
   languages (language path with the catalog held back to show that no English appears, language menu, browser default,
   RTL drawer, bar and menus, localized names from the cores), the dark theme and the phone layout (bar sizes, ⋮
