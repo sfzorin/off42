@@ -134,6 +134,15 @@ extension DocWindowController {
                 check(recipe(reopened.storage) == second, "reopened edit Undo restores saved value")
             }
 
+            // A small table gives the printer-calibration export check below a known text run ("Module B") to locate.
+            let rows = [["Part", "Serial"], ["Module A", "000001"], ["Module B", "000002"]]
+            let model = TableModel(rows: rows.map { row in row.map { TableModel.Cell(content: NSAttributedString(string: $0 + "\n", attributes: Styles.normal.attributes), props: CellProps()) } }, widths: [50, 50])
+            storage.setAttributedString(model.render())
+            editor.paged.layoutAll()
+            editor.selectImage(nil)
+            view.setSelectedRange(NSRange(location: 0, length: 0))
+            undo.removeAllActions()
+
             let imageBefore = NSAttributedString(attributedString: storage)
             editor.beginHeaderEdit(editor.paged.cards[0], header: true)
             if let header = editor.headerEditor {
