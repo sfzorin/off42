@@ -342,8 +342,17 @@ export async function viewPdf(ctx: Context): Promise<Editor> {
   };
 
   const loadAnnotations = async (i: number) => {
-    const list = await json<Annot[]>('pdfAnnotations', handle, i);
-    if (closed || i >= state.pages.length) return;
+    // The editor may close, or an edit may replace the engine handle, while this request is on its way; the old
+    // handle is then closed and its answer (or error) no longer describes the page on screen.
+    const asked = handle;
+    let list: Annot[];
+    try {
+      list = await json<Annot[]>('pdfAnnotations', asked, i);
+    } catch (error) {
+      if (closed || asked !== handle) return;
+      throw error;
+    }
+    if (closed || asked !== handle || i >= state.pages.length) return;
     annots.set(i, list);
     const p = pageInfo(i);
     views[i]?.layer.setItems(list.map((a) => ({ id: a.id, ...rectToBox(p, a.rect), keepRatio: a.image, label: annotationName(a) })));
