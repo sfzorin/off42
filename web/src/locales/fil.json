@@ -4,6 +4,7 @@
   "app.engineFailed": "Hindi masimulan ang OFF42 engine: {error}",
   "app.engine": "OFF42 engine {version} · WebAssembly",
   "app.site": "Tungkol sa OFF42",
+  "app.developer": "Binuo ni Sergey Zorin",
   "tab.marks": "Mga lagda at stamp",
   "common.downloadPng": "I-download ang PNG",
   "common.newImpression": "Bagong tatak",

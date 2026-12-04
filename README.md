@@ -57,3 +57,7 @@ with a pack installed in `%LOCALAPPDATA%\off42\fonts` (or `OFF42_FONTS_DIR`) but
 The desktop apps are DOC42 for documents, XLS42 for spreadsheets, PPT42 for slides, PDF42 for PDFs, IMG42 for images and SCN42 for scanning and OCR.
 
 [macOS app and format guide](docs/macos.md) · [Mac build instructions](docs/macos.md#build-and-install-on-macos) · [Regression checks](docs/macos.md#regression-checks) · [Windows guide](rust/README.md#implemented-scope-and-limits) · [MIT license](LICENSE)
+
+## Developer and support
+
+OFF42 is Sergey Zorin’s personal project. For questions about the app, email [s.f.zorin@gmail.com](mailto:s.f.zorin@gmail.com). You can also find [Sergey Zorin on LinkedIn](https://www.linkedin.com/in/sfzorin/).

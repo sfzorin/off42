@@ -4,6 +4,7 @@
   "app.engineFailed": "Не удалось запустить движок OFF42: {error}",
   "app.engine": "Движок OFF42 {version} · WebAssembly",
   "app.site": "Об OFF42",
+  "app.developer": "Разработчик — Сергей Зорин",
   "tab.marks": "Подписи и печати",
   "common.downloadPng": "Скачать PNG",
   "common.newImpression": "Новый оттиск",

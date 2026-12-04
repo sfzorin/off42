@@ -4,6 +4,7 @@
   "app.engineFailed": "OFF42 엔진을 시작할 수 없습니다: {error}",
   "app.engine": "OFF42 엔진 {version} · WebAssembly",
   "app.site": "OFF42 소개",
+  "app.developer": "개발자: Sergey Zorin",
   "tab.marks": "서명과 도장",
   "common.downloadPng": "PNG 다운로드",
   "common.newImpression": "다시 찍기",

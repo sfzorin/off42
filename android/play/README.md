@@ -10,7 +10,8 @@ automatically.
 | Phone and 10-inch tablet screenshots | CI artifacts `android-screenshots-phone` and `android-screenshots-tablet` of the Android workflow (`phone-*.png`, `tablet-*.png`, light theme 1–7 and dark theme 8), taken by the instrumented tests on a Pixel 6 and a Pixel Tablet emulator, API 34 |
 | Privacy policy | https://off42.cc/en/privacy/ (also in the other 19 language paths, for example https://off42.cc/ru/privacy/) |
 | Support page | https://off42.cc/en/support/ |
-| Contact email | tr.zorin@gmail.com |
+| Developer | Sergey Zorin |
+| Contact email | [s.f.zorin@gmail.com](mailto:s.f.zorin@gmail.com) |
 | Category | Productivity (suggested) |
 
 Locales use Play's codes: `en-US`, `ar`, `de-DE`, `es-ES`, `fil`, `fr-FR`, `hu-HU`, `id`, `it-IT`, `ja-JP`, `ko-KR`,

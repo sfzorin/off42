@@ -11,7 +11,8 @@ uploaded automatically. The Mac apps' store variants are described in [../README
 | Support URL | https://off42.cc/en/support/ |
 | Marketing URL | https://off42.cc/ |
 | Privacy Policy URL | https://off42.cc/en/privacy/ |
-| Contact (App Review) | tr.zorin@gmail.com |
+| Developer and App Review contact | Sergey Zorin · [s.f.zorin@gmail.com](mailto:s.f.zorin@gmail.com) |
+| Version copyright | 2026 Sergey Zorin |
 | Category | Productivity (primary); Business (secondary, optional) |
 | Price | Free, no in-app purchases |
 

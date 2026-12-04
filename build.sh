@@ -76,6 +76,7 @@ make_appex() {
   local HOST_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "Resources/$HOST/Info.plist")
   local VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "Resources/$HOST/Info.plist")
   local BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "Resources/$HOST/Info.plist")
+  local COPYRIGHT=$(/usr/libexec/PlistBuddy -c "Print :NSHumanReadableCopyright" "Resources/$HOST/Info.plist")
   local TYPES=""
   for t in ${=QL_TYPES[$HOST]}; do TYPES+="<string>$t</string>"; done
   # Keep the extension's declared languages identical to its host app.
@@ -101,7 +102,7 @@ make_appex() {
 	<key>CFBundleVersion</key><string>$BUILD</string>
 	<key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
-	<key>NSHumanReadableCopyright</key><string>© 2026 sfzorin</string>
+	<key>NSHumanReadableCopyright</key><string>$COPYRIGHT</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>
@@ -126,6 +127,10 @@ for APP_NAME in $APPS; do
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
   cp "$PRODUCTS/$APP_NAME" "$APP/Contents/MacOS/"
   cp "$RES/Info.plist" "$APP/Contents/"
+  case "$APP_NAME" in
+    PDF42|DOC42|XLS42|PPT42|IMG42|SCN42)
+      cp -R Resources/DesktopAbout/. "$APP/Contents/Resources/" ;;
+  esac
   cp "$RES/AppIcon.icns" "$APP/Contents/Resources/"
   cp -R "$PRODUCTS/Suite42_Shared.bundle" "$APP/Contents/Resources/"
   [[ -d $PRODUCTS/Suite42_$APP_NAME.bundle ]] && cp -R "$PRODUCTS/Suite42_$APP_NAME.bundle" "$APP/Contents/Resources/"

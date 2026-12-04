@@ -1,5 +1,8 @@
 package cc.off42.office.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Article
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -84,8 +89,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -194,6 +205,38 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
     val width = windowSize.widthSizeClass
     val snackbar = remember { SnackbarHostState() }
     val toolState = rememberSaveableStateHolder()
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    if (showAbout) {
+        val context = LocalContext.current
+        val email = "s.f.zorin@gmail.com"
+        val mailLink = LinkAnnotation.Url("mailto:$email", TextLinkStyles(
+            style = SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
+        )) {
+            try {
+                context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", email, null)))
+            } catch (_: ActivityNotFoundException) {
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(email, email))
+                if (android.os.Build.VERSION.SDK_INT < 33) {
+                    android.widget.Toast.makeText(context, R.string.text_copied, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showAbout = false },
+            title = { Text(stringResource(R.string.about_off42)) },
+            text = {
+                SelectionContainer {
+                    Column {
+                        Text(stringResource(R.string.developer_credit))
+                        Text(buildAnnotatedString { withLink(mailLink) { append(email) } })
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAbout = false }) { Text(stringResource(R.string.close)) }
+            },
+        )
+    }
 
     // Saving: the picker is launched once per pending output, also across rotation.
     val saver = rememberLauncherForActivityResult(CreateDocument()) { viewModel.writePending(it) }
@@ -287,6 +330,9 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
                                     onClick = { expanded = false; viewModel.show(section) },
                                     modifier = Modifier.testTag("nav-${section.name}"))
                             }
+                            DropdownMenuItem(text = { Text(stringResource(R.string.about_off42)) },
+                                leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                                onClick = { expanded = false; showAbout = true })
                         }
                     }
                 }
@@ -305,6 +351,9 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
                             label = { Text(stringResource(section.shortTitle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier.testTag("nav-${section.name}"),
                         )
+                    }
+                    IconButton(onClick = { showAbout = true }) {
+                        Icon(Icons.Outlined.Info, contentDescription = stringResource(R.string.about_off42))
                     }
                 }
                 content(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing))

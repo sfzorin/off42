@@ -4,6 +4,7 @@
   "app.engineFailed": "The OFF42 engine could not start: {error}",
   "app.engine": "OFF42 engine {version} · WebAssembly",
   "app.site": "About OFF42",
+  "app.developer": "Developed by Sergey Zorin",
   "tab.marks": "Signatures & stamps",
   "common.downloadPng": "Download PNG",
   "common.newImpression": "New impression",

@@ -4,6 +4,7 @@
   "app.engineFailed": "Le moteur OFF42 n'a pas pu démarrer : {error}",
   "app.engine": "Moteur OFF42 {version} · WebAssembly",
   "app.site": "À propos d'OFF42",
+  "app.developer": "Développé par Sergey Zorin",
   "tab.marks": "Signatures et tampons",
   "common.downloadPng": "Télécharger en PNG",
   "common.newImpression": "Nouvelle empreinte",

@@ -26,6 +26,10 @@ FOLDERS = {"en": "values", "id": "values-in", "fil": "values-b+fil", "zh-Hans": 
 
 # Android name -> (web key, [(placeholder, type)])
 WEB_STRINGS = {
+    "about_off42": ("app.site", []),
+    "developer_credit": ("app.developer", []),
+    "close": ("files.close", []),
+    "text_copied": ("pdf.copied", []),
     "nav_more": ("bar.more", []),
     "image_rotate": ("images.rotate", []),
     "image_rotate_left": ("images.rotateLeft", []),
