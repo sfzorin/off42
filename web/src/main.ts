@@ -136,7 +136,7 @@ async function start() {
     { id: 'spreadsheets', logo: 'xls', extensions: ['xlsx', 'ods', 'xls', 'csv'], formats: 'XLSX, ODS, XLS, CSV', view: viewSpreadsheet,
       blank: { label: () => t('home.blankSpreadsheet'), menu: () => t('menu.newSpreadsheet'), untitled: () => t('spreadsheets.untitled'), ext: 'xlsx' } },
     { id: 'presentations', logo: 'ppt', extensions: ['pptx', 'odp'], formats: 'PPTX, ODP', view: viewPresentation,
-      blank: { label: () => t('home.blankPresentation'), menu: () => t('home.blankPresentation'), untitled: () => t('presentations.untitled'), ext: 'pptx' } },
+      blank: { label: () => t('home.blankPresentation'), menu: () => t('menu.newPresentation'), untitled: () => t('presentations.untitled'), ext: 'pptx' } },
     { id: 'images', logo: 'img', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif'], formats: 'PNG, JPEG, BMP, WebP, GIF', view: viewImage },
     { id: 'pdf', logo: 'pdf', extensions: ['pdf'], formats: 'PDF', view: viewPdf },
     { id: 'lbl42', logo: 'labels', extensions: ['lbl42'], formats: 'LBL42', view: viewLabel,

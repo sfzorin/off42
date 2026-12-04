@@ -57,7 +57,7 @@ export async function checkDocumentChat(page, { app, ready, shoot }) {
 
   await page.goto(app + 'ru/documents/');
   await ready(page);
-  await page.click('#documents .blank-tile');
+  await page.click('#documents .home-new');
   const button = await checkChatButton(page, 'documents');
   const dialog = page.getByRole('dialog', {name: 'Помощник по файлу'});
   const log = dialog.getByRole('log', {includeHidden: true});
@@ -119,7 +119,7 @@ export async function checkDocumentChat(page, { app, ready, shoot }) {
   await log.getByText(longReply, {exact: true}).waitFor();
   assert.equal(await log.evaluate(node => node.scrollTop), 0, 'a new reply preserves the position of a reader at the top');
   await page.locator('#documents .logo-button').click();
-  await page.click('#documents .blank-tile');
+  await page.click('#documents .home-new');
   await button.click();
   assert.equal(await log.locator('.assistant-message').count(), 0);
   await ask('Новый документ', 'Ответ Новый документ');

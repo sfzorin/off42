@@ -151,19 +151,106 @@ try {
     await page.waitForSelector('#splash', { state: 'detached' });
   });
 
-  await step('Documents home: top bar, open strip with the Blank and Open tiles, empty recent list, privacy line', async () => {
-    await page.waitForSelector('#documents .home .app-title h1:text-is("Documents")');
-    await page.waitForSelector('#documents .strip-head h2:text-is("Open a document")');
-    assert.deepEqual(await page.locator('#documents .tile').evaluateAll((tiles) => tiles.map((t) => t.getAttribute('aria-label'))),
-      ['Blank document', 'Open from device'], 'Blank document first, then Open from device; no other tiles');
-    assert.deepEqual(await page.locator('#documents .tile-label').allTextContents(), ['Blank document', 'Open from device']);
+  await step('Documents start screen: left column (name, line, New document, Open…), New tab with the blank card, empty Recent tab, privacy line', async () => {
+    const side = '#documents .home-side';
+    await page.waitForSelector(`${side} .app-title h1:text-is("Documents")`);
+    assert.equal(await page.textContent(`${side} .home-tagline`), 'Write and edit documents.');
+    assert.deepEqual(await page.locator(`${side} .home-actions button`).evaluateAll((buttons) => buttons.map((b) => b.querySelector('span').textContent)),
+      ['New document', 'Open…'], 'New document (primary), then Open…');
+    assert.match(await page.textContent(`${side} .home-open .home-key`), /^(⌘|Ctrl\+)O$/);
+    // No recent files yet: the New tab is shown, the blank document is its only card and the search is not shown.
+    assert.equal(await page.getAttribute('#documents .home-tab[data-tab="new"]', 'aria-selected'), 'true');
+    assert.deepEqual(await page.locator('#documents .new-pane .new-card').evaluateAll((cards) => cards.map((c) => c.getAttribute('aria-label'))),
+      ['Blank document'], 'the blank document is the only card; no invented templates');
+    assert.ok(await page.locator('#documents .recent-pane').isHidden());
+    assert.ok(await page.locator('#documents .home-search').isHidden(), 'the search belongs to the Recent tab');
+    await page.click('#documents .home-tab[data-tab="recent"]');
     await page.waitForSelector('#documents .recent-empty:text-is("Files you open appear here.")');
+    assert.ok(await page.locator('#documents .home-search').isVisible());
     await page.waitForSelector('#documents .privacy-line');
     assert.equal(await page.locator('.sidebar').count(), 0, 'no permanent sidebar');
-    // The tile opens the file picker.
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#documents .tile.open-tile')]);
+    // Open… opens the file picker.
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#documents .home-open')]);
     assert.equal(chooser.isMultiple(), false);
     await shoot(page, '01-documents-home');
+  });
+
+  await step('start screen in every app: left column (name, New…/Open…, language), New and Recent tabs, Recent when there are recent files; '
+    + 'Images and PDF only open files (Recent under a heading, picture thumbnails)', async () => {
+    const fresh = await newPage();
+    try {
+      // [name, New… button, first card of the New tab]; Images and PDF create nothing in the browser.
+      const apps = {
+        documents: ['Documents', 'New document', 'Blank document', 'notes.docx'],
+        spreadsheets: ['Spreadsheets', 'New spreadsheet', 'Blank spreadsheet', 'budget.xlsx'],
+        presentations: ['Presentations', 'New presentation', 'Blank presentation', 'talk.pptx'],
+        lbl42: ['Labels', 'New label', null, 'jars.lbl42'],
+        images: ['Images', null, null, 'photo.png'],
+        pdf: ['PDF', null, null, 'form.pdf'],
+      };
+      const fd = driver(fresh);
+      await fresh.goto(`${app}en/documents/`);
+      await ready(fresh);
+      for (const [id, [name, newLabel, firstCard]] of Object.entries(apps)) {
+        await fd.go(id);
+        const home = `#${id} .home`;
+        await fresh.waitForSelector(`${home} .home-side .app-title h1:text-is("${name}")`);
+        assert.ok((await fresh.textContent(`${home} .home-tagline`)).length > 10, `${id}: one line about the app`);
+        const side = await fresh.locator(`${home} .home-side`).boundingBox();
+        assert.ok(Math.abs(side.width - 280) <= 1 && side.x === 0, `${id}: the left column ${JSON.stringify(side)}`);
+        const language = await fresh.locator(`${home} .home-side .language-button`).boundingBox();
+        assert.ok(language && language.y > side.y + side.height / 2, `${id}: the language picker at the bottom of the column`);
+        const actions = await fresh.locator(`${home} .home-actions button`).evaluateAll((buttons) => buttons.map((b) =>
+          [b.classList.contains('pill-button') ? 'primary' : 'secondary', b.classList.contains('home-new') ? 'new' : 'open', b.querySelector('span').textContent]));
+        if (newLabel) {
+          assert.deepEqual(actions, [['primary', 'new', newLabel], ['secondary', 'open', 'Open…']], id);
+          assert.deepEqual(await fresh.locator(`${home} [role="tablist"] [role="tab"]`).allTextContents(), ['New', 'Recent'], id);
+          assert.equal(await fresh.getAttribute(`${home} .home-tab[data-tab="new"]`, 'aria-selected'), 'true', `${id}: no recent files, so New`);
+          assert.ok(await fresh.locator(`${home} .new-pane`).isVisible() && await fresh.locator(`${home} .recent-pane`).isHidden(), id);
+        } else {
+          assert.deepEqual(actions, [['primary', 'open', 'Open…']], `${id}: Open… is the primary action`);
+          assert.equal(await fresh.locator(`${home} :is([role="tablist"], .new-pane, .home-new)`).count(), 0, `${id}: no New tab`);
+          assert.equal(await fresh.textContent(`${home} .home-heading`), 'Recent');
+          assert.ok(await fresh.locator(`${home} .recent-pane`).isVisible(), id);
+          await fresh.waitForSelector(`${home} .recent-empty:text-is("Files you open appear here.")`);
+        }
+        if (firstCard) assert.equal(await fresh.getAttribute(`${home} .new-pane .new-card >> nth=0`, 'aria-label'), firstCard, id);
+      }
+      // LBL42: the New tab is the template chooser (Print on, categories, templates), the blank label first.
+      await fd.go('lbl42');
+      await fresh.waitForSelector('#lbl42 .new-pane .lbl-choose .lbl-home-target');
+      assert.equal(await fresh.locator('#lbl42 .new-pane .lbl-cat').count(), 3);
+      await fresh.waitForSelector('#lbl42 .new-pane .lbl-cards .lbl-card');
+      assert.equal(await fresh.getAttribute('#lbl42 .new-pane .lbl-card >> nth=0', 'data-template'), 'blank');
+      // With recent files every app opens on Recent: the search field, then the rows; the tabs switch by click and arrows.
+      await fresh.evaluate((list) => localStorage.setItem('off42.recent', JSON.stringify(list.map(([app, name]) => ({ app, name, size: 1234, at: Date.now() })))),
+        Object.entries(apps).map(([id, spec]) => [id, spec[3]]));
+      for (const [id, [, newLabel, , file]] of Object.entries(apps)) {
+        await fresh.goto(`${app}en/${id}/`);
+        await ready(fresh);
+        const home = `#${id} .home`;
+        assert.ok(await fresh.locator(`${home} .recent-pane`).isVisible(), `${id}: Recent when there are recent files`);
+        assert.ok(await fresh.locator(`${home} .home-search`).isVisible(), id);
+        assert.deepEqual(await fresh.locator(`${home} .recent-row .name`).allTextContents(), [file]);
+        if (!newLabel) continue;
+        assert.equal(await fresh.getAttribute(`${home} .home-tab[data-tab="recent"]`, 'aria-selected'), 'true', id);
+        await fresh.click(`${home} .home-tab[data-tab="new"]`);
+        assert.ok(await fresh.locator(`${home} .new-pane`).isVisible() && await fresh.locator(`${home} .recent-pane`).isHidden(), id);
+        assert.ok(await fresh.locator(`${home} .home-search`).isHidden(), id);
+        await fresh.keyboard.press('ArrowRight');
+        assert.equal(await fresh.getAttribute(`${home} .home-tab[data-tab="recent"]`, 'aria-selected'), 'true', `${id}: arrow keys switch tabs`);
+        assert.equal(await fresh.evaluate(() => document.activeElement.dataset.tab), 'recent');
+      }
+      // Images: pictures opened in this tab are shown as thumbnails; entries from earlier visits keep the app icon.
+      await fd.open('images', 'landscape.jpg');
+      await fd.opened('images', 'landscape.jpg');
+      await fresh.click('#images .logo-button');
+      await fresh.waitForSelector('#images .home:not([hidden]) .recent-list.thumbs');
+      assert.deepEqual(await fresh.locator('#images .recent-row .name').allTextContents(), ['landscape.jpg', 'photo.png']);
+      await fresh.waitForFunction(() => document.querySelector('#images .recent-row .recent-thumb img:not(.app-logo)')?.naturalWidth > 0);
+      assert.equal(await fresh.locator('#images .recent-row:has-text("photo.png") .recent-thumb .app-logo').count(), 1);
+      await shoot(fresh, '04-images-recent');
+    } finally { await fresh.context().close(); }
   });
 
   await step('drawer: opens from ☰, traps focus, closes with Esc and with the scrim, switches apps', async () => {
@@ -487,7 +574,7 @@ try {
 
   await step('Documents: a blank document — typing, Enter, heading, bold, list, Undo/Redo, Edited/Saved, DOCX reopened', async () => {
     await go('documents');
-    await page.click('#documents .tile.blank-tile');
+    await page.click('#documents .home-new');
     await page.waitForSelector('#documents .doc-page[contenteditable="true"]');
     assert.equal(await page.inputValue('#documents .file-name'), 'Untitled document');
     assert.equal(await page.textContent('#documents .format-badge'), '.docx');
@@ -748,7 +835,7 @@ try {
 
   await step('Spreadsheets: AutoFill, functions, colours, alignment, borders, merge, wrap, sizes, freeze, find, filter, rules, chart, sheets; Undo/Redo; XLSX and ODS reopened', async () => {
     await go('spreadsheets');
-    const blank = page.locator('#spreadsheets .home:not([hidden]) button[aria-label="Blank spreadsheet"]');
+    const blank = page.locator('#spreadsheets .home:not([hidden]) .home-new');
     if (await blank.count()) await blank.click();
     else await menu('spreadsheets', ['File', 'New spreadsheet']);
     await page.waitForFunction(() => document.querySelector('#spreadsheets .file-name')?.value === 'Untitled spreadsheet');
@@ -1460,21 +1547,23 @@ try {
     + 'palette and layouts, list import keeping 000742, problems in place, test sheet, calibration, PDF, another sheet, printer file, '
     + '.lbl42 round trip', async () => {
     await go('lbl42');
-    await page.waitForSelector('#lbl42 .topbar .app-title h1:text-is("Labels")');
+    await page.waitForSelector('#lbl42 .home-side .app-title h1:text-is("Labels")');
     await page.evaluate(() => localStorage.removeItem('off42.lbl42.home'));
     const summary = (pattern) => page.waitForFunction((source) => new RegExp(source).test(document.querySelector('#lbl42 .lbl-summary')?.textContent ?? ''),
       pattern.source);
     const view = (n) => page.click(`#lbl42 .lbl-view [role="radio"]:nth-child(${n})`);
-    // The shared home: Blank label and Open tiles, then one chooser: every template drawn by the core on its whole A4 sheet.
-    assert.deepEqual(await page.locator('#lbl42 .home .tile-label').allTextContents(), ['Blank label', 'Open from device']);
-    assert.equal(await page.textContent('#lbl42 .lbl-choose h2'), 'Choose a label template');
+    // The shared start screen: New label and Open… on the left; the New tab is one chooser: every template drawn by the core
+    // on its whole A4 sheet, the blank label first.
+    assert.deepEqual(await page.locator('#lbl42 .home-actions button > span:not(.home-key)').allTextContents(), ['New label', 'Open…']);
+    assert.equal(await page.getAttribute('#lbl42 .home-tab[data-tab="new"]', 'aria-selected'), 'true');
+    assert.equal(await page.textContent('#lbl42 .new-pane .lbl-choose h2'), 'Choose a label template');
     assert.equal(await page.getAttribute('#lbl42 .lbl-home-target [role="radio"]:nth-child(1)', 'aria-checked'), 'true');
     await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-choose .lbl-card :is(.lbl-thumb, .lbl-sample) img').length === 15, null, { timeout: 30_000 });
     const shelf = async (name) => {
       await page.click(`#lbl42 .lbl-cat[data-shelf="${name}"]`);
       return page.locator('#lbl42 .lbl-choose .lbl-card').evaluateAll((cards) => cards.map((c) => c.dataset.template));
     };
-    assert.deepEqual(await shelf('home'), ['jars', 'moving', 'addresses', 'names', 'wifi', 'prices', 'blank']);
+    assert.deepEqual(await shelf('home'), ['blank', 'jars', 'moving', 'addresses', 'names', 'wifi', 'prices']);
     assert.deepEqual(await shelf('pro'), ['stock-items', 'location', 'component', 'reel', 'asset', 'cable-flag', 'serials', 'gs1']);
     assert.equal(await page.textContent('#lbl42 .lbl-cat[data-shelf="pro"]'), 'Warehouse and production');
     await shelf('all');
@@ -1707,6 +1796,9 @@ try {
     const fetched = [];
     const listen = (response) => { if (response.url().includes('/fonts/scripts/')) fetched.push([response.url().split('/').pop(), response.status()]); };
     page.on('response', listen);
+    // The label opened before is in the recent files, so the start screen shows Recent; the templates are under New.
+    assert.equal(await page.getAttribute('#lbl42 .home-tab[data-tab="recent"]', 'aria-selected'), 'true');
+    await page.click('#lbl42 .home-tab[data-tab="new"]');
     await page.click('#lbl42 .lbl-home-target [role="radio"]:nth-child(1)');
     await page.click('#lbl42 .lbl-card[data-template="names"]');
     await page.waitForSelector('#lbl42 .lbl-canvas.big .lbl-art-image');
@@ -1829,7 +1921,7 @@ try {
       return route.fulfill({json:reply});
     });
     await page.route('**/app/challenge/?*',route=>route.fulfill({contentType:'text/html',body:'<script>parent.postMessage({off42Challenge:"fixture-token"},location.origin)</script>'}));
-    await page.click('#spreadsheets .blank-tile');
+    await page.click('#spreadsheets .home-new');
     await checkChatButton(page, 'spreadsheets');
     await page.getByRole('button',{name:'File assistant',exact:true}).click();
     assert.equal(apiCalls,0,'no assistant requests before consent');
@@ -1868,7 +1960,7 @@ try {
       async function openEditor(tab, kind) {
         await tab.goto(app+'en/'+kind+'/');
         await ready(tab);
-        await tab.click('#'+kind+' .blank-tile');
+        await tab.click('#'+kind+' .home-new');
         await tab.getByRole('button',{name:'File assistant',exact:true}).click();
       }
       async function submit(tab) {
@@ -1894,7 +1986,7 @@ try {
   await step('direct presentation entry: author two slides, download and reopen the PPTX', async () => {
     await page.goto(app+'ru/presentations/');
     await ready(page);
-    await page.click('#presentations .blank-tile');
+    await page.click('#presentations .home-new');
     await page.waitForSelector('#presentations .slide-svg-host .slide-prompt');
     const type = async (text) => {
       const box = await page.locator('#presentations .slide-svg-host g[data-object]:has(.slide-prompt)').first().getAttribute('data-object');
@@ -1973,7 +2065,8 @@ try {
     await page.unrouteAll();
     assert.equal(await page.getAttribute('html', 'lang'), 'de');
     await page.waitForSelector('#pdf .menu-button');
-    assert.notEqual(await page.textContent('#pdf .strip-head h2'), 'Open a PDF');
+    assert.notEqual(await page.textContent('#pdf .home-tagline'), 'Annotate, sign and fill in PDFs.');
+    assert.notEqual(await page.textContent('#pdf .home-heading'), 'Recent');
     await page.click('#pdf .menu-button');
     assert.equal(await page.textContent('#drawer .drawer-app[data-app="documents"]'), 'Dokumente');
     assert.notEqual(await page.textContent('#drawer-download'), 'Download for Mac, Windows, Linux');
@@ -2011,6 +2104,8 @@ try {
     await page.goto(`${app}ru/labels/`);
     await ready(page);
     assert.equal(new URL(page.url()).pathname, '/app/ru/lbl42/');
+    assert.equal(await page.textContent('#lbl42 .home-tab[data-tab="new"]'), 'Создать');
+    await page.click('#lbl42 .home-tab[data-tab="new"]');
     await page.waitForSelector('#lbl42 .lbl-card[data-template="stock-items"] .lbl-card-title');
     assert.equal(await page.textContent('#lbl42 .lbl-cat[data-shelf="pro"]'), 'Склад и производство');
     assert.equal(await page.textContent('#lbl42 .lbl-card[data-template="stock-items"] .lbl-card-title'), 'Склад: артикул и Data Matrix');
@@ -2041,6 +2136,14 @@ try {
     await ready(dark);
     const background = await dark.evaluate(() => getComputedStyle(document.body).backgroundColor);
     assert.equal(background, 'rgb(27, 28, 31)', 'dark background');
+    // The start screen: a dark tinted left column, theme text colours, the blank slide on white paper.
+    const look = await dark.evaluate(() => {
+      const style = (selector) => getComputedStyle(document.querySelector(selector));
+      return { side: style('#presentations .home-side').backgroundColor, title: style('#presentations .app-title h1').color,
+        paper: style('#presentations .blank-sheet').backgroundColor };
+    });
+    assert.deepEqual(look, { side: 'rgb(31, 32, 35)', title: 'rgb(232, 234, 237)', paper: 'rgb(255, 255, 255)' });
+    await shoot(dark, '16-dark-home');
     await dark.setInputFiles('#file-input-presentations', join(fixtures, 'sample.pptx'));
     await dark.waitForSelector('#presentations .slide-svg-host [role="heading"]');
     assert.equal(await dark.getAttribute('#presentations .slide-svg-host .slide-bg', 'fill'), '#ffffff');
@@ -2055,11 +2158,17 @@ try {
     await phone.goto(`${app}en/documents/`);
     await ready(phone);
     const bar = await phone.locator('#documents .topbar').boundingBox();
-    assert.ok(await phone.locator('#documents .topbar input[type="search"]').isHidden());
-    const emptyTile = await phone.locator('#documents .open-tile').boundingBox();
     assert.ok(bar.width >= 380 && bar.height <= 56, `top bar ${JSON.stringify(bar)}`);
+    // The start screen's left column stacks above the tabs, at full width; no recent files yet, so New with no search.
+    const side = await phone.locator('#documents .home-side').boundingBox();
+    const tabs = await phone.locator('#documents .home-tabs').boundingBox();
+    assert.ok(side.x === 0 && side.width >= 389 && tabs.y >= side.y + side.height, `left column above the tabs ${JSON.stringify({ side, tabs })}`);
+    assert.equal(await phone.getAttribute('#documents .home-tab[data-tab="new"]', 'aria-selected'), 'true');
+    assert.ok(await phone.locator('#documents .home-search').isHidden());
+    assert.ok(await phone.locator('#documents .new-pane .blank-tile').isVisible());
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
-    for (const selector of ['#documents .menu-button', '#documents .language-button', '#documents .help-button']) {
+    for (const selector of ['#documents .menu-button', '#documents .language-button', '#documents .help-button', '#documents .home-new',
+      '#documents .home-open', '#documents .home-tab[data-tab="recent"]']) {
       const box = await phone.locator(selector).boundingBox();
       assert.ok(box.width >= 44 && box.height >= 44, `${selector} ${JSON.stringify(box)}`);
     }
@@ -2068,10 +2177,13 @@ try {
     await d.opened('documents', 'sample.md');
     await phone.waitForSelector('#documents .doc-page');
     await phone.click('#documents .back-button');
-    const search = phone.locator('#documents .topbar input[type="search"]');
+    // Back on the start screen with a recent file: the Recent tab and its search field.
+    assert.equal(await phone.getAttribute('#documents .home-tab[data-tab="recent"]', 'aria-selected'), 'true');
+    const search = phone.locator('#documents .home-search input[type="search"]');
     assert.ok(await search.isVisible());
-    const withRecent = await phone.locator('#documents .open-tile').boundingBox();
-    assert.equal(withRecent.y - emptyTile.y, 60);
+    const field = await phone.locator('#documents .home-search').boundingBox();
+    assert.ok(field.x >= 0 && field.x + field.width <= 391, `search field ${JSON.stringify(field)}`);
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
     await search.fill('no matching file');
     assert.ok(await search.isVisible());
     assert.equal(await phone.locator('#documents .recent-open').count(), 0);

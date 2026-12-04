@@ -14,7 +14,7 @@ async function startup(context, app) {
   const p = await context.newPage();
   await p.addInitScript(() => {
     const watch = () => {
-      const tile = document.querySelector('#documents .open-tile');
+      const tile = document.querySelector('#documents .home-open');
       if (tile && !window.tPick) {
         const box = tile.getBoundingClientRect();
         if (box.width && tile.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) window.tPick = performance.now();

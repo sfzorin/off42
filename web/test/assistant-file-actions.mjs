@@ -114,7 +114,7 @@ export async function checkSlideChat(page, {app,ready,driver}) {
       await open('presentations','slide-picture.pptx');
       await opened('presentations','slide-picture.pptx');
     } else {
-      await page.click('#presentations .blank-tile');
+      await page.click('#presentations .home-new');
       await page.locator('#presentations .assistant-launcher').waitFor();
     }
     const title = imported ? 'Revised cover' : 'Coastal towns';
