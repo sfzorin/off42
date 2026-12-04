@@ -15,6 +15,8 @@ pub mod pdfium;
 pub use suite42_app::localization;
 mod theme;
 mod chrome;
+#[cfg(any(windows, test))]
+mod start_layout;
 pub use suite42_app::host::*;
 pub use suite42_app::report::{ReportEvent, ReportRequest};
 pub use suite42_app::{InputRequest, LabelSource};

@@ -1,4 +1,6 @@
 use super::*;
+use crate::words::tr;
+use label42::design::Align;
 use suite42_app::{App, Point};
 
 fn center(app: &Lbl, wanted: impl Fn(&Hit) -> bool) -> Point {
@@ -18,43 +20,302 @@ fn click(app: &mut Lbl, wanted: impl Fn(&Hit) -> bool) {
     app.canvas_event(CanvasEvent::PointerUp(p)).unwrap();
 }
 
+/// The finished labels are the start window's templates: every one of them (not the blank label, which is the
+/// blank card), named, described with the sheet to buy, with a rendered preview, and each opens as a saved label.
 #[test]
-fn gallery_shows_both_shelves_with_the_sheet_to_buy() {
+fn start_window_templates_are_the_finished_labels() {
     let app = Lbl::default();
     assert!(app.document().is_none());
-    let regions = app.regions();
-    let templates: Vec<_> = regions.iter().filter_map(|r| if let Hit::Template(id) = r.hit { Some(id) } else { None }).collect();
-    for id in ["jars", "moving", "addresses", "names", "wifi", "prices", "blank"] {
-        assert!(templates.contains(&id), "home shelf has {id}");
+    let cards = app.templates();
+    let ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
+    for id in ["jars", "moving", "addresses", "names", "wifi", "prices"] {
+        assert!(ids.contains(&id), "home template {id}: {ids:?}");
     }
     for id in ["stock-items", "location", "component", "reel", "asset", "cable-flag", "serials", "gs1"] {
-        assert!(templates.contains(&id), "warehouse shelf has {id}");
+        assert!(ids.contains(&id), "warehouse template {id}: {ids:?}");
     }
-    assert!(regions.iter().any(|r| r.hit == Hit::OpenFile));
-    assert!(regions.iter().any(|r| r.hit == Hit::Search));
-    // Every clickable part has a name (status hints and accessibility tests use it).
-    assert!(regions.iter().all(|r| !r.label.trim().is_empty()), "{:?}", regions.iter().filter(|r| r.label.trim().is_empty()).map(|r| &r.hit).collect::<Vec<_>>());
-    let cards = app.gallery.borrow();
-    let names = cards.as_ref().unwrap().iter().find(|c| c.info.id == "names").unwrap();
-    assert!(names.sample.is_some(), "cards show a rendered sample");
-    assert!(!names.sheet.is_empty() && names.info.per_sheet > 1, "cards say which sheet to buy");
-    // Every scene item stays inside the scene.
-    let scene = app.canvas_scene().unwrap();
-    assert!(scene.items.len() > 50);
+    assert!(!ids.contains(&"blank"), "the blank label is the start window's blank card");
+    assert_eq!(cards.len(), label42::templates::templates("en").len() - 1);
+    assert!(cards.iter().all(|c| !c.title.trim().is_empty() && !c.description.trim().is_empty()));
+    // Cards say which sheet to buy.
+    let names = cards.iter().find(|c| c.id == "names").unwrap();
+    let sheet = &Stock::catalog().unwrap().iter().find(|s| s.id == "apli-01285").unwrap().name;
+    assert_eq!(names.detail, format!("Buy: {sheet} · 44 per sheet"), "the card says which sheet to buy");
+    // A rendered sample for each card.
+    let preview = app.template_preview("names").expect("a preview");
+    assert!(preview.width > 40 && preview.height > 20);
+    assert_eq!(preview.rgba.len(), (preview.width * preview.height * 4) as usize);
+    assert!(preview.rgba.chunks(4).any(|p| p[0] < 128), "the sample has ink on it");
+    assert!(app.template_preview("no-such-label").is_none());
+    // A card opens its label, unchanged and with nothing to undo.
+    let mut app = Lbl::default();
+    app.new_from_template("names").unwrap();
+    assert_eq!(app.document().unwrap().output.stock, "apli-01285");
+    assert!(!app.dirty() && !app.can_undo());
+    assert!(app.new_from_template("no-such-label").is_err());
+    // Every clickable part has a name (status hints and accessibility tests use it), in both views and with an
+    // element selected.
+    let ti = text_index(&app);
+    for (view, element) in [(VIEW_LABEL, None), (VIEW_LABEL, Some(ti)), (VIEW_SHEET, None)] {
+        app.action(view).unwrap();
+        app.element = element;
+        let regions = app.regions();
+        assert!(regions.len() > 20, "{view}: {} regions", regions.len());
+        assert!(regions.iter().all(|r| !r.label.trim().is_empty()), "{:?}", regions.iter().filter(|r| r.label.trim().is_empty()).map(|r| &r.hit).collect::<Vec<_>>());
+        assert!(app.canvas_scene().unwrap().items.len() > 50);
+    }
+}
+
+/// The New tab's choices, as on the Mac: the shelf, A4 sheets or a label printer, and for a printer its model and
+/// label size. Cards follow the choice; templates that cannot be laid out on the chosen roll label are named in the
+/// note under the grid; a card opens the template laid out for that printer and label.
+#[test]
+fn start_window_chooser_shelves_target_printer_and_label_size() {
+    use label42::templates::Shelf;
+    let mut app = Lbl::default();
+    let filters = app.template_filters();
+    assert_eq!(filters.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["shelf", "target"], "A4 sheets: no printer row");
+    assert_eq!(filters[0].options, ["All Templates", "Home and Office", "Warehouse and Production"]);
+    assert_eq!(filters[1].options, ["A4 Sheets", "Label Printer"]);
+    assert!(app.template_note().is_none());
+    let all = app.templates().len();
+    app.set_template_filter("shelf", 1);
+    let home: Vec<String> = app.templates().into_iter().map(|c| c.id).collect();
+    let info = label42::templates::templates("en");
+    assert!(!home.is_empty() && home.len() < all);
+    assert!(home.iter().all(|id| info.iter().any(|t| t.id == id && t.shelf == Shelf::Home)), "{home:?}");
+    app.set_template_filter("shelf", 2);
+    assert!(app.templates().iter().all(|c| info.iter().any(|t| t.id == c.id && t.shelf == Shelf::Pro)));
+    app.set_template_filter("shelf", 0);
+    assert_eq!(app.templates().len(), all);
+
+    // A label printer: printer and label size appear; Brother QL takes its DK sizes.
+    app.set_template_filter("target", 1);
+    let filters = app.template_filters();
+    assert_eq!(filters.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["shelf", "target", "printer", "size"]);
+    let brother = label42::printers::printers().iter().position(|p| p.id == "brother-ql800-300").unwrap();
+    app.set_template_filter("printer", brother);
+    let size = app.template_filters().into_iter().find(|f| f.id == "size").unwrap();
+    assert_eq!(size.options, ["62 × 29 mm", "62 × 100 mm"]);
+    app.set_template_filter("size", 1);
+    let cards = app.templates();
+    assert!(!cards.is_empty(), "some templates fit 62 × 100 mm");
+    assert!(cards.iter().all(|c| c.detail == "Label printer · 62 × 100 mm"));
+    let missing = all - cards.len();
+    match app.template_note() {
+        Some(note) => {
+            assert!(missing > 0 && note.starts_with("Do not fit 62 × 100 mm: "), "{note}");
+            assert_eq!(note.matches(", ").count() + 1, missing, "{note}");
+        }
+        None => assert_eq!(missing, 0),
+    }
+    // A card opens its layout for that printer and label, unchanged.
+    let first = cards[0].id.clone();
+    assert!(app.template_preview(&first).is_some());
+    app.new_from_template(&first).unwrap();
+    let doc = app.document().unwrap();
+    assert_eq!((doc.label.width, doc.label.height), (62.0, 100.0));
+    assert_eq!((doc.output.target, doc.output.printer.as_str(), doc.output.media.as_str()), (Target::Roll, "brother-ql800-300", "62x100"));
+    assert!(!app.dirty() && !app.can_undo());
+    assert!(app.report().unwrap().unwrap().problems.is_empty(), "the layout passes the check");
+    // The blank card and New make a blank label of that size too.
+    app.new_document().unwrap();
+    let doc = app.document().unwrap();
+    assert_eq!((doc.label.width, doc.label.height, doc.output.target), (62.0, 100.0, Target::Roll));
+    // Another printer keeps the label size when it takes it, otherwise starts at its first size.
+    let zebra = label42::printers::printers().iter().position(|p| p.id == "zebra-zd421-203").unwrap();
+    app.set_template_filter("printer", zebra);
+    let size = app.template_filters().into_iter().find(|f| f.id == "size").unwrap();
+    assert_eq!(size.options[size.selected], "62 × 100 mm");
+    app.set_template_filter("target", 0);
+    app.new_document().unwrap();
+    assert_eq!(app.document().unwrap().output.target, Target::Sheet);
+}
+
+/// New makes the blank label at once: the editor frame opens without a gallery step.
+#[test]
+fn new_is_the_blank_label() {
+    let mut app = Lbl::default();
+    app.new_document().unwrap();
+    let blank = label42::templates::template("blank", lang(), None).unwrap();
+    assert_eq!(app.document(), Some(&blank));
+    assert!(!app.dirty() && !app.can_undo());
+    assert_eq!(app.view, View::Label);
+    assert!(app.command_state(VIEW_LABEL).checked && !app.command_state(VIEW_SHEET).checked);
 }
 
 #[test]
-fn pack_number_search_starts_a_label_on_that_sheet() {
+fn choose_sheet_by_pack_number_from_the_inspector() {
     let mut app = Lbl::default();
-    click(&mut app, |h| *h == Hit::Search);
-    assert_eq!(app.take_pending_command(), Some(FIND_SHEET));
-    let form = app.input_request(FIND_SHEET).unwrap();
+    app.new_document().unwrap();
+    click(&mut app, |h| *h == Hit::Command(CHOOSE_SHEET));
+    assert_eq!(app.take_pending_command(), Some(CHOOSE_SHEET), "the host asks for the pack number");
+    let form = app.input_request(CHOOSE_SHEET).unwrap();
     assert_eq!(form.fields.len(), 1);
-    app.input_action(FIND_SHEET, &["01284".into()]).unwrap();
-    click(&mut app, |h| matches!(h, Hit::Stock(id) if id == "apli-01284"));
-    let doc = app.document().unwrap();
+    let doc = step(&mut app, "choose sheet", |a| a.input_action(CHOOSE_SHEET, &["01284".into()]).unwrap());
     assert_eq!(doc.output.stock, "apli-01284");
     assert_eq!(app.report().unwrap().unwrap().per_page, 56);
+    assert_eq!(app.toolbar_caption().as_deref(), Some(Stock::catalog().unwrap().iter().find(|s| s.id == "apli-01284").unwrap().name.as_str()));
+}
+
+/// The tool strip switches between the label and the whole sheet; the switch is not an edit.
+#[test]
+fn view_switch_shows_the_label_or_the_sheet() {
+    let mut app = Lbl::default();
+    app.new_from_template("names").unwrap();
+    for id in [VIEW_LABEL, VIEW_SHEET, ADD_TEXT, graphics::ADD_SHAPE, graphics::ADD_ICON, ADD_CODE, ADD_PICTURE] {
+        assert!(app.toolbar_command_visible(id), "tool strip has {id}");
+    }
+    for id in [DELETE_ELEMENT, TEST_SHEET, SAVE_PDF, PRINTER_FILE, PRINT, ADD_MARK, ADD_FRAME] {
+        assert!(!app.toolbar_command_visible(id), "{id} is in the inspector or menus, not the tool strip");
+    }
+    assert_eq!(app.toolbar_primary(), Some(PRINT), "Print… is the strip's primary button");
+    let stock = label42::batch::stock(app.document().unwrap()).unwrap().name;
+    assert_eq!(app.toolbar_caption(), Some(stock));
+    let has = |app: &Lbl, wanted: fn(&Hit) -> bool| app.regions().iter().any(|r| wanted(&r.hit));
+    // Label view: the label large with draggable elements, its layers in the inspector.
+    assert!(has(&app, |h| matches!(h, Hit::ElementBox(_))));
+    assert!(has(&app, |h| matches!(h, Hit::Element(_))));
+    assert!(!has(&app, |h| matches!(h, Hit::Place(_))));
+    assert!(!has(&app, |h| matches!(h, Hit::Target(_))));
+    assert!(app.preview_scale() > 0.0);
+    // Sheet view: the places of the real sheet, the output and print settings in the inspector.
+    app.action(VIEW_SHEET).unwrap();
+    assert!(app.command_state(VIEW_SHEET).checked && !app.command_state(VIEW_LABEL).checked);
+    let places = app.regions().iter().filter(|r| matches!(r.hit, Hit::Place(_))).count();
+    assert_eq!(places, 44, "every place of the sheet");
+    assert!(has(&app, |h| *h == Hit::Target(Target::Roll)));
+    assert!(has(&app, |h| *h == Hit::Command(TEST_SHEET)));
+    assert!(!has(&app, |h| matches!(h, Hit::ElementBox(_))));
+    assert_eq!(app.preview_scale(), 0.0, "nothing to drag on the sheet");
+    // The data table is under the canvas in both views.
+    assert!(has(&app, |h| *h == Hit::Command(ADD_ROW)));
+    assert!(!app.dirty() && !app.can_undo(), "switching views is not an edit");
+    // On a label printer the caption names the printer and the canvas shows the roll.
+    click(&mut app, |h| *h == Hit::Target(Target::Roll));
+    assert_eq!(app.toolbar_caption().as_deref(), label42::printers::find(&app.document().unwrap().output.printer).ok().map(|p| p.name));
+    assert!(has(&app, |h| matches!(h, Hit::Printer(_))));
+    assert!(!has(&app, |h| matches!(h, Hit::Skip(_))), "nothing to skip on a roll");
+}
+
+/// The data table under the canvas: columns, rows, cells, renaming, deleting and skipping used places, each one
+/// undo step that Undo restores exactly.
+#[test]
+fn data_table_edits_are_one_undo_step_each() {
+    let mut app = Lbl::default();
+    app.new_document().unwrap();
+    assert!(app.document().unwrap().data.is_none());
+    click(&mut app, |h| *h == Hit::Command(ADD_COLUMN));
+    assert_eq!(app.take_pending_command(), Some(ADD_COLUMN), "+ Column asks for a name");
+    assert_eq!(app.input_request(ADD_COLUMN).unwrap().fields[0].1, format!("{} 1", tr("Column")));
+    let doc = step(&mut app, "add column", |a| a.input_action(ADD_COLUMN, &["SKU".into()]).unwrap());
+    assert_eq!(doc.data.as_ref().unwrap().headers, vec!["SKU"]);
+    assert!(app.input_action(ADD_COLUMN, &["SKU".into()]).is_err(), "column names are unique");
+    // + Row: one row keeps one label for every place; a second row makes each label different.
+    let doc = step(&mut app, "first row", |a| click(a, |h| *h == Hit::Command(ADD_ROW)));
+    assert_eq!((doc.data.as_ref().unwrap().rows.len(), doc.batch.mode), (1, Mode::Same));
+    let doc = step(&mut app, "second row", |a| a.action(ADD_ROW).unwrap());
+    assert_eq!((doc.data.as_ref().unwrap().rows.len(), doc.batch.mode), (2, Mode::List), "rows and mode in one step");
+    app.action(UNDO).unwrap();
+    app.action(ADD_ROW).unwrap();
+    assert_eq!(app.document(), Some(&doc));
+    assert_eq!(app.row, Some(1), "the new row is selected");
+    // A cell: the click selects its row and asks for the value.
+    click(&mut app, |h| *h == Hit::Cell(Some(0), 0));
+    assert_eq!((app.row, app.take_pending_command()), (Some(0), Some(EDIT_CELL)));
+    assert_eq!(app.input_request(EDIT_CELL).unwrap().fields[0].1, "");
+    let doc = step(&mut app, "cell", |a| a.input_action(EDIT_CELL, &["000742".into()]).unwrap());
+    assert_eq!(doc.data.as_ref().unwrap().rows[0], vec!["000742"]);
+    app.cell = Some((Some(1), 0));
+    step(&mut app, "second cell", |a| a.input_action(EDIT_CELL, &["000743".into()]).unwrap());
+    // The column goes into the text; the header shows it is used.
+    let ti = text_index(&app);
+    click(&mut app, |h| *h == Hit::Element(ti));
+    step(&mut app, "insert field", |a| click(a, |h| *h == Hit::Chip("SKU".into())));
+    assert!(app.document().unwrap().used_columns().contains(&"SKU".to_owned()));
+    assert_eq!(app.report().unwrap().unwrap().labels, 2);
+    // Renaming the column renames its field in the text, in the same step.
+    click(&mut app, |h| *h == Hit::Cell(None, 0));
+    assert_eq!(app.take_pending_command(), Some(EDIT_CELL));
+    assert_eq!(app.input_request(EDIT_CELL).unwrap().fields[0].1, "SKU");
+    let doc = step(&mut app, "rename column", |a| a.input_action(EDIT_CELL, &["Article".into()]).unwrap());
+    let Kind::Text(t) = &doc.elements[ti].kind else { panic!("text") };
+    assert!(t.content.contains("{Article}") && !t.content.contains("{SKU}"), "{}", t.content);
+    assert_eq!(doc.data.as_ref().unwrap().headers, vec!["Article"]);
+    assert!(app.input_action(EDIT_CELL, &["  ".into()]).is_err(), "a column needs a name");
+    // Skipping places on a started sheet.
+    let doc = step(&mut app, "skip", |a| click(a, |h| *h == Hit::Skip(1)));
+    assert_eq!(doc.output.used, vec![0]);
+    click(&mut app, |h| *h == Hit::Skip(1));
+    assert_eq!(app.document().unwrap().output.used, vec![0, 1]);
+    assert_eq!(app.report().unwrap().unwrap().skipped, 2);
+    let doc = step(&mut app, "skip fewer", |a| click(a, |h| *h == Hit::Skip(-1)));
+    assert_eq!(doc.output.used, vec![0]);
+    // Deleting a row; one row left is one label for every place again.
+    let doc = step(&mut app, "delete row", |a| click(a, |h| *h == Hit::DeleteRow(1)));
+    assert_eq!(doc.data.as_ref().unwrap().rows, vec![vec!["000742".to_owned()]]);
+    assert_eq!(doc.batch.mode, Mode::List, "deleting keeps a list of one row");
+    app.select_row(0);
+    let doc = step(&mut app, "delete the last row", |a| a.action(DELETE_ROW).unwrap());
+    assert!(doc.data.as_ref().unwrap().rows.is_empty());
+    assert_eq!(doc.batch.mode, Mode::Same, "no rows: one label for every place");
+    assert!(!app.enabled(DELETE_ROW), "no row selected");
+}
+
+/// More rows than the table shows: the arrows scroll, and selecting a row keeps it in view.
+#[test]
+fn data_table_scrolls_to_the_selected_row() {
+    let mut app = Lbl::default();
+    app.new_document().unwrap();
+    let rows: Vec<String> = (1..=30).map(|n| format!("Item {n}")).collect();
+    app.input_action(PASTE_LIST, &[format!("Name\n{}", rows.join("\n"))]).unwrap();
+    let shown = |app: &Lbl| app.regions().iter().filter_map(|r| if let Hit::Row(n) = r.hit { Some(n) } else { None }).collect::<Vec<_>>();
+    assert_eq!(shown(&app), (0..view::VISIBLE_ROWS).collect::<Vec<_>>());
+    click(&mut app, |h| *h == Hit::TableScroll(1));
+    assert_eq!(shown(&app)[0], view::VISIBLE_ROWS - 1);
+    click(&mut app, |h| *h == Hit::TableScroll(-1));
+    assert_eq!(shown(&app)[0], 0);
+    app.select_row(25);
+    assert!(shown(&app).contains(&25));
+    assert!(!app.dirty() || app.can_undo());
+}
+
+/// The inspector edits the selected text directly; each control is one undo step.
+#[test]
+fn inspector_text_controls_are_one_undo_step_each() {
+    use label42::design::Brush;
+    let mut app = Lbl::default();
+    app.new_document().unwrap();
+    let ti = text_index(&app);
+    click(&mut app, |h| *h == Hit::Element(ti));
+    assert_eq!(app.element, Some(ti));
+    let text = |doc: &LabelDocument| match &doc.elements[ti].kind {
+        Kind::Text(t) => t.clone(),
+        _ => panic!("text"),
+    };
+    let bold = text(app.document().unwrap()).bold;
+    let doc = step(&mut app, "bold", |a| click(a, |h| *h == Hit::Bold));
+    assert_eq!(text(&doc).bold, !bold);
+    let doc = step(&mut app, "align right", |a| click(a, |h| *h == Hit::Align(Align::Right)));
+    assert_eq!(text(&doc).align, Align::Right);
+    let size = text(&doc).size;
+    let doc = step(&mut app, "larger", |a| click(a, |h| *h == Hit::Grow(1.0)));
+    assert_eq!(text(&doc).size, size + 1.0);
+    let doc = step(&mut app, "colour", |a| click(a, |h| *h == Hit::Colour("#c62828")));
+    assert_eq!(doc.elements[ti].style.fill, Some(Brush::solid("#c62828")));
+    let doc = step(&mut app, "nudge", |a| click(a, |h| *h == Hit::Nudge(0.5, 0.0)));
+    assert!(doc.elements[ti].x > 0.0);
+    // Font and the full fill form go through the host's form.
+    click(&mut app, |h| *h == Hit::Command(graphics::TYPE));
+    assert_eq!(app.take_pending_command(), Some(graphics::TYPE));
+    click(&mut app, |h| *h == Hit::Command(graphics::FILL));
+    assert_eq!(app.take_pending_command(), Some(graphics::FILL));
+    click(&mut app, |h| *h == Hit::Command(EDIT_ELEMENT));
+    assert_eq!(app.take_pending_command(), Some(EDIT_ELEMENT));
+    // Deleting from the inspector.
+    let count = app.document().unwrap().elements.len();
+    let doc = step(&mut app, "delete", |a| click(a, |h| *h == Hit::Command(DELETE_ELEMENT)));
+    assert_eq!(doc.elements.len(), count - 1);
 }
 
 /// LBL42 opens a template, toggles a used place, produces a sheet PDF and a label-printer file.
@@ -62,11 +323,12 @@ fn pack_number_search_starts_a_label_on_that_sheet() {
 fn template_used_place_sheet_pdf_and_printer_file() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = Lbl::default();
-    click(&mut app, |h| *h == Hit::Template("names"));
+    app.new_from_template("names").unwrap();
     assert_eq!(app.document().unwrap().output.stock, "apli-01285");
     assert!(!app.dirty());
     let before = app.report().unwrap().unwrap();
     assert_eq!((before.labels, before.skipped), (44, 0));
+    app.action(VIEW_SHEET).unwrap();
     // Same mode fills the sheet, so a place is marked used with a double click.
     let place = center(&app, |h| *h == Hit::Place(5));
     app.canvas_event(CanvasEvent::PointerDown(place)).unwrap();
@@ -119,7 +381,7 @@ fn template_used_place_sheet_pdf_and_printer_file() {
 }
 
 #[test]
-fn save_open_round_trip_and_new_returns_to_the_gallery() {
+fn save_open_round_trip_and_new_makes_a_blank_label() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = Lbl::default();
     app.load_template("stock-items").unwrap();
@@ -133,7 +395,8 @@ fn save_open_round_trip_and_new_returns_to_the_gallery() {
     assert_eq!(other.document(), app.document());
     assert!(other.can_save_in_place());
     other.new_document().unwrap();
-    assert!(other.document().is_none() && !other.dirty());
+    assert_eq!(other.document(), Some(&label42::templates::template("blank", lang(), None).unwrap()));
+    assert!(!other.dirty() && !other.can_undo());
 }
 
 #[test]
@@ -146,6 +409,9 @@ fn each_different_list_paste_rows_chips_and_problems_in_place() {
     let data = doc.data.as_ref().unwrap();
     assert_eq!(data.rows[0][0], "000742", "leading zeros stay");
     assert_eq!(data.row_numbers, vec![2, 3, 4]);
+    // The table under the canvas shows every row with its source row number.
+    let rows: Vec<usize> = app.regions().iter().filter_map(|r| if let Hit::Row(n) = r.hit { Some(n) } else { None }).collect();
+    assert_eq!(rows, vec![0, 1, 2]);
     // Select the text and insert a column through its chip.
     let ti = text_index(&app);
     click(&mut app, |h| *h == Hit::Element(ti));
@@ -165,6 +431,8 @@ fn each_different_list_paste_rows_chips_and_problems_in_place() {
     assert_eq!(problem.source_row, Some(3));
     let problems = app.with_sheet(|s| s.as_ref().unwrap().problems.clone());
     assert_eq!(problems, vec![1], "the second place is outlined");
+    // The check in the inspector names the problem; clicking it selects the row and the element.
+    app.element = None;
     click(&mut app, |h| *h == Hit::Problem(0));
     assert_eq!((app.row, app.element), (Some(1), Some(ti)));
 }
@@ -200,15 +468,19 @@ fn numbered_mode_and_element_drag_with_undo() {
     assert!(!doc.elements.iter().any(|e| matches!(e.kind, Kind::Text(_))), "the text is gone");
 }
 
+/// Text, codes, pictures, shapes and icons come from the tool strip; marks and frames from the inspector.
 #[test]
-fn add_elements_from_the_label_panel() {
+fn add_elements_from_the_tool_strip_and_the_inspector() {
     let mut app = Lbl::default();
     app.load_template("addresses").unwrap();
     let count = app.document().unwrap().elements.len();
-    click(&mut app, |h| *h == Hit::Command(ADD_TEXT));
+    app.action(ADD_TEXT).unwrap();
+    assert_eq!(app.element, Some(count), "the new text is selected");
+    app.canvas_event(CanvasEvent::Key { code: VK_ESCAPE, modifiers: 0 }).unwrap();
     click(&mut app, |h| *h == Hit::Command(ADD_FRAME));
-    click(&mut app, |h| *h == Hit::Command(ADD_CODE));
-    assert_eq!(app.take_pending_command(), Some(ADD_CODE));
+    app.element = None;
+    click(&mut app, |h| *h == Hit::Command(ADD_MARK));
+    assert_eq!(app.take_pending_command(), Some(ADD_MARK), "the host asks which mark");
     let request = app.input_request(ADD_CODE).unwrap();
     assert_eq!(request.fields[1].1, "{Name}");
     app.input_action(ADD_CODE, &["QR".into(), "{Name}".into()]).unwrap();
@@ -216,6 +488,7 @@ fn add_elements_from_the_label_panel() {
     app.input_action(ADD_MARK, &[mark]).unwrap();
     let doc = app.document().unwrap();
     assert_eq!(doc.elements.len(), count + 4);
+    assert!(matches!(doc.elements[count + 1].kind, Kind::Rect { .. }));
     assert!(matches!(doc.elements[count + 2].kind, Kind::Code(Code { format: Format::Qr, .. })));
     assert!(app.report().unwrap().is_ok());
 }
@@ -262,6 +535,7 @@ fn csv_opens_as_a_list_of_labels() {
 #[cfg(not(windows))]
 mod linux_window {
     use super::*;
+    use egui42::testing::egui_kittest::kittest::Queryable as _;
 
     #[test]
     fn linux_window_states() {
@@ -271,17 +545,11 @@ mod linux_window {
         egui42::testing::capture_states(env!("CARGO_PKG_NAME"), || Box::new(Lbl::default()), Some(&sample), &["Label canvas"]);
     }
 
-    /// The egui host starts on the gallery and passes clicks on the canvas to the app in scene units.
-    #[test]
-    fn gallery_click_through_the_egui_canvas() {
-        use egui42::testing::egui_kittest::kittest::Queryable as _;
-        let mut h = egui42::testing::harness(Box::new(Lbl::default()), None, false);
-        assert!(!h.state().is_home(), "LBL42 starts on its gallery");
-        egui42::testing::shot(&mut h, "lbl42-00-gallery");
+    /// Clicks a canvas region of `probe`'s layout through the egui canvas, in scene units.
+    fn click_canvas(h: &mut egui42::testing::AppHarness, probe: &Lbl, wanted: impl Fn(&Hit) -> bool) {
         let canvas = h.get_by_label("Label canvas").rect();
         let scale = canvas.width() / canvas::WIDTH as f32;
-        let probe = Lbl::default();
-        let target = center(&probe, |hit| *hit == Hit::Template("serials"));
+        let target = center(probe, wanted);
         let mut pos = canvas.min;
         pos.x += target.x as f32 * scale;
         pos.y += target.y as f32 * scale;
@@ -291,25 +559,47 @@ mod linux_window {
         h.run_steps(2);
         h.drop_at(pos);
         h.run_steps(4);
-        assert!(h.state().app().status().contains("65"), "the serial-number template opened: {}", h.state().app().status());
-        egui42::testing::shot(&mut h, "lbl42-08-editor");
-        // The output switch on the canvas turns the document to the label printer.
-        let mut probe = Lbl::default();
-        probe.load_template("serials").unwrap();
-        let target = center(&probe, |hit| *hit == Hit::Target(Target::Roll));
-        let mut pos = canvas.min;
-        pos.x += target.x as f32 * scale;
-        pos.y += target.y as f32 * scale;
-        h.hover_at(pos);
-        h.drag_at(pos);
-        h.run_steps(2);
-        h.drop_at(pos);
-        h.run_steps(4);
-        assert!(h.state().app().command_state(TARGET_ROLL).checked, "the switch reached the document");
-        assert!(h.state().app().dirty());
-        egui42::testing::shot(&mut h, "lbl42-09-roll");
     }
 
+    /// The egui host starts on the suite start window with LBL42's finished labels as template cards; a card opens
+    /// the editor frame, the tool strip switches to the sheet and clicks on the canvas reach the app in scene units.
+    #[test]
+    fn start_window_template_opens_the_editor_frame() {
+        let mut h = egui42::testing::harness(Box::new(Lbl::default()), None, false);
+        assert!(h.state().is_home(), "LBL42 starts on the start window");
+        egui42::testing::check_start_window(&mut h, None, "lbl42 start");
+        h.get_by_label(&egui42::testing::tr("New")).click();
+        h.run_steps(3);
+        // The first finished label (the cards further down are scrolled out of the window).
+        let first = Lbl::default().templates().remove(0);
+        let mut probe = Lbl::default();
+        probe.new_from_template(&first.id).unwrap();
+        assert_eq!(probe.document().unwrap().output.target, Target::Sheet);
+        h.get_by_label(&first.title).click();
+        h.run_steps(4);
+        assert!(!h.state().is_home(), "a template card opens the editor frame");
+        assert_eq!(h.state().app().status(), probe.status(), "the {} template opened", first.id);
+        assert_eq!(h.state().app().text(), probe.text());
+        assert!(!h.state().app().dirty());
+        egui42::testing::shot(&mut h, "lbl42-08-editor");
+        // The tool strip: the view switch and the primary Print… button with the sheet beside it.
+        let bar = h.get_by_label("Toolbar").rect();
+        let print = egui42::testing::tr("Print…");
+        assert!(h.query_all_by_label(&print).any(|n| bar.contains_rect(n.rect())), "Print… is on the tool strip");
+        let caption = h.state().app().toolbar_caption().unwrap();
+        assert!(h.query_all_by_label(&caption).any(|n| bar.contains_rect(n.rect())), "the strip names {caption}");
+        let sheet_view = egui42::testing::tr("Sheet View");
+        h.query_all_by_label(&sheet_view).find(|n| bar.contains_rect(n.rect())).expect("Sheet View on the tool strip").click();
+        h.run_steps(4);
+        assert!(h.state().app().command_state(VIEW_SHEET).checked, "the strip switched the canvas to the sheet");
+        egui42::testing::shot(&mut h, "lbl42-09-sheet");
+        // The output switch in the inspector turns the document to the label printer.
+        probe.action(VIEW_SHEET).unwrap();
+        click_canvas(&mut h, &probe, |hit| *hit == Hit::Target(Target::Roll));
+        assert!(h.state().app().command_state(TARGET_ROLL).checked, "the switch reached the document");
+        assert!(h.state().app().dirty());
+        egui42::testing::shot(&mut h, "lbl42-10-roll");
+    }
 }
 
 /// Runs one editing command and checks that it changed the label, that Undo restores the label exactly and that

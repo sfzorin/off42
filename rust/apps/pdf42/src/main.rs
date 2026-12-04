@@ -395,6 +395,29 @@ impl Pdf {
         Ok(())
     }
 }
+/// A PDF with one empty A4 page (the start window's New Document). The file stays in the temporary folder while
+/// the document is open; Save always asks for a name.
+fn blank_pdf() -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> >>",
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = vec![];
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    out
+}
+
 fn technical_id(selection: pdf42_core::AnnotationSelection) -> u64 {
     match selection {
         pdf42_core::AnnotationSelection::New(index) => (index as u64) * 2 + 1,
@@ -2619,6 +2642,20 @@ impl suite42_app::App for Pdf {
     fn format_name(&self) -> &'static str {
         "PDF document"
     }
+    /// New Document, as on the Mac: one blank A4 page.
+    fn supports_new(&self) -> bool {
+        true
+    }
+    fn new_document(&mut self) -> Result<(), String> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("off42-pdf42-new-{}-{n}.pdf", std::process::id()));
+        std::fs::write(&path, blank_pdf()).map_err(|e| format!("Could not create the new document: {e}"))?;
+        let opened = self.open(&path);
+        opened?;
+        self.source_file_name.clear();
+        Ok(())
+    }
     fn actions(&self) -> &'static [(u16, &'static str)] {
         &[
             (VERIFY_VIEW_SIGNATURES, "Verify Signatures in This PDF"),
@@ -3400,6 +3437,26 @@ fn main() {
 mod tests {
     use super::*;
     use suite42_app::App;
+    /// New Document (the start window's primary action and blank card, as on the Mac) is one blank A4 page that
+    /// has to be saved under a new name.
+    #[test]
+    fn new_document_is_one_blank_page() {
+        let mut app = Pdf::default();
+        assert!(app.supports_new());
+        assert_eq!(app.start_layout(), suite42_app::start::StartLayout::Create);
+        app.new_document().unwrap();
+        assert_eq!(app.items().len(), 1, "one page");
+        assert!(!app.dirty() && !app.can_undo());
+        assert!(app.source_file_name.is_empty());
+        let directory = tempfile::tempdir().unwrap();
+        let saved = directory.path().join("new.pdf");
+        app.save(&saved).unwrap();
+        let bytes = std::fs::read(&saved).unwrap();
+        assert!(bytes.starts_with(b"%PDF"));
+        let mut again = Pdf::default();
+        again.open(&saved).unwrap();
+        assert_eq!(again.items().len(), 1);
+    }
     #[test]
     fn repeated_async_open_commits_three_text_pages() {
         let directory = tempfile::tempdir().unwrap();

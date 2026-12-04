@@ -53,75 +53,151 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
 
 fn russian(source: &str) -> Option<&'static str> {
     Some(match source {
-        "What are you labelling?" => "Что подписываем?",
-        "Pick a finished label, type your text and print. Each card says which sheet to buy." => {
-            "Выберите готовую этикетку, впишите свой текст и печатайте. На карточке сказано, какой лист купить."
-        }
-        "Already have a sheet? Type the number from the pack" => "Уже есть лист? Введите номер с упаковки",
-        "Home" => "Дом",
-        "Stickers from any stationery shop" => "Наклейки из любого канцелярского магазина",
-        "Warehouse and production" => "Склад и производство",
-        "Codes, serial numbers, label printers" => "Коды, серийные номера, принтеры этикеток",
-        "Open a saved label…" => "Открыть сохранённую этикетку…",
-        "Buy:" => "Купить:",
+        "%@ × %@ mm" => "%@ × %@ мм",
+        "A4 Sheets" => "Листы A4",
+        "Label Printer" => "Принтер этикеток",
+        "Buy: %@ · %@ per sheet" => "Купить: %@ · %@ на листе",
+        "Clear Used Stickers" => "Снять отметки",
+        "Do not fit %@ × %@ mm: %@" => "Не помещаются на %@ × %@ мм: %@",
+        "Label printer · %@ × %@ mm" => "Принтер этикеток · %@ × %@ мм",
+        "Label size" => "Размер этикетки",
+        "Mark stickers already used on a started sheet; they are skipped" => "Отметьте наклейки, уже снятые с начатого листа: они пропускаются",
+        "Printer" => "Принтер",
+        "Print…" => "Печать…",
+        "Save Printer File…" => "Сохранить файл для принтера…",
+        "Save as PDF…" => "Сохранить как PDF…",
+        "Template shelf" => "Подборка шаблонов",
+        "All Templates" => "Все шаблоны",
+        "Home and Office" => "Дом и офис",
+        "Warehouse and Production" => "Склад и производство",
+        "Used Stickers" => "Использованные наклейки",
+        "Test Print and Adjustment" => "Пробная печать и подстройка",
+        "All the Same" => "Все одинаковые",
+        "Each Its Own" => "Каждая своя",
+        "Paste from Excel" => "Вставить из Excel",
+        "Open Table…" => "Открыть таблицу…",
+        "Add Row" => "Добавить строку",
+        "Create a label or open one to start." => "Создайте этикетку или откройте сохранённую.",
         "Label printer roll" => "Рулон для принтера этикеток",
         "%@ per sheet" => "%@ на листе",
-        "Also fits: %@" => "Подойдёт и: %@",
-        "No sheet matches “%@”." => "Нет листа «%@».",
-        "Sheets for “%@”:" => "Листы для «%@»:",
-        "Fill" => "Заполнение",
+        "Data" => "Данные",
         "All the same" => "Все одинаковые",
         "Each different" => "Каждая своя",
         "Numbered" => "С номерами",
+        "Paste…" => "Вставить…",
+        "Open table…" => "Открыть таблицу…",
+        "+ Column" => "+ Колонка",
+        "+ Row" => "+ Строка",
+        "Column" => "Колонка",
+        "Column %@" => "Колонка %@",
         "Every place gets the same label." => "На всех местах одна и та же этикетка.",
+        "Every label takes the first row." => "Каждая этикетка берёт первую строку.",
+        "One label per row." => "По этикетке на строку.",
         "Fill the whole sheet" => "Заполнить весь лист",
         "Copies: %@" => "Копий: %@",
         "Copies…" => "Копии…",
-        "Edit List…" => "Изменить список…",
-        "Paste List…" => "Вставить список…",
-        "Open CSV or XLSX…" => "Открыть CSV или XLSX…",
-        "The list is empty. Paste rows or open a table." => "Список пуст. Вставьте строки или откройте таблицу.",
         "Copies from column “%@”" => "Копии из колонки «%@»",
-        "%@ more rows" => "ещё строк: %@",
         "Labels: %@" => "Этикеток: %@",
         "Numbering…" => "Нумерация…",
-        "Columns: click to insert into the selected text" => "Колонки: щёлкните, чтобы вставить в выбранный текст",
+        "Skip on a started sheet" => "Пропустить на начатом листе",
+        "Skip one fewer place" => "Пропустить на одно место меньше",
+        "Skip one more place" => "Пропустить ещё одно место",
+        "Numbers go into the text with {serial}. Add a column to print a value from a table next to them." => {
+            "Номера попадают в текст через {serial}. Добавьте колонку, чтобы рядом печатать значение из таблицы."
+        }
+        "No table yet. Paste rows, open a table or add a column to fill each label with its own values." => {
+            "Таблицы пока нет. Вставьте строки, откройте таблицу или добавьте колонку, чтобы у каждой этикетки были свои значения."
+        }
+        "%@ more columns: Edit List… shows all of them." => "Ещё колонок: %@ — все видны в «Изменить список…».",
+        "No rows yet: + Row adds one, Paste… adds many." => "Строк пока нет: «+ Строка» добавит одну, «Вставить…» — много.",
+        "Delete row %@" => "Удалить строку %@",
+        "Earlier rows" => "Предыдущие строки",
+        "Later rows" => "Следующие строки",
+        "Row %@" => "Строка %@",
+        "Row %@: %@" => "Строка %@: %@",
         "Sheet" => "Лист",
         "Label printer" => "Принтер этикеток",
         "A4 sheet" => "Лист A4",
         "Page %@ of %@" => "Страница %@ из %@",
+        "Previous page" => "Предыдущая страница",
+        "Next page" => "Следующая страница",
         "Click an empty place or double-click a label to mark it as already used." => {
             "Щёлкните пустое место или дважды щёлкните этикетку, чтобы отметить её как уже использованную."
+        }
+        "Drag to move; arrow keys nudge; double-click to edit." => {
+            "Перетаскивайте мышью, двигайте стрелками, дважды щёлкните, чтобы изменить."
         }
         "Choose Sheet…" => "Выбрать лист…",
         "Label" => "Этикетка",
         "Label %@ of %@" => "Этикетка %@ из %@",
-        "row %@" => "строка %@",
         "Text" => "Текст",
         "QR / barcode" => "QR / штрихкод",
         "Picture" => "Картинка",
         "Mark" => "Знак",
         "Frame" => "Рамка",
-        "Edit…" => "Изменить…",
-        "Delete" => "Удалить",
         "Line" => "Линия",
         "Ellipse" => "Эллипс",
+        "Icon" => "Значок",
+        "Shape" => "Фигура",
+        "Edit…" => "Изменить…",
+        "Delete Element" => "Удалить элемент",
+        "Edit Element…" => "Изменить элемент…",
+        "Content" => "Содержимое",
+        "Size, position and settings: Edit…" => "Размер, положение и настройки: «Изменить…»",
+        "Insert field" => "Вставить поле",
+        "Font: %@" => "Шрифт: %@",
+        "Smaller text" => "Мельче",
+        "Larger text" => "Крупнее",
+        "Bold" => "Жирный",
+        "Align Left" => "По левому краю",
+        "Align Center" => "По центру",
+        "Align Right" => "По правому краю",
+        "Colour" => "Цвет",
+        "Colour %@" => "Цвет %@",
+        "More…" => "Ещё…",
+        "Outline…" => "Контур…",
+        "Appearance…" => "Вид…",
+        "Position" => "Положение",
+        "Move left" => "Влево",
+        "Move right" => "Вправо",
+        "Move up" => "Вверх",
+        "Move down" => "Вниз",
+        "Smaller" => "Меньше",
+        "Larger" => "Больше",
+        "Bring to Front" => "На передний план",
+        "Send to Back" => "На задний план",
+        "Cable: %@ mm…" => "Кабель: %@ мм…",
+        "Layers" => "Слои",
+        "The label is empty. Add text, a code or a picture from the tool strip." => {
+            "Этикетка пуста. Добавьте текст, код или картинку с панели инструментов."
+        }
+        "Add" => "Добавить",
+        "+ Mark" => "+ Знак",
+        "+ Frame" => "+ Рамка",
+        "Palette…" => "Палитра…",
+        "Print on" => "Печатать на",
+        "Printing" => "Печать",
+        "Printer shift" => "Сдвиг принтера",
         "Print" => "Печать",
         "Test sheet" => "Пробный лист",
         "Save PDF" => "Сохранить PDF",
         "Save printer file" => "Сохранить файл для принтера",
         "Printer shift: %@ mm across, %@ mm down" => "Сдвиг принтера: %@ мм вбок, %@ мм вниз",
+        "Shift Print Left 0.5 mm" => "Сдвинуть печать влево на 0,5 мм",
+        "Shift Print Right 0.5 mm" => "Сдвинуть печать вправо на 0,5 мм",
+        "Shift Print Up 0.5 mm" => "Сдвинуть печать вверх на 0,5 мм",
+        "Shift Print Down 0.5 mm" => "Сдвинуть печать вниз на 0,5 мм",
         "Reset" => "Сбросить",
         "Gap between labels: %@ mm" => "Зазор между этикетками: %@ мм",
+        "Smaller gap" => "Меньше зазор",
+        "Larger gap" => "Больше зазор",
+        "Check" => "Проверка",
         "labels" => "этикеток",
         "sheets" => "листов",
         "skipped" => "пропущено",
         "free" => "свободно",
         "problems" => "проблем",
         "No problems" => "Проблем нет",
-        "Row %@: %@" => "Строка %@: %@",
-        "Cable diameter: %@ mm…" => "Диаметр кабеля: %@ мм…",
-        "Add" => "Добавить",
         "Print the test sheet on plain paper and hold it against the label sheet." => {
             "Напечатайте пробный лист на простой бумаге и приложите к листу с этикетками."
         }
@@ -131,4 +207,25 @@ fn russian(source: &str) -> Option<&'static str> {
         "Labels" => "Этикетки",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every word the LBL42 window draws has a Russian form (the catalogs carry the rest of the suite).
+    #[test]
+    fn russian_covers_the_editor_frame() {
+        let source = [include_str!("view.rs"), include_str!("main.rs")].concat();
+        let mut missing = vec![];
+        for call in ["tr(\"", "trf(\""] {
+            for part in source.split(call).skip(1) {
+                let word = &part[..part.find('"').unwrap_or(0)];
+                if !word.is_empty() && super::russian(word).is_none() && suite42_app::localization::text(word) == word {
+                    missing.push(word.to_owned());
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "no Russian for {missing:?}");
+    }
 }

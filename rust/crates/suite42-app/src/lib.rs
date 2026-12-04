@@ -22,6 +22,7 @@ pub mod print_calibration;
 pub mod production;
 pub mod recents;
 pub mod scan;
+pub mod start;
 pub mod report;
 pub mod rich_pages;
 pub mod recovery;

@@ -29,6 +29,8 @@ use windows_sys::Win32::{
 };
 #[path = "presenter.rs"]
 mod presenter;
+#[path = "start_window.rs"]
+mod start_window;
 const OPEN: u16 = 1;
 const SAVE: u16 = 2;
 // Host-only IDs stay outside the applications’ 10+ command range.
@@ -113,6 +115,8 @@ struct State {
     sparse_grid:Option<crate::SparseTable>,
     toolbar: Vec<(u16, HWND)>,
     toolbar_more: HWND,
+    /// The app's primary command as an accent pill at the right end of the toolbar strip (`App::toolbar_primary`).
+    toolbar_primary: HWND,
     /// Per toolbar button: English source title, icon and group (host, app actions, app commands).
     toolbar_info: Vec<(&'static str, Option<crate::chrome::Icon>, u8)>,
     /// Primary Save pill in the title row.
@@ -141,6 +145,8 @@ struct ChromeFrame {
     tab_bar: Option<RECT>,
     /// Rounded status chip at the right end of the tab bar, when the spreadsheet has something to report.
     status_chip: Option<RECT>,
+    /// The app's caption in the toolbar strip, before its primary pill (LBL42: the sheet or the printer).
+    caption: Option<RECT>,
 }
 impl State {
     fn dirty(&self) -> bool {
@@ -1118,6 +1124,8 @@ unsafe fn layout(hwnd: HWND) {
         grid,
         toolbar,
         toolbar_more,
+        toolbar_primary,
+        has_caption,
         ruler_horizontal,
         ruler_vertical,
         has_ruler,
@@ -1135,6 +1143,8 @@ unsafe fn layout(hwnd: HWND) {
             s.grid_cache.is_some()||s.sparse_grid.is_some(),
             s.toolbar.clone(),
             s.toolbar_more,
+            s.toolbar_primary,
+            s.app.toolbar_caption().is_some(),
             s.ruler_horizontal,
             s.ruler_vertical,
             s.panels.rulers && s.app.rich_ruler().is_some()
@@ -1169,6 +1179,9 @@ unsafe fn layout(hwnd: HWND) {
             ShowWindow(*button, SW_HIDE);
         }
         ShowWindow(toolbar_more, SW_HIDE);
+        if !toolbar_primary.is_null() {
+            ShowWindow(toolbar_primary, SW_HIDE);
+        }
         if !ruler_horizontal.is_null() {
             ShowWindow(ruler_horizontal, SW_HIDE);
             ShowWindow(ruler_vertical, SW_HIDE);
@@ -1214,8 +1227,21 @@ unsafe fn layout(hwnd: HWND) {
     let sh = if panels.status && !chips { px(26) } else { 0 };
     // One rounded toolbar strip; buttons that do not fit go to "More…".
     let toolbar_len = if panels.toolbar { toolbar.len() } else { 0 };
-    if toolbar_len > 0 {
+    if toolbar_len > 0 || (panels.toolbar && !toolbar_primary.is_null()) {
         let strip = RECT { left: px(16), top: top + px(2), right: (r.right - px(16)).max(px(16)), bottom: top + px(42) };
+        // The app's primary command at the right end of the strip, its caption just before it.
+        let mut end = strip.right;
+        if !toolbar_primary.is_null() {
+            let width = save_pill_width(hwnd, toolbar_primary) - px(8);
+            end = (strip.right - px(4) - width).max(strip.left);
+            MoveWindow(toolbar_primary, end, strip.top + px(4), width, px(32), 1);
+            ShowWindow(toolbar_primary, SW_SHOW);
+            if has_caption {
+                let left = (end - px(8) - px(220)).max(strip.left + px(10));
+                frame.caption = Some(RECT { left, top: strip.top, right: end - px(10), bottom: strip.bottom });
+                end = left;
+            }
+        }
         let font = crate::chrome::font(px(crate::chrome::BODY), 400);
         let widths: Vec<i32> = toolbar
             .iter()
@@ -1230,7 +1256,7 @@ unsafe fn layout(hwnd: HWND) {
             .collect();
         let gap = |i: usize| if i > 0 && info[i].2 != info[i - 1].2 { px(13) } else { 0 };
         let total: i32 = (0..toolbar_len).map(|i| gap(i) + widths[i] + px(2)).sum();
-        let limit = strip.right - px(10);
+        let limit = end - px(10);
         let reserve = if strip.left + px(10) + total > limit { px(36) } else { 0 };
         let mut x = strip.left + px(10);
         let mut placed = 0;
@@ -1263,6 +1289,9 @@ unsafe fn layout(hwnd: HWND) {
             ShowWindow(*button, SW_HIDE);
         }
         ShowWindow(toolbar_more, SW_HIDE);
+        if !toolbar_primary.is_null() {
+            ShowWindow(toolbar_primary, SW_HIDE);
+        }
         top += px(4);
     }
     let bottom = (r.bottom - sh).max(top);
@@ -1563,7 +1592,57 @@ unsafe fn remember_current_document() {
     }
 }
 
+/// The app's Open dialog; `None` when cancelled.
+unsafe fn choose_open_path(hwnd: HWND) -> Option<PathBuf> {
+    let (e, f, pattern) = STATE.with(|s| {
+        let s = s.borrow();
+        let a = &s.as_ref().unwrap().app;
+        (a.extension(), a.format_name(), a.open_filter())
+    });
+    let formats = STATE.with(|s| s.borrow().as_ref().unwrap().app.open_formats());
+    if formats.is_empty() {
+        dialog(hwnd, false, e, f, &pattern)
+    } else {
+        format_dialog(hwnd, &formats, false).map(|v| v.0)
+    }
+}
+
+/// Runs `f` on the app without holding the host state across window messages.
+fn with_app<T>(f: impl FnOnce(&mut dyn App) -> T) -> T {
+    STATE.with(|s| f(s.borrow_mut().as_mut().unwrap().app.as_mut()))
+}
+
+/// Environment variable a window started by File > New carries: it opens a blank document, not the start window.
+const START_NEW: &str = "OFF42_START_NEW";
+
+/// Shows the start window until a choice opens a document in the (still hidden) main window; `false` when the
+/// window was closed without one.
+unsafe fn run_start_window(hwnd: HWND) -> bool {
+    loop {
+        let result = match start_window::show() {
+            start_window::Outcome::Exit => return false,
+            start_window::Outcome::Blank => with_app(|a| a.new_document()),
+            start_window::Outcome::Template(id) => with_app(|a| a.new_from_template(&id)),
+            start_window::Outcome::Path(path) => open_document_path(path),
+        };
+        match result {
+            Ok(()) => {
+                refresh();
+                return true;
+            }
+            Err(error) => {
+                msg(hwnd, &crate::localization::text(&error), MB_OK | MB_ICONERROR);
+            }
+        }
+    }
+}
+
 fn spawn_document_window(path: Option<&Path>) -> Result<(), String> {
+    spawn_window(path, false)
+}
+
+/// Starts another window of this app; `blank` makes it open a new document instead of the start window.
+fn spawn_window(path: Option<&Path>, blank: bool) -> Result<(), String> {
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let mut process = std::process::Command::new(executable);
     process
@@ -1572,6 +1651,11 @@ fn spawn_document_window(path: Option<&Path>) -> Result<(), String> {
         .arg("--");
     if let Some(path) = path {
         process.arg(path);
+    }
+    if blank {
+        process.env(START_NEW, "1");
+    } else {
+        process.env_remove(START_NEW);
     }
     process
         .spawn()
@@ -2787,7 +2871,8 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
         if id == NEW && !STATE.with(|s| s.borrow().as_ref().unwrap().app.supports_new()) {
             return;
         }
-        if let Err(error) = spawn_document_window(None) {
+        // File > New opens a blank document at once; New Window shows the start window, as at launch.
+        if let Err(error) = spawn_window(None, id == NEW) {
             msg(hwnd, &error, MB_OK | MB_ICONERROR);
         }
         return;
@@ -2911,18 +2996,7 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
     }
     match id {
         OPEN => {
-            let (e, f, pattern) = STATE.with(|s| {
-                let s = s.borrow();
-                let a = &s.as_ref().unwrap().app;
-                (a.extension(), a.format_name(), a.open_filter())
-            });
-            let formats = STATE.with(|s| s.borrow().as_ref().unwrap().app.open_formats());
-            let selected = if formats.is_empty() {
-                dialog(hwnd, false, e, f, &pattern)
-            } else {
-                format_dialog(hwnd, &formats, false).map(|v| v.0)
-            };
-            if let Some(path) = selected {
+            if let Some(path) = choose_open_path(hwnd) {
                 open_paths(hwnd, vec![path]);
             }
         }
@@ -4368,6 +4442,7 @@ pub fn run(app: Box<dyn App>) {
                 sparse_grid:None,
                 toolbar: Vec::new(),
                 toolbar_more: null_mut(),
+                toolbar_primary: null_mut(),
                 toolbar_info: Vec::new(),
                 save_button: null_mut(),
                 sheet_add: null_mut(),
@@ -4417,6 +4492,19 @@ pub fn run(app: Box<dyn App>) {
                 }
             }
         });
+        let primary = STATE.with(|s| s.borrow().as_ref().unwrap().app.toolbar_primary());
+        let primary_title = primary.and_then(|id| {
+            let title = entries.iter().find(|e| e.0 == id).map(|e| e.1);
+            title.or_else(|| {
+                STATE.with(|s| {
+                    let s = s.borrow();
+                    let app = &s.as_ref().unwrap().app;
+                    app.actions().iter().chain(app.view_actions()).find(|(action, _)| *action == id).map(|(_, title)| *title)
+                })
+            })
+            .or_else(|| specs.iter().find(|spec| spec.id == id).map(|spec| spec.title))
+        });
+        entries.retain(|e| Some(e.0) != primary);
         let mut toolbar = Vec::new();
         let mut toolbar_info = Vec::new();
         for &(id, title, group, toggle) in &entries {
@@ -4453,6 +4541,23 @@ pub fn run(app: Box<dyn App>) {
             instance,
             null(),
         );
+        let toolbar_primary = match (primary, primary_title) {
+            (Some(id), Some(title)) => CreateWindowExW(
+                0,
+                wide("BUTTON").as_ptr(),
+                wide(&crate::localization::text(title).replace('&', "")).as_ptr(),
+                WS_CHILD | WS_TABSTOP,
+                0,
+                0,
+                0,
+                0,
+                h,
+                id as HMENU,
+                instance,
+                null(),
+            ),
+            _ => null_mut(),
+        };
         let icc = INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
             dwICC: ICC_LISTVIEW_CLASSES,
@@ -4619,12 +4724,12 @@ pub fn run(app: Box<dyn App>) {
         };
         let font = GetStockObject(DEFAULT_GUI_FONT) as usize;
         // Buttons otherwise draw in the bitmap System font, which lacks "…".
-        let buttons = toolbar.iter().map(|&(_, b)| b).chain([toolbar_more]);
+        let buttons = toolbar.iter().map(|&(_, b)| b).chain([toolbar_more]).chain((!toolbar_primary.is_null()).then_some(toolbar_primary));
         for control in [list, table, edit, status].into_iter().chain(buttons) {
             SendMessageW(control, WM_SETFONT, font, 1);
         }
         // Sidebar, status bar and toolbar follow the system appearance; the document editor, table and canvas do not.
-        crate::theme::chrome(&[list, status, name_box, toolbar_more, save_button, sheet_add]);
+        crate::theme::chrome(&[list, status, name_box, toolbar_more, save_button, sheet_add, toolbar_primary]);
         crate::theme::chrome(&toolbar.iter().map(|&(_, b)| b).collect::<Vec<_>>());
         if sheet_tabs && !rich {
             // The formula bar's editor is part of the chrome strip.
@@ -4681,6 +4786,7 @@ pub fn run(app: Box<dyn App>) {
             s.name_box = name_box;
             s.toolbar = toolbar;
             s.toolbar_more = toolbar_more;
+            s.toolbar_primary = toolbar_primary;
             s.toolbar_info = toolbar_info;
             s.save_button = save_button;
             s.sheet_add = sheet_add;
@@ -4766,12 +4872,35 @@ pub fn run(app: Box<dyn App>) {
         update_recent_menu();
         refresh();
         SetTimer(h, 42, 100, None);
+        let launch = crate::localization::launch_arguments(std::env::args_os().skip(1));
+        let no_files = matches!(&launch, Ok(arguments) if arguments.files.is_empty());
+        let should_recover = no_files
+            && STATE.with(|slot|{let slot=slot.borrow();let state=slot.as_ref().unwrap();state.app.supports_recovery()&&crate::recovery::directory().is_some_and(|root|!crate::recovery::copies(&root,state.app.name()).is_empty())});
+        if no_files && !should_recover {
+            // The suite's start window at launch without a file (not for SCN42, and not for File > New).
+            let blank = std::env::var_os(START_NEW).is_some();
+            std::env::remove_var(START_NEW);
+            let layout = with_app(|a| a.start_layout());
+            if blank || layout == suite42_app::start::StartLayout::Hidden {
+                if with_app(|a| a.supports_new()) {
+                    if let Err(error) = with_app(|a| a.new_document()) {
+                        msg(h, &crate::localization::text(&error), MB_OK | MB_ICONERROR);
+                    }
+                    refresh();
+                }
+            } else if !run_start_window(h) {
+                DestroyAcceleratorTable(a);
+                STATE.with(|slot| {
+                    slot.borrow_mut().take();
+                });
+                return;
+            }
+        }
         restore_window_layout(h);
         DragAcceptFiles(h, 1);
-        match crate::localization::launch_arguments(std::env::args_os().skip(1)) {
+        match launch {
             Ok(arguments) if !arguments.files.is_empty() => open_paths(h, arguments.files),
             Ok(_) => {
-                let should_recover=STATE.with(|slot|{let slot=slot.borrow();let state=slot.as_ref().unwrap();state.app.supports_recovery()&&crate::recovery::directory().is_some_and(|root|!crate::recovery::copies(&root,state.app.name()).is_empty())});
                 if should_recover{PostMessageW(h,WM_COMMAND,RECOVER_DOCUMENT as usize,0);}
             }
             Err(error) => {
@@ -6762,7 +6891,7 @@ unsafe fn apply_fonts(h: HWND) {
     let Some((list, table, edit, status, name_box, buttons, rich, custom_grid)) = STATE.with(|s| {
         s.borrow().as_ref().map(|s| {
             let mut buttons: Vec<HWND> = s.toolbar.iter().map(|&(_, b)| b).collect();
-            buttons.extend([s.toolbar_more, s.save_button, s.sheet_add]);
+            buttons.extend([s.toolbar_more, s.save_button, s.sheet_add, s.toolbar_primary]);
             (s.list, s.table, s.edit, s.status, s.name_box, buttons, s.app.uses_rich_edit(), s.app.uses_custom_grid())
         })
     }) else {
@@ -6823,6 +6952,7 @@ struct TitleView {
     badge: String,
     note: Option<String>,
     save_left: Option<i32>,
+    caption: Option<String>,
 }
 
 unsafe fn title_view(hwnd: HWND) -> Option<TitleView> {
@@ -6850,6 +6980,7 @@ unsafe fn title_view(hwnd: HWND) -> Option<TitleView> {
             name,
             badge: badge.unwrap_or_else(|| format!(".{}", s.app.extension())),
             note,
+            caption: s.app.toolbar_caption(),
             save_left: (!s.save_button.is_null() && IsWindowVisible(s.save_button) != 0).then_some(s.save_button).map(|b| {
                 let mut r: RECT = zeroed();
                 GetWindowRect(b, &mut r);
@@ -6897,6 +7028,9 @@ unsafe fn paint_chrome(hwnd: HWND, dc: HDC, client: RECT) {
         ui::paint(dc, strip, p.strip, 255, |s| s.round_rect(0.0, 0.0, w, h, h / 2.0));
         for x in &view.frame.dividers {
             ui::fill(dc, &RECT { left: *x, top: strip.top + px(10), right: *x + 1, bottom: strip.bottom - px(10) }, p.divider);
+        }
+        if let (Some(area), Some(caption)) = (view.frame.caption, &view.caption) {
+            ui::text(dc, area, caption, p.secondary, ui::font(px(ui::SMALL), 400), DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
     }
     if let Some(line) = view.frame.sidebar_line {
@@ -7004,7 +7138,8 @@ unsafe fn chrome_ctlcolor(m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
 
 enum ButtonKind {
     Strip(Option<crate::chrome::Icon>),
-    Save,
+    /// An accent pill: Save in the title row, or the app's primary command in the toolbar strip (`true`).
+    Pill(crate::chrome::Icon, bool),
     Plain(crate::chrome::Icon),
 }
 
@@ -7017,7 +7152,9 @@ unsafe fn custom_draw_button(draw: &NMCUSTOMDRAW) -> Option<LRESULT> {
         let s = s.try_borrow().ok()?;
         let s = s.as_ref()?;
         let kind = if h == s.save_button {
-            ButtonKind::Save
+            ButtonKind::Pill(ui::Icon::Save, false)
+        } else if h == s.toolbar_primary {
+            ButtonKind::Pill(ui::toolbar_icon(&window_text(h)), true)
         } else if h == s.sheet_add {
             ButtonKind::Plain(ui::Icon::Plus)
         } else if h == s.toolbar_more {
@@ -7044,15 +7181,15 @@ unsafe fn custom_draw_button(draw: &NMCUSTOMDRAW) -> Option<LRESULT> {
     let (w, hgt) = (f64::from(rc.right - rc.left), f64::from(rc.bottom - rc.top));
     let label = window_text(h);
     match kind {
-        ButtonKind::Save => {
-            ui::fill(dc, &rc, p.background);
+        ButtonKind::Pill(icon, in_strip) => {
+            ui::fill(dc, &rc, if in_strip { p.strip } else { p.background });
             let base = ui::accent_fill(accent, dark);
             let ink = ui::accent_ink(accent, dark);
             let fill = if pushed { ui::mix(base, ink, 0.16) } else if hot { ui::mix(base, ink, 0.08) } else { base };
             let (fill, ink) = if enabled { (fill, ink) } else { (p.strip, ui::mix(p.secondary, p.background, 0.3)) };
             ui::paint(dc, rc, fill, 255, |s| s.round_rect(0.0, 0.0, w, hgt, hgt / 2.0));
-            let icon = f64::from(scale(dpi, 18));
-            ui::paint(dc, rc, ink, 255, |s| s.icon(ui::Icon::Save, f64::from(scale(dpi, 16)), (hgt - icon) / 2.0, icon));
+            let size = f64::from(scale(dpi, 18));
+            ui::paint(dc, rc, ink, 255, |s| s.icon(icon, f64::from(scale(dpi, 16)), (hgt - size) / 2.0, size));
             ui::text(dc, RECT { left: rc.left + scale(dpi, 16 + 18 + 8), right: rc.right - scale(dpi, 12), ..rc }, &label, ink, ui::font(scale(dpi, ui::BODY), 600), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             if focus && cues {
                 ui::paint(dc, rc, ink, 255, |s| s.round_outline(one, one, w - 2.0 * one, hgt - 2.0 * one, hgt / 2.0 - one, 1.5 * one));
@@ -7062,7 +7199,7 @@ unsafe fn custom_draw_button(draw: &NMCUSTOMDRAW) -> Option<LRESULT> {
             let (icon, plain) = match kind {
                 ButtonKind::Plain(icon) => (Some(icon), true),
                 ButtonKind::Strip(icon) => (icon, false),
-                ButtonKind::Save => (None, false),
+                ButtonKind::Pill(..) => (None, false),
             };
             let behind = if plain { p.background } else { p.strip };
             ui::fill(dc, &rc, behind);

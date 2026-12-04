@@ -9,6 +9,8 @@ use suite42_core::session::FileIdentity;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Open,
+    /// Choose a folder (IMG42's "Open Folder…"): the current folder is the answer.
+    Folder,
     SaveAs,
     /// Run a file action (import or export) with the given ID and collected settings.
     Action { id: u16, save: bool, values: Option<Vec<String>> },
@@ -80,7 +82,8 @@ impl FileDialog {
                         .and_then(|e| e.to_str())
                         .unwrap_or_default()
                         .to_ascii_lowercase();
-                    if is_dir || self.extensions.is_empty() || self.extensions.contains(&ext) {
+                    let wanted = if self.purpose == Purpose::Folder { is_dir } else { is_dir || self.extensions.is_empty() || self.extensions.contains(&ext) };
+                    if wanted {
                         self.entries.push((is_dir, name));
                     }
                 }
@@ -111,6 +114,8 @@ impl FileDialog {
                 }
             }
             Some(path)
+        } else if self.purpose == Purpose::Folder {
+            Some(self.dir.clone())
         } else {
             self.selected.clone()
         }
@@ -220,7 +225,7 @@ impl FileDialog {
                 }
                 ui.add_space(12.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let label = if self.saving() { "Save" } else { "Open" };
+                    let label = if self.saving() { "Save" } else if self.purpose == Purpose::Folder { "Choose Folder" } else { "Open" };
                     let target = self.target();
                     let primary = ui.add_enabled(
                         target.is_some(),

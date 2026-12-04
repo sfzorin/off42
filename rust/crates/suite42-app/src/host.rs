@@ -257,6 +257,53 @@ pub trait App {
     fn new_document(&mut self) -> Result<(), String> {
         Err("New document unavailable".into())
     }
+    /// Which start window the host shows when no file was given (see `crate::start`).
+    fn start_layout(&self) -> crate::start::StartLayout {
+        if self.supports_new() {
+            crate::start::StartLayout::Create
+        } else {
+            crate::start::StartLayout::OpenOnly
+        }
+    }
+    /// Templates for the start window's "New" tab, after the blank document. Apps without templates offer none.
+    fn templates(&self) -> Vec<crate::start::TemplateCard> {
+        Vec::new()
+    }
+    /// A small picture of a template for its card, when the app can draw one.
+    fn template_preview(&self, _id: &str) -> Option<crate::start::TemplatePreview> {
+        None
+    }
+    /// Replace the document with a new one made from the template `id` of `templates`; it counts as unsaved
+    /// and has no Undo history.
+    fn new_from_template(&mut self, _id: &str) -> Result<(), String> {
+        Err("This app has no templates".into())
+    }
+    /// Choices above the template cards (LBL42's shelf, print target, printer and label size).
+    fn template_filters(&self) -> Vec<crate::start::TemplateFilter> {
+        Vec::new()
+    }
+    /// The person picked option `index` of the filter `id`; `templates` then reflects it.
+    fn set_template_filter(&mut self, _id: &str, _index: usize) {}
+    /// A line under the template cards (LBL42: templates that do not fit the chosen label size).
+    fn template_note(&self) -> Option<String> {
+        None
+    }
+    /// Whether the start window offers "Open Folder…" (IMG42).
+    fn start_open_folder(&self) -> bool {
+        false
+    }
+    /// The file to open for a folder chosen with "Open Folder…".
+    fn folder_open_target(&self, _dir: &Path) -> Result<PathBuf, String> {
+        Err("This app cannot open a folder".into())
+    }
+    /// Text shown at the right end of the toolbar strip before the primary command (LBL42's sheet or stock).
+    fn toolbar_caption(&self) -> Option<String> {
+        None
+    }
+    /// An existing command shown as the primary button at the right end of the toolbar strip.
+    fn toolbar_primary(&self) -> Option<u16> {
+        None
+    }
     fn file_actions(&self) -> &'static [FileAction] {
         &[]
     }
@@ -1324,5 +1371,87 @@ mod natural_order_tests {
         assert_eq!(order("Page 2.pdf", "page 10.pdf"), Less);
         assert_eq!(order("a007", "A7"), Equal);
         assert_eq!(order("b", "a99999999999999999999999"), Greater);
+    }
+}
+
+#[cfg(test)]
+mod start_plumbing_tests {
+    use super::*;
+    use crate::start::{StartLayout, TemplateCard};
+
+    /// The smallest app: everything else uses the trait's defaults.
+    struct Plain {
+        new: bool,
+    }
+    impl App for Plain {
+        fn name(&self) -> &'static str { "TEST42" }
+        fn extension(&self) -> &'static str { "txt" }
+        fn format_name(&self) -> &'static str { "Text" }
+        fn actions(&self) -> &'static [(u16, &'static str)] { &[] }
+        fn supports_new(&self) -> bool { self.new }
+        fn items(&self) -> Vec<String> { vec![] }
+        fn text(&self) -> String { String::new() }
+        fn status(&self) -> String { String::new() }
+        fn dirty(&self) -> bool { false }
+        fn can_undo(&self) -> bool { false }
+        fn can_redo(&self) -> bool { false }
+        fn open(&mut self, _: &Path) -> Result<(), String> { Ok(()) }
+        fn save(&mut self, _: &Path) -> Result<(), String> { Ok(()) }
+        fn edit(&mut self, _: String) -> Result<(), String> { Ok(()) }
+        fn select(&mut self, _: usize) {}
+        fn action(&mut self, _: u16) -> Result<(), String> { Ok(()) }
+    }
+
+    /// An app with templates overrides the template methods only.
+    struct WithTemplates {
+        made: Option<String>,
+    }
+    impl App for WithTemplates {
+        fn name(&self) -> &'static str { "TEST42" }
+        fn extension(&self) -> &'static str { "txt" }
+        fn format_name(&self) -> &'static str { "Text" }
+        fn actions(&self) -> &'static [(u16, &'static str)] { &[] }
+        fn supports_new(&self) -> bool { true }
+        fn templates(&self) -> Vec<TemplateCard> {
+            vec![TemplateCard { id: "letter".into(), title: "Letter".into(), description: "A letter".into(), detail: String::new() }]
+        }
+        fn new_from_template(&mut self, id: &str) -> Result<(), String> {
+            self.templates().iter().find(|t| t.id == id).ok_or("unknown template")?;
+            self.made = Some(id.into());
+            Ok(())
+        }
+        fn items(&self) -> Vec<String> { vec![] }
+        fn text(&self) -> String { String::new() }
+        fn status(&self) -> String { String::new() }
+        fn dirty(&self) -> bool { false }
+        fn can_undo(&self) -> bool { false }
+        fn can_redo(&self) -> bool { false }
+        fn open(&mut self, _: &Path) -> Result<(), String> { Ok(()) }
+        fn save(&mut self, _: &Path) -> Result<(), String> { Ok(()) }
+        fn edit(&mut self, _: String) -> Result<(), String> { Ok(()) }
+        fn select(&mut self, _: usize) {}
+        fn action(&mut self, _: u16) -> Result<(), String> { Ok(()) }
+    }
+
+    #[test]
+    fn apps_without_templates_need_nothing() {
+        let mut app = Plain { new: true };
+        assert!(app.templates().is_empty());
+        assert!(app.template_preview("anything").is_none());
+        assert!(app.new_from_template("anything").is_err());
+        assert_eq!(app.start_layout(), StartLayout::Create);
+        assert_eq!(Plain { new: false }.start_layout(), StartLayout::OpenOnly, "no New: only Open and Recent");
+        assert!(app.toolbar_caption().is_none() && app.toolbar_primary().is_none());
+    }
+
+    #[test]
+    fn template_ids_go_back_to_the_app() {
+        let mut app = WithTemplates { made: None };
+        let cards = app.templates();
+        assert_eq!(cards[0].id, "letter");
+        app.new_from_template(&cards[0].id).unwrap();
+        assert_eq!(app.made.as_deref(), Some("letter"));
+        assert!(app.new_from_template("nope").is_err());
+        assert_eq!(app.made.as_deref(), Some("letter"), "an unknown id changes nothing");
     }
 }

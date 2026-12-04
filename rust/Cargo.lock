@@ -1516,6 +1516,7 @@ dependencies = [
  "suite42-app",
  "suite42-core",
  "suite42-pdf-raster",
+ "tempfile",
 ]
 
 [[package]]
