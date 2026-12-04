@@ -19,6 +19,16 @@ pub const BACKWARD: u16 = 59;
 pub const BACK: u16 = 60;
 pub const GROUP: u16 = 61;
 pub const UNGROUP: u16 = 62;
+/// One command per shape, for the toolbar's Shape menu (as on the Mac).
+pub const ADD_LINE: u16 = 63;
+pub const ADD_ELLIPSE: u16 = 64;
+pub const ADD_POLYGON: u16 = 65;
+pub const ADD_STAR: u16 = 66;
+pub const ADD_SEAL: u16 = 67;
+pub const ADD_WAVY: u16 = 68;
+pub const ADD_TAG: u16 = 69;
+/// The shape commands in `SHAPES` order.
+pub const SHAPE_COMMANDS: [u16; 6] = [ADD_ELLIPSE, ADD_POLYGON, ADD_STAR, ADD_SEAL, ADD_WAVY, ADD_TAG];
 
 pub const SHAPES: [&str; 6] = ["Ellipse", "Polygon", "Star", "Seal", "Wavy shape", "Tag"];
 const FILLS: [&str; 5] = ["None", "Solid", "Gradient", "Radial gradient", "Pattern"];
@@ -88,11 +98,11 @@ pub fn effective_stroke(e: &Element) -> Option<Stroke> {
     }
 }
 
-fn has_fill(e: &Element) -> bool {
+pub(crate) fn has_fill(e: &Element) -> bool {
     matches!(e.kind, Kind::Text(_) | Kind::Rect { .. } | Kind::Ellipse { .. } | Kind::Polygon { .. } | Kind::Star { .. } | Kind::Scallop { .. } | Kind::Tag { .. } | Kind::Path { .. })
 }
 
-fn has_outline(e: &Element) -> bool {
+pub(crate) fn has_outline(e: &Element) -> bool {
     matches!(e.kind, Kind::Line { .. } | Kind::Rect { .. } | Kind::Ellipse { .. } | Kind::Polygon { .. } | Kind::Star { .. } | Kind::Scallop { .. } | Kind::Tag { .. } | Kind::Path { .. } | Kind::Icon { .. })
 }
 
@@ -110,7 +120,7 @@ fn brush_colors(b: &Brush) -> (String, String) {
 
 impl Lbl {
     fn selected(&self) -> Result<&Element, String> {
-        let doc = self.doc.as_ref().ok_or("Choose a label in the gallery first.")?;
+        let doc = self.doc.as_ref().ok_or("Create or open a label first.")?;
         self.element.and_then(|i| doc.elements.get(i)).ok_or_else(|| "Select an element on the label first.".into())
     }
 
@@ -374,7 +384,7 @@ impl Lbl {
                 })
             }
             GROUP => {
-                let doc = self.doc.as_ref().ok_or("Choose a label in the gallery first.")?;
+                let doc = self.doc.as_ref().ok_or("Create or open a label first.")?;
                 let name = field(0)?;
                 let other = doc.elements.iter().find(|x| crate::kind_title(x) == name).map(|x| x.id.clone()).ok_or("Choose an element from the list.")?;
                 self.also.push(other);
@@ -385,7 +395,14 @@ impl Lbl {
     }
 
     pub fn graphics_action(&mut self, id: u16) -> Result<(), String> {
+        if let Some(i) = SHAPE_COMMANDS.iter().position(|c| *c == id) {
+            return self.add_shape(SHAPES[i]);
+        }
         match id {
+            ADD_LINE => {
+                let w = self.doc.as_ref().map(|d| d.label.width * 0.8).ok_or("Choose a label first.")?;
+                self.add_element(tr("Line"), Kind::Line { stroke: 0.4 }, (w, 0.0))
+            }
             FRONT | FORWARD | BACKWARD | BACK => {
                 let order = match id {
                     FRONT => Order::Front,

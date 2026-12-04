@@ -171,7 +171,7 @@ export async function pickBeforeEngine(browser, app) {
   try {
     await page.goto(app + 'en/documents/');
     const pick = page.waitForEvent('filechooser');
-    await page.click('#documents .open-tile');
+    await page.click('#documents .home-open');
     await (await pick).setFiles({ name: 'early.txt', mimeType: 'text/plain', buffer: Buffer.from('Selected before download') });
     await page.locator('#documents .editor-body .loading').waitFor();
     assert.equal(await page.locator('body').getAttribute('data-ready'), null);

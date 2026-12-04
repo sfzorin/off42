@@ -19,8 +19,10 @@ mod theme;
 mod ui;
 pub use ui::Host;
 
-#[cfg(feature = "kittest")]
+#[cfg(any(test, feature = "kittest"))]
 pub mod testing;
+#[cfg(test)]
+mod start_tests;
 
 pub(crate) const UNDO: u16 = 4;
 pub(crate) const REDO: u16 = 5;

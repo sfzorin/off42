@@ -7,8 +7,8 @@
 import { viewDocument } from './apps/documents';
 import { viewImage } from './apps/images';
 import { setupLabelHome, viewLabel } from './apps/lbl42';
-import { viewPdf } from './apps/pdf';
-import { viewPresentation } from './apps/presentations';
+import { blankPdf, viewPdf } from './apps/pdf';
+import { setupSlideThemes, viewPresentation } from './apps/presentations';
 import { viewSpreadsheet } from './apps/spreadsheets';
 import { type Progress, startEngine } from './engine';
 import { chooseLanguage, loadLanguage, t, translatePage } from './i18n';
@@ -119,6 +119,7 @@ async function loadEngine(attempt = fetchEngine()) {
   $('engine-version').textContent = t('app.engine', { version: result.version });
   $('about-version').textContent = t('app.engine', { version: result.version });
   setupLabelHome(fileApps.find((app) => app.id === 'lbl42')!);
+  void setupSlideThemes(fileApps.find((app) => app.id === 'presentations')!).catch(() => {});
   for (const app of fileApps) app.editor?.loadWhenReady?.();
   splash.classList.add('done');
   setTimeout(() => splash.remove(), 400);
@@ -132,15 +133,16 @@ async function start() {
   const apps: Pick<FileApp, 'id' | 'logo' | 'extensions' | 'formats' | 'view' | 'blank'>[] = [
     { id: 'documents', logo: 'doc', extensions: ['docx', 'odt', 'rtf', 'md', 'markdown', 'html', 'htm', 'txt'],
       formats: 'DOCX, ODT, RTF, Markdown, HTML, TXT', view: viewDocument,
-      blank: { label: () => t('home.blankDocument'), menu: () => t('menu.newDocument'), untitled: () => t('documents.untitled'), ext: 'docx' } },
+      blank: { menu: () => t('menu.newDocument'), untitled: () => t('documents.untitled'), ext: 'docx' } },
     { id: 'spreadsheets', logo: 'xls', extensions: ['xlsx', 'ods', 'xls', 'csv'], formats: 'XLSX, ODS, XLS, CSV', view: viewSpreadsheet,
-      blank: { label: () => t('home.blankSpreadsheet'), menu: () => t('menu.newSpreadsheet'), untitled: () => t('spreadsheets.untitled'), ext: 'xlsx' } },
+      blank: { menu: () => t('menu.newSpreadsheet'), untitled: () => t('spreadsheets.untitled'), ext: 'xlsx' } },
     { id: 'presentations', logo: 'ppt', extensions: ['pptx', 'odp'], formats: 'PPTX, ODP', view: viewPresentation,
-      blank: { label: () => t('home.blankPresentation'), menu: () => t('home.blankPresentation'), untitled: () => t('presentations.untitled'), ext: 'pptx' } },
+      blank: { menu: () => t('menu.newPresentation'), untitled: () => t('presentations.untitled'), ext: 'pptx' } },
     { id: 'images', logo: 'img', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif'], formats: 'PNG, JPEG, BMP, WebP, GIF', view: viewImage },
-    { id: 'pdf', logo: 'pdf', extensions: ['pdf'], formats: 'PDF', view: viewPdf },
+    { id: 'pdf', logo: 'pdf', extensions: ['pdf'], formats: 'PDF', view: viewPdf,
+      blank: { menu: () => t('menu.newDocument'), untitled: () => t('documents.untitled'), ext: 'pdf', bytes: blankPdf } },
     { id: 'lbl42', logo: 'labels', extensions: ['lbl42'], formats: 'LBL42', view: viewLabel,
-      blank: { label: () => t('lbl.blankLabel'), menu: () => t('lbl.newLabel'), untitled: () => t('lbl.untitled'), ext: 'lbl42' } },
+      blank: { menu: () => t('lbl.newLabel'), untitled: () => t('lbl.untitled'), ext: 'lbl42' } },
   ];
   for (const spec of apps) {
     const app = spec as FileApp;

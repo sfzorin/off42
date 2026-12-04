@@ -7,7 +7,7 @@ enum Cmd {
     typealias A = AppDelegate
 
     // File
-    static let gallery = Command(L("New from Gallery…"), #selector(A.showGalleryAction(_:)), symbol: "square.grid.2x2", shortcut: Shortcut("n", [.command, .shift]))
+    static let gallery = Command(L("New from Template…"), #selector(A.showGalleryAction(_:)), symbol: "square.grid.2x2", shortcut: Shortcut("n", [.command, .shift]))
     static let importData = Command(L("Import Data…"), #selector(W.importDataAction(_:)), symbol: "tablecells", shortcut: Shortcut("i", [.command, .shift]),
                                     toolTip: L("Labels from a spreadsheet or CSV file, one per row"), label: L("Import"))
     static let exportPDF = Command(L("Save as PDF…"), #selector(W.exportPDFAction(_:)), symbol: "doc.richtext", shortcut: Shortcut("e", [.command, .shift]),
@@ -23,6 +23,14 @@ enum Cmd {
     static let paste = Command(L("Paste Table"), #selector(W.pasteTableAction(_:)), symbol: "doc.on.clipboard", shortcut: Shortcut("v", [.command, .shift]))
     static let duplicate = Command(L("Duplicate Element"), #selector(W.duplicateElementAction(_:)), symbol: "plus.square.on.square", shortcut: Shortcut("d"))
     static let delete = Command(L("Delete Element"), #selector(W.deleteElementAction(_:)), symbol: "trash")
+
+    // History (toolbar; the Edit menu has its own Undo and Redo)
+    static let undo = Command(L("Undo"), Selector(("undo:")), symbol: "arrow.uturn.backward")
+    static let redo = Command(L("Redo"), Selector(("redo:")), symbol: "arrow.uturn.forward")
+
+    // View
+    static let showLabel = Command(L("Label"), #selector(W.showLabelAction(_:)), symbol: "rectangle.portrait", shortcut: Shortcut("1"))
+    static let showSheet = Command(L("Sheet"), #selector(W.showSheetAction(_:)), symbol: "square.grid.3x3", shortcut: Shortcut("2"))
 
     // Insert
     static let text = Command(L("Text"), #selector(W.addTextAction(_:)), symbol: "textformat", shortcut: Shortcut("t", [.command, .option]))
@@ -66,7 +74,7 @@ enum Cmd {
         spec.custom = [
             (L("Arrange"), [.command(front), .command(forward), .command(backward), .command(back), .separator,
                             .command(group), .command(ungroup)]),
-            (L("Sheet"), [.command(chooseSheet), .separator, .command(used), .command(clearUsed), .separator,
+            (L("Sheet"), [.command(showLabel), .command(showSheet), .separator, .command(chooseSheet), .separator, .command(used), .command(clearUsed), .separator,
                           .command(previousSheet), .command(nextSheet), .separator, .command(problems)]),
         ]
         spec.help = [.command(gallery)]

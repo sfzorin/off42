@@ -91,6 +91,26 @@ paints them.
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
+- Start window (`start_window.rs`, geometry in `start_layout.rs`), shown at launch without a file and by File > New
+  Window, the same window as the Mac's and egui42's: a tinted 280 px left column (app mark, product name, tagline,
+  the primary "New …" pill with Ctrl+N — "Open …" for IMG42 —, Open… with Ctrl+O, IMG42's Open Folder…, the language
+  at the bottom, which restarts the app in the chosen language, and "Version …" under it) and on the right the "New"
+  and "Recent" tabs. "New"
+  has the app's filters (up to three options as segmented pills, longer lists as a drop-down menu with a caption),
+  the blank card first, then the app's template cards (preview, title, subtitle, detail line in the accent) and the
+  app's note under them. "Recent" has a search field and rows with the app mark, name, folder and date ("Missing"
+  when the file is gone). It opens on Recent when recent files exist. Cards, rows and actions are owner-drawn
+  `BUTTON`s (Tab order, Space/Enter, focus ring, accessible name = window text); the tabs and the segmented filter
+  options are push-like radio `BUTTON`s painted through `NM_CUSTOMDRAW`, so their check state tells screen readers
+  which one is selected. The pane scrolls with the wheel, the scroll bar and to the focused card. While the app is
+  still working its cards out (`App::templates_pending`, LBL42's roll gallery) the note says "Preparing preview…"
+  and a timer asks again. The version line is an owner-drawn `STATIC`, so screen readers and UI automation read it.
+  It is modal before the main window appears; closing it quits. Only a launch with nothing to open shows it
+  (`start_layout::launch`): a file on the command line (also a language restart from the menu or New Window with a
+  document) opens that file, crash-recovery data opens the document window with the recovery choice at once, and
+  File > New opens a blank document. SCN42 (`StartLayout::Hidden`) opens straight into its window. Each Windows window is its
+  own process: closing the last document window ends the app instead of returning to the start window as on the
+  Mac; New Window shows the start window again.
 - Title row: app mark in the app accent, file name, a format badge (the file's extension, or the app's native one
   for an untitled document), "Edited"/"Opening…" while that applies, and the primary Save pill (a `BUTTON` with the
   Save command, enabled with File > Save). It is not a panel and stays visible when panels are hidden.
@@ -99,7 +119,10 @@ paints them.
   `BUTTON`s painted through `NM_CUSTOMDRAW` (hover, pressed, accent-tinted check state, focus ring). Every command is
   a 32 px icon button (`chrome::toolbar_icon`: the command's icon from `chrome::icon_for`, or the generic command
   glyph) whose label is its tooltip and window text (accessible name); there are no text buttons. Buttons that do not
-  fit move to "More…". Only real commands appear; there are no placeholder buttons.
+  fit move to "More…". Only real commands appear; there are no placeholder buttons. An app's `toolbar_primary`
+  command (LBL42: Print…) is an accent pill at the right end of the strip, with its `toolbar_caption` (the sheet or
+  printer) right-aligned just before it. A command with an `App::toolbar_menu` (LBL42's Shape) opens that menu
+  under its button (`TrackPopupMenu`, separators included) instead of running; in "More…" it is a submenu.
 - Side list: flat owner-drawn `LISTBOX` (`LBS_HASSTRINGS`, so `LB_GETTEXT` and accessibility keep the item text)
   separated from the document by a 1 px line. Selection is an accent-tinted pill. Apps with `list_thumbnail_size`
   (PPT42) get a slide strip: number, thumbnail of `presenter_preview(index)` and an accent ring on the selection.
@@ -140,8 +163,8 @@ editing commands. See [the assistant architecture](ARCHITECTURE.md#d13-ai-assist
   committed when it ends). One user action — a keystroke group, a toolbar click, a paste — is one request and one
   Undo step; a failing request changes nothing and its reason goes to the snackbar. Positions are paragraph id +
   character offset; cells and ranges are A1 references with a sheet index.
-- **Home**: Blank document / Blank spreadsheet is the first tile (a white page with a plus in the app accent, label
-  under it), then Open from device. File ▸ New … is the first File item.
+- **Home**: the shared start screen (see "Web kit and app layout"); its New tab starts with the blank card (a white
+  page with a plus in the app accent, label under it). File ▸ New … is the first File item.
 - **Title row**: after the first edit, "· Edited" (text colour) until the content is downloaded, then "· Saved"
   (muted). Download returns the file as opened until it is edited, then saves the edited content in its format.
   Closing, replacing or leaving a file with changes that were not downloaded asks first ("Close without saving").
@@ -199,8 +222,21 @@ alike. Apps compose these pieces; they do not style their own controls.
   PPT `#E5671A`, PDF `#D81E35`, IMG `#6A2BD9`, LBL `#E2522C`; lighter variants in the dark theme.
 - **App icons** come from `scripts/make_icon.swift` everywhere: `scripts/export-app-icons.sh` writes the PNGs and
   `.ico` files used by the web app, the website, Windows executables and windows, and Linux desktop entries.
-- **LBL42 (web)** — revised 2026-12-04 after the owner rejected wizard steps and tabs. Home: the shared open strip,
-  then one template chooser with "Print on: A4 sheets | Label printer" (printer and label size for rolls; Brother
+- **Start screen** (`buildFileApp`, approved 2026-12-04; the same structure on Mac, Windows, Linux and web): under a slim
+  top bar (☰ drawer, wordmark, Help) a 280 px left column (`.home-side`, `--chrome` tint, border on its inner edge) with
+  the 64 px app icon, name, one line (`home.about.<app>`), *New …* (`pill-button`, primary) and *Open…*
+  (`outline-button`, Ctrl/⌘+O shown), the formats and the language menu at the bottom. Right: a segmented tab list
+  (`role=tablist`, arrows/Home/End) with *New* (cards: the blank card first, titled like the New action with "Start
+  with an empty file" under it, then templates) and *Recent* (search field at the top right, rows with icon, name, time
+  opened, size). The tab follows the recent files each time the screen is shown (Recent if any, else New) until the
+  viewer picks one. As on the Mac: PDF's New document makes a one-page A4 PDF (`blankPdf`); Presentations adds one
+  card per built-in theme (name, "Theme", its title slide drawn by the core) that opens a new deck in that theme
+  (`deckNew(theme)`, no Undo step); LBL42's New tab is its chooser. Only Images has no New tab: *Open…* is its primary
+  action, a "Recent" heading replaces the tabs and pictures still in memory form a thumbnail grid. Ctrl/⌘+N is not
+  shown on the web because browsers keep it. Colours come from theme tokens (`--paper` keeps blank pages white); below 760 px the column stacks above
+  the tabs with no horizontal scroll.
+- **LBL42 (web)** — revised 2026-12-04 after the owner rejected wizard steps and tabs. Home: the start screen's New tab
+  is one template chooser (blank label first) with "Print on: A4 sheets | Label printer" (printer and label size for rolls; Brother
   offers only its DK sizes), categories on the left, cards drawn by the core on the whole sheet or on the roll label;
   templates that do not fit the label are listed by name. Editor: the standard frame, no steps. The strip switches the
   canvas between the label and the sheet/roll (`.lbl-view`) and toggles the data table under the canvas (paste, open
@@ -241,11 +277,14 @@ One catalogue (`rust/crates/fonts42/catalogue.json`) serves every platform; see 
 The egui host follows the web app's approved layout so the web, Windows and Linux apps look alike. One host draws all
 seven apps from the `App` contract; app models are unchanged.
 
-- **Home** (no file argument): top bar with the app-drawer button, app mark and name, a search field that filters the
-  recent list, language and About buttons and the `off42*` wordmark; a grey band with the Blank document tile (apps
-  with `supports_new`) and the Open tile; the Recent list (name, modified, size) from `suite42_app::recents`. The
-  drawer lists the seven Linux apps and starts the sibling executable; the language popover saves
-  `localization::save` and applies after restart.
+- **Start window** (no file argument), the same window as the Mac's and win42's (`suite42_app::start`): a 280 pt
+  tinted left column with the drawer button and app mark, product name, tagline, the primary "New …" (IMG42: "Open
+  …"), Open…, IMG42's Open Folder… and the language at the bottom (applies after restart); on the right the "New"
+  tab (the app's filters as segmented buttons or drop-downs, the blank card, the app's template cards with preview,
+  subtitle and detail line, the app's note, "Preparing preview…" while the app works its cards out) and the "Recent"
+  tab (search, name, folder, date); "Version …" sits under the language. It opens on Recent when recent files exist.
+  SCN42 has none. LBL42 keeps the New tab's shelf, target, printer and label size between launches
+  (`LBL42/home.json` in the local data folder, as the Mac keeps `LBL42.home.*`). The drawer lists the seven Linux apps and starts the sibling executable.
 - **Document window**, top to bottom: title row (app mark = Home, file name, format badge, the human save state —
   "Saved on this computer", "Edited" or "Not saved yet", never `App::status` fields —, primary **Save** pill in the
   app's light accent tint), an egui menu bar (File, Edit, View, one menu
@@ -255,7 +294,9 @@ seven apps from the `App` contract; app models are unchanged.
 - **Toolbar strip** (`#edf1f7`, radius 20, 40 pt): Undo, Redo, the zoom combo, then the app's
   `toolbar_command_visible` commands that have a suite icon (all of them when an app curates twelve or fewer, with a
   generic command glyph where the suite has none), with group separators. Every command is a 30 pt icon button whose
-  label is its tooltip and accessible name; there are no text buttons. Commands that do not fit go to a More menu. Checked commands use the toggled tint
+  label is its tooltip and accessible name; there are no text buttons. An app's `toolbar_primary` command is an accent
+  pill at the right end, after its `toolbar_caption`; a command with an `App::toolbar_menu` opens that menu as a
+  drop-down under its button (a submenu in More). Commands that do not fit go to a More menu. Checked commands use the toggled tint
   (`#d3e2fd`/`#0b2f6b`).
 - **Canvases**: neutral background `#f8f9fb`; paper (pages, slides, pictures) is white with a soft shadow in both
   themes. Text documents: a 816×1056 pt page with 96/84 pt margins; typed text reaches the model after a pause, on
@@ -334,8 +375,22 @@ Typical PDF42 layout; other apps add their own formula bar, notes, inspectors or
   Commands that edit the formatted text are disabled while the markup is shown; find and search act on it. In the
   formatted view only commands the file's markup can express stay enabled (text, Bold/Italic/Strikethrough, HTML
   Underline, paragraph styles, lists, find/replace, view and zoom).
-- Apps can show `WelcomeWindowController` (icon, actions, recent files) when no document is open;
-  SCN42 opens a new scan window by default.
+- Start window (`WelcomeWindowController`, 2026-12-04): one layout for every app and front end (the Rust hosts draw
+  the same window from `suite42_app::start`, see the Windows and Linux sections). A 300 pt left column
+  holds the app icon, name, tagline, the primary "New…" (⌘N) and "Open…" (⌘O) actions, the language picker and the
+  version. The right side has two tabs, "New" and "Recent", with a recent-file search; it opens on Recent when
+  recent files exist. "New" (`NewContent.cards`/`.custom`) starts with a blank card that runs the first action;
+  PPT42 lists its themes there and LBL42 its templates with a shelf filter, the A4 Sheets | Label Printer target and,
+  for a printer, the printer and label size (templates that do not fit are named in a note). DOC42 and XLS42 have
+  the blank card; PDF42 has only New Document and Open PDF… (signatures and stamps live inside the editor).
+  Exceptions: IMG42 has no "New" tab (`NewContent.none`); SCN42 has no start window and opens a scan window.
+- LBL42 editor frame (2026-12-04), shared with the web and Rust hosts: toolbar with Undo/Redo, a Label | Sheet view
+  switch (⌘1/⌘2), insert tools (Text, Code, Picture, Icon and the Shape drop-down: Frame, Line | Ellipse, Polygon,
+  Star, Seal, Wavy shape, Tag | Mark…), the stock or printer name and the accent
+  "Print…" button; the label (or the whole sheet/roll) in the middle; the data area under it (fill mode, Paste from
+  Excel, Open Table…, + Column, the table with columns used on the label marked ●); the inspector on the right.
+  In Label view the inspector edits the selected element or the label and ends with the check of the shown label;
+  in Sheet view it holds the print target, sheet or printer settings, used stickers, test print and printing.
 - `Panels.toggleAll` saves the current visibility per window and restores it. App-specific panels must do the same;
   temporary hiding must not overwrite preferences for later windows (DOC42 ruler/comments use non-persisting setters).
 - At narrow widths, `ToolStrip` moves groups into its More menu; native toolbars use their overflow menu.

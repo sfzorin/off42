@@ -12,6 +12,16 @@ The following format table and app guides describe the macOS source build. The a
 | **IMG42** | viewing and quick editing of images | JPEG, PNG, HEIC, AVIF, WebP, GIF, TIFF, PSD, RAW, SVG, PDF, … | writable original formats, lossless WebP, PNG, JPEG, HEIC, TIFF and AVIF where supported |
 | **PPT42** | presentations and slide shows | PPTX, ODP (PPT: a message suggesting conversion) | PPTX/ODP, POTX/OTP templates, PDF (slides, notes pages), PNG/JPEG, outline RTF/Markdown, MP4/MOV |
 | **SCN42** | scanning, page cleanup and OCR | scanners (USB, network, AirScan), iPhone/iPad camera, images, PDF | searchable PDF, PDF/A-style, multi-page TIFF, JPEG, PNG, HEIC, TXT/RTF |
+| **LBL42** | label sheets and label-printer rolls | LBL42; data from XLSX, XLS, ODS, CSV/TSV or pasted cells | LBL42, PDF (sheets or roll), PNG (one label), printer files (ZPL, TSPL, EZPL, SBPL, Brother raster) |
+
+**LBL42** starts from a template in the start window's "New" tab: choose A4 sheets or a label printer, a shelf
+(home and office, warehouse and production) and, for a printer, its label size. The editor shows the label large
+(Label view, ⌘1) or the whole sheet or roll as it will print (Sheet view, ⌘2). The toolbar inserts text, codes,
+pictures, icons and shapes; the data area under the label switches between one text for every label, one label per
+table row (paste from Excel or open a table; columns on the label are marked ●) and running numbers; the inspector
+edits the selected element and, in Sheet view, the sheet or printer, used stickers, the test print and printing.
+Every change is one Undo step. Every label is checked for text that does not fit, codes that cannot be read, overlaps, missing
+table values and elements past the edge of the label.
 
 <a id="whats-new-on-macos"></a>
 
@@ -774,8 +784,8 @@ The capabilities below describe the current source. The regression scenarios bel
   fly out, zoom out), emphasis (pulse, spin, grow/shrink, change colour) and motion paths, on click / with previous /
   after previous, delay and duration, reorder; numbers and paths shown on the canvas; played in the slide show.
 - Export: PDF (⌥⌘E), notes pages PDF, PNG/JPEG images, outline as RTF or Markdown, movie (.mp4 with slide timings,
-  animation steps and cross-fades); printing of slides, handouts or notes pages. File › New from Template… (the six
-  themes or a template file); Save As .potx/.otp.
+  animation steps and cross-fades); printing of slides, handouts or notes pages. File › New from Template… and the start
+  window's "New" tab (the six themes or a template file); Save As .potx/.otp.
   Notes PDF and printed notes continue onto additional pages when the notes exceed one page; the on-screen Notes Page
   view remains a preview of the first notes page. PDF and image export omit hidden slides unless explicitly included.
   Movies contain rendered slide states and cross-fades without embedded audio/video playback; embedded videos remain
@@ -990,7 +1000,9 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
   strike. `PDF42 --mark-samples DIR` writes a sample sheet of every form, style and an imported SVG.
 - Interface language is chosen from 20 native language names on the welcome screen and shared by all apps.
   The welcome window's first action is the default (Return) and every action shows its keyboard shortcut; recent
-  files show their folder and modification date. App icons show each app's tool (signature and seal, pen nib, chart,
+  files show their folder and modification date. Every start window has the same layout: icon, New… and Open… on the left, "New"
+  and "Recent" tabs on the right (opening on Recent once there are recent files). PPT42 shows its themes and LBL42
+  its templates in "New"; IMG42 has only "Recent"; SCN42 opens straight to scanning. App icons show each app's tool (signature and seal, pen nib, chart,
   photos, presentation screen, scanner).
   Changing it restarts the current app; already running sister apps pick up the choice at their next launch.
   Translations are bundled and work offline. System panels (Print, Save, toolbar items) use the chosen language

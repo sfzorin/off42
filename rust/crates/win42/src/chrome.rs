@@ -169,6 +169,10 @@ pub(crate) enum Icon {
     SelectRange,
     NumberFormat,
     Font,
+    /// Open… on the start window: a folder.
+    Folder,
+    /// The start window's language button.
+    Globe,
     /// Generic command glyph for toolbar commands without a specific icon.
     Command,
 }
@@ -201,7 +205,9 @@ pub(crate) fn icon_for(title: &str) -> Option<Icon> {
         "More" => Icon::More,
         "View and Select Text" | "Select Text" => Icon::TextSelect,
         "Insert Text Box" | "Add Text" => Icon::TextBox,
-        "Insert Shape" => Icon::Shape,
+        "Insert Shape" | "Add Shape" => Icon::Shape,
+        "Sheet View" => Icon::Table,
+        "Label View" => Icon::Rectangle,
         "Start Slide Show" => Icon::Play,
         "Zoom In" => Icon::ZoomIn,
         "Zoom Out" => Icon::ZoomOut,
@@ -390,6 +396,12 @@ pub(crate) fn marks(icon: Icon) -> Vec<Mark> {
             Line(vec![(5.2, 14.0), (11.8, 14.0)]),
             Ring(17.5, 16.0, 3.0),
             Line(vec![(20.5, 12.5), (20.5, 19.0)]),
+        ],
+        Icon::Folder => vec![Closed(vec![(3.0, 6.0), (9.0, 6.0), (11.0, 8.5), (21.0, 8.5), (21.0, 19.0), (3.0, 19.0)])],
+        Icon::Globe => vec![
+            Ring(12.0, 12.0, 9.0),
+            Line(vec![(3.0, 12.0), (21.0, 12.0)]),
+            Closed(vec![(12.0, 3.0), (15.5, 7.5), (16.0, 12.0), (15.5, 16.5), (12.0, 21.0), (8.5, 16.5), (8.0, 12.0), (8.5, 7.5)]),
         ],
         Icon::Command => vec![
             rect(4.0, 4.0, 16.0, 16.0),
@@ -1033,7 +1045,7 @@ mod tests {
             Icon::Copy, Icon::Paste, Icon::Plus, Icon::More, Icon::TextSelect, Icon::TextBox, Icon::Shape,
             Icon::Play, Icon::ZoomIn, Icon::ZoomOut, Icon::Fit, Icon::RotateLeft, Icon::RotateRight,
             Icon::Rectangle, Icon::Highlight, Icon::Scan, Icon::Crop, Icon::Previous, Icon::Next, Icon::Slide,
-            Icon::SelectRange, Icon::NumberFormat, Icon::Font, Icon::Command,
+            Icon::SelectRange, Icon::NumberFormat, Icon::Font, Icon::Folder, Icon::Globe, Icon::Command,
         ];
         for icon in all {
             let marks = marks(icon);

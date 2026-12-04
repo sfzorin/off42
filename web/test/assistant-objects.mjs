@@ -23,7 +23,7 @@ export async function checkAssistantObjects(page, {app, ready, fixtures, driver}
   });
   await page.goto(app + 'en/documents/');
   await ready(page);
-  await page.click('#documents .blank-tile');
+  await page.click('#documents .home-new');
   await page.getByRole('button',{name:'File assistant',exact:true}).click();
   const dialog = page.getByRole('dialog',{name:'File assistant'});
   await dialog.getByRole('button',{name:'Agree and continue'}).click();

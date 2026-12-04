@@ -1,5 +1,6 @@
-//! Interface words. The suite catalogs (`suite42_app::localization`) come first; LBL42's own words fall back
-//! to the Russian below until the catalogs carry them, and to English for every other language.
+//! Interface words, translated by the suite catalogs (`suite42_app::localization`) in all 20 languages. LBL42's
+//! own words come from the Mac app's catalogs (`Sources/LBL42/Strings.swift`, the shared translations) and, where
+//! the Mac has no such word, from `windows-translations.json`.
 use suite42_app::localization;
 
 /// Template language for the core (`label42::templates`): it writes Russian and English samples.
@@ -12,11 +13,7 @@ pub fn lang() -> &'static str {
 }
 
 pub fn tr(source: &str) -> String {
-    let translated = localization::text(source);
-    if translated != source || lang() != "ru" {
-        return translated;
-    }
-    russian(source).map(str::to_owned).unwrap_or(translated)
+    localization::text(source)
 }
 
 /// `tr` with `%@` replaced in order.
@@ -51,84 +48,56 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", tr(if n == 1 { one } else { many }))
 }
 
-fn russian(source: &str) -> Option<&'static str> {
-    Some(match source {
-        "What are you labelling?" => "Что подписываем?",
-        "Pick a finished label, type your text and print. Each card says which sheet to buy." => {
-            "Выберите готовую этикетку, впишите свой текст и печатайте. На карточке сказано, какой лист купить."
+#[cfg(test)]
+mod tests {
+    use suite42_app::localization::{translate_in, LANGUAGES};
+
+    fn normalized(value: &str) -> String {
+        value.replace("...", "…").trim().trim_end_matches(['…', ':']).trim().to_lowercase()
+    }
+
+    /// The words the LBL42 window draws: `tr`/`trf` calls, inspector headings and command titles.
+    fn words() -> Vec<String> {
+        let source: String = [include_str!("view.rs"), include_str!("main.rs"), include_str!("canvas.rs"), include_str!("graphics.rs")]
+            .iter()
+            .map(|file| file.split("#[cfg(test)]\nmod").next().unwrap_or(""))
+            .collect();
+        let mut words = vec![];
+        for call in ["tr(\"", "trf(\"", "heading(c, y, \""] {
+            for part in source.split(call).skip(1) {
+                let word = &part[..part.find('"').unwrap_or(0)];
+                if word.chars().any(char::is_alphabetic) {
+                    words.push(word.to_owned());
+                }
+            }
         }
-        "Already have a sheet? Type the number from the pack" => "Уже есть лист? Введите номер с упаковки",
-        "Home" => "Дом",
-        "Stickers from any stationery shop" => "Наклейки из любого канцелярского магазина",
-        "Warehouse and production" => "Склад и производство",
-        "Codes, serial numbers, label printers" => "Коды, серийные номера, принтеры этикеток",
-        "Open a saved label…" => "Открыть сохранённую этикетку…",
-        "Buy:" => "Купить:",
-        "Label printer roll" => "Рулон для принтера этикеток",
-        "%@ per sheet" => "%@ на листе",
-        "Also fits: %@" => "Подойдёт и: %@",
-        "No sheet matches “%@”." => "Нет листа «%@».",
-        "Sheets for “%@”:" => "Листы для «%@»:",
-        "Fill" => "Заполнение",
-        "All the same" => "Все одинаковые",
-        "Each different" => "Каждая своя",
-        "Numbered" => "С номерами",
-        "Every place gets the same label." => "На всех местах одна и та же этикетка.",
-        "Fill the whole sheet" => "Заполнить весь лист",
-        "Copies: %@" => "Копий: %@",
-        "Copies…" => "Копии…",
-        "Edit List…" => "Изменить список…",
-        "Paste List…" => "Вставить список…",
-        "Open CSV or XLSX…" => "Открыть CSV или XLSX…",
-        "The list is empty. Paste rows or open a table." => "Список пуст. Вставьте строки или откройте таблицу.",
-        "Copies from column “%@”" => "Копии из колонки «%@»",
-        "%@ more rows" => "ещё строк: %@",
-        "Labels: %@" => "Этикеток: %@",
-        "Numbering…" => "Нумерация…",
-        "Columns: click to insert into the selected text" => "Колонки: щёлкните, чтобы вставить в выбранный текст",
-        "Sheet" => "Лист",
-        "Label printer" => "Принтер этикеток",
-        "A4 sheet" => "Лист A4",
-        "Page %@ of %@" => "Страница %@ из %@",
-        "Click an empty place or double-click a label to mark it as already used." => {
-            "Щёлкните пустое место или дважды щёлкните этикетку, чтобы отметить её как уже использованную."
+        for part in source.split("spec(").skip(1) {
+            if let Some(word) = part.split('"').nth(1).filter(|w| w.chars().any(char::is_alphabetic)) {
+                words.push(word.to_owned());
+            }
         }
-        "Choose Sheet…" => "Выбрать лист…",
-        "Label" => "Этикетка",
-        "Label %@ of %@" => "Этикетка %@ из %@",
-        "row %@" => "строка %@",
-        "Text" => "Текст",
-        "QR / barcode" => "QR / штрихкод",
-        "Picture" => "Картинка",
-        "Mark" => "Знак",
-        "Frame" => "Рамка",
-        "Edit…" => "Изменить…",
-        "Delete" => "Удалить",
-        "Line" => "Линия",
-        "Ellipse" => "Эллипс",
-        "Print" => "Печать",
-        "Test sheet" => "Пробный лист",
-        "Save PDF" => "Сохранить PDF",
-        "Save printer file" => "Сохранить файл для принтера",
-        "Printer shift: %@ mm across, %@ mm down" => "Сдвиг принтера: %@ мм вбок, %@ мм вниз",
-        "Reset" => "Сбросить",
-        "Gap between labels: %@ mm" => "Зазор между этикетками: %@ мм",
-        "labels" => "этикеток",
-        "sheets" => "листов",
-        "skipped" => "пропущено",
-        "free" => "свободно",
-        "problems" => "проблем",
-        "No problems" => "Проблем нет",
-        "Row %@: %@" => "Строка %@: %@",
-        "Cable diameter: %@ mm…" => "Диаметр кабеля: %@ мм…",
-        "Add" => "Добавить",
-        "Print the test sheet on plain paper and hold it against the label sheet." => {
-            "Напечатайте пробный лист на простой бумаге и приложите к листу с этикетками."
+        words.sort();
+        words.dedup();
+        words
+    }
+
+    /// Every word the LBL42 window draws is translated in every interface language, as on the Mac. A catalog value
+    /// may equal the English word ("PDF"); then the Windows catalog names it explicitly.
+    #[test]
+    fn every_language_covers_the_editor_frame() {
+        let windows: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
+            serde_json::from_str(include_str!("../../../crates/suite42-app/resources/windows-translations.json")).unwrap();
+        let words = words();
+        assert!(words.len() > 100, "found {} words", words.len());
+        let mut missing = vec![];
+        for language in LANGUAGES.iter().filter(|l| l.code != "en") {
+            let explicit = |w: &str| windows.get(language.code).is_some_and(|c| c.keys().any(|k| normalized(k) == normalized(w)));
+            for word in &words {
+                if translate_in(*language, word) == *word && !explicit(word) {
+                    missing.push(format!("{}: {word}", language.code));
+                }
+            }
         }
-        "Roll labels print one per page through the system dialog." => {
-            "На рулоне — по одной этикетке на страницу через системный диалог."
-        }
-        "Labels" => "Этикетки",
-        _ => return None,
-    })
+        assert!(missing.is_empty(), "{} untranslated: {:?}", missing.len(), &missing[..missing.len().min(40)]);
+    }
 }

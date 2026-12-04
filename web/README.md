@@ -6,16 +6,23 @@ OFF42 opens and saves files in the browser with its Rust cores compiled to WebAs
 
 Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool names are `documents`, `spreadsheets`, `presentations`, `pdf`, `images` and `lbl42`; the former `labels` and `signatures` paths open LBL42 and PDF. Each page includes the tool description, canonical URL, language alternates and navigation in its initial HTML. The drawer switches tools while preserving open files in the tab.
 
-- **Top bar** (home and tool screens): ☰ opens a slide-in drawer with the six editors, a link to the site's download
-  page, About/Privacy links and the engine version (scrim, Esc, focus kept inside); the app logo and name; a search
-  over the recent files (on a phone it appears once there is a recent file); a language menu with all 20 languages; Help opens About.
-- **Home screen** of a file app: for documents, spreadsheets and presentations a *Blank document* / *Blank spreadsheet* tile first
-  (also File ▸ New in the editor; a new file is called "Untitled document.docx" / "Untitled spreadsheet.xlsx" until
-  renamed), an *Open from device* tile (or drop a file anywhere on the page; a file opened in the wrong app goes to
-  its own) and the *Recent* list with name, time opened and size. Only those three are stored, in this browser's
-  `localStorage`; the file contents are not. Files opened in this tab stay in memory and reopen at once; an older
-  entry asks for the file again with the file picker. Entries can be removed from the list. New files are not in the
-  list (they have no bytes until downloaded).
+- **Top bar** (start screens): ☰ opens a slide-in drawer with the six editors, a link to the site's download
+  page, About/Privacy links and the engine version (scrim, Esc, focus kept inside); the wordmark; Help opens About.
+- **Start screen**, the same in every app: a left column with the app icon, name and one line about it, *New …*
+  (primary; also File ▸ New in the editor; a new file is called "Untitled document.docx" and so on until renamed) and
+  *Open…* (Ctrl/⌘+O, or drop a file anywhere on the page; a file opened in the wrong app goes to its own), the formats
+  and the language menu (all 20 languages) at the bottom. On the right two tabs, *New* and *Recent*; the screen opens
+  on *Recent* when the app has recent files, otherwise on *New*. *New* starts with the blank card, named after the New
+  action with "Start with an empty file" under it, as on the Mac. Presentations follows it with one card per built-in
+  theme (Classic, Midnight, Sunrise, Forest, Slate, Paper; its title slide drawn by the core), which opens a new deck in
+  that theme; PDF's *New document* makes a one-page A4 PDF that edits and downloads like any other; LBL42 shows its
+  template chooser (below). *Recent* has a search field and the list with name, time opened and size.
+  Only those three are stored, in this browser's `localStorage`; the file contents are not. Files opened in this tab
+  stay in memory and reopen at once; an older entry asks for the file again with the file picker. Entries can be
+  removed from the list. New files are not in the list (they have no bytes until downloaded). Images, as on the Mac,
+  creates nothing: *Open…* is its primary action and it shows only the recent files under a heading, with pictures
+  still in memory as thumbnails. On a phone the left column stacks above the tabs.
+  Ctrl/⌘+N is not offered: browsers keep that shortcut for a new window.
 - **Editor**: a title row (app logo back to the home screen, file name — renaming changes the name of downloads —,
   format badge, "On this device", "Edited"/"Saved" once something was edited, a *Download* pill), a menu bar (File,
   Edit, View, Insert, Format and the app's own menus, Help; keyboard navigable) and one rounded toolbar, then the
@@ -99,8 +106,8 @@ formatted document). Word and OpenDocument files keep opaque package parts (sett
 same-format save can preserve; converting them to another format asks first and then drops only those parts.
 doc42-core refuses digitally signed DOCX files rather than silently dropping the signature.
 
-**Labels (LBL42)** — an editor in the same frame as the other apps (home with Blank/Open tiles and recent files,
-menu bar, capsule toolbar, canvas, inspector on the right). The home has one template chooser: *Print on* A4 sheets
+**Labels (LBL42)** — an editor in the same frame as the other apps (the shared start screen, menu bar, capsule
+toolbar, canvas, inspector on the right). The start screen's *New* tab is one template chooser, the blank label first: *Print on* A4 sheets
 or a label printer (choose the printer and the label size; Brother QL offers its DK sizes), categories (all, home,
 warehouse and production) and the 15 templates drawn by the label42 core — on the whole sheet with the labels per
 sheet and size, or laid out for the chosen roll label (the core picks a layout variant by the label's proportions);
@@ -206,7 +213,8 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
 - `web/test/offline.mjs` — checks that the production build is self-contained (CSP, no remote URLs).
 - `web/test/ui.mjs` — headless Chromium (Playwright) drives the built page served at `/app/` with the hosting headers in
   `test/fixtures/hosting-headers` by default (`test/serve.mjs`, so the site's Content-Security-Policy applies as on off42.cc): the
-  loading screen and the worker; the home screen (no fake tiles, the tile opens the file picker); the drawer (focus
+  loading screen and the worker; the start screen in every app (left column with New…/Open… and the language menu, the New and Recent tabs and which one
+opens, the Images exception, picture thumbnails, a new PDF that edits, downloads and reopens, the six theme cards and a deck opened in a theme, light/dark and phone layout); the drawer (focus
   trap, Esc, scrim, switching apps); About and the language menu (20 languages, current one checked, keyboard);
   each editor through its menu bar, toolbar and keyboard — creating and editing a blank document (typing, Enter,
   Backspace, heading 1 from the style menu, bold with Ctrl/⌘+B, a bulleted list from the toolbar, Undo/Redo from the

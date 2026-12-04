@@ -27,7 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .init(L("New Scan"), symbol: "scanner", action: #selector(AppDelegate.newScanAction(_:))),
             .init(L("Scan with iPhone…"), symbol: "iphone", action: #selector(AppDelegate.phoneScanAction(_:))),
             .init(L("Import Images or PDF…"), symbol: "square.and.arrow.down", action: #selector(NSDocumentController.openDocument(_:))),
-        ])
+        ],
+        newContent: .none)
 
     override init() {
         super.init()

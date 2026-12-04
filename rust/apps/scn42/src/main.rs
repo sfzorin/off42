@@ -373,6 +373,10 @@ impl suite42_app::App for Scn {
     fn supports_new(&self) -> bool {
         true
     }
+    /// SCN42 has no start window: it opens straight into its scan window.
+    fn start_layout(&self) -> suite42_app::start::StartLayout {
+        suite42_app::start::StartLayout::Hidden
+    }
     fn new_document(&mut self) -> Result<(), String> {
         self.invalidate_ocr();
         self.generation = self.generation.wrapping_add(1);
@@ -1791,6 +1795,20 @@ mod linux_window {
         let text = std::process::Command::new("pdftotext").arg(pdf).arg("-").output().unwrap();
         assert!(text.status.success());
         assert!(String::from_utf8(text.stdout).unwrap().contains("1234567890"));
+    }
+
+    /// SCN42 shows no start window: without a file it opens straight into the scan window.
+    #[test]
+    fn opens_straight_into_the_scan_window() {
+        use egui42::testing::egui_kittest::kittest::Queryable;
+        use suite42_app::App;
+        assert_eq!(super::new_scn().start_layout(), suite42_app::start::StartLayout::Hidden);
+        let window = egui42::testing::harness(Box::new(super::new_scn()), None, false);
+        assert!(!window.state().is_home());
+        assert!(window.query_all_by_label("Start panel").next().is_none());
+        for label in ["Title bar", "Toolbar", "Menu bar"] {
+            assert!(window.query_all_by_label(label).next().is_some(), "{label}");
+        }
     }
 
     #[test]

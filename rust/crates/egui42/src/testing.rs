@@ -6,13 +6,27 @@ pub use egui_kittest;
 use egui_kittest::kittest::{NodeT as _, Queryable};
 use egui_kittest::Harness;
 use std::path::{Path, PathBuf};
+use suite42_app::start::{self, StartLayout, StartTab};
 use suite42_app::App;
 
 pub const SIZE: [f32; 2] = [1280.0, 800.0];
 
+/// The harness type apps use in their own window tests.
+pub type AppHarness = Harness<'static, Host>;
+
+/// An interface word in the current language, as the host shows it.
+pub fn tr(source: &str) -> String {
+    crate::ui::tr_pub(source)
+}
+
 /// A host window in a headless harness. Rendering is enabled only when screenshots are requested.
 pub fn harness(app: Box<dyn App>, file: Option<&Path>, dark: bool) -> Harness<'static, Host> {
-    let host = Host::with_storage(app, file.map(Path::to_path_buf), false);
+    harness_with_recent(app, file, dark, Vec::new())
+}
+
+/// A host window whose (in-memory) recent list starts as `recent`.
+pub fn harness_with_recent(app: Box<dyn App>, file: Option<&Path>, dark: bool, recent: Vec<PathBuf>) -> Harness<'static, Host> {
+    let host = Host::with_recent(app, file.map(Path::to_path_buf), false, recent);
     let theme = if dark { eframe::egui::Theme::Dark } else { eframe::egui::Theme::Light };
     #[allow(unused_mut)]
     let mut builder = Harness::builder()
@@ -92,6 +106,17 @@ fn check_toolbar(h: &mut Harness<'static, Host>, state: &str) {
     use eframe::egui::accesskit::Role;
     let commands = h.state().toolbar_commands();
     let bar = h.get_by_label("Toolbar").rect();
+    // The app's primary command is the one text button, at the right end, with its caption beside it.
+    let primary = h.state().toolbar_primary_title();
+    if let Some(title) = &primary {
+        let node = h.query_all_by_label(title).find(|n| bar.expand(1.0).contains_rect(n.rect()));
+        let node = node.unwrap_or_else(|| panic!("{state}: the primary {title:?} is on the toolbar"));
+        assert_eq!(node.accesskit_node().role(), Role::Button, "{state}: primary {title:?} is a button");
+        assert!(node.rect().right() > bar.right() - 140.0, "{state}: primary {title:?} sits at the right end ({:?} in {bar:?})", node.rect());
+    }
+    if let Some(caption) = h.state().app.toolbar_caption().filter(|c| !c.trim().is_empty()) {
+        assert!(h.query_all_by_label(&caption).any(|n| bar.expand(1.0).contains_rect(n.rect())), "{state}: the toolbar names {caption:?}");
+    }
     let mut shown = Vec::new();
     for (_, title, _, _) in &commands {
         let node = h
@@ -121,7 +146,7 @@ fn check_toolbar(h: &mut Harness<'static, Host>, state: &str) {
                 "{state}: toolbar shows the command {label:?} as text"
             );
         }
-        if ak.role() == Role::Button {
+        if ak.role() == Role::Button && ak.label() != primary {
             let r = node.rect();
             assert!(r.width() <= 40.0, "{state}: toolbar button {:?} is wider than an icon ({r:?})", ak.label());
         }
@@ -148,37 +173,31 @@ fn expect_text(h: &Harness<'static, Host>, text: &str, state: &str) {
 /// model, `sample` is a document to open, and `parts` are labels that the opened document
 /// window must show in addition to the shared chrome (for example "Sheets" or "Slides").
 pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Option<&Path>, parts: &[&str]) {
-    // Home: top bar, create/open strip, recent list. Apps that start on their own canvas (LBL42's gallery)
-    // reach the home screen through the app mark in the title row.
+    // Start window: the left column (app, New, Open, language) and the New / Recent tabs. SCN42 has none and
+    // opens straight into its scan window.
     let mut h = harness(make(), None, false);
-    if !h.state().home {
-        h.get_by_label(&format!("{} — {}", crate::ui::tr_pub("Home"), crate::ui::tr_pub(h.state().info.title))).click();
+    let layout = h.state().app.start_layout();
+    if layout == StartLayout::Hidden {
+        assert!(!h.state().home, "an app without a start window opens its document window");
+    } else {
+        assert!(h.state().home, "the start window is shown when no file was given");
+        check_start_window(&mut h, sample, "start");
+        shot(&mut h, &format!("{prefix}-01-home"));
+        h.get_by_label("Language").click();
         h.run_steps(3);
-        assert!(h.state().home, "the app mark opens the home screen");
-    }
-    if let Some(sample) = sample {
-        h.state_mut().recent = vec![sample.to_path_buf()];
+        expect(&h, "English", "language popover");
+        shot(&mut h, &format!("{prefix}-02-language"));
+        h.key_press(eframe::egui::Key::Escape);
+        h.get_by_label("Language").click();
         h.run_steps(2);
+        h.get_by_label("Main menu").click();
+        h.run_steps(3);
+        expect(&h, "Apps", "app drawer");
+        for app in ["Documents", "Spreadsheets", "Presentations", "PDF", "Images", "Scans", "Labels"] {
+            expect(&h, app, "app drawer");
+        }
+        shot(&mut h, &format!("{prefix}-03-drawer"));
     }
-    for label in ["Main menu", "Language", "About", "Home bar", "Create and open", "Recent files"] {
-        expect(&h, label, "home");
-    }
-    expect_text(&h, "off42", "home");
-    shot(&mut h, &format!("{prefix}-01-home"));
-    h.get_by_label("Language").click();
-    h.run_steps(3);
-    expect(&h, "English", "language popover");
-    shot(&mut h, &format!("{prefix}-02-language"));
-    h.key_press(eframe::egui::Key::Escape);
-    h.get_by_label("Language").click();
-    h.run_steps(2);
-    h.get_by_label("Main menu").click();
-    h.run_steps(3);
-    expect(&h, "Apps", "app drawer");
-    for app in ["Documents", "Spreadsheets", "Presentations", "PDF", "Images", "Scans", "Labels"] {
-        expect(&h, app, "app drawer");
-    }
-    shot(&mut h, &format!("{prefix}-03-drawer"));
 
     // Document window.
     let mut h = harness(make(), sample, false);
@@ -214,10 +233,11 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
 
     // Functional checks on a separate window so the screenshots above stay deterministic.
     let mut b = harness(make(), None, false);
-    if b.query_all_by_label("Blank document").next().is_some() {
-        b.get_all_by_label("Blank document").next().unwrap().click();
+    let blank = crate::ui::tr_pub(start::blank_title(b.state().app.name()));
+    if b.state().home && b.query_all_by_label(&blank).next().is_some() {
+        b.get_all_by_label(&blank).next().unwrap().click();
         b.run_steps(3);
-        assert!(!b.state().home, "Blank document opens the document window");
+        assert!(!b.state().home, "the blank card opens the document window");
         check_title_row(&b, "blank document");
         check_toolbar(&mut b, "blank document");
         if b.query_all_by_label("Document text").next().is_some() {
@@ -316,4 +336,78 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
     shot(&mut h, &format!("{prefix}-06-dark"));
     let mut h = harness(make(), None, true);
     shot(&mut h, &format!("{prefix}-07-home-dark"));
+}
+
+/// The start window's structure: the left column with the app's name, one line about it, New / Open and the
+/// language; the tabs the layout allows, opening on the right one; the blank card first on "New", followed by
+/// every template of the app; and the recent list with its search on "Recent".
+#[track_caller]
+pub fn check_start_window(h: &mut Harness<'static, Host>, sample: Option<&Path>, state: &str) {
+    use eframe::egui::accesskit::Role;
+    let name = h.state().app.name();
+    let layout = h.state().app.start_layout();
+    for label in ["Start panel", "Start tabs", "Main menu", "Language"] {
+        expect(h, label, state);
+    }
+    let panel = h.get_by_label("Start panel").rect();
+    assert!((panel.width() - 280.0).abs() <= 2.0, "{state}: the left column is 280 px wide ({panel:?})");
+    let side = texts_in(h, panel);
+    for text in [start::app_title(name), start::tagline(name), start::open_title(name)] {
+        let text = crate::ui::tr_pub(text);
+        assert!(side.iter().any(|t| t.contains(&text)), "{state}: the left column shows {text:?}: {side:?}");
+    }
+    let version = start::version_line(crate::ui::tr_pub);
+    assert!(side.iter().any(|t| t == &version), "{state}: the left column ends with {version:?}: {side:?}");
+    let new_title = crate::ui::tr_pub(start::new_title(name));
+    assert_eq!(side.iter().any(|t| t.contains(&new_title)), layout == StartLayout::Create, "{state}: primary {new_title:?} only for apps that create documents: {side:?}");
+    let folder = crate::ui::tr_pub(start::words::OPEN_FOLDER);
+    assert_eq!(side.iter().any(|t| t.contains(&folder)), h.state().app.start_open_folder(), "{state}: {folder:?} only for apps that open folders: {side:?}");
+    let tabs: Vec<(String, bool)> = h
+        .root()
+        .children_recursive()
+        .filter(|n| n.accesskit_node().role() == Role::Tab)
+        .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.accesskit_node().toggled() == Some(eframe::egui::accesskit::Toggled::True)))
+        .collect();
+    let wanted: Vec<String> = layout
+        .tabs()
+        .iter()
+        .map(|t| crate::ui::tr_pub(if *t == StartTab::New { start::words::NEW_TAB } else { start::words::RECENT_TAB }))
+        .collect();
+    assert_eq!(tabs.iter().map(|t| t.0.clone()).collect::<Vec<_>>(), wanted, "{state}: tabs");
+    let default = start::default_tab(layout, !h.state().recent.is_empty());
+    assert_eq!(h.state().start_tab, default, "{state}: opens on the default tab");
+    assert_eq!(tabs.iter().filter(|t| t.1).count(), 1, "{state}: exactly one tab is selected: {tabs:?}");
+    if layout == StartLayout::Create {
+        h.get_by_label(&crate::ui::tr_pub(start::words::NEW_TAB)).click();
+        h.run_steps(3);
+        assert_eq!(h.state().start_tab, StartTab::New);
+        expect(h, "Templates", state);
+        let area = h.get_by_label("Templates").rect();
+        let cards: Vec<String> = h
+            .root()
+            .children_recursive()
+            .filter(|n| n.accesskit_node().role() == Role::Button && n.accesskit_node().bounding_box().is_some() && area.expand(1.0).contains_rect(n.rect()))
+            .filter_map(|n| n.accesskit_node().label())
+            .collect();
+        let mut expected = vec![crate::ui::tr_pub(start::blank_title(name))];
+        expected.extend(h.state().app.templates().into_iter().map(|t| t.title));
+        // Cards past the window's height are still laid out; compare the ones shown with the start of the list.
+        assert!(!cards.is_empty() && cards.len() <= expected.len(), "{state}: template cards {cards:?}");
+        assert_eq!(cards[..], expected[..cards.len()], "{state}: the blank card first, then the app's templates");
+    }
+    if let Some(sample) = sample {
+        h.state_mut().recent = vec![sample.to_path_buf()];
+        h.run_steps(2);
+    }
+    h.get_by_label(&crate::ui::tr_pub(start::words::RECENT_TAB)).click();
+    h.run_steps(3);
+    assert_eq!(h.state().start_tab, StartTab::Recent);
+    expect(h, "Recent files", state);
+    expect(h, &crate::ui::tr_pub(start::words::SEARCH), state);
+    if let Some(sample) = sample {
+        let file = sample.file_name().unwrap().to_string_lossy().into_owned();
+        expect_text(h, &file, "recent row");
+        let folder = sample.parent().unwrap().display().to_string();
+        expect_text(h, &folder, "recent row folder");
+    }
 }

@@ -44,6 +44,18 @@ impl Deck {
         d
     }
 
+    /// A new deck in a built-in theme (the start screen's theme cards), with nothing to undo and nothing unsaved.
+    pub fn blank_themed(theme: &str) -> Result<Self> {
+        let mut d = Self::blank();
+        if !theme.trim().is_empty() {
+            d.apply(&json!({ "command": "set_theme", "name": theme }).to_string(), &[])?;
+            d.undo.clear();
+            d.redo.clear();
+            d.saved = d.generation;
+        }
+        Ok(d)
+    }
+
     pub fn open(bytes: &[u8], format: &str) -> Result<Self> {
         let (deck, source) = presentation_open(bytes, format)?;
         Ok(Self::with(deck, Some(source)))
@@ -368,9 +380,9 @@ fn with<T>(id: u32, f: impl FnOnce(&mut Deck) -> Result<T>) -> Result<T> {
     DECKS.with_borrow_mut(|decks| f(decks.get_mut(&id).ok_or("This presentation is no longer open; open it again.")?))
 }
 
-/// A new deck (one empty slide); returns its handle.
-pub fn deck_new() -> Result<u32> {
-    keep(Deck::blank())
+/// A new deck (one title slide), in the built-in `theme` unless it is empty; returns its handle.
+pub fn deck_new(theme: &str) -> Result<u32> {
+    keep(Deck::blank_themed(theme)?)
 }
 
 /// Opens a PPTX or ODP file; returns its handle.
@@ -437,8 +449,8 @@ mod js {
     }
 
     #[wasm_bindgen(js_name = deckNew)]
-    pub fn deck_new() -> JsResult<u32> {
-        js(super::deck_new())
+    pub fn deck_new(theme: &str) -> JsResult<u32> {
+        js(super::deck_new(theme))
     }
 
     #[wasm_bindgen(js_name = deckOpen)]

@@ -1,22 +1,23 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-//! LBL42: labels on A4 sheets and label printers. The window starts with a gallery of finished labels and works on
-//! the real sheet; the document model, checks and every output come from `label42`.
+//! LBL42: labels on A4 sheets and label printers. The suite start window offers the finished labels as templates;
+//! the editor frame shows the label (or the whole sheet), the data table under it and an inspector. The document
+//! model, checks and every output come from `label42`.
 mod canvas;
 mod graphics;
 mod view;
 mod words;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use canvas::{Canvas, Hit, Picture};
+use canvas::{Canvas, Hit, Picture, View};
 use label42::design::{Align, Code, DataTable, Element, Kind, LabelDocument, Mode, Target, Text, VAlign};
 use label42::{output, Format, Stock};
 use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
+use suite42_app::start::{TemplateCard, TemplatePreview};
 use suite42_app::{App as _, CanvasEvent, CanvasScene, CommandSpec, FileAction, InputRequest, PrintJob};
-use words::{count, lang, tr};
+use words::{count, lang, tr, trf};
 
-/// Host command that shows the ordinary Open dialog (the gallery's "Open a saved label…" card).
-const HOST_OPEN: u16 = 1;
 const UNDO: u16 = 4;
 const REDO: u16 = 5;
 
@@ -51,7 +52,13 @@ pub const SHIFT_DOWN: u16 = 39;
 pub const SHIFT_RESET: u16 = 40;
 pub const CHOOSE_PRINTER: u16 = 41;
 pub const ROLL_GAP: u16 = 42;
-pub const FIND_SHEET: u16 = 49;
+pub const VIEW_LABEL: u16 = 43;
+pub const VIEW_SHEET: u16 = 44;
+/// The data-table cell or column header chosen last (`Lbl::cell`): its value or the column's name.
+pub const EDIT_CELL: u16 = 45;
+pub const ADD_COLUMN: u16 = 46;
+pub const ADD_ROW: u16 = 47;
+pub const DELETE_ROW: u16 = 48;
 
 const VK_ESCAPE: u32 = 0x1b;
 const VK_LEFT: u32 = 0x25;
@@ -81,6 +88,112 @@ const PRINTER_ACTIONS: [FileAction; 5] = [
     file_action(PRINTER_FILE, "Save Printer File…", true, "sbpl", "SBPL printer file", "*.sbpl"),
 ];
 
+/// Roll label sizes the start window offers for a label printer, as on the Mac ("62x29": width × height in mm).
+pub const ROLL_SIZES: [&str; 6] = ["62x29", "62x100", "50x30", "58x40", "100x50", "100x150"];
+
+/// The start window's New tab: shelf, print target and (for a label printer) printer and label size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartChoice {
+    /// 0 all templates, 1 home and office, 2 warehouse and production.
+    pub shelf: usize,
+    pub roll: bool,
+    pub printer: usize,
+    pub size: usize,
+}
+
+impl StartChoice {
+    fn printer(&self) -> &'static label42::printers::Printer {
+        let all = label42::printers::printers();
+        &all[self.printer.min(all.len() - 1)]
+    }
+
+    /// The roll label size: width, height and the size id.
+    fn size(&self) -> Option<(f64, f64, &'static str)> {
+        let sizes = roll_sizes(self.printer());
+        sizes.get(self.size.min(sizes.len().saturating_sub(1))).copied()
+    }
+
+    /// The Mac's `LBL42.home.target/shelf/printer/size`, by id so a new catalogue order keeps the choice.
+    fn to_json(&self) -> String {
+        serde_json::json!({
+            "target": if self.roll { "roll" } else { "sheet" },
+            "shelf": (["all", "home", "pro"][self.shelf.min(2)]),
+            "printer": self.printer().id,
+            "size": self.size().map(|s| s.2).unwrap_or(""),
+        })
+        .to_string()
+    }
+
+    fn from_json(raw: &str) -> Self {
+        let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+        let text = |key: &str| value.get(key).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        let mut choice = StartChoice { roll: text("target") == "roll", shelf: ["all", "home", "pro"].iter().position(|s| *s == text("shelf")).unwrap_or(0), ..Default::default() };
+        if let Some(i) = label42::printers::printers().iter().position(|p| p.id == text("printer")) {
+            choice.printer = i;
+        }
+        choice.size = roll_sizes(choice.printer()).iter().position(|s| s.2 == text("size")).unwrap_or(0);
+        choice
+    }
+}
+
+/// Where the start window's choices are kept between launches.
+fn home_path() -> Option<PathBuf> {
+    suite42_app::storage::local_data().map(|dir| dir.join("LBL42").join("home.json"))
+}
+
+/// A template laid out for the chosen printer and roll size, or `None` when no layout fits it.
+fn roll_layout(id: &str, choice: StartChoice) -> Option<LabelDocument> {
+    let printer = choice.printer();
+    let (w, h, size) = choice.size()?;
+    let placement = label42::templates::Placement { width: Some(w), height: Some(h), printer: Some(printer.id.into()), ..Default::default() };
+    let mut doc = label42::templates::variants(id, lang(), &placement).ok()?.into_iter().next()?.document;
+    doc.output.target = Target::Roll;
+    doc.output.printer = printer.id.into();
+    doc.output.media = if printer.language == label42::printers::Language::BrotherRaster { size.into() } else { String::new() };
+    Some(doc)
+}
+
+/// Templates on a shelf (0 all, 1 home and office, 2 warehouse and production), without the blank label.
+fn shelf_templates(shelf: usize) -> Vec<label42::templates::TemplateInfo> {
+    use label42::templates::Shelf;
+    label42::templates::templates(lang())
+        .into_iter()
+        .filter(|t| t.id != "blank")
+        .filter(|t| match shelf {
+            1 => t.shelf == Shelf::Home,
+            2 => t.shelf == Shelf::Pro,
+            _ => true,
+        })
+        .collect()
+}
+
+type GalleryEntry = (&'static str, String, Option<LabelDocument>);
+
+/// Every template on the shelf laid out for one roll label, worked out on a background thread as the Mac's
+/// LabelChooser does: a newer choice raises `generation`, and a finished older job is dropped.
+#[derive(Default)]
+struct RollGallery {
+    generation: u64,
+    key: Option<StartChoice>,
+    list: Option<Vec<GalleryEntry>>,
+}
+
+/// Roll sizes a printer can take: Brother QL its DK media, the others what fits between their width limits.
+pub fn roll_sizes(printer: &label42::printers::Printer) -> Vec<(f64, f64, &'static str)> {
+    let parse = |s: &'static str| {
+        let (w, h) = s.split_once('x').unwrap_or(("0", "0"));
+        (w.parse().unwrap_or(0.0), h.parse().unwrap_or(0.0), s)
+    };
+    ROLL_SIZES
+        .iter()
+        .map(|s| parse(s))
+        .filter(|(w, _, id)| match printer.language {
+            label42::printers::Language::BrotherRaster => matches!(*id, "62x29" | "62x100"),
+            _ => *w <= printer.max_width_mm && *w >= printer.min_width_mm,
+        })
+        .collect()
+}
+
 /// Folder XLS42 writes its "Create Labels…" documents to. Saving such a document asks for a real name.
 pub fn handoff_folder() -> PathBuf {
     std::env::temp_dir().join("off42-labels")
@@ -109,7 +222,7 @@ struct Drag {
 }
 
 pub struct Lbl {
-    /// `None` shows the gallery.
+    /// `None` until the start window makes or opens a label.
     doc: Option<LabelDocument>,
     /// Template the document started from (the cable flag can be resized by diameter).
     origin: Option<String>,
@@ -125,13 +238,22 @@ pub struct Lbl {
     row: Option<usize>,
     label: usize,
     page: usize,
-    query: String,
+    /// The canvas shows one label large or the whole sheet.
+    view: View,
+    /// First data-table row shown.
+    table_top: usize,
+    /// The table cell `EDIT_CELL` edits: row (`None`: the column header) and column.
+    cell: Option<(Option<usize>, usize)>,
     /// Cable flag loop diameter in mm (the cable-flag template only).
     diameter: f64,
     pending_command: Option<u16>,
     drag: Option<Drag>,
     cache: RefCell<Cache>,
-    gallery: RefCell<Option<Vec<view::Card>>>,
+    /// The start window's choices and, for a roll label, each template laid out for it (`None`: does not fit).
+    start: StartChoice,
+    roll_gallery: Arc<Mutex<RollGallery>>,
+    /// The file the start window's choices are saved to (`None`: not kept, as in tests).
+    home: Option<PathBuf>,
 }
 
 impl Default for Lbl {
@@ -150,12 +272,16 @@ impl Default for Lbl {
             row: None,
             label: 0,
             page: 0,
-            query: String::new(),
+            view: View::Label,
+            table_top: 0,
+            cell: None,
             diameter: 4.0,
             pending_command: None,
             drag: None,
             cache: RefCell::default(),
-            gallery: RefCell::default(),
+            start: StartChoice::default(),
+            roll_gallery: Arc::default(),
+            home: None,
         }
     }
 }
@@ -287,7 +413,7 @@ impl Lbl {
         *self.cache.borrow_mut() = Cache::default();
     }
 
-    /// Replace the whole document (gallery choice, Open, import): history starts again and it counts as saved.
+    /// Replace the whole document (template, Open, import): history starts again and it counts as saved.
     fn install(&mut self, doc: LabelDocument, origin: Option<String>) {
         self.doc = Some(doc);
         self.origin = origin;
@@ -299,13 +425,16 @@ impl Lbl {
         self.row = None;
         self.label = 0;
         self.page = 0;
+        self.table_top = 0;
+        self.cell = None;
+        self.view = View::Label;
         self.drag = None;
         self.invalidate();
     }
 
     /// One undoable step: `f` edits a copy, which replaces the document only when it is valid and different.
     pub fn change(&mut self, f: impl FnOnce(&mut LabelDocument) -> Result<(), String>) -> Result<(), String> {
-        let doc = self.doc.as_ref().ok_or("Choose a label in the gallery first.")?;
+        let doc = self.doc.as_ref().ok_or("Create or open a label first.")?;
         let mut next = doc.clone();
         f(&mut next)?;
         next.validate()?;
@@ -350,45 +479,89 @@ impl Lbl {
         Ok(())
     }
 
+    fn start_printer(&self) -> &'static label42::printers::Printer {
+        self.start.printer()
+    }
+
+    /// The roll label size chosen on the start window: width, height and the size id.
+    fn start_size(&self) -> Option<(f64, f64, &'static str)> {
+        self.start.size()
+    }
+
+    /// Keeps the start window's choices in `path` between launches and restores the saved ones.
+    pub fn remember_start(&mut self, path: Option<PathBuf>) {
+        if let Some(raw) = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
+            self.start = StartChoice::from_json(&raw);
+        }
+        self.home = path;
+    }
+
+    fn save_start(&self) {
+        if let Some(path) = &self.home {
+            // A preference that cannot be written only means the next launch starts from the defaults.
+            let _ = path.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(path, self.start.to_json());
+        }
+    }
+
+    /// Templates on the chosen shelf, without the blank label (the start window's blank card).
+    fn shelf_templates(&self) -> Vec<label42::templates::TemplateInfo> {
+        shelf_templates(self.start.shelf)
+    }
+
+    /// A template laid out for the chosen printer and roll size, or `None` when no layout fits it.
+    fn for_roll(&self, id: &str) -> Option<LabelDocument> {
+        roll_layout(id, self.start)
+    }
+
+    /// Starts laying the shelf out for the chosen roll label in the background unless that is done or under way.
+    fn ensure_roll_gallery(&self) {
+        let mut gallery = self.roll_gallery.lock().unwrap_or_else(|e| e.into_inner());
+        if gallery.key == Some(self.start) {
+            return;
+        }
+        gallery.generation += 1;
+        gallery.key = Some(self.start);
+        gallery.list = None;
+        let (generation, choice, shared) = (gallery.generation, self.start, Arc::clone(&self.roll_gallery));
+        drop(gallery);
+        std::thread::spawn(move || {
+            let shelf: Vec<(&'static str, String)> = shelf_templates(choice.shelf).into_iter().map(|t| (t.id, t.title)).collect();
+            let mut list = Vec::with_capacity(shelf.len());
+            for (id, title) in shelf {
+                // A newer choice makes this job pointless: stop early.
+                if shared.lock().map(|g| g.generation != generation).unwrap_or(true) {
+                    return;
+                }
+                list.push((id, title, roll_layout(id, choice)));
+            }
+            if let Ok(mut gallery) = shared.lock() {
+                if gallery.generation == generation {
+                    gallery.list = Some(list);
+                }
+            }
+        });
+    }
+
+    /// `f` on the finished roll gallery for the current choice, or `None` while it is being worked out.
+    fn with_roll_gallery<T>(&self, f: impl FnOnce(&[GalleryEntry]) -> T) -> Option<T> {
+        self.ensure_roll_gallery();
+        let gallery = self.roll_gallery.lock().unwrap_or_else(|e| e.into_inner());
+        gallery.list.as_deref().filter(|_| gallery.key == Some(self.start)).map(f)
+    }
+
+    /// Waits for the background roll gallery (tests and callers that need the full list now).
+    #[cfg(test)]
+    pub fn finish_roll_gallery(&self) {
+        while self.templates_pending() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     pub fn load_template(&mut self, id: &str) -> Result<(), String> {
         let doc = label42::templates::template(id, lang(), None)?;
         self.install(doc, Some(id.into()));
         self.diameter = 4.0;
-        Ok(())
-    }
-
-    /// A blank label on a catalogue sheet (the gallery's pack-number search).
-    pub fn start_on_stock(&mut self, id: &str) -> Result<(), String> {
-        let s = Stock::catalog()?.iter().find(|s| s.id == id).ok_or("This sheet is not in the catalogue.")?;
-        let mut doc = LabelDocument::new(s.width, s.height);
-        doc.label.shape = s.shape;
-        doc.output.stock = s.id.clone();
-        let m = (s.width.min(s.height) * 0.1).clamp(1.0, 4.0);
-        doc.elements.push(Element {
-            id: "e1".into(),
-            name: tr("Text"),
-            x: m,
-            y: m,
-            width: ((s.width - 2.0 * m) * 100.0).round() / 100.0,
-            height: ((s.height - 2.0 * m) * 100.0).round() / 100.0,
-            rotation: 0.0,
-            locked: false,
-            hidden: false,
-            group: String::new(),
-            clip: String::new(),
-            style: Default::default(),
-            kind: Kind::Text(Text {
-                content: if lang() == "ru" { "Ваш текст".into() } else { "Your text".into() },
-                size: 14.0,
-                min_size: 6.0,
-                bold: false,
-                align: Align::Center,
-                valign: VAlign::Middle,
-                wrap: true,
-                ..Text::default()
-            }),
-        });
-        self.install(doc, None);
         Ok(())
     }
 
@@ -487,7 +660,178 @@ impl Lbl {
 
     pub fn select_row(&mut self, row: usize) {
         self.row = Some(row);
+        let start = self.table_start();
+        if row < start {
+            self.table_top = row;
+        } else if row >= start + view::VISIBLE_ROWS {
+            self.table_top = row + 1 - view::VISIBLE_ROWS;
+        }
         self.invalidate_label();
+    }
+
+    /// One table cell, or (row `None`) a column's name; a new name also renames its `{Column}` fields.
+    pub fn set_cell(&mut self, row: Option<usize>, col: usize, value: &str) -> Result<(), String> {
+        let value = value.trim_end_matches(['\r', '\n']).to_owned();
+        match row {
+            None => {
+                let name = value.trim().to_owned();
+                if name.is_empty() {
+                    return Err("A column needs a name.".into());
+                }
+                self.change(|doc| {
+                    let data = doc.data.as_mut().ok_or("There is no table yet.")?;
+                    let old = data.headers.get(col).cloned().ok_or("There is no such column.")?;
+                    if old == name {
+                        return Ok(());
+                    }
+                    if data.headers.contains(&name) {
+                        return Err(format!("There is already a column “{name}”."));
+                    }
+                    data.headers[col] = name.clone();
+                    let (from, to) = (format!("{{{old}}}"), format!("{{{name}}}"));
+                    for e in &mut doc.elements {
+                        match &mut e.kind {
+                            Kind::Text(t) => t.content = t.content.replace(&from, &to),
+                            Kind::Code(c) => c.content = c.content.replace(&from, &to),
+                            _ => {}
+                        }
+                    }
+                    if doc.batch.copies_column.as_deref() == Some(old.as_str()) {
+                        doc.batch.copies_column = Some(name);
+                    }
+                    Ok(())
+                })
+            }
+            Some(r) => self.change(|doc| {
+                let data = doc.data.as_mut().ok_or("There is no table yet.")?;
+                let columns = data.headers.len();
+                let cells = data.rows.get_mut(r).ok_or("There is no such row.")?;
+                if col >= columns {
+                    return Err("There is no such column.".into());
+                }
+                if cells.len() < columns {
+                    cells.resize(columns, String::new());
+                }
+                cells[col] = value;
+                Ok(())
+            }),
+        }
+    }
+
+    /// Several rows fill different labels; no rows leave one label for every place.
+    fn fit_mode(doc: &mut LabelDocument) {
+        let rows = doc.data.as_ref().map_or(0, |d| d.rows.len());
+        if rows > 1 && doc.batch.mode == Mode::Same {
+            doc.batch.mode = Mode::List;
+        }
+        if rows == 0 && doc.batch.mode == Mode::List {
+            doc.batch.mode = Mode::Same;
+        }
+    }
+
+    fn default_column(&self) -> String {
+        let n = self.doc.as_ref().and_then(|d| d.data.as_ref()).map_or(0, |d| d.headers.len()) + 1;
+        format!("{} {n}", tr("Column"))
+    }
+
+    pub fn add_column(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return Err("A column needs a name.".into());
+        }
+        self.change(|doc| {
+            let data = doc.data.get_or_insert_with(DataTable::default);
+            if data.headers.contains(&name) {
+                return Err(format!("There is already a column “{name}”."));
+            }
+            data.headers.push(name);
+            let columns = data.headers.len();
+            for row in &mut data.rows {
+                row.resize(columns, String::new());
+            }
+            Ok(())
+        })
+    }
+
+    /// An empty row at the end of the table (a first column is made when there is none).
+    pub fn add_row(&mut self) -> Result<(), String> {
+        let first = format!("{} 1", tr("Column"));
+        self.change(|doc| {
+            let data = doc.data.get_or_insert_with(DataTable::default);
+            if data.headers.is_empty() {
+                data.headers.push(first);
+            }
+            if !data.row_numbers.is_empty() {
+                let next = data.row_numbers.last().copied().unwrap_or(1) + 1;
+                data.row_numbers.push(next);
+            }
+            data.rows.push(vec![String::new(); data.headers.len()]);
+            Self::fit_mode(doc);
+            Ok(())
+        })?;
+        let last = self.doc.as_ref().and_then(|d| d.data.as_ref()).map_or(0, |d| d.rows.len().saturating_sub(1));
+        self.select_row(last);
+        Ok(())
+    }
+
+    pub fn delete_row(&mut self, row: usize) -> Result<(), String> {
+        self.change(|doc| {
+            let data = doc.data.as_mut().ok_or("There is no table yet.")?;
+            if row >= data.rows.len() {
+                return Err("There is no such row.".into());
+            }
+            data.rows.remove(row);
+            if row < data.row_numbers.len() {
+                data.row_numbers.remove(row);
+            }
+            Self::fit_mode(doc);
+            Ok(())
+        })?;
+        if self.row == Some(row) {
+            self.row = None;
+            self.invalidate_label();
+        }
+        Ok(())
+    }
+
+    /// Places already peeled off a started sheet: the first `n` places are skipped.
+    pub fn skip(&mut self, delta: i32) -> Result<(), String> {
+        let per_page = match self.report() {
+            Some(Ok(r)) => r.per_page,
+            _ => return Ok(()),
+        };
+        self.change(|doc| {
+            let n = (doc.output.used.len() as i64 + i64::from(delta)).clamp(0, per_page.saturating_sub(1) as i64) as usize;
+            doc.output.used = (0..n).collect();
+            Ok(())
+        })
+    }
+
+    fn edit_text(&mut self, f: impl FnOnce(&mut Text)) -> Result<(), String> {
+        let i = self.element.ok_or("Select an element on the label first.")?;
+        self.change(|doc| match &mut doc.elements[i].kind {
+            Kind::Text(t) => {
+                f(t);
+                Ok(())
+            }
+            _ => Err("Select a text first.".into()),
+        })
+    }
+
+    /// A swatch from the inspector: the fill of texts and shapes, the line colour of icons.
+    pub fn set_colour(&mut self, hex: &str) -> Result<(), String> {
+        let i = self.element.ok_or("Select an element on the label first.")?;
+        self.change(|doc| {
+            let e = &mut doc.elements[i];
+            if matches!(e.kind, Kind::Icon { .. }) {
+                e.style.stroke = Some(label42::design::Stroke { color: hex.into(), ..e.style.stroke.clone().unwrap_or_default() });
+            } else if graphics::has_fill(e) {
+                e.style.fill = Some(label42::design::Brush::solid(hex));
+            } else {
+                return Err("This element has no colour to set.".into());
+            }
+            Ok(())
+        })
     }
 
     fn sheet_slot(&self, slot: usize) -> (Option<usize>, Option<usize>) {
@@ -735,16 +1079,6 @@ impl Lbl {
     /// What a click on `hit` does. Commands with a form or a file dialog go back to the host.
     pub fn activate(&mut self, hit: Hit) -> Result<(), String> {
         match hit {
-            Hit::Template(id) => self.load_template(id),
-            Hit::OpenFile => {
-                self.pending_command = Some(HOST_OPEN);
-                Ok(())
-            }
-            Hit::Search => {
-                self.pending_command = Some(FIND_SHEET);
-                Ok(())
-            }
-            Hit::Stock(id) => self.start_on_stock(&id),
             Hit::Command(id) => {
                 if self.input_request(id).is_some() || self.file_input_request(id).is_some() || FILE_ACTIONS.iter().any(|a| a.id == id) || id == PRINT {
                     self.pending_command = Some(id);
@@ -764,10 +1098,34 @@ impl Lbl {
                     Ok(())
                 })
             }
+            Hit::View(view) => {
+                self.view = view;
+                self.drag = None;
+                Ok(())
+            }
             Hit::Row(row) => {
                 self.select_row(row);
                 Ok(())
             }
+            Hit::Cell(row, col) => {
+                if let Some(r) = row {
+                    self.select_row(r);
+                }
+                self.cell = Some((row, col));
+                self.pending_command = Some(EDIT_CELL);
+                Ok(())
+            }
+            Hit::TableScroll(delta) => {
+                let rows = self.doc.as_ref().and_then(|d| d.data.as_ref()).map_or(0, |d| d.rows.len());
+                let step = (view::VISIBLE_ROWS - 1) as i64 * i64::from(delta);
+                self.table_top = (self.table_start() as i64 + step).clamp(0, rows.saturating_sub(view::VISIBLE_ROWS) as i64) as usize;
+                Ok(())
+            }
+            Hit::DeleteRow(row) => self.delete_row(row),
+            Hit::Skip(delta) => self.skip(delta),
+            Hit::Bold => self.edit_text(|t| t.bold = !t.bold),
+            Hit::Align(align) => self.edit_text(|t| t.align = align),
+            Hit::Colour(hex) => self.set_colour(hex),
             Hit::Chip(column) => self.insert_column(&column),
             Hit::Place(slot) => self.click_place(slot, false),
             Hit::Page(delta) => {
@@ -976,7 +1334,7 @@ impl Lbl {
     }
 
     fn summary_text(&self) -> String {
-        let Some(doc) = &self.doc else { return tr("What are you labelling?") };
+        let Some(doc) = &self.doc else { return tr("Create a label or open one to start.") };
         let mut out = format!("{} × {} mm", canvas::mm(doc.label.width), canvas::mm(doc.label.height));
         match self.report() {
             Some(Ok(r)) => {
@@ -1058,18 +1416,154 @@ impl suite42_app::App for Lbl {
     fn supports_new(&self) -> bool {
         true
     }
-    /// New goes back to the gallery.
+    /// A blank label for the start window's choice: on an A4 sheet, or laid out for the chosen roll label.
     fn new_document(&mut self) -> Result<(), String> {
-        self.doc = None;
-        self.origin = None;
-        self.undo.clear();
-        self.redo.clear();
-        self.revision = 0;
-        self.saved_revision = 0;
+        if self.start.roll {
+            let doc = match self.for_roll("blank") {
+                Some(doc) => doc,
+                None => {
+                    let (w, h, _) = self.start_size().ok_or("Choose a label size.")?;
+                    let mut doc = label42::templates::template("blank", lang(), None)?;
+                    let (sx, sy) = (w / doc.label.width, h / doc.label.height);
+                    for e in &mut doc.elements {
+                        e.x *= sx;
+                        e.width *= sx;
+                        e.y *= sy;
+                        e.height *= sy;
+                    }
+                    doc.label.width = w;
+                    doc.label.height = h;
+                    doc.output.target = Target::Roll;
+                    doc.output.stock = "custom".into();
+                    doc.output.printer = self.start_printer().id.into();
+                    doc
+                }
+            };
+            doc.validate()?;
+            self.install(doc, Some("blank".into()));
+            self.diameter = 4.0;
+        } else {
+            self.load_template("blank")?;
+        }
         self.from_handoff = false;
-        self.query.clear();
-        self.invalidate();
         Ok(())
+    }
+    fn template_filters(&self) -> Vec<suite42_app::start::TemplateFilter> {
+        use suite42_app::start::TemplateFilter;
+        let strings = |list: &[&str]| list.iter().map(|s| tr(s)).collect::<Vec<_>>();
+        let mut out = vec![
+            TemplateFilter { id: "shelf".into(), label: tr("Template shelf"), options: strings(&["All Templates", "Home and Office", "Warehouse and Production"]), selected: self.start.shelf },
+            TemplateFilter { id: "target".into(), label: tr("Print on"), options: strings(&["A4 Sheets", "Label Printer"]), selected: usize::from(self.start.roll) },
+        ];
+        if self.start.roll {
+            let printers = label42::printers::printers().iter().map(|p| p.name.to_owned()).collect();
+            out.push(TemplateFilter { id: "printer".into(), label: tr("Printer"), options: printers, selected: self.start.printer });
+            let sizes = roll_sizes(self.start_printer()).iter().map(|(w, h, _)| trf("%@ × %@ mm", &[&canvas::mm(*w), &canvas::mm(*h)])).collect::<Vec<_>>();
+            let selected = self.start.size.min(sizes.len().saturating_sub(1));
+            out.push(TemplateFilter { id: "size".into(), label: tr("Label size"), options: sizes, selected });
+        }
+        out
+    }
+    fn set_template_filter(&mut self, id: &str, index: usize) {
+        match id {
+            "shelf" => self.start.shelf = index.min(2),
+            "target" => self.start.roll = index == 1,
+            "printer" => {
+                // Keep the label size when the new printer takes it.
+                let size = self.start_size().map(|s| s.2);
+                self.start.printer = index.min(label42::printers::printers().len() - 1);
+                let sizes = roll_sizes(self.start_printer());
+                self.start.size = size.and_then(|s| sizes.iter().position(|x| x.2 == s)).unwrap_or(0);
+            }
+            "size" => self.start.size = index,
+            _ => {}
+        }
+        self.save_start();
+    }
+    /// The toolbar's Shape button opens the Mac's Shape menu: Frame, Line | the six shapes | Mark.
+    fn toolbar_menu(&self, id: u16) -> Option<Vec<Option<(u16, &'static str)>>> {
+        use graphics::*;
+        (id == ADD_SHAPE).then(|| {
+            let mut menu = vec![Some((ADD_FRAME, "Frame")), Some((ADD_LINE, "Line")), None];
+            menu.extend(SHAPE_COMMANDS.iter().zip(SHAPES).map(|(id, name)| Some((*id, name))));
+            menu.extend([None, Some((ADD_MARK, "Mark…"))]);
+            menu
+        })
+    }
+    fn templates_pending(&self) -> bool {
+        self.start.roll && self.start_size().is_some() && self.with_roll_gallery(|_| ()).is_none()
+    }
+    fn template_note(&self) -> Option<String> {
+        if !self.start.roll {
+            return None;
+        }
+        let (w, h, _) = self.start_size()?;
+        let misses: Vec<String> = self.with_roll_gallery(|list| list.iter().filter(|e| e.2.is_none()).map(|e| e.1.clone()).collect())?;
+        (!misses.is_empty()).then(|| trf("Do not fit %@ × %@ mm: %@", &[&canvas::mm(w), &canvas::mm(h), &misses.join(", ")]))
+    }
+    fn templates(&self) -> Vec<TemplateCard> {
+        if self.start.roll {
+            let Some((w, h, _)) = self.start_size() else { return vec![] };
+            let detail = trf("Label printer · %@ × %@ mm", &[&canvas::mm(w), &canvas::mm(h)]);
+            let infos = self.shelf_templates();
+            return self.with_roll_gallery(|list| {
+                list.iter()
+                    .filter(|e| e.2.is_some())
+                    .filter_map(|e| infos.iter().find(|t| t.id == e.0))
+                    .map(|t| TemplateCard { id: t.id.into(), title: t.title.clone(), description: t.description.clone(), detail: detail.clone() })
+                    .collect()
+            })
+            .unwrap_or_default();
+        }
+        let catalog = Stock::catalog().ok();
+        self.shelf_templates()
+            .into_iter()
+            .map(|t| {
+                let detail = if t.stock == "roll" {
+                    trf("Label printer · %@ × %@ mm", &[&canvas::mm(t.width), &canvas::mm(t.height)])
+                } else {
+                    let name = catalog.and_then(|c| c.iter().find(|s| s.id == t.stock)).map(|s| s.name.clone()).unwrap_or_else(|| t.stock.clone());
+                    trf("Buy: %@ · %@ per sheet", &[&name, &t.per_sheet.to_string()])
+                };
+                TemplateCard { id: t.id.into(), title: t.title, description: t.description, detail }
+            })
+            .collect()
+    }
+    fn template_preview(&self, id: &str) -> Option<TemplatePreview> {
+        let rolled = if self.start.roll { self.with_roll_gallery(|list| list.iter().find(|e| e.0 == id).and_then(|e| e.2.clone())).flatten().or_else(|| self.for_roll(id)) } else { None };
+        let doc = match rolled {
+            Some(doc) => doc,
+            None => label42::templates::template(id, lang(), None).ok()?,
+        };
+        let dpi = (320.0 * 25.4 / doc.label.width.max(doc.label.height)).clamp(36.0, 600.0);
+        let picture = Picture::from_png(&output::label_png(&doc, 0, dpi).ok()?).ok()?;
+        Some(TemplatePreview { width: picture.width, height: picture.height, rgba: picture.rgba.into() })
+    }
+    fn new_from_template(&mut self, id: &str) -> Result<(), String> {
+        if self.start.roll {
+            let doc = self.with_roll_gallery(|list| list.iter().find(|e| e.0 == id).and_then(|e| e.2.clone())).flatten().or_else(|| self.for_roll(id));
+            let doc = doc.ok_or("This template does not fit the chosen label size.")?;
+            self.install(doc, Some(id.into()));
+            self.diameter = 4.0;
+        } else {
+            self.load_template(id)?;
+        }
+        self.from_handoff = false;
+        Ok(())
+    }
+    /// The sheet or label printer the document prints on, beside the Print button.
+    fn toolbar_caption(&self) -> Option<String> {
+        let doc = self.doc.as_ref()?;
+        Some(match doc.output.target {
+            Target::Roll => label42::printers::find(&doc.output.printer).map(|p| p.name.to_owned()).unwrap_or_else(|_| tr("Label printer")),
+            Target::Sheet => match label42::batch::stock(doc) {
+                Ok(s) if s.id != "custom" => s.name,
+                _ => format!("{} × {} mm", canvas::mm(doc.label.width), canvas::mm(doc.label.height)),
+            },
+        })
+    }
+    fn toolbar_primary(&self) -> Option<u16> {
+        self.doc.as_ref().map(|_| PRINT)
     }
     fn open(&mut self, path: &Path) -> Result<(), String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
@@ -1082,7 +1576,7 @@ impl suite42_app::App for Lbl {
         Ok(())
     }
     fn save(&mut self, path: &Path) -> Result<(), String> {
-        let doc = self.doc.as_ref().ok_or("Choose a label in the gallery first.")?;
+        let doc = self.doc.as_ref().ok_or("Create or open a label first.")?;
         std::fs::write(path, doc.to_json()).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
         self.saved_revision = self.revision;
         self.from_handoff = false;
@@ -1131,7 +1625,7 @@ impl suite42_app::App for Lbl {
     }
     fn status(&self) -> String {
         match self.report() {
-            None => tr("What are you labelling?"),
+            None => tr("Create a label or open one to start."),
             Some(Err(e)) => e,
             Some(Ok(r)) => {
                 let (labels, problems) = (count(r.labels, "label", "labels"), count(r.problems.len(), "problem", "problems"));
@@ -1260,6 +1754,8 @@ impl suite42_app::App for Lbl {
     fn command_specs(&self) -> Vec<CommandSpec> {
         let spec = |id, title, accelerator, group| CommandSpec { id, title, accelerator, group };
         vec![
+            spec(VIEW_LABEL, "Label View", None, "View"),
+            spec(VIEW_SHEET, "Sheet View", None, "View"),
             spec(ADD_TEXT, "Add Text", None, "Label"),
             spec(ADD_CODE, "Add QR or Barcode…", None, "Label"),
             spec(ADD_PICTURE, "Add Picture…", None, "Label"),
@@ -1267,8 +1763,15 @@ impl suite42_app::App for Lbl {
             spec(ADD_FRAME, "Add Frame", None, "Label"),
             spec(EDIT_ELEMENT, "Edit Element…", Some("F2"), "Label"),
             spec(DELETE_ELEMENT, "Delete Element", None, "Label"),
-            spec(graphics::ADD_SHAPE, "Add Shape…", None, "Label"),
             spec(graphics::ADD_ICON, "Add Icon…", None, "Label"),
+            spec(graphics::ADD_SHAPE, "Add Shape…", None, "Label"),
+            spec(graphics::ADD_LINE, "Line", None, "Label"),
+            spec(graphics::ADD_ELLIPSE, "Ellipse", None, "Label"),
+            spec(graphics::ADD_POLYGON, "Polygon", None, "Label"),
+            spec(graphics::ADD_STAR, "Star", None, "Label"),
+            spec(graphics::ADD_SEAL, "Seal", None, "Label"),
+            spec(graphics::ADD_WAVY, "Wavy shape", None, "Label"),
+            spec(graphics::ADD_TAG, "Tag", None, "Label"),
             spec(graphics::FILL, "Fill…", None, "Graphics"),
             spec(graphics::OUTLINE, "Outline…", None, "Graphics"),
             spec(graphics::TYPE, "Type…", None, "Graphics"),
@@ -1291,6 +1794,9 @@ impl suite42_app::App for Lbl {
             spec(FILL_SHEET, "Fill the Whole Sheet", None, "Fill"),
             spec(NUMBERING, "Numbering…", None, "Fill"),
             spec(COPIES, "Copies…", None, "Fill"),
+            spec(ADD_COLUMN, "Add Column…", None, "Fill"),
+            spec(ADD_ROW, "Add Row", None, "Fill"),
+            spec(DELETE_ROW, "Delete Row", None, "Fill"),
             spec(TARGET_SHEET, "A4 Sheet", None, "Output"),
             spec(TARGET_ROLL, "Label Printer", None, "Output"),
             spec(TEST_SHEET, "Test Sheet…", None, "Output"),
@@ -1304,11 +1810,10 @@ impl suite42_app::App for Lbl {
             spec(SHIFT_RESET, "Reset Print Shift", None, "Output"),
             spec(CHOOSE_PRINTER, "Choose Label Printer…", None, "Output"),
             spec(ROLL_GAP, "Gap Between Labels…", None, "Output"),
-            spec(FIND_SHEET, "Find Sheet by Pack Number…", None, "Label"),
         ]
     }
     fn toolbar_command_visible(&self, id: u16) -> bool {
-        matches!(id, ADD_TEXT | ADD_CODE | ADD_PICTURE | ADD_MARK | ADD_FRAME | graphics::ADD_SHAPE | graphics::ADD_ICON | DELETE_ELEMENT | TEST_SHEET | SAVE_PDF | PRINTER_FILE)
+        matches!(id, VIEW_LABEL | VIEW_SHEET | ADD_TEXT | graphics::ADD_SHAPE | graphics::ADD_ICON | ADD_CODE | ADD_PICTURE)
     }
     fn command_state(&self, id: u16) -> suite42_app::CommandState {
         let doc = self.doc.as_ref();
@@ -1319,12 +1824,14 @@ impl suite42_app::App for Lbl {
             TARGET_SHEET => doc.is_some_and(|d| d.output.target == Target::Sheet),
             TARGET_ROLL => doc.is_some_and(|d| d.output.target == Target::Roll),
             FILL_SHEET => doc.is_some_and(|d| d.batch.fill_sheet),
+            VIEW_LABEL => doc.is_some() && self.view == View::Label,
+            VIEW_SHEET => doc.is_some() && self.view == View::Sheet,
             _ => false,
         };
         suite42_app::CommandState { enabled: self.enabled(id), checked }
     }
     fn enabled(&self, id: u16) -> bool {
-        let Some(doc) = &self.doc else { return matches!(id, FIND_SHEET) };
+        let Some(doc) = &self.doc else { return false };
         let sheet = doc.output.target == Target::Sheet;
         match id {
             UNDO => self.can_undo(),
@@ -1336,7 +1843,8 @@ impl suite42_app::App for Lbl {
             CABLE_DIAMETER => self.origin.as_deref() == Some("cable-flag"),
             TEST_SHEET | SHIFT_LEFT | SHIFT_RIGHT | SHIFT_UP | SHIFT_DOWN | SHIFT_RESET => sheet,
             PRINTER_FILE | CHOOSE_PRINTER | ROLL_GAP => !sheet,
-            FIND_SHEET => false,
+            DELETE_ROW => self.row.is_some_and(|r| doc.data.as_ref().is_some_and(|d| r < d.rows.len())),
+            EDIT_CELL => self.cell.is_some(),
             _ => true,
         }
     }
@@ -1426,8 +1934,17 @@ impl suite42_app::App for Lbl {
         let doc = self.doc.as_ref();
         let request = |title, fields| Some(InputRequest { title, fields });
         match id {
-            FIND_SHEET => request("Find Sheet", vec![("Number from the pack, or a size such as 70x37", self.query.clone())]),
             _ if doc.is_none() => None,
+            EDIT_CELL => {
+                let (row, col) = self.cell?;
+                let data = doc?.data.as_ref()?;
+                let name = data.headers.get(col)?.clone();
+                match row {
+                    None => request("Rename Column", vec![("Column name", name)]),
+                    Some(r) => request("Edit Cell", vec![("Value", data.rows.get(r)?.get(col).cloned().unwrap_or_default())]),
+                }
+            }
+            ADD_COLUMN => request("Add Column", vec![("Column name", self.default_column())]),
             EDIT_ELEMENT => self.element_request(),
             ADD_CODE => request(
                 "Add QR or Barcode",
@@ -1527,10 +2044,11 @@ impl suite42_app::App for Lbl {
         }
         let value = |n: usize| values.get(n).map(String::as_str).unwrap_or("");
         match id {
-            FIND_SHEET => {
-                self.query = value(0).trim().to_owned();
-                Ok(())
+            EDIT_CELL => {
+                let (row, col) = self.cell.ok_or("Choose a cell in the table first.")?;
+                self.set_cell(row, col, &suite42_app::from_native_text(value(0)))
             }
+            ADD_COLUMN => self.add_column(value(0)),
             EDIT_ELEMENT => self.apply_element(values),
             ADD_CODE => {
                 let format = Format::ALL.iter().copied().find(|f| f.name() == value(0)).map(Ok).unwrap_or_else(|| Format::parse(value(0)))?;
@@ -1624,12 +2142,16 @@ impl suite42_app::App for Lbl {
         }
     }
     fn action(&mut self, id: u16) -> Result<(), String> {
-        if (graphics::FRONT..=graphics::UNGROUP).contains(&id) {
+        if (graphics::FRONT..=graphics::UNGROUP).contains(&id) || (graphics::ADD_LINE..=graphics::ADD_TAG).contains(&id) {
             return self.graphics_action(id);
         }
         match id {
             UNDO => self.step(true),
             REDO => self.step(false),
+            VIEW_LABEL => self.activate(Hit::View(View::Label)),
+            VIEW_SHEET => self.activate(Hit::View(View::Sheet)),
+            ADD_ROW => self.add_row(),
+            DELETE_ROW => self.delete_row(self.row.ok_or("Select a row in the table first.")?),
             ADD_TEXT => {
                 let (w, h) = self.doc.as_ref().map(|d| (d.label.width * 0.8, (d.label.height * 0.3).max(5.0))).ok_or("Choose a label first.")?;
                 let content = if lang() == "ru" { "Текст" } else { "Text" };
@@ -1688,7 +2210,9 @@ use win42::run as run_host;
 #[cfg(not(windows))]
 use egui42::run as run_host;
 fn main() {
-    run_host(Box::new(Lbl::default()))
+    let mut app = Lbl::default();
+    app.remember_start(home_path());
+    run_host(Box::new(app))
 }
 
 #[cfg(test)]

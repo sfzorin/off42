@@ -1,51 +1,6 @@
 import AppKit
 import Shared
 
-/// The start window: finished results to pick from, each with the sheet to buy and its analogs, a search by the
-/// number printed on the pack, and two equally visible shelves: home and office, warehouse and production.
-final class GalleryWindowController: NSWindowController, NSWindowDelegate {
-    private let content = GalleryView()
-
-    init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 780),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = L("New Label")
-        window.titlebarAppearsTransparent = true
-        window.minSize = NSSize(width: 640, height: 480)
-        window.setFrameAutosaveName("LBL42Gallery")
-        window.identifier = NSUserInterfaceItemIdentifier("LBL42Gallery")
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = true
-        scroll.backgroundColor = .windowBackgroundColor
-        scroll.documentView = content
-        scroll.contentView.postsFrameChangedNotifications = true
-        window.contentView = scroll
-        super.init(window: window)
-        window.delegate = self
-        window.center()
-        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
-            self?.fit()
-        }
-        content.load()
-        fit()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func fit() {
-        guard let clip = (window?.contentView as? NSScrollView)?.contentView else { return }
-        content.relayout(width: clip.bounds.width)
-    }
-
-    override func showWindow(_ sender: Any?) {
-        content.refreshRecent()
-        super.showWindow(sender)
-        fit()
-        window?.makeFirstResponder(content.search)
-    }
-}
-
 /// Builds a new document from a template or a bare catalogue sheet.
 enum Starter {
     static func open(template id: String) {
@@ -82,323 +37,176 @@ enum Starter {
     }
 }
 
-private final class GalleryView: NSView, NSSearchFieldDelegate {
-    override var isFlipped: Bool { true }
 
-    let search = NSSearchField()
-    private let icon = NSImageView()
-    private let title = NSTextField(labelWithString: "LBL42")
-    private let tagline = NSTextField(labelWithString: L("Labels on A4 sheets and on label printers"))
-    private let openButton = NSButton(title: L("Open…"), target: nil, action: #selector(NSDocumentController.openDocument(_:)))
-    private let blankButton = NSButton(title: L("Blank Label"), target: nil, action: nil)
-    private let resultsTitle = NSTextField(labelWithString: "")
-    private var resultButtons: [NSButton] = []
-    private var recentButtons: [NSButton] = []
-    private let recentTitle = NSTextField(labelWithString: L("Recent"))
-    private let homeTitle = NSTextField(labelWithString: L("Home and Office"))
-    private let homeNote = NSTextField(wrappingLabelWithString: L("Jars, moving boxes, addresses, name labels, Wi-Fi cards and price tags."))
-    private let proBand = ProBand()
-    private let proTitle = NSTextField(labelWithString: L("Warehouse and Production"))
-    private let proNote = NSTextField(wrappingLabelWithString: L("Articles with Data Matrix, bin locations, reels, cable flags, serial numbers and GS1. On A4 sheets or label printers: Zebra, TSC, Godex, Brother, SATO, Citizen."))
-    private var homeCards: [TemplateCard] = []
-    private var proCards: [TemplateCard] = []
-    private var stocks: [StockInfo] = []
+/// The New tab of the start window: where the labels are printed (A4 sheets, or a label printer with its label size),
+/// the shelf (all, home, warehouse and production) and every template drawn by the core for that sheet or roll label.
+/// Templates that do not fit the chosen roll label are named under the grid. Same structure as the web chooser.
+final class LabelChooser: NSView {
+    private static let rollSizes = ["62x29", "62x100", "50x30", "58x40", "100x50", "100x150"]
+    private let target = NSSegmentedControl(labels: [L("A4 Sheets"), L("Label Printer")], trackingMode: .selectOne, target: nil, action: nil)
+    private let shelves = NSSegmentedControl(labels: [L("All Templates"), L("Home and Office"), L("Warehouse and Production")],
+                                             trackingMode: .selectOne, target: nil, action: nil)
+    private let printer = NSPopUpButton()
+    private let size = NSPopUpButton()
+    private let printerRow = NSStackView()
+    private let note = NSTextField(wrappingLabelWithString: "")
+    private let grid: WelcomeCardGrid
+    private let templates: [TemplateInfo]
+    private let printers: [PrinterInfo]
+    private var generation = 0
+    private let defaults = UserDefaults.standard
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        icon.image = NSApp.applicationIconImage
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        title.font = .systemFont(ofSize: 30, weight: .bold)
-        tagline.font = .systemFont(ofSize: 15)
-        tagline.textColor = .secondaryLabelColor
-        search.placeholderString = L("Number on the pack or size, e.g. 01284 or 70x37")
-        search.delegate = self
-        search.sendsSearchStringImmediately = true
-        search.setAccessibilityLabel(L("Find a label sheet"))
-        blankButton.target = self
-        blankButton.action = #selector(blank(_:))
-        for b in [openButton, blankButton] { b.bezelStyle = .rounded; b.controlSize = .large }
-        resultsTitle.font = .systemFont(ofSize: 13, weight: .semibold)
-        recentTitle.font = .systemFont(ofSize: 13, weight: .semibold)
-        recentTitle.textColor = .secondaryLabelColor
-        homeTitle.font = .systemFont(ofSize: 22, weight: .bold)
-        homeNote.textColor = .secondaryLabelColor
-        proTitle.font = .systemFont(ofSize: 22, weight: .bold)
-        proTitle.textColor = .white
-        proNote.textColor = NSColor.white.withAlphaComponent(0.78)
-        for v in [icon, title, tagline, search, openButton, blankButton, resultsTitle, recentTitle, homeTitle, homeNote, proBand] { addSubview(v) }
-        proBand.addSubview(proTitle)
-        proBand.addSubview(proNote)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    func load() {
-        let templates = (try? LabelCore.templates(lang: LabelFile.coreLanguage)) ?? []
-        for info in templates {
-            let card = TemplateCard(info: info, dark: info.shelf == "pro")
-            if info.shelf == "pro" { proCards.append(card); proBand.addSubview(card) } else { homeCards.append(card); addSubview(card) }
-        }
-        refreshRecent()
-    }
-
-    func refreshRecent() {
-        recentButtons.forEach { $0.removeFromSuperview() }
-        recentButtons = NSDocumentController.shared.recentDocumentURLs.prefix(4).map { url in
-            let b = NSButton(title: url.deletingPathExtension().lastPathComponent, target: self, action: #selector(openRecent(_:)))
-            b.bezelStyle = .recessed
-            b.image = Theme42.symbol("doc")
-            b.imagePosition = .imageLeading
-            b.identifier = NSUserInterfaceItemIdentifier(url.path)
-            addSubview(b)
-            return b
-        }
-        needsLayout = true
-    }
-
-    @objc private func openRecent(_ sender: NSButton) {
-        guard let path = sender.identifier?.rawValue else { return }
-        NSDocumentController.shared.openDocument(withContentsOf: URL(fileURLWithPath: path), display: true) { _, _, error in
-            if let error { NSAlert(error: error).runModal() }
-        }
-    }
-
-    @objc private func blank(_ sender: Any?) { Starter.open(template: "blank") }
-
-    func controlTextDidChange(_ obj: Notification) { updateResults() }
-
-    private func updateResults() {
-        let q = search.stringValue.trimmingCharacters(in: .whitespaces)
-        stocks = q.count < 2 ? [] : Array(((try? LabelCore.stocks(q)) ?? []).prefix(12))
-        resultButtons.forEach { $0.removeFromSuperview() }
-        resultButtons = stocks.enumerated().map { i, s in
-            let b = NSButton(title: "\(s.name)  ·  " + L("%d per sheet", s.perSheet), target: self, action: #selector(pickStock(_:)))
-            b.bezelStyle = .recessed
-            b.alignment = .left
-            b.tag = i
-            b.image = Theme42.symbol(s.shape == "round" ? "circle.grid.3x3" : "square.grid.3x3")
-            b.imagePosition = .imageLeading
-            addSubview(b)
-            return b
-        }
-        resultsTitle.stringValue = q.count < 2 ? "" : (stocks.isEmpty ? L("No sheets found for “%@”. Try the number from the pack or a size like 70x37.", q)
-                                                                    : L("Sheets for “%@”: choose one to start with a blank label", q))
-        relayout(width: bounds.width)
-    }
-
-    @objc private func pickStock(_ sender: NSButton) {
-        guard stocks.indices.contains(sender.tag) else { return }
-        Starter.open(stock: stocks[sender.tag])
-    }
-
-    /// Manual layout: header, search results, recent files, then the two shelves as card grids.
-    func relayout(width: CGFloat) {
-        let margin: CGFloat = max(24, min(56, width * 0.05))
-        let inner = width - 2 * margin
-        var y: CGFloat = 44
-        icon.frame = NSRect(x: margin, y: y, width: 64, height: 64)
-        title.frame = NSRect(x: margin + 76, y: y + 2, width: 300, height: 36)
-        tagline.frame = NSRect(x: margin + 77, y: y + 40, width: max(200, inner - 360), height: 20)
-        let buttonsWidth: CGFloat = 270
-        if inner > 760 {
-            openButton.frame = NSRect(x: width - margin - 120, y: y + 14, width: 120, height: 32)
-            blankButton.frame = NSRect(x: width - margin - buttonsWidth, y: y + 14, width: 146, height: 32)
-            y += 84
-        } else {
-            y += 76
-            blankButton.frame = NSRect(x: margin, y: y, width: 146, height: 32)
-            openButton.frame = NSRect(x: margin + 154, y: y, width: 120, height: 32)
-            y += 44
-        }
-        search.frame = NSRect(x: margin, y: y, width: inner, height: 32)
-        search.controlSize = .large
-        y += 44
-        if !resultsTitle.stringValue.isEmpty {
-            resultsTitle.frame = NSRect(x: margin, y: y, width: inner, height: 18)
-            y += 26
-            let columns = max(1, Int(inner / 320))
-            let w = (inner - CGFloat(columns - 1) * 8) / CGFloat(columns)
-            for (i, b) in resultButtons.enumerated() {
-                b.frame = NSRect(x: margin + CGFloat(i % columns) * (w + 8), y: y + CGFloat(i / columns) * 32, width: w, height: 26)
-            }
-            y += CGFloat((resultButtons.count + columns - 1) / columns) * 32 + 16
-        }
-        recentTitle.isHidden = recentButtons.isEmpty
-        if !recentButtons.isEmpty {
-            recentTitle.frame = NSRect(x: margin, y: y, width: 200, height: 18)
-            var x = margin + 70
-            for b in recentButtons {
-                let w = min(220, b.intrinsicContentSize.width + 12)
-                if x + w > width - margin { b.isHidden = true; continue }
-                b.isHidden = false
-                b.frame = NSRect(x: x, y: y - 3, width: w, height: 24)
-                x += w + 8
-            }
-            y += 34
-        }
-        y += 8
-        homeTitle.frame = NSRect(x: margin, y: y, width: inner, height: 28)
-        y += 32
-        homeNote.frame = NSRect(x: margin, y: y, width: inner, height: 20)
-        y += 30
-        y = layoutCards(homeCards, x: margin, y: y, width: inner) + 28
-
-        let pad: CGFloat = 24
-        proTitle.frame = NSRect(x: pad, y: pad, width: inner - 2 * pad, height: 28)
-        let noteHeight = proNote.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: inner - 2 * pad, height: 200)).height ?? 36
-        proNote.frame = NSRect(x: pad, y: pad + 34, width: inner - 2 * pad, height: noteHeight)
-        let cardsBottom = layoutCards(proCards, x: pad, y: pad + 46 + noteHeight, width: inner - 2 * pad)
-        proBand.frame = NSRect(x: margin, y: y, width: inner, height: cardsBottom + pad)
-        y += proBand.frame.height + 48
-        setFrameSize(NSSize(width: width, height: max(y, superview?.bounds.height ?? 0)))
-    }
-
-    private func layoutCards(_ cards: [TemplateCard], x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
-        let gap: CGFloat = 16
-        let columns = max(1, Int((width + gap) / (TemplateCard.minWidth + gap)))
-        let w = (width - CGFloat(columns - 1) * gap) / CGFloat(columns)
-        for (i, card) in cards.enumerated() {
-            card.frame = NSRect(x: x + CGFloat(i % columns) * (w + gap), y: y + CGFloat(i / columns) * (TemplateCard.height + gap),
-                                width: w, height: TemplateCard.height)
-        }
-        let rows = (cards.count + columns - 1) / columns
-        return y + CGFloat(rows) * (TemplateCard.height + gap) - gap
-    }
-}
-
-/// The professional shelf: a deep band in the app's colours, so it reads as its own place, not small print.
-private final class ProBand: NSView {
-    override var isFlipped: Bool { true }
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds, xRadius: 18, yRadius: 18)
-        NSGradient(colors: [NSColor(srgbRed: 0.13, green: 0.12, blue: 0.16, alpha: 1), NSColor(srgbRed: 0.24, green: 0.13, blue: 0.11, alpha: 1)])?
-            .draw(in: path, angle: -20)
-        NSGraphicsContext.saveGraphicsState()
-        path.addClip()
-        let glow = NSGradient(colors: [Theme42.App.lbl.accent.withAlphaComponent(0.45), Theme42.App.lbl.accent.withAlphaComponent(0)])
-        glow?.draw(fromCenter: NSPoint(x: bounds.maxX - 80, y: 30), radius: 0, toCenter: NSPoint(x: bounds.maxX - 80, y: 30), radius: 360, options: [])
-        NSGraphicsContext.restoreGraphicsState()
-    }
-}
-
-/// One finished result: a rendered sample, what it is for and which sheet (or printer) it needs.
-private final class TemplateCard: NSView {
-    static let minWidth: CGFloat = 220
-    static let height: CGFloat = 264
-    override var isFlipped: Bool { true }
-
-    let info: TemplateInfo
-    private let dark: Bool
-    private var image: NSImage?
-    private var analogs = 0
-    private var hovering = false
-    private static var cache: [String: NSImage] = [:]
-    private static let queue = DispatchQueue(label: "lbl42.gallery", qos: .userInitiated)
-
-    init(info: TemplateInfo, dark: Bool) {
-        self.info = info
-        self.dark = dark
+    init(close: @escaping () -> Void) {
+        templates = (try? LabelCore.templates(lang: LabelFile.coreLanguage)) ?? []
+        printers = (try? LabelCore.printers()) ?? []
+        grid = WelcomeCardGrid(cards: [], onPick: close)
         super.init(frame: .zero)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(info.title)
-        setAccessibilityHelp(info.description)
-        toolTip = info.description
-        render()
+        let printOn = NSTextField(labelWithString: L("Print on"))
+        printOn.textColor = .secondaryLabelColor
+        target.target = self
+        target.action = #selector(changed)
+        target.setAccessibilityLabel(L("Print on"))
+        shelves.target = self
+        shelves.action = #selector(changed)
+        shelves.segmentStyle = .roundRect
+        shelves.controlSize = .large
+        target.controlSize = .large
+        shelves.setAccessibilityLabel(L("Templates"))
+        printer.addItems(withTitles: printers.map(\.name))
+        printer.target = self
+        printer.action = #selector(printerChanged)
+        printer.setAccessibilityLabel(L("Printer"))
+        size.target = self
+        size.action = #selector(changed)
+        size.setAccessibilityLabel(L("Label size"))
+        let printerIcon = NSImageView(image: Theme42.symbol("printer", size: 14) ?? NSImage())
+        printerRow.setViews([printerIcon, NSTextField(labelWithString: L("Printer")), printer, NSTextField(labelWithString: L("Label size")), size], in: .leading)
+        printerRow.spacing = 8
+        note.textColor = .secondaryLabelColor
+        note.font = .systemFont(ofSize: 12)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let top = NSStackView(views: [shelves, spacer, printOn, target])
+        top.spacing = 10
+        let stack = NSStackView(views: [top, printerRow, grid, note])
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        grid.setContentHuggingPriority(.defaultLow, for: .vertical)
+
+        target.selectedSegment = defaults.string(forKey: "LBL42.home.target") == "roll" ? 1 : 0
+        shelves.selectedSegment = max(0, ["all", "home", "pro"].firstIndex(of: defaults.string(forKey: "LBL42.home.shelf") ?? "all") ?? 0)
+        if let saved = defaults.string(forKey: "LBL42.home.printer"), let i = printers.firstIndex(where: { $0.id == saved }) { printer.selectItem(at: i) }
+        fillSizes(keep: defaults.string(forKey: "LBL42.home.size"))
+        update()
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("not supported") }
 
-    private func render() {
-        if let cached = Self.cache[info.id] { image = cached; return }
-        let info = self.info
-        Self.queue.async { [weak self] in
-            guard let model = try? LabelCore.template(info.id, lang: LabelFile.coreLanguage) else { return }
-            let dpi = min(440 / (model.label.width / 25.4), 250 / (model.label.height / 25.4))
-            let data = try? LabelCore.bytes("labelPng", document: model, ["dpi": dpi])
-            let count = info.stock == "roll" ? 0 : ((try? LabelCore.analogs(of: info.stock))?.count ?? 0)
+    var cardTitles: [String] { grid.cardTitles() }
+    var isRoll: Bool { target.selectedSegment == 1 }
+
+    private var currentPrinter: PrinterInfo? { printers.indices.contains(printer.indexOfSelectedItem) ? printers[printer.indexOfSelectedItem] : printers.first }
+
+    private func sizes(for p: PrinterInfo) -> [String] {
+        if p.language == "brother-raster" { return ["62x29", "62x100"] }
+        return Self.rollSizes.filter { s in
+            let w = Double(s.split(separator: "x")[0]) ?? 0
+            return w <= p.maxWidthMm && w >= (p.minWidthMm ?? 0)
+        }
+    }
+
+    private func fillSizes(keep: String?) {
+        let list = currentPrinter.map(sizes(for:)) ?? []
+        size.removeAllItems()
+        for s in list {
+            let parts = s.split(separator: "x").compactMap { Double($0) }
+            size.addItem(withTitle: L("%@ × %@ mm", mm(parts[0]), mm(parts[1])))
+            size.lastItem?.representedObject = s
+        }
+        if let keep, let i = list.firstIndex(of: keep) { size.selectItem(at: i) }
+    }
+
+    @objc private func printerChanged() {
+        fillSizes(keep: size.selectedItem?.representedObject as? String)
+        changed()
+    }
+
+    @objc private func changed() { update() }
+
+    private func update() {
+        generation += 1
+        let mine = generation
+        let shelf = ["all", "home", "pro"][max(0, shelves.selectedSegment)]
+        defaults.set(isRoll ? "roll" : "sheet", forKey: "LBL42.home.target")
+        defaults.set(shelf, forKey: "LBL42.home.shelf")
+        let shown = templates.filter { shelf == "all" || $0.shelf == shelf }
+        printerRow.isHidden = !isRoll
+        note.stringValue = ""
+        guard isRoll, let p = currentPrinter, let sizeID = size.selectedItem?.representedObject as? String else {
+            grid.set(cards: shown.map(sheetCard))
+            return
+        }
+        defaults.set(p.id, forKey: "LBL42.home.printer")
+        defaults.set(sizeID, forKey: "LBL42.home.size")
+        let parts = sizeID.split(separator: "x").compactMap { Double($0) }
+        grid.set(cards: [])
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let found = (try? LabelCore.gallery(lang: LabelFile.coreLanguage, width: parts[0], height: parts[1], printer: p.id)) ?? []
             DispatchQueue.main.async {
-                guard let self, let data, let img = NSImage(data: data) else { return }
-                img.size = NSSize(width: CGFloat(model.label.width / 25.4 * dpi / 2), height: CGFloat(model.label.height / 25.4 * dpi / 2))
-                Self.cache[info.id] = img
-                self.image = img
-                self.analogs = count
-                self.needsDisplay = true
+                guard let self, mine == self.generation else { return }
+                let ids = Set(shown.map(\.id))
+                let fits = found.filter { ids.contains($0.template.id) && !$0.variants.isEmpty }
+                let misses = found.filter { ids.contains($0.template.id) && $0.variants.isEmpty }
+                self.grid.set(cards: fits.map { entry in
+                    var doc = entry.variants[0].document
+                    doc.output.target = "roll"
+                    doc.output.printer = p.id
+                    doc.output.media = p.language == "brother-raster" ? sizeID : ""
+                    return Self.card(entry.template, doc: doc, detail: L("Label printer · %@ × %@ mm", mm(parts[0]), mm(parts[1])))
+                })
+                self.note.stringValue = misses.isEmpty ? "" : L("Do not fit %@ × %@ mm: %@", mm(parts[0]), mm(parts[1]),
+                                                                misses.map(\.template.title).joined(separator: ", "))
             }
         }
     }
 
-    override func updateTrackingAreas() {
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    private func sheetCard(_ info: TemplateInfo) -> WelcomeCard {
+        let detail = info.stock == "roll" ? L("Label printer · %@ × %@ mm", mm(info.width), mm(info.height))
+            : L("Buy: %@ · %d per sheet", Self.stockName(info.stock), info.perSheet)
+        return Self.card(info, doc: nil, detail: detail)
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true; NSCursor.pointingHand.set() }
-    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true; NSCursor.arrow.set() }
-    override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { Starter.open(template: info.id) }
-    }
-    override func accessibilityPerformPress() -> Bool { Starter.open(template: info.id); return true }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 14, yRadius: 14)
-        let surface = dark ? NSColor.white.withAlphaComponent(hovering ? 0.14 : 0.08) : NSColor.controlBackgroundColor
-        surface.setFill()
-        card.fill()
-        (hovering ? Theme42.App.lbl.accent : (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.separatorColor)).setStroke()
-        card.lineWidth = hovering ? 2 : 1
-        card.stroke()
+    private static var cache: [String: NSImage] = [:]
 
-        // The sample on a paper-coloured stage.
-        let stage = NSRect(x: 10, y: 10, width: bounds.width - 20, height: 140)
-        let stagePath = NSBezierPath(roundedRect: stage, xRadius: 10, yRadius: 10)
-        (dark ? NSColor(white: 0.93, alpha: 1) : NSColor(srgbRed: 0.965, green: 0.955, blue: 0.94, alpha: 1)).setFill()
-        stagePath.fill()
-        if let image {
-            let fit = min((stage.width - 28) / image.size.width, (stage.height - 24) / image.size.height, 1.4)
-            let size = NSSize(width: image.size.width * fit, height: image.size.height * fit)
-            let r = NSRect(x: stage.midX - size.width / 2, y: stage.midY - size.height / 2, width: size.width, height: size.height)
-            NSGraphicsContext.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
-            shadow.shadowBlurRadius = 6
-            shadow.shadowOffset = NSSize(width: 0, height: -2)
-            shadow.set()
-            let outline: NSBezierPath = info.shape == "round" ? NSBezierPath(ovalIn: r)
-                : info.shape == "oval" ? NSBezierPath(ovalIn: r) : NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3)
-            NSColor.white.setFill()
-            outline.fill()
-            NSGraphicsContext.restoreGraphicsState()
-            NSGraphicsContext.saveGraphicsState()
-            outline.addClip()
-            image.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
-            NSGraphicsContext.restoreGraphicsState()
-        }
-
-        let ink: NSColor = dark ? .white : .labelColor
-        let soft: NSColor = dark ? NSColor.white.withAlphaComponent(0.72) : .secondaryLabelColor
-        let textWidth = bounds.width - 28
-        (info.title as NSString).draw(in: NSRect(x: 14, y: 160, width: textWidth, height: 20),
-                                      withAttributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: ink])
-        let p = NSMutableParagraphStyle()
-        p.lineBreakMode = .byTruncatingTail
-        (info.description as NSString).draw(with: NSRect(x: 14, y: 182, width: textWidth, height: 32), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                            attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: soft])
-        let footer: String
-        if info.stock == "roll" {
-            footer = L("Label printer · %@ × %@ mm", mm(info.width), mm(info.height))
-        } else {
-            footer = L("Buy: %@ · %d per sheet", stockName(info.stock), info.perSheet)
-        }
-        (footer as NSString).draw(in: NSRect(x: 14, y: 220, width: textWidth, height: 16),
-                                  withAttributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: dark ? Theme42.App.lbl.colors.0 : Theme42.App.lbl.accent])
-        if analogs > 0 {
-            (L("Same die-cut: %d more sheets", analogs) as NSString).draw(in: NSRect(x: 14, y: 238, width: textWidth, height: 16),
-                                                                         withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: soft])
+    /// A card whose preview the core renders off the main thread; picking it opens the template (or the laid-out `doc`).
+    private static func card(_ info: TemplateInfo, doc: LabelModel?, detail: String) -> WelcomeCard {
+        let key = info.id + (doc.map { "@\($0.label.width)x\($0.label.height)" } ?? "")
+        return WelcomeCard(title: info.title, subtitle: info.description, detail: detail, image: cache[key], round: info.shape != "rectangle" && doc == nil,
+                           load: { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let model = doc ?? (try? LabelCore.template(info.id, lang: LabelFile.coreLanguage)) else { return done(nil) }
+                let dpi = min(440 / (model.label.width / 25.4), 250 / (model.label.height / 25.4))
+                guard let data = try? LabelCore.bytes("labelPng", document: model, ["dpi": dpi]), let img = NSImage(data: data) else { return done(nil) }
+                img.size = NSSize(width: CGFloat(model.label.width / 25.4 * dpi / 2), height: CGFloat(model.label.height / 25.4 * dpi / 2))
+                DispatchQueue.main.async { cache[key] = img }
+                done(img)
+            }
+        }) {
+            if let doc { (NSDocumentController.shared as? LabelDocumentController)?.openUntitled(doc) } else { Starter.open(template: info.id) }
         }
     }
 
-    private func stockName(_ id: String) -> String {
-        // "apli-01244" → "APLI 01244"
+    /// "apli-01244" → "APLI 01244"
+    static func stockName(_ id: String) -> String {
         let parts = id.split(separator: "-", maxSplits: 1)
         return parts.count == 2 ? "\(parts[0].uppercased()) \(parts[1].uppercased())" : id
     }

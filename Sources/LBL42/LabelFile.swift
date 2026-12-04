@@ -114,9 +114,9 @@ final class LabelFile: NSDocument {
     }
 }
 
-/// File › New shows the gallery; handoff files from XLS42, DOC42 and PDF42 open as new untitled labels.
+/// File › New opens a blank label (the start window's New tab has the templates); handoff files from XLS42, DOC42 and PDF42 open as new untitled labels.
 final class LabelDocumentController: NSDocumentController {
-    override func newDocument(_ sender: Any?) { AppDelegate.shared?.showGallery() }
+    override func newDocument(_ sender: Any?) { Starter.open(template: "blank") }
 
     override var defaultType: String? { LabelFile.typeName }
     override var documentClassNames: [String] { ["LabelFile"] }

@@ -7,8 +7,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         actions: [
             .init(L("New Presentation"), symbol: "rectangle.badge.plus", action: #selector(NSDocumentController.newDocument(_:))),
             .init(L("Open Presentation…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
-            .init(L("New from Template…"), symbol: "square.grid.2x2", action: #selector(AppDelegate.newFromTemplateAction(_:))),
-        ])
+        ],
+        newContent: .cards {
+            Themes.all.indices.map { i in
+                WelcomeCard(title: L(Themes.all[i].theme.name), subtitle: L("Theme"), load: { done in
+                    DispatchQueue.main.async { done(TemplateGallery.preview(i)) }
+                }) { TemplateGallery.newDocument(Deck.makeDefault(theme: i)) }
+            }
+        })
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Autosave every 30 s to a backup location (not over the file): documents survive a crash.
