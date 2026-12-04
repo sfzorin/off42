@@ -988,5 +988,6 @@
   "home.about.lbl42": "適用於 A4 標籤紙和標籤印表機的標籤。",
   "menu.newPresentation": "新增簡報",
   "home.startEmpty": "從空白檔案開始",
-  "home.theme": "主題"
+  "home.theme": "主題",
+  "home.blankPresentation": "建立簡報"
 }

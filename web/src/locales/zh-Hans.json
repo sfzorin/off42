@@ -988,5 +988,6 @@
   "home.about.lbl42": "适用于 A4 标签纸和标签打印机的标签。",
   "menu.newPresentation": "新建演示文稿",
   "home.startEmpty": "从空白文件开始",
-  "home.theme": "主题"
+  "home.theme": "主题",
+  "home.blankPresentation": "创建演示文稿"
 }

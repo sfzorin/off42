@@ -988,5 +988,6 @@
   "home.about.lbl42": "Labels for A4 sheets and label printers.",
   "menu.newPresentation": "New presentation",
   "home.startEmpty": "Start with an empty file",
-  "home.theme": "Theme"
+  "home.theme": "Theme",
+  "home.blankPresentation": "Create a presentation"
 }

@@ -988,5 +988,6 @@
   "home.about.lbl42": "Mga label para sa A4 sheet at label printer.",
   "menu.newPresentation": "Bagong presentasyon",
   "home.startEmpty": "Magsimula sa blangkong file",
-  "home.theme": "Tema"
+  "home.theme": "Tema",
+  "home.blankPresentation": "Gumawa ng presentasyon"
 }

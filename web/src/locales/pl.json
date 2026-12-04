@@ -988,5 +988,6 @@
   "home.about.lbl42": "Etykiety na arkuszach A4 i drukarki etykiet.",
   "menu.newPresentation": "Nowa prezentacja",
   "home.startEmpty": "Zacznij od pustego pliku",
-  "home.theme": "Motyw"
+  "home.theme": "Motyw",
+  "home.blankPresentation": "Utwórz prezentację"
 }

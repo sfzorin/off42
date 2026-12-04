@@ -988,5 +988,6 @@
   "home.about.lbl42": "ฉลากสำหรับแผ่น A4 และเครื่องพิมพ์ฉลาก",
   "menu.newPresentation": "งานนำเสนอใหม่",
   "home.startEmpty": "เริ่มด้วยไฟล์เปล่า",
-  "home.theme": "ธีม"
+  "home.theme": "ธีม",
+  "home.blankPresentation": "สร้างงานนำเสนอ"
 }

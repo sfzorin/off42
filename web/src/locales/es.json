@@ -988,5 +988,6 @@
   "home.about.lbl42": "Etiquetas en hojas A4 e impresoras de etiquetas.",
   "menu.newPresentation": "Nueva presentación",
   "home.startEmpty": "Empezar con un archivo vacío",
-  "home.theme": "Tema"
+  "home.theme": "Tema",
+  "home.blankPresentation": "Crear una presentación"
 }

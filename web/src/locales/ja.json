@@ -988,5 +988,6 @@
   "home.about.lbl42": "A4 シートとラベルプリンター用のラベル。",
   "menu.newPresentation": "新規プレゼンテーション",
   "home.startEmpty": "空のファイルから始める",
-  "home.theme": "テーマ"
+  "home.theme": "テーマ",
+  "home.blankPresentation": "プレゼンテーションを作成"
 }

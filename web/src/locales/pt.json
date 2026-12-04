@@ -988,5 +988,6 @@
   "home.about.lbl42": "Etiquetas em folhas A4 e impressoras de etiquetas.",
   "menu.newPresentation": "Nova apresentação",
   "home.startEmpty": "Começar com um arquivo vazio",
-  "home.theme": "Tema"
+  "home.theme": "Tema",
+  "home.blankPresentation": "Criar apresentação"
 }

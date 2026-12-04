@@ -988,5 +988,6 @@
   "home.about.lbl42": "Этикетки на листах A4 и для принтеров этикеток.",
   "menu.newPresentation": "Новая презентация",
   "home.startEmpty": "Начать с пустого файла",
-  "home.theme": "Тема"
+  "home.theme": "Тема",
+  "home.blankPresentation": "Создать презентацию"
 }

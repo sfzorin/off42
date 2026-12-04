@@ -988,5 +988,6 @@
   "home.about.lbl42": "Címkék A4-es ívekre és címkenyomtatókra.",
   "menu.newPresentation": "Új bemutató",
   "home.startEmpty": "Kezdés üres fájllal",
-  "home.theme": "Téma"
+  "home.theme": "Téma",
+  "home.blankPresentation": "Bemutató létrehozása"
 }

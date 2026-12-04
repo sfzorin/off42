@@ -988,5 +988,6 @@
   "home.about.lbl42": "A4 sayfalar ve etiket yazıcıları için etiketler.",
   "menu.newPresentation": "Yeni sunu",
   "home.startEmpty": "Boş bir dosyayla başlayın",
-  "home.theme": "Tema"
+  "home.theme": "Tema",
+  "home.blankPresentation": "Sunum oluştur"
 }

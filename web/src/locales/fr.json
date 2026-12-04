@@ -988,5 +988,6 @@
   "home.about.lbl42": "Étiquettes sur planches A4 et imprimantes d’étiquettes.",
   "menu.newPresentation": "Nouvelle présentation",
   "home.startEmpty": "Commencer avec un fichier vide",
-  "home.theme": "Thème"
+  "home.theme": "Thème",
+  "home.blankPresentation": "Créer une présentation"
 }

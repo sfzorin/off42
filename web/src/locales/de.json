@@ -988,5 +988,6 @@
   "home.about.lbl42": "Etiketten für A4-Bögen und Etikettendrucker.",
   "menu.newPresentation": "Neue Präsentation",
   "home.startEmpty": "Mit einer leeren Datei beginnen",
-  "home.theme": "Design"
+  "home.theme": "Design",
+  "home.blankPresentation": "Präsentation erstellen"
 }

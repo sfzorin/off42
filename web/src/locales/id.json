@@ -988,5 +988,6 @@
   "home.about.lbl42": "Label untuk lembar A4 dan printer label.",
   "menu.newPresentation": "Presentasi baru",
   "home.startEmpty": "Mulai dengan file kosong",
-  "home.theme": "Tema"
+  "home.theme": "Tema",
+  "home.blankPresentation": "Buat presentasi"
 }

@@ -988,5 +988,6 @@
   "home.about.lbl42": "Etichette su fogli A4 e stampanti per etichette.",
   "menu.newPresentation": "Nuova presentazione",
   "home.startEmpty": "Inizia con un file vuoto",
-  "home.theme": "Tema"
+  "home.theme": "Tema",
+  "home.blankPresentation": "Crea una presentazione"
 }

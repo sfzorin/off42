@@ -988,5 +988,6 @@
   "home.about.lbl42": "ملصقات لأوراق A4 وطابعات الملصقات.",
   "menu.newPresentation": "عرض تقديمي جديد",
   "home.startEmpty": "ابدأ بملف فارغ",
-  "home.theme": "نسق"
+  "home.theme": "نسق",
+  "home.blankPresentation": "إنشاء عرض تقديمي"
 }
