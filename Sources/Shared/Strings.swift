@@ -1,5 +1,7 @@
 // Shared UI strings: [English, Русский, Türkçe]. Registered automatically on first use of the menu bar.
 let sharedStrings: [[String]] = [
+    ["A file already exists at %@.", "Файл уже существует: %@.", "Bu konumda bir dosya zaten var: %@."],
+    ["Save the copies under new names?", "Сохранить копии под новыми именами?", "Kopyalar yeni adlarla kaydedilsin mi?"],
     // Menu bar
     ["About %@", "О программе %@", "%@ Hakkında"],
     ["Settings…", "Настройки…", "Ayarlar…"],
@@ -317,6 +319,8 @@ let sharedStrings: [[String]] = [
     ["unsupported canonicalization", "неподдерживаемая канонизация", "desteklenmeyen kanonikleştirme"],
     ["“%@” was changed after signing", "«%@» изменён после подписания", "“%@” imzadan sonra değiştirilmiş"],
     // Crash recovery (DocumentRecovery.swift)
+    ["These recovery files could not be opened. Their copies are still on disk.", "Не удалось открыть эти файлы восстановления. Их копии сохранены на диске.", "Bu kurtarma dosyaları açılamadı. Kopyaları hâlâ diskte."],
+    ["Show in Finder", "Показать в Finder", "Finder'da Göster"],
     ["%@ quit while you had unsaved changes. Restore them?", "%@ завершилась, когда были несохранённые изменения. Восстановить их?", "%@ kaydedilmemiş değişiklikler varken kapandı. Geri yüklensin mi?"],
     ["Recovered work opens as unsaved. If you discard it, it cannot be recovered later.", "Восстановленная работа откроется как несохранённая. Если её отбросить, восстановить её позже будет нельзя.", "Kurtarılan çalışma kaydedilmemiş olarak açılır. Atarsanız daha sonra kurtarılamaz."],
     ["Restore", "Восстановить", "Geri Yükle"],
@@ -333,4 +337,8 @@ let sharedStrings: [[String]] = [
     ["Remove", "Удалить", "Kaldır"],
     ["The font pack could not be installed.", "Не удалось установить пакет шрифтов.", "Yazı tipi paketi yüklenemedi."],
     ["Choose a folder with manifest.json (fonts42/dist or the web site's fonts/suite).", "Выберите папку с manifest.json (fonts42/dist или fonts/suite с сайта).", "manifest.json içeren bir klasör seçin (fonts42/dist veya web sitesindeki fonts/suite)."],
+    ["Nothing found", "Ничего не найдено", "Hiçbir şey bulunamadı"],
+    ["Search recent files", "Поиск по недавним", "Son dosyalarda ara"],
+    ["Start window", "Стартовое окно", "Başlangıç penceresi"],
+    ["Start with an empty file", "Начать с пустого файла", "Boş bir dosyayla başlayın"],
 ]

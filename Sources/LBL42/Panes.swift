@@ -2,21 +2,35 @@ import AppKit
 import UniformTypeIdentifiers
 import Shared
 
-/// The left pane: what goes on the labels. Its contents follow the fill mode: the label's own texts (all the same),
-/// an editable table (each its own) or the numbering settings (numbered).
+/// Under the canvas: what goes on the labels. A header with the fill mode and the table commands, then the
+/// label's own texts (all the same), the table with its print settings beside it (each its own) or the numbering.
 final class DataPane: NSView {
     unowned let owner: LabelWindowController
     let form = FormView()
     private let table = DataGrid()
+    private let header = NSStackView()
+    private let body = NSStackView()
 
     init(owner: LabelWindowController) {
         self.owner = owner
         super.init(frame: .zero)
-        form.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(form)
+        header.orientation = .horizontal
+        header.spacing = 8
+        header.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 6, right: 12)
+        body.orientation = .horizontal
+        body.spacing = 0
+        body.alignment = .height
+        body.distribution = .fill
+        let line = NSBox()
+        line.boxType = .separator
+        for v in [header, line, body] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            form.topAnchor.constraint(equalTo: topAnchor), form.bottomAnchor.constraint(equalTo: bottomAnchor),
-            form.leadingAnchor.constraint(equalTo: leadingAnchor), form.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            line.topAnchor.constraint(equalTo: header.bottomAnchor), line.leadingAnchor.constraint(equalTo: leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor),
+            body.topAnchor.constraint(equalTo: line.bottomAnchor), body.bottomAnchor.constraint(equalTo: bottomAnchor),
+            body.leadingAnchor.constraint(equalTo: leadingAnchor), body.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         table.onEdit = { [weak self] row, column, value in
             self?.owner.edit(L("Edit Cell"), coalesce: "cell-\(row)-\(column)") { m in
@@ -35,24 +49,74 @@ final class DataPane: NSView {
     var model: LabelModel { owner.file.model }
 
     func rebuild() {
+        buildHeader()
         form.clear()
+        body.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let hasTable = model.batch.mode == "list" && !(model.data?.headers.isEmpty ?? true)
+        if hasTable {
+            table.reload(model.data, used: usedColumns)
+            body.addArrangedSubview(table)
+            let line = NSBox()
+            line.boxType = .separator
+            body.addArrangedSubview(line)
+            body.addArrangedSubview(form)
+            form.widthAnchor.constraint(equalToConstant: 270).isActive = true
+            table.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        } else {
+            body.addArrangedSubview(form)
+        }
         switch model.batch.mode {
         case "list": buildList()
         case "numbered": buildNumbered()
         default: buildSame()
         }
-        if model.output.target == "roll" { buildRoll() }
+    }
+
+    /// Columns the label shows (marked ● in the table).
+    private var usedColumns: Set<String> {
+        let contents = model.elements.compactMap(\.content).joined(separator: "\n")
+        return Set((model.data?.headers ?? []).filter { contents.contains("{\($0)}") })
+    }
+
+    /// "Data · 8 rows · skip on a started sheet: 0", the fill mode and the table commands.
+    private func buildHeader() {
+        header.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let title = NSTextField(labelWithString: L("Data"))
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        var parts: [String] = []
+        if model.batch.mode == "list", let rows = model.data?.rows.count { parts.append(L("%d rows", rows)) }
+        if model.output.target != "roll", !model.output.used.isEmpty { parts.append(L("skip on a started sheet: %d", model.output.used.count)) }
+        let detail = NSTextField(labelWithString: parts.joined(separator: " · "))
+        detail.font = .systemFont(ofSize: 12)
+        detail.textColor = .secondaryLabelColor
+        detail.lineBreakMode = .byTruncatingTail
+        detail.setContentCompressionResistancePriority(.init(250), for: .horizontal)
+        let modes = ["same", "list", "numbered"]
+        let mode = form.segmented([L("All the Same"), L("Each Its Own"), L("Numbered")], selected: modes.firstIndex(of: model.batch.mode) ?? 0) { [weak self] i in
+            self?.owner.setMode(modes[i])
+        }
+        mode.controlSize = .small
+        mode.setToolTip(L("Every label the same text"), forSegment: 0)
+        mode.setToolTip(L("One label per table row"), forSegment: 1)
+        mode.setToolTip(L("Running numbers"), forSegment: 2)
+        func small(_ b: NSButton) -> NSButton { b.controlSize = .small; b.font = .systemFont(ofSize: 11.5); return b }
+        let paste = small(form.button(L("Paste from Excel")) { [weak self] in self?.owner.pasteTableAction(nil) })
+        paste.toolTip = L("Paste cells copied from XLS42, Excel or Numbers")
+        let open = small(form.button(L("Open Table…")) { [weak self] in self?.owner.importDataAction(nil) })
+        var views: [NSView] = [title, detail, NSView(), mode, paste, open]
+        views.forEach(header.addArrangedSubview)
+        header.arrangedSubviews[2].setContentHuggingPriority(.init(1), for: .horizontal)
     }
 
     /// Updates the table cells in place (typing elsewhere must not lose its caret).
-    func refreshTable() { table.reload(model.data) }
+    func refreshTable() { table.reload(model.data, used: usedColumns) }
 
     // MARK: All the same
 
     private func contentFields() {
         let editable = model.elements.filter { $0.content != nil && !$0.hidden }
         if editable.isEmpty {
-            form.note(L("Add text or a code to the label on the right."))
+            form.note(L("Add text or a code to the label above."))
         }
         for e in editable {
             let multiline: Bool
@@ -86,20 +150,15 @@ final class DataPane: NSView {
     // MARK: Each its own
 
     private func buildList() {
-        form.title(L("One label per row"), big: true)
-        let importButton = form.button(L("Import…"), symbol: "square.and.arrow.down") { [weak self] in self?.owner.importDataAction(nil) }
-        let paste = form.button(L("Paste"), symbol: "doc.on.clipboard") { [weak self] in self?.owner.pasteTableAction(nil) }
-        form.line(importButton, paste)
         if let data = model.data, !data.headers.isEmpty {
-            table.reload(data)
-            form.add(table, height: 300)
             let add = form.button(L("Add Row"), symbol: "plus") { [weak self] in self?.owner.addRowAction(nil) }
             let remove = form.button(L("Delete Rows"), symbol: "minus") { [weak self] in
                 guard let self else { return }
                 self.owner.deleteRows(self.table.selectedRows)
             }
-            let column = form.button(L("Add Column"), symbol: "plus.rectangle") { [weak self] in self?.owner.addColumnAction(nil) }
-            form.line(add, remove, column)
+            let column = form.button(L("+ Column")) { [weak self] in self?.owner.addColumnAction(nil) }
+            form.line(add, remove)
+            form.add(column)
             if !data.source.isEmpty { form.note(L("From: %@", data.source)) }
 
             form.title(L("Put a column on the label"))
@@ -133,6 +192,7 @@ final class DataPane: NSView {
             }
             form.row(L("Copies"), fromColumn)
         } else {
+            form.title(L("One label per row"), big: true)
             form.note(L("Import a spreadsheet or CSV file, paste cells copied from XLS42, Excel or Numbers, or start an empty table."))
             form.add(form.button(L("Start an Empty Table"), symbol: "tablecells") { [weak self] in self?.owner.startTableAction(nil) })
         }
@@ -179,28 +239,6 @@ final class DataPane: NSView {
         return s.prefix + digits + s.suffix
     }
 
-    // MARK: Label printer
-
-    private func buildRoll() {
-        form.title(L("Label printer"), big: true)
-        let printers = (try? LabelCore.printers()) ?? []
-        let printer = form.popup(printers.map { ($0.id, $0.name) }, selected: model.output.printer) { [weak self] id in
-            self?.owner.edit(L("Label Printer")) { $0.output.printer = id }
-        }
-        form.add(printer)
-        let w = form.numberField(model.label.width) { [weak self] v in self?.owner.setLabelSize(width: v, height: nil) }
-        let h = form.numberField(model.label.height) { [weak self] v in self?.owner.setLabelSize(width: nil, height: v) }
-        form.row(L("Label"), w, NSTextField(labelWithString: "×"), h, NSTextField(labelWithString: L("mm")))
-        let gap = form.numberField(model.output.rollGap) { [weak self] v in
-            self?.owner.edit(L("Gap Between Labels"), coalesce: "gap") { $0.output.rollGap = max(0, min(20, v)) }
-        }
-        form.row(L("Gap"), gap, NSTextField(labelWithString: L("mm")))
-        if let p = printers.first(where: { $0.id == model.output.printer }) {
-            form.note(L("%@: %d dpi, up to %@ mm wide.", p.name, p.dpi, mm(p.maxWidthMm)))
-        }
-        form.add(form.button(L("Save Printer File…"), symbol: "square.and.arrow.down") { [weak self] in self?.owner.exportPrinterFileAction(nil) })
-        form.note(L("A file in the printer's own language (ZPL, TSPL, EZPL, SBPL or Brother raster) to send with the printer's utility or copy to its USB drive."))
-    }
 }
 
 /// The table of the "each its own" mode: editable cells, renamable columns, source row numbers on the left.
@@ -234,9 +272,12 @@ final class DataGrid: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
 
     var selectedRows: [Int] { tableView.selectedRowIndexes.map { $0 } }
 
-    func reload(_ data: DataTable?) {
-        let columnsChanged = data?.headers != self.data?.headers
+    private var used: Set<String> = []
+
+    func reload(_ data: DataTable?, used: Set<String> = []) {
+        let columnsChanged = data?.headers != self.data?.headers || used != self.used
         self.data = data
+        self.used = used
         if columnsChanged {
             tableView.tableColumns.forEach(tableView.removeTableColumn)
             let number = NSTableColumn(identifier: .init("#"))
@@ -246,7 +287,7 @@ final class DataGrid: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
             tableView.addTableColumn(number)
             for (i, h) in (data?.headers ?? []).enumerated() {
                 let c = NSTableColumn(identifier: .init("\(i)"))
-                c.title = h
+                c.title = used.contains(h) ? h + " ●" : h
                 c.width = 110
                 c.headerToolTip = L("Double-click to rename the column")
                 tableView.addTableColumn(c)

@@ -6,16 +6,20 @@ OFF42 opens and saves files in the browser with its Rust cores compiled to WebAs
 
 Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool names are `documents`, `spreadsheets`, `presentations`, `pdf`, `images` and `lbl42`; the former `labels` and `signatures` paths open LBL42 and PDF. Each page includes the tool description, canonical URL, language alternates and navigation in its initial HTML. The drawer switches tools while preserving open files in the tab.
 
-- **Top bar** (home and tool screens): ☰ opens a slide-in drawer with the seven tools, a link to the site's download
-  page, About/Privacy links and the engine version (scrim, Esc, focus kept inside); the app logo and name; a search
-  over the recent files; a language menu with all 20 languages; Help opens About.
-- **Home screen** of a file app: for documents, spreadsheets and presentations a *Blank document* / *Blank spreadsheet* tile first
-  (also File ▸ New in the editor; a new file is called "Untitled document.docx" / "Untitled spreadsheet.xlsx" until
-  renamed), an *Open from device* tile (or drop a file anywhere on the page; a file opened in the wrong app goes to
-  its own) and the *Recent* list with name, time opened and size. Only those three are stored, in this browser's
-  `localStorage`; the file contents are not. Files opened in this tab stay in memory and reopen at once; an older
-  entry asks for the file again with the file picker. Entries can be removed from the list. New files are not in the
-  list (they have no bytes until downloaded).
+- **Top bar** (start screens): ☰ opens a slide-in drawer with the six editors, a link to the site's download
+  page, About/Privacy links and the engine version (scrim, Esc, focus kept inside); the wordmark; Help opens About.
+- **Start screen**, the same in every app: a left column with the app icon, name and one line about it, *New …*
+  (primary; also File ▸ New in the editor; a new file is called "Untitled document.docx" and so on until renamed) and
+  *Open…* (Ctrl/⌘+O, or drop a file anywhere on the page; a file opened in the wrong app goes to its own), the formats
+  and the language menu (all 20 languages) at the bottom. On the right two tabs, *New* and *Recent*; the screen opens
+  on *Recent* when the app has recent files, otherwise on *New*. *New* shows the blank document, slide deck or workbook
+  card (LBL42: its template chooser, below). *Recent* has a search field and the list with name, time opened and size.
+  Only those three are stored, in this browser's `localStorage`; the file contents are not. Files opened in this tab
+  stay in memory and reopen at once; an older entry asks for the file again with the file picker. Entries can be
+  removed from the list. New files are not in the list (they have no bytes until downloaded). Images and PDF create
+  nothing in the browser: *Open…* is their primary action and they show only the recent files under a heading; Images
+  shows pictures still in memory as thumbnails. On a phone the left column stacks above the tabs.
+  Ctrl/⌘+N is not offered: browsers keep that shortcut for a new window.
 - **Editor**: a title row (app logo back to the home screen, file name — renaming changes the name of downloads —,
   format badge, "On this device", "Edited"/"Saved" once something was edited, a *Download* pill), a menu bar (File,
   Edit, View, Insert, Format and the app's own menus, Help; keyboard navigable) and one rounded toolbar, then the
@@ -36,9 +40,11 @@ Each tool has a localized entry page at `/app/<language>/<tool>/`. The tool name
 | PDF (also password-protected) | Every page in one scrolling column rendered by a bundled PDFium worker from the edited file, with zoom (fit width, fit page, steps), go to page, thumbnails (drag to reorder, context menu) and search with highlighted hits; text selection and copy. Markup through the pdf42 core: highlight, underline, strikeout, pen, line, arrow, rectangle, ellipse, text box, note and white-out with colour and width, moved by dragging (annotations added in the session also resize) and restyled in the inspector. **Sign**: a generated handwritten signature or a stamp from the shared marks dialog placed as an image stamp you move and resize; *Sign with certificate…* adds a PAdES signature from a .p12/.pfx file. Forms filled on the page; text edited in place in its own font (or Noto Sans when that font lacks the characters). Pages: rotate, delete, insert blank, insert pages from a PDF, crop, move, page labels, extract a range, combine files; watermark, header/footer and page numbers; bookmarks, attachments and metadata; compress; redact an area (asks first; the page becomes an image); download a password-protected copy. Every edit is one Undo step | PDF |
 | PNG, JPEG, BMP, WebP, GIF (first frame) | The image on a canvas with zoom (fit, steps, Ctrl/⌘+wheel, pinch, double-click), panning (Hand tool, Space-drag, middle button) and a checkerboard behind transparency. Tools: crop frame with handles, aspect presets (free, original, 1:1, 4:3, 3:2, 16:9) and numeric X/Y/W/H; resize dialog (pixels or percent, keep proportions, Lanczos/bicubic/bilinear/nearest); Adjust colour inspector (brightness, contrast, saturation, exposure, gamma, temperature, shadows, highlights, sharpness) with a live preview, Reset and Apply; pen, highlighter, line, arrow, rectangle, ellipse, text and eraser with colour and width; signature or stamp from the shared marks dialog, placed with a movable, resizable, rotatable frame; rotate and flip. Every operation is one Undo step (the history keeps 4–64 steps depending on image size, about 640 MB). Image ▸ Add images… or dropping files opens several pictures in a filmstrip, each with its own history (← / → switch) | PNG, JPEG with a quality choice, BMP, lossless WebP, GIF; Download writes the current picture in its own format |
 
+The magnifying glass in each editor finds commands from its current menus. Type part of a command or its menu name, then press Enter. Arrow keys move through the matches and Escape returns to the editor. The shortcut is Alt+Q on Windows and Linux, and Shift+Command+K on Mac.
+
 ### Editing
 
-Document and spreadsheet edits use the editing layer (`rust/crates/edit42`, ARCHITECTURE.md D13). The engine applies each command to the open edit session, and the page is then redrawn from the session's snapshot. One user action (or one paste, one toolbar
+Document and spreadsheet edits use the editing layer (`rust/crates/edit42`, ARCHITECTURE.md D13). The engine applies each command to the open edit session, and the document editor updates only changed blocks from the snapshot. One user action (or one paste, one toolbar
 click) is one request and one Undo step; consecutive typing at the caret is one step until the caret moves or another
 command runs. Sessions keep 100 steps. The assistant sends edits through the same JSON commands.
 
@@ -97,8 +103,8 @@ formatted document). Word and OpenDocument files keep opaque package parts (sett
 same-format save can preserve; converting them to another format asks first and then drops only those parts.
 doc42-core refuses digitally signed DOCX files rather than silently dropping the signature.
 
-**Labels (LBL42)** — an editor in the same frame as the other apps (home with Blank/Open tiles and recent files,
-menu bar, capsule toolbar, canvas, inspector on the right). The home has one template chooser: *Print on* A4 sheets
+**Labels (LBL42)** — an editor in the same frame as the other apps (the shared start screen, menu bar, capsule
+toolbar, canvas, inspector on the right). The start screen's *New* tab is one template chooser, the blank label first: *Print on* A4 sheets
 or a label printer (choose the printer and the label size; Brother QL offers its DK sizes), categories (all, home,
 warehouse and production) and the 15 templates drawn by the label42 core — on the whole sheet with the labels per
 sheet and size, or laid out for the chosen roll label (the core picks a layout variant by the label's proportions);
@@ -130,10 +136,9 @@ was ever fetched, those letters are reported as missing on the label.
 handwritten signature variants at a time (form, pen, ink; new variants on request) and a stamp editor with a live
 preview, kept in *My marks*. Randomness comes from Web Crypto; the date in date stamps comes from the browser.
 
-**Loading** — the engine runs in a Web Worker (`src/engine.worker.ts`), so opening or converting a large file does
-not freeze the page. The worker streams the wasm download and compiles it while it arrives; the loading screen
-shows the percentage and the downloaded size. The interface catalog is loaded before anything is shown, so no
-English text appears before another language.
+**Loading** — the browser loads the interface language and the engine in parallel. The home screen accepts a file as soon
+as the interface appears. The progress indicator shows the engine download while a Web Worker compiles it.
+If the engine cannot load, choose *Reload* to retry with the file already selected.
 
 ### Limitations
 
@@ -171,7 +176,9 @@ English text appears before another language.
   while the PDF viewer uses a separate bundled PDFium module.
 - Stamps use only the bundled Noto Sans font (Latin, Cyrillic, Greek); stamp templates for Chinese, Japanese,
   Korean, Arabic or Hebrew text need fonts that a browser does not expose to WebAssembly.
-- Large spreadsheets show their first 1000 rows and 100 columns (conversions include everything).
+- Large spreadsheets show their first 1000 rows and 100 columns. Conversion and printing use the complete sheet.
+  Print divides populated regions into page-sized bands with their original row and column headings.
+  When the grid has focus, Tab and Shift+Tab move to the surrounding controls. While editing a cell, Tab commits the value and moves to the adjacent cell.
 - Messages from the engine (conversion refusals, parse errors) are in English. Stamp template names exist in English,
   Russian and Turkish only, stamp categories and field names in English only; product mark names and descriptions
   exist in 11 languages (other languages show English).
@@ -203,7 +210,8 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
 - `web/test/offline.mjs` — checks that the production build is self-contained (CSP, no remote URLs).
 - `web/test/ui.mjs` — headless Chromium (Playwright) drives the built page served at `/app/` with the hosting headers in
   `test/fixtures/hosting-headers` by default (`test/serve.mjs`, so the site's Content-Security-Policy applies as on off42.cc): the
-  loading screen and the worker; the home screen (no fake tiles, the tile opens the file picker); the drawer (focus
+  loading screen and the worker; the start screen in every app (left column with New…/Open… and the language menu, the New and Recent tabs and which one
+opens, the Images and PDF exception, picture thumbnails, light/dark and phone layout); the drawer (focus
   trap, Esc, scrim, switching apps); About and the language menu (20 languages, current one checked, keyboard);
   each editor through its menu bar, toolbar and keyboard — creating and editing a blank document (typing, Enter,
   Backspace, heading 1 from the style menu, bold with Ctrl/⌘+B, a bulleted list from the toolbar, Undo/Redo from the
@@ -240,6 +248,11 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   `--dir /path/to/site/dist/app --headers /path/to/site/public/_headers` tests a site build; `--url <app URL>` tests an app served elsewhere, for
   example by `npx wrangler dev` in the site repository; `--screenshots <dir>` saves screenshots of the main screens.
 - `web/scripts/package.sh` and `web/scripts/site-build.mjs` build and verify the website distribution.
+
+To measure picker readiness and visible document content in Chromium, run `node test/performance.mjs dist` from
+`web/` with a production build. The local server shares 4 Mbit/s between responses and adds 80 ms of latency per
+response. For four alternating pairs of warm opens and 160 individual keystrokes per document size and build,
+run `node test/performance.mjs --compare /path/to/baseline/dist dist`. Keystroke timing ends at the DOM mutation.
 
 ## Build
 

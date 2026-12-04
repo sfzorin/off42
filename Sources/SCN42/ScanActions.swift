@@ -185,6 +185,13 @@ extension ScanWindowController {
     }
 
     @objc func cancelScanAction(_ sender: Any?) {
+        if let progress = importProgress {
+            progress.cancel()
+            busyText = L("Import cancelled.")
+            updateStatus()
+            banner.show(.info, L("Import cancelled."))
+            return
+        }
         guard isScanning else { return }
         scanGeneration = UUID(); overviewGeneration = UUID()
         isScanning = false; copierCopies = nil; scanHadError = true
@@ -337,27 +344,73 @@ extension ScanWindowController {
     @objc func openDocument(_ sender: Any?) { importAction(sender) }
 
     func importFiles(_ urls: [URL], at row: Int?) {
-        guard !hasPendingWork, !windowIsClosed else { banner.show(.info, L("Wait for the current operation to finish.")); return }
-        let items: [(RawScan, Bool)]
-        do { items = try ContinuityImport.loadChecked(urls) }
-        catch { showError(error); return }
-        guard !items.isEmpty else { banner.show(.warning, L("No images found in these files.")); return }
-        // -1 means before the first page; nil is reserved for appending at the end.
-        if let row { insertionIndex = min(max(0, row), pages.count) - 1 }
-        scannedThisRun = []
-        blanksThisRun = 0
-        scanHadError = false; scanGeneration = UUID()
-        for (raw, isPDF) in items { process(raw, settings.processing, removeBlank: false, documentScan: isPDF) }
+        startImport(urls.map(ContinuityImport.Source.file), at: row)
     }
 
-    /// Continuity Camera result (Take Photo → image to clean up; Scan Documents → PDF pages from the phone).
     func importContinuity(_ pboard: NSPasteboard) -> Bool {
+        guard let source = ContinuityImport.source(pboard) else { return false }
+        return startImport([source], at: nil)
+    }
+
+    @discardableResult
+    private func startImport(_ sources: [ContinuityImport.Source], at row: Int?) -> Bool {
         guard !hasPendingWork, !windowIsClosed else { banner.show(.info, L("Wait for the current operation to finish.")); return false }
-        guard let imported = ContinuityImport.read(pboard), !imported.pages.isEmpty else { return false }
-        scannedThisRun = []
-        blanksThisRun = 0
-        scanHadError = false; scanGeneration = UUID()
-        for raw in imported.pages { process(raw, settings.processing, removeBlank: false, documentScan: imported.isDocumentScan) }
+        guard !sources.isEmpty else { return false }
+        let progress = Progress(totalUnitCount: -1)
+        let options = settings.processing
+        let anchor = row.flatMap { pages.indices.contains($0) ? pages[$0].id : nil }
+        let showFirstPage = pages.isEmpty
+        scanGeneration = UUID()
+        scannedThisRun.removeAll()
+        importProgress = progress
+        pendingProcessing += 1
+        busyText = L("Importing…")
+        banner.show(.info, L("Importing…"), action: L("Cancel")) { [weak self] in self?.cancelScanAction(nil) }
+        updateStatus()
+        processQueue.async { [weak self] in
+            let result = Result { () throws -> [ScanPage] in
+                var ready: [ScanPage] = []
+                func check() throws { if progress.isCancelled { throw CocoaError(.userCancelled) } }
+                try ContinuityImport.forEachPage(in: sources, check: check) { raw, isPDF in
+                    try check()
+                    var processing = options
+                    if isPDF { processing.crop = false; processing.deskew = false }
+                    let page = try ScanPage.make(raw, options: processing)
+                    try check()
+                    ready.append(page)
+                    if ready.count == 1 && showFirstPage {
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.importProgress === progress, !progress.isCancelled, !self.windowIsClosed else { return }
+                            self.preview.show(page.image)
+                        }
+                    }
+                }
+                return ready
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.importProgress === progress else { return }
+                self.importProgress = nil
+                self.pendingProcessing -= 1
+                self.busyText = nil
+                guard !self.windowIsClosed else { return }
+                self.refreshPreview()
+                self.updateStatus()
+                if progress.isCancelled { self.banner.show(.info, L("Import cancelled.")); return }
+                switch result {
+                case .failure(let error): self.showError(error)
+                case .success(let ready):
+                    guard !ready.isEmpty else { self.banner.show(.warning, L("No images found in these files.")); return }
+                    let index = row == nil ? (self.insertionIndex.map { $0 + 1 } ?? self.pages.count)
+                        : (anchor.flatMap { id in self.pages.firstIndex { $0.id == id } } ?? self.pages.count)
+                    self.showingGlass = false
+                    self.doc.insert(ready, at: index)
+                    let last = index + ready.count - 1
+                    if row != nil || self.insertionIndex != nil { self.insertionIndex = last }
+                    self.pageList.select([last])
+                    self.banner.show(.success, L("Added %@.", pagesText(ready.count)))
+                }
+            }
+        }
         return true
     }
 
@@ -620,14 +673,17 @@ extension ScanWindowController {
     }
 
     func presentSaveSheet(completion: ((URL?) -> Void)? = nil) {
-        guard let window, !pages.isEmpty else { return }
+        guard let window, !pages.isEmpty else { completion?(nil); return }
         var options = Store.saveOptions
         if Store.testDirectory != nil { options.folder = nil; options.openAfter = .none }
         let sheet = SaveSheetController(pages: pages.map(\.exportPage), title: pages.first?.text.flatMap(OCR.title), options: options)
         sheet.onSave = { [weak self] o in self?.save(o, completion: completion) }
         saveSheet = sheet
-        guard let w = sheet.window else { return }
-        window.beginSheet(w) { [weak self] _ in self?.saveSheet = nil }
+        guard let w = sheet.window else { completion?(nil); return }
+        window.beginSheet(w) { [weak self] result in
+            self?.saveSheet = nil
+            if result != .OK { completion?(nil) }
+        }
     }
 
     @IBAction func saveDocumentAs(_ sender: Any?) { exportAction(sender) }
@@ -731,9 +787,17 @@ extension ScanWindowController {
             // The chosen name is final: write it directly.
             let target = url.deletingPathExtension().appendingPathExtension(o.format.ext)
             let targets = self.pages
+            let destinations: [URL]
+            do {
+                let requested = try Exporter.destinations(pageCount: targets.count, folder: target.deletingLastPathComponent(),
+                                                         baseName: target.deletingPathExtension().lastPathComponent, format: o.format)
+                let pickerConfirmed = requested.count == 1 && requested[0].standardizedFileURL == url.standardizedFileURL
+                guard let chosen = pickerConfirmed ? requested : BatchExport.chooseDestinations(requested) else { return }
+                destinations = chosen
+            } catch { self.showError(error); return }
             let run = {
                 do {
-                    try self.writeExport(to: target, options: o, targets: targets)
+                    try self.writeExport(to: url, options: o, targets: targets, destinations: destinations)
                 } catch { self.showError(error) }
             }
             if o.ocr && o.format.isPDF { self.ensureText(targets) { success in if success { run() } } } else { run() }
@@ -741,12 +805,12 @@ extension ScanWindowController {
     }
 
     /// Writes the chosen destination from one immutable document snapshot.
-    @discardableResult func writeExport(to target: URL, options: SaveOptions, targets: [ScanPage]? = nil) throws -> [URL] {
+    @discardableResult func writeExport(to target: URL, options: SaveOptions, targets: [ScanPage]? = nil, destinations: [URL]? = nil) throws -> [URL] {
         let targets = targets ?? pages
         let contents = doc.captureSavedContents(targets)
         let snapshot = targets.map(\.exportPage)
         let urls = try Exporter.write(snapshot, folder: target.deletingLastPathComponent(),
-                                      baseName: target.deletingPathExtension().lastPathComponent, options: options, replaceExisting: true)
+                                      baseName: target.deletingPathExtension().lastPathComponent, options: options, explicitFile: target, selectedDestinations: destinations)
         didSave(urls, options, contents: contents, snapshot: snapshot)
         return urls
     }

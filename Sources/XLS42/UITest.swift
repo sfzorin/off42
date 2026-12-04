@@ -133,7 +133,10 @@ enum UITest {
         failed += deepSheetReferences(w, doc)
         failed += technicalLabels(w, doc)
         restoreClipboard()
-        print(failed == 0 ? "ALL PASSED" : "\(failed) FAILED")
-        exit(failed == 0 ? 0 : 1)
+        Task { @MainActor in
+            let total = failed + (await delimitedSave())
+            print(total == 0 ? "ALL PASSED" : "\(total) FAILED")
+            exit(total == 0 ? 0 : 1)
+        }
     }
 }

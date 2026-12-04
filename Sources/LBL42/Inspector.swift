@@ -26,50 +26,120 @@ final class Inspector: NSView {
 
     func rebuild() {
         form.clear()
-        addBar()
-        if let id = owner.selectedElement, let e = model.element(id) { element(e) } else { labelSection() }
+        if owner.showingSheet {
+            sheetSection()
+        } else {
+            if let id = owner.selectedElement, let e = model.element(id) { element(e) } else { labelSection() }
+            checkSection()
+        }
     }
 
-    private func addBar() {
-        let items: [(String, String, Selector)] = [
-            (L("Text"), "textformat", #selector(LabelWindowController.addTextAction(_:))),
-            (L("Code"), "qrcode", #selector(LabelWindowController.addCodeAction(_:))),
-            (L("Picture"), "photo", #selector(LabelWindowController.addPictureAction(_:))),
-            (L("Mark"), "exclamationmark.triangle", #selector(LabelWindowController.addMarkAction(_:))),
-            (L("Frame"), "rectangle", #selector(LabelWindowController.addFrameAction(_:))),
-            (L("Line"), "line.diagonal", #selector(LabelWindowController.addLineAction(_:))),
-            (L("Icon"), "star.square.on.square", #selector(LabelWindowController.addIconAction(_:))),
-        ]
-        let buttons = items.map { title, symbol, action -> NSButton in
-            let b = NSButton(image: Theme42.symbol(symbol, size: 14) ?? NSImage(), target: owner, action: action)
-            b.bezelStyle = .texturedRounded
-            b.toolTip = L("Add %@", title)
-            b.setAccessibilityLabel(L("Add %@", title))
-            return b
+    // MARK: Sheet view: what it prints on
+
+    private func sheetSection() {
+        let m = model
+        let roll = m.output.target == "roll"
+        form.title(L("Print on"), big: true)
+        form.add(form.segmented([L("A4 Sheets"), L("Label Printer")], selected: roll ? 1 : 0) { [weak self] i in self?.owner.setTarget(roll: i == 1) })
+        if roll {
+            rollSection()
+        } else {
+            if let stock = owner.report?.stock, stock.id != "custom" {
+                form.note(L("Sheet %@: %d × %d = %d labels.", stock.name, stock.columns, stock.rows, stock.perSheet))
+            }
+            form.add(form.button(L("Choose Sheet…"), symbol: "square.grid.3x3") { [weak self] in self?.owner.chooseSheetAction(nil) })
+            if let stock = owner.report?.stock, stock.id != "custom" {
+                let analogs = analogsCache[stock.id] ?? ((try? LabelCore.analogs(of: stock.id)) ?? [])
+                analogsCache[stock.id] = analogs
+                if !analogs.isEmpty {
+                    form.title(L("Same die-cut, also fits"))
+                    let names = analogs.prefix(6).map(\.name) + (analogs.count > 6 ? [L("Same die-cut: %d more sheets", analogs.count - 6)] : [])
+                    form.note(names.joined(separator: "\n"))
+                }
+            } else {
+                customSheet()
+            }
+            form.title(L("Used Stickers"))
+            form.note(L("Mark stickers already used on a started sheet; they are skipped"))
+            let used = form.button(owner.markingUsed ? L("Done") : L("Mark Used Stickers"), symbol: "hand.tap") { [weak self] in self?.owner.toggleUsedAction(nil) }
+            let clear = form.button(L("Clear Used Stickers")) { [weak self] in self?.owner.clearUsedAction(nil) }
+            clear.isEnabled = !m.output.used.isEmpty
+            form.add(used)
+            form.add(clear)
+            form.title(L("Check"))
+            form.add(form.button(L("Test Print and Adjustment…"), symbol: "viewfinder") { [weak self] in self?.owner.testSheetAction(nil) })
+            form.note(L("Print the outlines on plain paper and adjust the position"))
         }
-        let shapes = NSPopUpButton(frame: .zero, pullsDown: true)
-        shapes.bezelStyle = .texturedRounded
-        shapes.addItem(withTitle: "")
-        shapes.lastItem?.image = Theme42.symbol("star", size: 14)
-        let shapeItems: [(String, String, Selector)] = [
-            (L("Ellipse"), "circle", #selector(LabelWindowController.addEllipseAction(_:))),
-            (L("Polygon"), "hexagon", #selector(LabelWindowController.addPolygonAction(_:))),
-            (L("Star"), "star", #selector(LabelWindowController.addStarAction(_:))),
-            (L("Seal"), "seal", #selector(LabelWindowController.addBurstAction(_:))),
-            (L("Wavy shape"), "rosette", #selector(LabelWindowController.addScallopAction(_:))),
-            (L("Tag"), "tag", #selector(LabelWindowController.addTagAction(_:))),
-        ]
-        for (title, symbol, action) in shapeItems {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            item.target = owner
-            item.image = Theme42.symbol(symbol, size: 13)
-            shapes.menu?.addItem(item)
+        form.title(L("Printing"))
+        if let r = owner.report {
+            form.note(roll ? L("%d labels on the roll", r.labels)
+                      : r.pages == 1 ? L("%d labels on 1 sheet", r.labels) : L("%d labels on %d sheets", r.labels, r.pages))
         }
-        shapes.toolTip = L("Add a shape")
-        shapes.setAccessibilityLabel(L("Add a shape"))
-        let line = NSStackView(views: [NSTextField(labelWithString: L("Add:"))] + buttons + [shapes])
-        line.spacing = 4
-        form.add(line)
+        problemsNote()
+        form.line(form.button(L("Print…"), symbol: "printer") { [weak self] in self?.owner.file.printDocument(nil) },
+                  form.button(L("Save as PDF…"), symbol: "doc.richtext") { [weak self] in self?.owner.exportPDFAction(nil) })
+    }
+
+    private func customSheet() {
+        let m = model
+        form.note(L("Your own sheet: the labels are placed on A4 with the gaps below."))
+        let w = form.numberField(m.label.width) { [weak self] v in self?.owner.setLabelSize(width: v, height: nil) }
+        let h = form.numberField(m.label.height) { [weak self] v in self?.owner.setLabelSize(width: nil, height: v) }
+        form.row(L("Size"), w, NSTextField(labelWithString: "×"), h, NSTextField(labelWithString: L("mm")))
+        let gx = form.numberField(m.output.custom?.gapX ?? 0) { [weak self] v in
+            self?.owner.edit(L("Gap"), coalesce: "gapx") { m in var c = m.output.custom ?? CustomSheet(); c.gapX = max(0, v); m.output.custom = c }
+        }
+        let gy = form.numberField(m.output.custom?.gapY ?? 0) { [weak self] v in
+            self?.owner.edit(L("Gap"), coalesce: "gapy") { m in var c = m.output.custom ?? CustomSheet(); c.gapY = max(0, v); m.output.custom = c }
+        }
+        form.row(L("Gaps"), gx, NSTextField(labelWithString: "×"), gy, NSTextField(labelWithString: L("mm")))
+    }
+
+    private func rollSection() {
+        let m = model
+        let printers = (try? LabelCore.printers()) ?? []
+        let printer = form.popup(printers.map { ($0.id, $0.name) }, selected: m.output.printer) { [weak self] id in
+            self?.owner.edit(L("Label Printer")) { $0.output.printer = id }
+        }
+        form.row(L("Printer"), printer)
+        let w = form.numberField(m.label.width) { [weak self] v in self?.owner.setLabelSize(width: v, height: nil) }
+        let h = form.numberField(m.label.height) { [weak self] v in self?.owner.setLabelSize(width: nil, height: v) }
+        form.row(L("Label"), w, NSTextField(labelWithString: "×"), h, NSTextField(labelWithString: L("mm")))
+        let gap = form.numberField(m.output.rollGap) { [weak self] v in
+            self?.owner.edit(L("Gap Between Labels"), coalesce: "gap") { $0.output.rollGap = max(0, min(20, v)) }
+        }
+        form.row(L("Gap"), gap, NSTextField(labelWithString: L("mm")))
+        if let p = printers.first(where: { $0.id == m.output.printer }) {
+            form.note(L("%@: %d dpi, up to %@ mm wide.", p.name, p.dpi, mm(p.maxWidthMm)))
+        }
+        form.add(form.button(L("Save Printer File…"), symbol: "square.and.arrow.down") { [weak self] in self?.owner.exportPrinterFileAction(nil) })
+        form.note(L("A file in the printer's own language (ZPL, TSPL, EZPL, SBPL or Brother raster) to send with the printer's utility or copy to its USB drive."))
+    }
+
+    /// "Everything fits", or the problems found on the labels, each a click away.
+    private func problemsNote() {
+        guard let r = owner.report else { return }
+        let count = r.problems.count + r.moreProblems
+        if count == 0 {
+            form.note(L("Everything fits."), color: .systemGreen)
+        } else {
+            form.note(count == 1 ? L("1 problem") : L("%d problems", count), color: .systemRed)
+            form.add(form.button(L("Show Problems"), symbol: "exclamationmark.triangle") { [weak self] in self?.owner.showProblemsAction(nil) })
+        }
+    }
+
+    // MARK: Label view: the check of the shown label
+
+    private func checkSection() {
+        form.title(L("Check"))
+        guard let r = owner.report else { return }
+        let here = r.problems.filter { $0.label == owner.shownLabel }
+        if here.isEmpty, r.problems.isEmpty, r.moreProblems == 0 {
+            form.note(L("Everything fits."), color: .systemGreen)
+        } else {
+            for p in here.prefix(4) { form.note(p.message, color: .systemRed) }
+            problemsNote()
+        }
     }
 
     // MARK: The label itself
@@ -77,31 +147,6 @@ final class Inspector: NSView {
     private func labelSection() {
         let m = model
         form.title(L("Label %@ × %@ mm", mm(m.label.width), mm(m.label.height)), big: true)
-        if m.output.target == "roll" {
-            form.note(L("Printed on a label printer: set the size and the printer in the left pane."))
-            return
-        }
-        if let stock = owner.report?.stock, stock.id != "custom" {
-            form.note(L("Sheet %@: %d × %d = %d labels.", stock.name, stock.columns, stock.rows, stock.perSheet))
-            let analogs = analogsCache[stock.id] ?? ((try? LabelCore.analogs(of: stock.id)) ?? [])
-            analogsCache[stock.id] = analogs
-            if !analogs.isEmpty {
-                form.title(L("Same die-cut, also fits"))
-                form.note(analogs.prefix(12).map(\.name).joined(separator: "\n"))
-            }
-        } else {
-            form.note(L("Your own sheet: the labels are placed on A4 with the gaps below."))
-            let w = form.numberField(m.label.width) { [weak self] v in self?.owner.setLabelSize(width: v, height: nil) }
-            let h = form.numberField(m.label.height) { [weak self] v in self?.owner.setLabelSize(width: nil, height: v) }
-            form.row(L("Size"), w, NSTextField(labelWithString: "×"), h, NSTextField(labelWithString: L("mm")))
-            let gx = form.numberField(m.output.custom?.gapX ?? 0) { [weak self] v in
-                self?.owner.edit(L("Gap"), coalesce: "gapx") { m in var c = m.output.custom ?? CustomSheet(); c.gapX = max(0, v); m.output.custom = c }
-            }
-            let gy = form.numberField(m.output.custom?.gapY ?? 0) { [weak self] v in
-                self?.owner.edit(L("Gap"), coalesce: "gapy") { m in var c = m.output.custom ?? CustomSheet(); c.gapY = max(0, v); m.output.custom = c }
-            }
-            form.row(L("Gaps"), gx, NSTextField(labelWithString: "×"), gy, NSTextField(labelWithString: L("mm")))
-        }
         let corner = form.numberField(m.label.cornerRadius) { [weak self] v in
             self?.owner.edit(L("Corner Radius"), coalesce: "corner") { $0.label.cornerRadius = max(0, min(20, v)) }
         }
@@ -219,6 +264,6 @@ final class Inspector: NSView {
             self?.owner.insertField(token)
         }
         form.add(popup)
-        if headers.isEmpty, model.batch.mode == "list" { form.note(L("Import or paste a table in the left pane to use its columns.")) }
+        if headers.isEmpty, model.batch.mode == "list" { form.note(L("Open or paste a table under the label to use its columns.")) }
     }
 }

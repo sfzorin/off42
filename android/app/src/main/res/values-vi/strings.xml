@@ -128,4 +128,5 @@
     <string name="marks_unverified">Hình vẽ này chưa được xác minh (giấy phép hoặc nguồn gốc).</string>
     <string name="marks_needs_number">Cần ghi số đăng ký bên cạnh.</string>
     <string name="marks_title">Dấu sản phẩm</string>
+    <string name="sheet_empty_cell">Trống</string>
 </resources>

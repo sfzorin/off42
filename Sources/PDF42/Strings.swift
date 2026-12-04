@@ -20,6 +20,7 @@ let pdf42Strings: [[String]] = [
     ["This page is too large at the selected resolution. Choose a lower DPI.", "При выбранном разрешении страница слишком велика. Выберите меньшее значение DPI.", "Sayfa, seçilen çözünürlük için çok büyük. Daha düşük bir DPI seçin."],
     ["In colour", "Цветной", "Renkli"],
     ["Greyscale", "Оттенки серого", "Gri tonlamalı"],
+    ["The document changed. Run Reduce File Size again.", "Документ изменился. Ещё раз выберите «Уменьшить размер файла».", "Belge değişti. Dosya Boyutunu Küçült komutunu yeniden çalıştırın."],
     ["Brother media:", "Носитель Brother:", "Brother baskı ortamı:"],
     ["Choose a printer file to import as a new PDF", "Выберите файл печати для импорта в новый PDF", "Yeni bir PDF olarak içe aktarılacak yazıcı dosyasını seçin"],
     ["Export Printer File…", "Экспортировать файл печати…", "Yazıcı Dosyasını Dışa Aktar…"],

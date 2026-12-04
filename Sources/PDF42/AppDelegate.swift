@@ -6,9 +6,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var welcome = WelcomeWindowController(
         app: .pdf, tagline: L("View and edit PDF"),
         actions: [
-            .init(L("Open PDF…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
             .init(L("New Document"), symbol: "doc.badge.plus", action: #selector(NSDocumentController.newDocument(_:))),
-            .init(L("Signatures and Stamps"), symbol: "signature", action: #selector(showStampLibraryAction(_:))),
+            .init(L("Open PDF…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
         ])
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -145,7 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         let timer = Timer(timeInterval: 0, repeats: false) { _ in continuation.resume(returning: editor.auditTechnical()) }
                         RunLoop.main.add(timer, forMode: .common)
                     }
-                case "files": passed = PDFFilesAudit.runUI(owner: editor) == 0
+                case "files":
+                    let files = PDFFilesAudit.runUI(owner: editor) == 0
+                    let compression = await editor.auditCompression()
+                    passed = files && compression
                 default: print("FAIL PDF audit: unknown scenario"); exit(1)
                 }
                 if !passed { exit(1) }

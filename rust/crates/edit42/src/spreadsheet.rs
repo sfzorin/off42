@@ -510,15 +510,47 @@ impl SpreadsheetSession {
         let max_rows = options.get("maxRows").and_then(Value::as_u64).map_or(1000, |n| n as usize);
         let max_cols = options.get("maxCols").and_then(Value::as_u64).map_or(100, |n| n as usize);
         let (id, name) = sheets[index].clone();
+        if options.get("print").and_then(Value::as_bool) == Some(true) {
+            // The print view needs formatted values across the entire sheet, including formula spills.
+            // Iterating occupied cells avoids building the empty rectangle between distant addresses.
+            return self.book.with_sheet(id, |w| {
+                let display = w.display_cells();
+                let hidden = w.hidden_rows_from_cells(&display);
+                let mut layout = w.sheet_print_layout(&hidden)?;
+                let areas: Vec<Range> = serde_json::from_value(layout["areas"].clone()).map_err(|e| e.to_string())?;
+                let cells = display.into_iter().filter(|((r,c),_)| !hidden.contains(r)
+                    && !w.sheet_view().hidden_columns.contains(c)
+                    && (areas.is_empty() || areas.iter().any(|a| a.top <= *r && *r <= a.bottom && a.left <= *c && *c <= a.right)))
+                    .map(|((row, col), text)| {
+                        let style = w.style(row, col);
+                        json!([row, col, text, style.is_some_and(|s| s.bold),
+                            style.is_some_and(|s| s.italic), style.is_some_and(|s| s.underline)])
+                    }).collect::<Vec<_>>();
+                layout["cells"] = Value::Array(cells);
+                Ok(layout)
+            }).map_err(failed)?;
+        }
         let sheet = self
             .book
             .with_sheet(id, |w| {
                 let mut truncated = false;
                 let display = w.display_cells();
+                let hidden = w.hidden_rows_from_cells(&display);
+                let axis_end = |count: usize, hidden: &std::collections::BTreeSet<usize>, limit: usize| {
+                    let mut end = count.min(limit);
+                    for index in hidden {
+                        if *index >= end || end == limit { break; }
+                        end += 1;
+                    }
+                    end
+                };
+                let max_rows = axis_end(max_rows, &hidden, MAX_ROWS);
+                let max_cols = axis_end(max_cols, &w.sheet_view().hidden_columns, MAX_COLS);
                 let mut cells = Vec::new();
                 let mut inputs = Vec::new();
                 let mut styles = Vec::new();
                 for (&(row, col), text) in &display {
+                    if hidden.contains(&row) || w.sheet_view().hidden_columns.contains(&col) { continue; }
                     if row >= max_rows || col >= max_cols {
                         truncated = true;
                         continue;
@@ -529,6 +561,7 @@ impl SpreadsheetSession {
                     if sheet != id || input.is_empty() {
                         continue;
                     }
+                    if hidden.contains(&row) || w.sheet_view().hidden_columns.contains(&col) { continue; }
                     if row >= max_rows || col >= max_cols {
                         truncated = true;
                         continue;
@@ -541,8 +574,8 @@ impl SpreadsheetSession {
                     }
                 }
                 // Formatted empty cells too (bold set before typing).
-                for row in 0..w.rows().min(max_rows) {
-                    for col in 0..w.cols().min(max_cols) {
+                for row in (0..w.rows().min(max_rows)).filter(|r| !hidden.contains(r)) {
+                    for col in (0..w.cols().min(max_cols)).filter(|c| !w.sheet_view().hidden_columns.contains(c)) {
                         if w.cell(row, col) == Some("") {
                             if let Some(style) = w.style(row, col).filter(|s| **s != CellStyle::default()) {
                                 styles.push(style_json(row, col, style));
@@ -569,17 +602,7 @@ impl SpreadsheetSession {
                     }
                 }
                 let view = w.sheet_view();
-                let visible: std::collections::BTreeSet<usize> = if w.sheet_filter().is_some() {
-                    w.visible_rows().into_iter().collect()
-                } else {
-                    Default::default()
-                };
-                let filtered: Vec<usize> = match w.sheet_filter() {
-                    Some(f) => (f.range.top + 1..=f.range.bottom)
-                        .filter(|r| !visible.contains(r) && !view.hidden_rows.contains(r))
-                        .collect(),
-                    None => Vec::new(),
-                };
+                let filtered: Vec<_> = hidden.difference(&view.hidden_rows).copied().collect();
                 json!({
                     "index": index,
                     "name": name,

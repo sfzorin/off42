@@ -423,6 +423,21 @@ mod tests {
         }
     }
     #[test]
+    fn russian_file_chooser_labels() {
+        let russian = matching("ru").unwrap();
+        for (key, expected) in [
+            ("Open", "Открыть"),
+            ("Save", "Сохранить"),
+            ("Cancel", "Отмена"),
+            ("Folder", "Папка"),
+            ("Parent folder", "Родительская папка"),
+            ("File Name", "Имя файла"),
+        ] {
+            assert_eq!(translate_in(russian, key), expected);
+        }
+    }
+
+    #[test]
     fn language_order_tags_catalogs_and_literal_data_are_preserved() {
         assert_eq!(LANGUAGES.len(), 20);
         assert_eq!(matching("zh-TW").unwrap().code, "zh-Hant");

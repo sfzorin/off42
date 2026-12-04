@@ -17,6 +17,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     /// Styles and Navigator on the right, status bar at the bottom.
     private(set) lazy var sidebar = DocSidebar(editor: self)
     let statusBar = DocStatusBar()
+    var cachedBodyStats: TextStats?
     private var sidebarWidth: NSLayoutConstraint?
     var statusHeight: NSLayoutConstraint?
     final class Extras {
@@ -128,6 +129,8 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         window.minSize = NSSize(width: 700, height: 420)
         window.toolbarStyle = .unified
         super.init(window: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(bodyStorageEdited(_:)),
+                                               name: NSTextStorage.didProcessEditingNotification, object: storage)
         window.delegate = self
         shouldCascadeWindows = true
         setupContent()
@@ -279,6 +282,12 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
 
     // MARK: - Status
 
+    @objc private func bodyStorageEdited(_ notification: Notification) {
+        guard storage.editedMask.contains(.editedCharacters) else { return }
+        cachedBodyStats = nil
+        scheduleStatusBar()
+    }
+
     func textDidChange(_ notification: Notification) {
         if extras.markupDirty { DispatchQueue.main.async { [weak self] in self?.markupReconcile() } }
         markPendingInsertion()
@@ -409,8 +418,8 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     var currentAttributes: [NSAttributedString.Key: Any] {
         let tv = activeTextView
         let r = tv.selectedRange()
-        if r.length > 0, r.location < tv.textStorage!.length {
-            return tv.textStorage!.attributes(at: r.location, effectiveRange: nil)
+        if r.length > 0, let storage = tv.textStorage, r.location < storage.length {
+            return storage.attributes(at: r.location, effectiveRange: nil)
         }
         // The paragraph style key belongs to the paragraph, also with an empty selection.
         var a = tv.typingAttributes

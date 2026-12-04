@@ -203,7 +203,9 @@ extension EditorWindowController {
         guard folder.runModal() == .OK, let dir = folder.url else { return }
         let urls = files.urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         do {
-            let result = try Self.stampFiles(urls, spec: spec, startBates: next, into: dir)
+            let requested = urls.map { dir.appendingPathComponent($0.lastPathComponent) }
+            guard let destinations = BatchExport.chooseDestinations(requested) else { return }
+            let result = try Self.stampFiles(urls, spec: spec, startBates: next, into: dir, destinations: destinations)
             banner.show(.success, L("Saved %d files", result.count))
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.updateSignatureBanner() }
             NSWorkspace.shared.activateFileViewerSelecting(result)
@@ -211,21 +213,20 @@ extension EditorWindowController {
     }
 
     /// Writes stamped copies of `urls` into `dir`; returns the files written.
-    static func stampFiles(_ urls: [URL], spec: HeaderFooterSpec, startBates: Int, into dir: URL) throws -> [URL] {
+    static func stampFiles(_ urls: [URL], spec: HeaderFooterSpec, startBates: Int, into dir: URL, destinations: [URL]? = nil) throws -> [URL] {
         var n = startBates
-        var written: [URL] = []
-        for url in urls {
-            guard let data = try? Data(contentsOf: url), let doc = PDFDocument(data: data), !doc.isLocked else { continue }
+        let written = destinations ?? urls.map { dir.appendingPathComponent($0.lastPathComponent) }
+        guard written.count == urls.count else { throw CocoaError(.fileWriteInvalidFileName) }
+        try BatchExport.write(written) { index in
+            let url = urls[index], data = try Data(contentsOf: url)
+            guard let doc = PDFDocument(data: data), !doc.isLocked else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url]) }
             let extras = DocumentExtras.read(data, pdf: doc)
             let made = HeaderFooterOverlay.make(spec, pdf: doc, indices: Array(0..<doc.pageCount), fileName: url.lastPathComponent,
                                                 labels: extras.labels, bates: n)
             n = made.next
             for (i, o) in made.overlays { doc.page(at: i)?.addAnnotation(o) }
-            guard let baked = PageOverlay.bake(doc) else { continue }
-            let out = DocumentWriter.apply(AcroFormFixer.ensureFields(baked.data), extras: extras, pdf: doc)
-            let target = dir.appendingPathComponent(url.lastPathComponent)
-            try out.write(to: target, options: .atomic)
-            written.append(target)
+            guard let baked = PageOverlay.bake(doc) else { throw CocoaError(.fileWriteUnknown) }
+            return DocumentWriter.apply(AcroFormFixer.ensureFields(baked.data), extras: extras, pdf: doc)
         }
         return written
     }

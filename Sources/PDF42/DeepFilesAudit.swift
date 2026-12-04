@@ -205,6 +205,22 @@ enum PDFFilesAudit {
             defer { try? FileManager.default.removeItem(at: root) }
             let valid = root.appendingPathComponent("valid.pdf")
             try fixture().write(to: valid)
+            let splitSource = PDFDocument(data: fixture())!
+            let parts = ["part-a.pdf", "part-b.pdf"].map { root.appendingPathComponent($0) }
+            let previous = Data("previous export".utf8)
+            try previous.write(to: parts[1])
+            do { try PDFTools.writeParts(splitSource, groups: [[0], [1, 2]], to: parts); check("split refuses a collision", false) }
+            catch { check("split leaves the entire prior set intact", (try? Data(contentsOf: parts[1])) == previous && !FileManager.default.fileExists(atPath: parts[0].path)) }
+            let free = BatchExport.available(parts)
+            try PDFTools.writeParts(splitSource, groups: [[0], [1, 2]], to: free)
+            check("split retry writes complete ordered page groups", PDFDocument(url: free[0])?.pageCount == 1 && PDFDocument(url: free[1])?.pageCount == 2
+                  && PDFDocument(url: free[1])?.string?.contains("VISIBLE-THREE") == true && (try? Data(contentsOf: parts[1])) == previous)
+            let images = ["page-a.png", "page-b.png"].map { root.appendingPathComponent($0) }
+            do { try PDFOutput.writeImages(splitSource, pages: [0, splitSource.pageCount], dpi: 72, jpeg: false, to: images)
+                check("invalid second raster page throws", false)
+            } catch { check("invalid second raster leaves neither image on disk", images.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) }) }
+            try PDFOutput.writeImages(splitSource, pages: [1, 0], dpi: 72, jpeg: false, to: images)
+            check("both exported images reopen", images.allSatisfy { NSImage(contentsOf: $0) != nil })
             do { _ = try PDFTools.mergeChecked([valid, root.appendingPathComponent("missing.pdf")]); check("missing merge input throws", false) }
             catch { check("missing merge input cannot produce a partial document", true) }
             check("valid merge keeps complete page order", try PDFTools.mergeChecked([valid, valid]).pageCount == 6)

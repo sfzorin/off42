@@ -599,6 +599,17 @@ impl RichDocument {
             history: SnapshotHistory::new(state, 8),
         })
     }
+    /// Renders the visible body without applying the fidelity rules for exporting a file.
+    /// Like the HTML export, the preview shows tracked changes as accepted.
+    pub fn html_preview(&self) -> Result<Vec<u8>, Error> {
+        let state = self.state();
+        if state.track_changes || !state.revisions.is_empty() {
+            html::encode(&revisions::accepted(state)?)
+        } else {
+            html::encode(state)
+        }
+    }
+
     pub fn encode(&self, format: Format) -> Result<Vec<u8>, Error> {
         validate(self.state())?;
         if (!self.state().revisions.is_empty() || self.state().track_changes)

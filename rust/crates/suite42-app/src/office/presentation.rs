@@ -201,20 +201,28 @@ fn text_slots(slide: &ppt42_core::Slide, source: &DeckSource) -> [Option<usize>;
     }
 }
 
-fn fields(slide: &ppt42_core::Slide, slots: [Option<usize>; 2]) -> SlideFields {
-    let text = |slot: Option<usize>, native: &str| {
-        if native.is_empty() {
-            slot.map(|i| slide.objects[i].text.clone())
-                .unwrap_or_default()
-        } else {
-            native.to_owned()
-        }
+fn title_and_body(slide: &ppt42_core::Slide, slots: [Option<usize>; 2]) -> (&str, &str) {
+    let title = if slide.title.is_empty() {
+        slots[0].map_or("", |i| slide.objects[i].text.as_str())
+    } else {
+        &slide.title
     };
-    SlideFields {
-        title: text(slots[0], &slide.title),
-        body: text(slots[1], &slide.body),
-        notes: slide.notes.clone(),
-    }
+    let body = if slide.body.is_empty() {
+        slots[1].map_or("", |i| slide.objects[i].text.as_str())
+    } else {
+        &slide.body
+    };
+    (title, body)
+}
+
+/// The two visible slide fields, including text held in imported Office placeholders.
+pub fn slide_text<'a>(slide: &'a ppt42_core::Slide, source: Option<&DeckSource>) -> (&'a str, &'a str) {
+    title_and_body(slide, source.map_or([None, None], |s| text_slots(slide, s)))
+}
+
+fn fields(slide: &ppt42_core::Slide, slots: [Option<usize>; 2]) -> SlideFields {
+    let (title, body) = title_and_body(slide, slots);
+    SlideFields { title: title.to_owned(), body: body.to_owned(), notes: slide.notes.clone() }
 }
 
 pub fn slide_fields(slide: &ppt42_core::Slide, source: Option<&DeckSource>) -> SlideFields {
@@ -229,6 +237,67 @@ pub fn presentation_fields(
     let (deck, source) = presentation_open(bytes, format)?;
     let slide = deck.slides().get(index).ok_or("No such slide")?;
     Ok((deck.slides().len(), slide_fields(slide, Some(&source))))
+}
+
+/// Apply the visible title and body to the underlying slide, keeping imported text boxes in place.
+pub fn edit_slide_text(deck: &mut Presentation, source: Option<&DeckSource>, title: &str, body: &str) -> Result<()> {
+    let Some(source) = source else {
+        return deck.edit(title.to_owned(), body.to_owned());
+    };
+    let index = deck.current();
+    let slide = &deck.slides()[index];
+    let source_id = slide.source_identity();
+    let slots = text_slots(slide, source);
+    let (old_title, old_body) = title_and_body(slide, slots);
+    if (old_title, old_body) == (title, body) {
+        return Ok(());
+    }
+    let (old_title, old_body) = (old_title.to_owned(), old_body.to_owned());
+    deck.edit_together(|deck| {
+        for (slot, before, after, title) in [
+            (slots[0], old_title.as_str(), title, true),
+            (slots[1], old_body.as_str(), body, false),
+        ] {
+            let reserve_title = title && slots == [None, None] && !body.is_empty();
+            if before == after && !reserve_title {
+                continue;
+            }
+            if let Some(i) = slot {
+                let mut object = deck.slides()[index].objects[i].clone();
+                let (editable, original) = match source {
+                    DeckSource::Pptx(s) => (s.can_edit_text(source_id, object.id), s.is_original_object(source_id, object.id)),
+                    DeckSource::Odp(s) => (s.can_edit_text(source_id, object.id), s.is_original_object(source_id, object.id)),
+                };
+                if !editable || (original && !object.paragraphs.is_empty()) {
+                    return Err("This text box contains unsupported formatting".into());
+                }
+                if original && after.contains('\n') {
+                    return Err("This imported text box only supports single-line edits".into());
+                }
+                object.text = after.to_owned();
+                object.paragraphs.clear();
+                deck.update_object(object)?;
+            } else {
+                let id = deck.insert_object(ppt42_core::ObjectKind::Text, after.to_owned())?;
+                let mut object = deck.slides()[index]
+                    .objects
+                    .iter()
+                    .find(|o| o.id == id)
+                    .unwrap()
+                    .clone();
+                object.x = 42.0;
+                object.y = if title { 30.0 } else { 108.0 };
+                object.width = 620.0;
+                object.height = if title { 64.0 } else { 244.0 };
+                object.text_style.points = if title { 32.0 } else { 20.0 };
+                deck.update_object(object)?;
+            }
+        }
+        if slide_text(&deck.slides()[index], Some(source)) != (title, body) {
+            return Err("This slide has no editable placeholder for the requested text".into());
+        }
+        Ok(())
+    })
 }
 
 pub fn presentation_write(
@@ -255,42 +324,7 @@ pub fn presentation_write(
             return Ok(bytes.to_vec());
         }
 
-        for (slot, before, after, title) in [
-            (slots[0], &old.title, &change.title, true),
-            (slots[1], &old.body, &change.body, false),
-        ] {
-            let reserve_title = title && slots == [None, None] && !change.body.is_empty();
-            if before == after && !reserve_title {
-                continue;
-            }
-            if let Some(i) = slot {
-                let mut object = deck.slides()[index].objects[i].clone();
-                let editable = match &source {
-                    DeckSource::Pptx(s) => s.can_edit_text(source_id, object.id),
-                    DeckSource::Odp(s) => s.can_edit_text(source_id, object.id),
-                };
-                if !editable {
-                    return Err("This text box contains unsupported formatting".into());
-                }
-                object.text = after.clone();
-                object.paragraphs.clear();
-                deck.update_object(object)?;
-            } else {
-                let id = deck.insert_object(ppt42_core::ObjectKind::Text, after.clone())?;
-                let mut object = deck.slides()[index]
-                    .objects
-                    .iter()
-                    .find(|o| o.id == id)
-                    .unwrap()
-                    .clone();
-                object.x = 42.0;
-                object.y = if title { 30.0 } else { 108.0 };
-                object.width = 620.0;
-                object.height = if title { 64.0 } else { 244.0 };
-                object.text_style.points = if title { 32.0 } else { 20.0 };
-                deck.update_object(object)?;
-            }
-        }
+        edit_slide_text(&mut deck, Some(&source), &change.title, &change.body)?;
         if old.notes != change.notes {
             let editable = match &source {
                 DeckSource::Pptx(s) => s.can_edit_notes(source_id),

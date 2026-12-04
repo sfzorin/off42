@@ -128,4 +128,5 @@
     <string name="marks_unverified">ภาพนี้ยังไม่ได้รับการตรวจสอบ (สัญญาอนุญาตหรือแหล่งที่มา)</string>
     <string name="marks_needs_number">ต้องมีหมายเลขทะเบียนกำกับไว้ข้างๆ</string>
     <string name="marks_title">เครื่องหมายผลิตภัณฑ์</string>
+    <string name="sheet_empty_cell">ว่าง</string>
 </resources>

@@ -12,12 +12,20 @@ impl Default for Settings {
         }
     }
 }
+#[cfg(not(test))]
 fn path() -> Option<std::path::PathBuf> {
     #[cfg(windows)]
     let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?);
     #[cfg(not(windows))]
     let dir = suite42_app::storage::local_data()?;
     Some(dir.join("SCN42").join("ocr-settings.txt"))
+}
+
+#[cfg(test)]
+fn path() -> Option<std::path::PathBuf> {
+    // The UI regression exercises the real settings writer without changing the user's OCR settings.
+    thread_local! { static DIRECTORY: tempfile::TempDir = tempfile::tempdir().unwrap(); }
+    Some(DIRECTORY.with(|dir| dir.path().join("SCN42").join("ocr-settings.txt")))
 }
 pub fn load() -> Settings {
     path().and_then(|p| read(&p).ok()).unwrap_or_default()

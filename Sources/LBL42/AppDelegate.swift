@@ -3,7 +3,13 @@ import Shared
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var shared: AppDelegate?
-    private var gallery: GalleryWindowController?
+    private lazy var welcome = WelcomeWindowController(
+        app: .lbl, tagline: L("Labels on A4 sheets and on label printers"),
+        actions: [
+            .init(L("New Label"), symbol: "plus", action: #selector(NSDocumentController.newDocument(_:))),
+            .init(L("Open…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
+        ],
+        newContent: .custom { close in LabelChooser(close: close) })
 
     override init() {
         super.init()
@@ -21,11 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for path in paths {
             NSDocumentController.shared.openDocument(withContentsOf: URL(fileURLWithPath: path), display: true) { _, _, _ in }
         }
-        // Documents restored by the system or opened from Finder arrive after launch: show the gallery only if none did.
+        // Documents restored by the system or opened from Finder arrive after launch: show the start window only if none did.
         DispatchQueue.main.async { [weak self] in
             if NSDocumentController.shared.documents.isEmpty { self?.showGallery() }
         }
-        // K42_SNAPSHOT=out.png renders the front window (the gallery, or an opened document) and quits; see DebugSnapshot.
+        // K42_SNAPSHOT=out.png renders the front window (the start window, or an opened document) and quits; see DebugSnapshot.
         DebugSnapshot.scheduleIfRequested()
         if let t = ProcessInfo.processInfo.environment["K42_WATCHDOG"].flatMap(Double.init) {
             DispatchQueue.main.asyncAfter(deadline: .now() + t) { print("watchdog: quitting"); exit(3) }
@@ -40,13 +46,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    @objc func showGallery() {
-        if gallery == nil { gallery = GalleryWindowController() }
-        gallery?.showWindow(nil)
-        gallery?.window?.makeKeyAndOrderFront(nil)
+    /// The start window; `templates` opens it on the New tab (File › New from Template…).
+    func showGallery(templates: Bool = false) {
+        welcome.showWindow(nil)
+        if templates { welcome.select(tab: 0) }
+        welcome.window?.makeKeyAndOrderFront(nil)
     }
 
-    func closeGallery() { gallery?.close() }
+    func closeGallery() { welcome.close() }
 
-    @objc func showGalleryAction(_ sender: Any?) { showGallery() }
+    @objc func showGalleryAction(_ sender: Any?) { showGallery(templates: true) }
 }

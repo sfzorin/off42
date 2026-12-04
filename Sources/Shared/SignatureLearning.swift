@@ -171,7 +171,8 @@ enum SignatureLearning {
 
     static func render(_ learned: LearnedSignature, impression: UInt64, ink: NSColor, pen: PenType, pixelHeight: CGFloat,
                        capture: (([[PenSample]]) -> Void)? = nil) -> CGImage? {
-        guard learned.samples.count <= maximumSamples else { return nil }
+        guard learned.samples.count <= maximumSamples, pixelHeight.isFinite,
+              pixelHeight > 0, pixelHeight <= SignatureGenerator.maximumPixelHeight else { return nil }
         // All samples from pictures: copies from their ink.
         let pictures = learned.samples.compactMap { $0.picture.flatMap(SignatureWarp.decode) }
         if !pictures.isEmpty, pictures.count == learned.samples.count, capture == nil {
@@ -180,7 +181,7 @@ enum SignatureLearning {
             var r = Double(pick.next() % 1_000_000) / 1_000_000 * weights.reduce(0, +)
             var base = pictures.count - 1
             for (k, w) in weights.enumerated() { if r < w { base = k; break }; r -= w }
-            return SignatureWarp.copy(of: pictures[base], ink: ink, seed: pick.next(), height: pixelHeight * 2.5)
+            return SignatureWarp.copy(of: pictures[base], ink: ink, seed: pick.next(), scale: pixelHeight / 120)
         }
         let usable = learned.samples.filter { normalizedSample($0) != nil }
         let accepted = usable.compactMap(normalizedSample)

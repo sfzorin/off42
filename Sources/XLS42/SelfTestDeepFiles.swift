@@ -61,6 +61,17 @@ extension SelfTest {
             catch { check("explicit \(type) rejects invalid workbook bytes", true) }
         }
         check("automatic detection still opens CSV text", (try? SpreadsheetFile.read(Data("normal,42".utf8)))?.sheets[0][ref("B1")].value == .number(42))
+        do {
+            let type = "public.tab-separated-values-text"
+            let input = "Name\tCount\n\"bolts, nuts\t\"\"A\"\"\r\nkit\"\t4\n"
+            let document = SheetDocument()
+            try document.read(from: Data(input.utf8), ofType: type)
+            put(&document.workbook, "B2", .number(5))
+            let saved = try document.data(ofType: type)
+            check("TSV document preserves tabs and quoted newlines", String(decoding: saved, as: UTF8.self) == input.replacingOccurrences(of: "\t4\n", with: "\t5\n"))
+            let single = try SpreadsheetFile.read(Data("bolts,nuts\n".utf8), typeName: type)
+            check("a comma inside a TSV field stays in that cell", single.sheets[0][ref("A1")].value == .string("bolts,nuts"))
+        } catch { check("TSV document save: \(error)", false) }
         let badStructure = xlsx(Workbook()) { $0["xl/workbook.xml"] = Data("<not-a-workbook/>".utf8) }
         do { _ = try SpreadsheetFile.read(badStructure, typeName: "xlsx"); check("XLSX rejects invalid workbook structure", false) }
         catch { check("XLSX rejects invalid workbook structure", true) }

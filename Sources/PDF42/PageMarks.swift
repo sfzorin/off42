@@ -351,7 +351,7 @@ final class VectorMarkAnnotation: PDFAnnotation {
     override func draw(with box: PDFDisplayBox, in context: CGContext) {
         context.saveGState()
         context.setBlendMode(blendMode)
-        compensatePageRotation(context)
+        enterPageSpace(context, box: box)
         let turn = ((rotation % 360) + 360) % 360
         let upright = turn == 90 || turn == 270 ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
         context.translateBy(x: bounds.midX, y: bounds.midY)

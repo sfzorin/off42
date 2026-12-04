@@ -128,4 +128,5 @@
     <string name="marks_unverified">此图形未经核实（许可或来源）。</string>
     <string name="marks_needs_number">需在旁边标注注册编号。</string>
     <string name="marks_title">产品标志</string>
+    <string name="sheet_empty_cell">空白</string>
 </resources>

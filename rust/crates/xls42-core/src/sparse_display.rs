@@ -30,6 +30,43 @@ impl Workbook {
         let calculation = formula::calculation_at(self, chrono::Local::now().naive_local());
         self.calculated_cells_with(&calculation)
     }
+    /// Sum, number count and nonempty count of visible cells in the physical selection.
+    pub fn visible_selection_summary(&self, range: Range) -> Option<(f64, usize, usize)> {
+        if range.top > range.bottom || range.left > range.right
+            || (range.top == range.bottom && range.left == range.right) {
+            return None;
+        }
+        let calculation = formula::calculation_at(self, chrono::Local::now().naive_local());
+        let cells = self.calculated_cells_with(&calculation);
+        let view = self.sheet_view();
+        let filtered = self.sheet_filter().map(|_| {
+            self.hidden_rows_from_cells(&self.display_cells_with(&calculation))
+        });
+        let hidden_rows = filtered.as_ref().unwrap_or(&view.hidden_rows);
+        let (mut sum, mut numbers, mut filled) = (0.0, 0, 0);
+        for (&(row, col), text) in cells.range((range.top, 0)..=(range.bottom, usize::MAX)) {
+            if col < range.left || col > range.right || hidden_rows.contains(&row)
+                || view.hidden_columns.contains(&col) || text.trim().is_empty() {
+                continue;
+            }
+            filled += 1;
+            let number = match calculation.values.get(&(row, col)) {
+                Some(formula::Value::Number(n)) => Some(*n),
+                Some(_) => None,
+                None => match self.content(row, col) {
+                    Some(CellContent::Number(value)) => value.raw().trim().parse().ok(),
+                    Some(CellContent::Date(value)) => display::workbook_parse_serial(self, value.raw())
+                        .or_else(|| value.raw().parse().ok()),
+                    _ => None,
+                },
+            };
+            if let Some(n) = number.filter(|n| n.is_finite()) {
+                sum += n;
+                numbers += 1;
+            }
+        }
+        (numbers >= 2 && sum.is_finite()).then_some((sum, numbers, filled))
+    }
     pub(super) fn calculated_cells_with(
         &self,
         calculation: &formula::Calculation,
@@ -93,28 +130,46 @@ impl Workbook {
         cells.retain(|_, text| !text.is_empty());
         cells
     }
-    pub fn visible_rows_from_cells(&self, cells: &BTreeMap<(usize, usize), String>) -> Vec<usize> {
+    /// Hidden physical rows, including the rows excluded by the current filter.
+    pub fn hidden_rows_from_cells(&self, cells: &BTreeMap<(usize, usize), String>) -> std::collections::BTreeSet<usize> {
         let sheet = self.history.current().sheet();
-        let needle = sheet.filter.as_ref().map(|f| f.contains.to_lowercase());
-        (0..sheet.rows)
-            .filter(|r| {
-                !sheet.view.hidden_rows.contains(r)
-                    && sheet.filter.as_ref().is_none_or(|f| {
-                        *r <= f.range.top
-                            || *r > f.range.bottom
-                            || cells
-                                .get(&(*r, f.column))
-                                .map_or("", String::as_str)
-                                .to_lowercase()
-                                .contains(needle.as_ref().unwrap())
-                    })
-            })
-            .collect()
+        let mut hidden = sheet.view.hidden_rows.clone();
+        if let Some(filter) = &sheet.filter {
+            let needle = filter.contains.to_lowercase();
+            for r in filter.range.top + 1..=filter.range.bottom {
+                if !cells.get(&(r, filter.column)).map_or("", String::as_str).to_lowercase().contains(&needle) {
+                    hidden.insert(r);
+                }
+            }
+        }
+        hidden
+    }
+
+    pub fn visible_rows_from_cells(&self, cells: &BTreeMap<(usize, usize), String>) -> Vec<usize> {
+        let hidden = self.hidden_rows_from_cells(cells);
+        (0..self.rows()).filter(|r| !hidden.contains(r)).collect()
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visible_summary_uses_typed_values_across_the_entire_selection() {
+        let mut book = Workbook::new(10_003, 510).unwrap();
+        for (row, col, value) in [
+            (0, 0, "1.125"), (0, 1, "=\"007\""), (1, 0, "=SEQUENCE(1,2,2,1)"),
+            (1, 7, "500"), (2, 0, "300"), (10_002, 509, "5"),
+        ] {
+            book.set_cell(row, col, value.into()).unwrap();
+        }
+        let mut view = book.sheet_view().clone();
+        view.hidden_rows.insert(2);
+        view.hidden_columns.insert(7);
+        book.set_sheet_view(view).unwrap();
+        let range = Range { top: 0, left: 0, bottom: 10_002, right: 509 };
+        assert_eq!(book.visible_selection_summary(range), Some((11.125, 4, 5)));
+    }
+
     #[test]
     fn sparse_projection_has_precise_formats_spills_booleans_errors_and_empty_area() {
         let mut b = Workbook::new(1000, 100).unwrap();

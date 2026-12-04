@@ -3,6 +3,8 @@ use crate::icons::{Icon, Icons};
 use crate::theme::Palette;
 use eframe::egui::{self, Align, Layout, RichText, Vec2};
 use std::path::{Path, PathBuf};
+use suite42_app::localization::text as tr;
+use suite42_core::session::FileIdentity;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -22,13 +24,15 @@ pub struct FileDialog {
     pub extensions: Vec<String>,
     pub selected: Option<PathBuf>,
     entries: Vec<(bool, String)>,
-    error: Option<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) filename_prefix: bool,
+    replace: Option<(PathBuf, FileIdentity)>,
 }
 
 pub enum Outcome {
     None,
     Cancel,
-    Chosen(PathBuf),
+    Chosen(PathBuf, Option<FileIdentity>),
 }
 
 impl FileDialog {
@@ -49,6 +53,8 @@ impl FileDialog {
             selected: None,
             entries: Vec::new(),
             error: None,
+            filename_prefix: false,
+            replace: None,
         };
         dialog.refresh();
         dialog
@@ -111,6 +117,25 @@ impl FileDialog {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, icons: &Icons, p: &Palette) -> Outcome {
+        if let Some((path, identity)) = &self.replace {
+            let mut replace = false;
+            let mut cancel = false;
+            let modal = egui::Modal::new(egui::Id::unique("off42-replace-file")).show(ctx, |ui| {
+                ui.label(tr("Replace the existing file?"));
+                ui.label(path.display().to_string());
+                ui.horizontal(|ui| {
+                    cancel = ui.button(tr("Cancel")).clicked();
+                    replace = ui.button(tr("Replace")).clicked();
+                });
+            });
+            if replace {
+                return Outcome::Chosen(path.clone(), Some(identity.clone()));
+            }
+            if cancel || modal.should_close() {
+                self.replace = None;
+            }
+            return Outcome::None;
+        }
         let mut outcome = Outcome::None;
         let modal = egui::Modal::new(egui::Id::unique("off42-file-dialog"))
             .backdrop_color(egui::Color32::from_black_alpha(80))
@@ -121,19 +146,21 @@ impl FileDialog {
                 ui.horizontal(|ui| {
                     let up = ui
                         .add(egui::Button::new(icons.image(Icon::ChevronRight, 16.0).rotate(-std::f32::consts::FRAC_PI_2, Vec2::splat(0.5))).min_size(Vec2::splat(30.0)))
-                        .on_hover_text("Parent folder");
+                        .on_hover_text(tr("Parent folder"));
                     if up.clicked() {
                         if let Some(parent) = self.dir.parent().map(Path::to_path_buf) {
                             self.enter(parent);
                         }
                     }
-                    let edit = ui.add(egui::TextEdit::singleline(&mut self.dir_input).desired_width(f32::INFINITY).hint_text("Folder"));
+                    let folder_label = tr("Folder");
+                    let edit = ui.add(egui::TextEdit::singleline(&mut self.dir_input).desired_width(f32::INFINITY).hint_text(&folder_label));
+                    ui.ctx().accesskit_node_builder(edit.id, |node| node.set_label(folder_label));
                     if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         let dir = PathBuf::from(self.dir_input.trim());
                         if dir.is_dir() {
                             self.enter(dir);
                         } else {
-                            self.error = Some("Folder not found".into());
+                            self.error = Some(tr("Folder not found"));
                         }
                     }
                 });
@@ -177,7 +204,7 @@ impl FileDialog {
                             }
                             if self.entries.is_empty() && self.error.is_none() {
                                 ui.add_space(8.0);
-                                ui.label(RichText::new("No matching files in this folder").color(p.muted));
+                                ui.label(RichText::new(tr("No matching files in this folder")).color(p.muted));
                             }
                         });
                     });
@@ -187,8 +214,8 @@ impl FileDialog {
                 if self.saving() {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        ui.label("File name");
-                        ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY));
+                        let label = ui.label(tr("File Name"));
+                        ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY)).labelled_by(label.id);
                     });
                 }
                 ui.add_space(12.0);
@@ -197,7 +224,7 @@ impl FileDialog {
                     let target = self.target();
                     let primary = ui.add_enabled(
                         target.is_some(),
-                        egui::Button::new(RichText::new(label).color(egui::Color32::WHITE))
+                        egui::Button::new(RichText::new(tr(label)).color(egui::Color32::WHITE))
                             .fill(p.select)
                             .corner_radius(16)
                             .min_size(Vec2::new(88.0, 32.0)),
@@ -205,11 +232,17 @@ impl FileDialog {
                     if primary.clicked() {
                         chosen = target;
                     }
-                    if ui.add(egui::Button::new("Cancel").corner_radius(16).min_size(Vec2::new(88.0, 32.0))).clicked() {
+                    if ui.add(egui::Button::new(tr("Cancel")).corner_radius(16).min_size(Vec2::new(88.0, 32.0))).clicked() {
                         outcome = Outcome::Cancel;
                     }
                     if let Some(ext) = self.extensions.first().filter(|_| self.saving()) {
-                        ui.label(RichText::new(format!(".{ext}")).color(p.muted));
+                        let pattern = if self.filename_prefix {
+                            let stem = Path::new(self.name.trim()).file_stem().unwrap_or_default().to_string_lossy();
+                            format!("{stem}-###.{ext}")
+                        } else {
+                            format!(".{ext}")
+                        };
+                        ui.label(RichText::new(pattern).color(p.muted));
                     }
                 });
                 chosen
@@ -218,8 +251,59 @@ impl FileDialog {
             outcome = Outcome::Cancel;
         }
         if let Some(path) = modal.inner {
-            outcome = Outcome::Chosen(path);
+            if self.purpose == Purpose::SaveAs {
+                match crate::existing_identity(&path) {
+                    Ok(Some(identity)) => self.replace = Some((path, identity)),
+                    Ok(None) => outcome = Outcome::Chosen(path, None),
+                    Err(error) => self.error = Some(error),
+                }
+            } else if matches!(self.purpose, Purpose::Action { save: true, .. }) && !self.filename_prefix {
+                match std::fs::symlink_metadata(&path) {
+                    Ok(_) => self.error = Some(tr("A file already exists at %@.").replace("%@", &path.display().to_string())),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => outcome = Outcome::Chosen(path, None),
+                    Err(error) => self.error = Some(error.to_string()),
+                }
+            } else {
+                outcome = Outcome::Chosen(path, None);
+            }
         }
         outcome
+    }
+}
+
+#[cfg(all(test, feature = "kittest"))]
+mod tests {
+    use super::*;
+    use egui_kittest::{kittest::{NodeT, Queryable}, Harness};
+
+    #[test]
+    fn chooser_names_controls_and_keeps_the_folder_value() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let start = parent.join("src");
+        for purpose in [Purpose::Open, Purpose::SaveAs] {
+            let save = purpose == Purpose::SaveAs;
+            let mut dialog = FileDialog::new(purpose, String::new(), Some(&start), "note.txt".into(), vec!["txt".into()]);
+            let mut icons = Icons::default();
+            let mut window = Harness::builder()
+                .with_size([900.0, 700.0])
+                .with_context_setup(crate::theme::install)
+                .build_ui(|ui| {
+                    icons.load(ui.ctx());
+                    dialog.show(ui.ctx(), &icons, &crate::theme::palette(ui.ctx()));
+                });
+            window.run_steps(3);
+            window.get_by_role_and_label(egui::Role::Button, &tr("Cancel"));
+            window.get_by_role_and_label(egui::Role::Button, &tr(if save { "Save" } else { "Open" }));
+            let folder_label = tr("Folder");
+            let folder = window.get_by_role_and_label(egui::Role::TextInput, &folder_label);
+            assert_eq!(folder.accesskit_node().value().as_deref(), start.to_str());
+            let filename_label = tr("File Name");
+            let filename = window.query_by_role_and_label(egui::Role::TextInput, &filename_label);
+            assert_eq!(filename.and_then(|field| field.accesskit_node().value()).as_deref(), save.then_some("note.txt"));
+            window.get_by_role_and_label(egui::Role::Button, &tr("Parent folder")).click();
+            window.run_steps(3);
+            let folder = window.get_by_role_and_label(egui::Role::TextInput, &folder_label);
+            assert_eq!(folder.accesskit_node().value().as_deref(), parent.to_str());
+        }
     }
 }

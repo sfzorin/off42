@@ -134,6 +134,7 @@ struct Checkerboard: View {
 struct NumberField: View {
     let title: String
     @Binding var value: Double
+    var invalidateOnError = false
     var identifier: String?
     @State private var text = ""
 
@@ -144,14 +145,16 @@ struct NumberField: View {
                 .multilineTextAlignment(.trailing)
                 .accessibilityIdentifier(identifier ?? "")
                 .onChange(of: text) { _, new in
-                    if let number = Double(new.replacingOccurrences(of: ",", with: ".")) { value = number }
+                    if let number = Double(new.replacingOccurrences(of: ",", with: ".")), number.isFinite { value = number }
+                    else if invalidateOnError { value = .nan }
                 }
         }
         .onAppear { text = Self.format(value) }
     }
 
     static func format(_ value: Double) -> String {
-        value == value.rounded() ? String(Int(value)) : String(value)
+        guard value.isFinite else { return "" }
+        return Int(exactly: value).map(String.init) ?? String(value)
     }
 }
 

@@ -18,6 +18,7 @@ pub struct Page {
 pub(super) struct Layer {
     language: String,
     words: Arc<[Text]>,
+    view_rotation: i64,
 }
 pub struct Capture {
     pub source: SaveState,
@@ -111,6 +112,17 @@ impl PdfDocument {
         })
     }
     pub fn apply_ocr(&mut self, source: &SaveState, pages: Vec<Page>) -> Result<usize, String> {
+        self.apply_ocr_oriented(source, pages, &[])
+    }
+
+    /// Use when recognition saw each page in its display orientation. Word rectangles still use
+    /// unrotated media-box coordinates. An empty rotation list denotes unrotated recognition.
+    pub fn apply_ocr_oriented(
+        &mut self,
+        source: &SaveState,
+        pages: Vec<Page>,
+        view_rotations: &[i64],
+    ) -> Result<usize, String> {
         if !self.matches_snapshot(source) {
             return Err("The PDF changed during recognition; no pages changed".into());
         }
@@ -119,6 +131,14 @@ impl PdfDocument {
         }
         if pages.is_empty() || pages.len() > MAX_PAGES {
             return Err("No OCR pages returned".into());
+        }
+        if !view_rotations.is_empty()
+            && (view_rotations.len() != self.page_count()
+                || view_rotations
+                    .iter()
+                    .any(|angle| !matches!(angle, 0 | 90 | 180 | 270)))
+        {
+            return Err("Invalid OCR page rotations".into());
         }
         let mut state = self.history.current().clone();
         let mut seen = HashSet::new();
@@ -167,6 +187,7 @@ impl PdfDocument {
                     Layer {
                         language: page.language,
                         words: page.words.into(),
+                        view_rotation: view_rotations.get(page.index).copied().unwrap_or(0),
                     },
                 );
                 changed += 1;
@@ -226,7 +247,15 @@ impl PdfDocument {
             let mut content = String::from("q\n");
             for word in layer.words.iter() {
                 let [left, bottom, right, top] = word.rect;
-                let size = ((top - bottom) * 0.8).max(0.1);
+                let (w, h) = (right - left, top - bottom);
+                // Place the baseline along the word's reading direction in native PDF coordinates.
+                let (axes, x, y, width, height) = match layer.view_rotation {
+                    90 => ("0 1 -1 0", right - w * 0.18, bottom, h, w),
+                    180 => ("-1 0 0 -1", right, top - h * 0.18, w, h),
+                    270 => ("0 -1 1 0", left + w * 0.18, top, h, w),
+                    _ => ("1 0 0 1", left, bottom + h * 0.18, w, h),
+                };
+                let size = (height * 0.8).max(0.1);
                 let advance = word
                     .text
                     .chars()
@@ -237,11 +266,10 @@ impl PdfDocument {
                 if advance <= 0.0 {
                     return Err("Invalid OCR text advance".into());
                 }
-                let scale = (right - left) / advance * 100.;
+                let scale = width / advance * 100.;
                 let hex = font.encode(&word.text)?;
                 content.push_str(&format!(
-                    "BT /Text {size} Tf {scale} Tz 3 Tr 1 0 0 1 {left} {} Tm <{hex}> Tj ET\n",
-                    bottom + (top - bottom) * 0.18
+                    "BT /Text {size} Tf {scale} Tz 3 Tr {axes} {x} {y} Tm <{hex}> Tj ET\n"
                 ));
             }
             content.push_str("Q\n");
@@ -295,6 +323,109 @@ impl PdfDocument {
     }
 }
 
+fn is_ocr_form(stream: &Stream) -> bool {
+    stream.dict.get(b"Off42OCR").and_then(Object::as_bool).ok() == Some(true)
+        && stream
+            .dict
+            .get(b"Off42OCRVersion")
+            .and_then(Object::as_i64)
+            .ok()
+            == Some(1)
+}
+
+fn called_form_name<'a>(stream: &'a Stream, data: &[u8]) -> Option<&'a [u8]> {
+    let name = stream.dict.get(b"Off42OCRName").ok()?.as_name().ok()?;
+    if name.len() > 512 || !name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+        return None;
+    }
+    let expected = format!("Q\nq /{} Do Q\n", String::from_utf8_lossy(name));
+    (data == expected.as_bytes()).then_some(name)
+}
+
+// An unused resource must not contribute searchable text. Follow the invocation written by bake_ocr.
+fn saved_form(doc: &Document, page: ObjectId) -> Option<&Stream> {
+    doc.get_page_contents(page)
+        .into_iter()
+        .rev()
+        .find_map(|id| {
+            let stream = doc.get_object(id).ok()?.as_stream().ok()?;
+            if stream
+                .dict
+                .get(b"Off42OCRPart")
+                .and_then(Object::as_name)
+                .ok()
+                != Some(b"After")
+                || stream
+                    .dict
+                    .get(b"Off42OCRVersion")
+                    .and_then(Object::as_i64)
+                    .ok()
+                    != Some(1)
+            {
+                return None;
+            }
+            let data = stream.get_plain_content_with_limit(4096).ok()?;
+            let name = called_form_name(stream, &data)?;
+            let resources = decorations::inherited_resources(doc, page).ok()?;
+            let objects = doc
+                .dereference(resources.get(b"XObject").ok()?)
+                .ok()?
+                .1
+                .as_dict()
+                .ok()?;
+            let id = objects.get(name).ok()?.as_reference().ok()?;
+            let form = doc.get_object(id).ok()?.as_stream().ok()?;
+            if !is_ocr_form(form)
+                || form.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Form")
+            {
+                return None;
+            }
+            Some(form)
+        })
+}
+
+/// Read a saved off42 overlay in recognition order using its embedded Unicode font.
+/// Words on the same baseline share a line, including in files produced by other off42 platforms.
+pub fn saved_text(doc: &Document, page: ObjectId) -> lopdf::Result<String> {
+    let Some(form) = saved_form(doc, page) else {
+        return Ok(String::new());
+    };
+    let resources = doc.get_dict_in_dict(&form.dict, b"Resources")?;
+    let fonts = doc.get_dict_in_dict(resources, b"Font")?;
+    let encoding = doc
+        .get_dict_in_dict(fonts, b"Text")?
+        .get_font_encoding_with_limit(doc, 16 * 1024 * 1024)?;
+    let content =
+        lopdf::content::Content::decode(&form.get_plain_content_with_limit(64 * 1024 * 1024)?)?;
+    let mut text = String::new();
+    let mut previous: Option<(f32, f32)> = None;
+    let (mut baseline, mut size) = (0.0_f32, 0.0_f32);
+    for op in content.operations {
+        match (op.operator.as_str(), op.operands.as_slice()) {
+            ("Tf", [_, value]) => size = value.as_float()?,
+            // Project the origin onto the local vertical axis, including quarter-turned words.
+            ("Tm", [_, _, c, d, x, y]) => {
+                baseline = c.as_float()? * x.as_float()? + d.as_float()? * y.as_float()?
+            }
+            ("Tj", [value]) => {
+                let word = Document::decode_text(&encoding, value.as_str()?)?;
+                if let Some((last_baseline, last_size)) = previous {
+                    // Small baseline differences are normal for accents, digits and descenders.
+                    let same_line = (baseline - last_baseline).abs() <= size.min(last_size) * 0.5;
+                    text.push(if same_line { ' ' } else { '\n' });
+                }
+                if text.len().saturating_add(word.len()) > 16 * 1024 * 1024 {
+                    return Err(lopdf::Error::Syntax("OCR text exceeds 16 MiB".into()));
+                }
+                text.push_str(&word);
+                previous = Some((baseline, size));
+            }
+            _ => {}
+        }
+    }
+    Ok(text)
+}
+
 /// Remove only complete, byte-validated wrappers produced by this implementation; foreign text stays intact.
 fn strip_owned(
     doc: &Document,
@@ -331,21 +462,12 @@ fn strip_owned(
             before += 1;
             keep.push(item_index);
         } else if part == Some(b"After") {
-            let Some(name) = stream
-                .dict
-                .get(b"Off42OCRName")
-                .ok()
-                .and_then(|v| v.as_name().ok())
+            let Some(name) = data
+                .as_deref()
+                .and_then(|data| called_form_name(stream, data))
             else {
                 return Ok(items);
             };
-            if name.len() > 512 || !name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') {
-                return Ok(items);
-            }
-            let expected = format!("Q\nq /{} Do Q\n", String::from_utf8_lossy(name));
-            if data.as_deref() != Some(expected.as_bytes()) {
-                return Ok(items);
-            }
             let Some(form) = objects
                 .get(name)
                 .ok()
@@ -354,19 +476,7 @@ fn strip_owned(
             else {
                 return Ok(items);
             };
-            if form
-                .dict
-                .get(b"Off42OCR")
-                .ok()
-                .and_then(|v| v.as_bool().ok())
-                != Some(true)
-                || form
-                    .dict
-                    .get(b"Off42OCRVersion")
-                    .ok()
-                    .and_then(|v| v.as_i64().ok())
-                    != Some(1)
-            {
+            if !is_ocr_form(form) {
                 return Ok(items);
             }
             after += 1;

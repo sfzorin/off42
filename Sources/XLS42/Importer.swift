@@ -6,6 +6,11 @@ import Shared
 enum SpreadsheetFile {
     enum Kind: Equatable { case xlsx, xls, ods, spreadsheetML, csv }
 
+    static func isTSV(_ typeName: String) -> Bool {
+        let name = typeName.lowercased()
+        return name == "tsv" || name == "tsv document" || name == "public.tab-separated-values-text"
+    }
+
     static func kind(of data: Data, typeName: String = "") -> Kind {
         let b = [UInt8](data.prefix(8))
         if b.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) { return .xls }
@@ -39,7 +44,7 @@ enum SpreadsheetFile {
                 projection: ods ? ODS.write(reference) : XLSX.write(reference))
             return workbook
         case .spreadsheetML: return try SpreadsheetML.read(data)
-        case .csv: return XLSX.readCSV(data)
+        case .csv: return XLSX.readCSV(data, delimiter: isTSV(typeName) ? "\t" : nil)
         }
     }
 

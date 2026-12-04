@@ -232,7 +232,8 @@ def main():
     check("Excel 2003 XML conversion and reopen", spreadsheetml_roundtrip)
 
     def csv_roundtrip():
-        rows = [["plain", "=1+2", "quotes \"hello\"", "Русский Türkçe"], ["comma, text", "line1\nline2", "first\rsecond", "42"]]
+        rows = [["plain", "=1+2", "quotes \"hello\"", "Русский Türkçe"], ["comma, text", "line1\nline2", "first\rsecond", "42"],
+                ["00123", "12345678901234567890", "first\r\nsecond", "'quoted"]]
         csv_source, csv_book, csv_back = output / "source.csv", output / "csv.xlsx", output / "restored.csv"
         with csv_source.open("w", encoding="utf-8", newline="") as stream:
             csv.writer(stream).writerows(rows)
@@ -241,9 +242,29 @@ def main():
         with csv_back.open(encoding="utf-8-sig", newline="") as stream:
             result = list(csv.reader(stream))
         require(result == rows, f"CSV round trip changed fields: {result!r}")
-        return "Unicode, quoted delimiters, quotes, LF, CR and equals-prefixed text preserved"
+        with ZipFile(csv_book) as archive:
+            sheet = ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+        types = {cell.get("r"): cell.get("t", "n") for cell in sheet.findall(".//{*}c")}
+        require(types["A3"] in ("inlineStr", "s") and types["B3"] in ("inlineStr", "s") and types["D2"] == "n",
+                f"Identifiers must stay text and the quantity must stay numeric: {types!r}")
+        return "Unicode, quotes, embedded CR/LF/CRLF, literal prefixes and integer identifiers preserved; quantity stays numeric"
 
     check("CSV → XLSX → CSV text round trip", csv_roundtrip)
+
+    def tsv_roundtrip():
+        rows = [["comma,inside", "tab\tinside", 'two "quotes"'], ["two\r\nlines", "42", "Москва"],
+                ["00123", "12345678901234567890", "'quoted"]]
+        tsv, book, restored_tsv = output / "source.tsv", output / "tsv.xlsx", output / "restored.tsv"
+        with tsv.open("w", encoding="utf-8", newline="") as stream:
+            csv.writer(stream, delimiter="\t").writerows(rows)
+        command(binary, "--convert", tsv, book)
+        command(binary, "--convert", book, restored_tsv)
+        with restored_tsv.open(encoding="utf-8-sig", newline="") as stream:
+            result = list(csv.reader(stream, delimiter="\t"))
+        require(result == rows, f"TSV round trip changed fields: {result!r}")
+        return "tab-separated columns, quoted tabs, CRLF, commas and Unicode preserved"
+
+    check("TSV → XLSX → TSV text round trip", tsv_roundtrip)
 
     def date_csv():
         destination = output / "dates.csv"

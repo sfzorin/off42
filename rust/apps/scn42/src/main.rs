@@ -460,6 +460,9 @@ impl suite42_app::App for Scn {
             },
         ]
     }
+    fn file_action_uses_prefix(&self, id: u16) -> bool {
+        id == EXPORT_PDF_PAGES || (id == EXPORT_PAGE_IMAGES && self.doc.pages().len() > 1)
+    }
     fn file_input_request(&self, id: u16) -> Option<suite42_app::InputRequest> {
         (id == EXPORT_PAGE_IMAGES).then(|| suite42_app::InputRequest {
             title: "Export Pages as Images",
@@ -1671,6 +1674,85 @@ mod rescan_tests {
 
 #[cfg(all(test, not(windows)))]
 mod linux_window {
+    #[test]
+    fn linux_window_import_keeps_unsaved_pages() {
+        use egui42::testing::{egui, egui_kittest::kittest::Queryable};
+        use suite42_app::App;
+
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("scan.scn42");
+        let png = dir.path().join("page.png");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/win42/fixtures/ocr-english.png");
+        std::fs::copy(fixture, &png).unwrap();
+        let mut scan = super::new_scn();
+        scan.import_open(&png).unwrap();
+        scan.save(&project).unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::new_scn()), Some(&project), false);
+        for _ in 0..2 {
+            window.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::COMMAND, egui::Key::O);
+            window.run_steps(3);
+            window.get_by_label("page.png").click();
+            window.run_steps(2);
+            window.get_all_by_label("Open").last().unwrap().click();
+            window.run_steps(3);
+            assert!(window.query_all_by_label("Don't Save").next().is_none());
+        }
+        window.get_by_label("Save").click();
+        window.run_steps(3);
+        assert_eq!(scn42_core::ScanDocument::open_project(&project).unwrap().pages().len(), 3);
+    }
+
+    #[test]
+    fn linux_exports_keep_existing_files_and_retry_numbered_batches() {
+        use egui42::testing::egui_kittest::kittest::Queryable;
+        use suite42_app::App;
+
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("scan.scn42");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/win42/fixtures/ocr-english.png");
+        let mut scan = super::new_scn();
+        scan.import_open(&fixture).unwrap();
+        scan.import_open(&fixture).unwrap();
+        scan.save(&project).unwrap();
+        for name in ["scan.pdf", "scan-002.pdf", "copies.pdf"] {
+            std::fs::write(dir.path().join(name), b"preserve").unwrap();
+        }
+        let mut window = egui42::testing::harness(Box::new(super::new_scn()), Some(&project), false);
+        for (command, batch) in [("Export PDF...", false), ("Export one PDF per page", true)] {
+            window.get_by_label("File").click();
+            window.run_steps(3);
+            let menu = window.get_all_by_label_contains("Save as").last().unwrap().rect();
+            window.hover_at(menu.center());
+            window.run_steps(4);
+            window.get_by_label_contains(command).click();
+            window.run_steps(3);
+            window.get_by_label("scan.pdf").click();
+            window.run_steps(2);
+            window.get_all_by_label("Save").last().unwrap().click();
+            window.run_steps(3);
+            assert!(window.query_all_by_label("Replace").next().is_none());
+            window.get_by_label("File Name");
+            if batch {
+                window.get_by_label_contains("export destination exists").rect();
+                assert!(!dir.path().join("scan-001.pdf").exists());
+                window.get_by_label("copies.pdf").click();
+                window.run_steps(2);
+                window.get_all_by_label("Save").last().unwrap().click();
+                window.run_steps(3);
+            } else {
+                window.get_by_label_contains("A file already exists").rect();
+                window.get_by_label("Cancel").click();
+                window.run_steps(3);
+            }
+        }
+        for name in ["scan.pdf", "scan-002.pdf", "copies.pdf"] {
+            assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), b"preserve");
+        }
+        for name in ["copies-001.pdf", "copies-002.pdf"] {
+            assert!(std::fs::read(dir.path().join(name)).unwrap().starts_with(b"%PDF-"));
+        }
+    }
+
     #[test]
     #[ignore = "requires Tesseract with English data and pdftotext"]
     fn recognize_scan_and_export_searchable_pdf_from_menus() {

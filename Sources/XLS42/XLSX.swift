@@ -690,20 +690,34 @@ enum XLSX {
 
     /// CSV/TSV text: encoding by BOM or validity (UTF-8, UTF-16, Windows-1251), delimiter detected
     /// from the first lines (outside quotes), RFC 4180 quoting with line breaks inside quotes.
-    static func readCSV(_ data: Data) -> Workbook {
+    static func readCSV(_ data: Data, delimiter explicitDelimiter: Character? = nil) -> Workbook {
         let text = decodeText(data)
-        let delimiter = detectDelimiter(text)
+        let delimiter = explicitDelimiter ?? detectDelimiter(text)
         var sheet = Sheet(name: "Sheet1")
-        var row = 0, col = 0, field = "", quoted = false, wasQuoted = false
+        var row = 0, col = 0, field = "", quoted = false
         func commit() {
             if !field.isEmpty {
                 var cell = Cell()
-                cell.input = field.hasPrefix("=") ? "'" + field : field
-                cell.value = constant(field)
+                let inferred = constant(field)
+                // A CSV field is file data. Keep literal apostrophes and integer identifiers
+                // whose zeros or digits would change when the numeric value is saved.
+                let digits = field.first == "-" || field.first == "+" ? field.dropFirst() : field[...]
+                let preserveInteger: Bool
+                if case .number(let number) = inferred, !digits.isEmpty,
+                   digits.utf8.allSatisfy({ (48...57).contains($0) }) {
+                    let literal = field.first == "+" ? digits : field[...]
+                    preserveInteger = Value.numberLiteral(number) != literal
+                } else { preserveInteger = false }
+                if preserveInteger || field.hasPrefix("'") || field.hasPrefix("=") {
+                    cell.input = "'" + field
+                    cell.value = .string(field)
+                } else {
+                    cell.input = field
+                    cell.value = inferred
+                }
                 sheet[CellRef(row: row, col: col)] = cell
             }
             field = ""
-            wasQuoted = false
         }
         var scalars = Array(text.unicodeScalars)
         if scalars.first == "\u{FEFF}" { scalars.removeFirst() }
@@ -716,7 +730,6 @@ enum XLSX {
                 } else { field.unicodeScalars.append(ch) }
             } else if ch == "\"", field.isEmpty {
                 quoted = true
-                wasQuoted = true
             } else if Character(ch) == delimiter {
                 commit(); col += 1
             } else if ch == "\n" || ch == "\r" {
@@ -762,7 +775,7 @@ enum XLSX {
         return candidates.max { score($0) < score($1) } ?? ","
     }
 
-    static func writeCSV(_ sheet: Sheet, date1904: Bool = false) throws -> Data {
+    static func writeCSV(_ sheet: Sheet, delimiter: Character = ",", date1904: Bool = false) throws -> Data {
         try SheetExport.validateCSVSize(sheet)
         guard let used = sheet.usedRange else { return Data() }
         var lines: [String] = []
@@ -772,10 +785,12 @@ enum XLSX {
                 let cell = sheet[CellRef(row: r, col: c)]
                 var s = NumberFormat.format(cell.value, cell.style.numberFormat, date1904: date1904).text
                 if case .number(let d) = cell.value, cell.style.numberFormat == "General" { s = Value.numberLiteral(d) }
-                if s.contains(where: { ",;\"\n\r".contains($0) }) { s = "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+                if s.contains(delimiter) || s.rangeOfCharacter(from: CharacterSet(charactersIn: ",;\"\n\r")) != nil {
+                    s = "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                }
                 fields.append(s)
             }
-            lines.append(fields.joined(separator: ","))
+            lines.append(fields.joined(separator: String(delimiter)))
         }
         return Data((lines.joined(separator: "\n") + "\n").utf8)
     }

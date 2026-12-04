@@ -1,5 +1,6 @@
 // XLS42 UI strings: [English, Русский, Türkçe].
 let xls42Strings: [[String]] = [
+    ["CSV and TSV store one sheet. Save the workbook as XLSX or ODS to keep all sheets, or export the current sheet from the File menu.", "CSV и TSV содержат один лист. Сохраните книгу в XLSX или ODS, чтобы сохранить все листы, или экспортируйте текущий лист через меню «Файл».", "CSV ve TSV tek sayfa içerir. Tüm sayfaları korumak için çalışma kitabını XLSX veya ODS olarak kaydedin ya da Dosya menüsünden geçerli sayfayı dışa aktarın."],
     ["CSV export supports up to %d cells, including empty cells before the last used cell.", "Экспорт CSV поддерживает до %d ячеек, включая пустые ячейки до последней используемой.", "CSV dışa aktarma, son kullanılan hücreden önceki boş hücreler dahil en fazla %d hücreyi destekler."],
     ["Spreadsheets with formulas", "Таблицы с формулами", "Formüllü tablolar"],
     ["Open Spreadsheet…", "Открыть таблицу…", "Tablo Aç…"],

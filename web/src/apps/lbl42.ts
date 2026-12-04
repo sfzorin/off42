@@ -2,9 +2,9 @@
 // (rust/crates/label42/src/api.rs) through one engine export, `labelCall(name, requestJson)`, in the engine worker.
 //
 // LBL42 is a file app (.lbl42, the core's LabelDocument as JSON) inside the shared editor frame (shell/app.ts):
-// - Home: the open strip (Blank label, Open), then one template chooser: "Print on" A4 sheets or a label printer (with
-//   printer and label size), categories on the left, and every template drawn by the core on its sheet or laid out for
-//   that roll label; templates that do not fit the chosen label are named under the grid.
+// - Start screen (shell/app.ts, the same in every app): its New tab is the template chooser: "Print on" A4 sheets or a
+//   label printer (with printer and label size), categories on the left, and every template drawn by the core on its
+//   sheet or laid out for that roll label, the blank label first; templates that do not fit are named under the grid.
 // - Editor, the suite's standard frame (no wizard steps): the toolbar switches the canvas between the label itself and
 //   the whole sheet (or roll); the data table sits under the canvas (paste, open a table, columns, numbering, copies,
 //   stickers to skip on a started sheet), and columns used by the label are marked on it. The inspector shows the
@@ -273,7 +273,7 @@ function fitToStock(d: Doc, s: StockRow) {
   d.output.used = [];
 }
 
-// MARK: - Home: the template chooser under the open strip
+// MARK: - Home: the template chooser in the start screen's New tab
 
 /** Where new labels go, remembered for this viewer: A4 sheets, or a roll in one label printer at one label size. */
 type HomePrefs = { target: 'sheet' | 'roll'; printer: string; size: string; shelf: 'all' | 'home' | 'pro' };
@@ -303,10 +303,10 @@ function rollSizes(printer: Printer): string[] {
 
 /** Fills the LBL42 home screen: one heading, where the labels are printed, and the templates for that sheet or roll. */
 export function setupLabelHome(app: FileApp) {
-  const scroll = app.home.querySelector<HTMLElement>('.home-scroll')!;
-  const gallery = el('section', { className: 'lbl-choose wrap', aria: { label: t('lbl.chooseTitle') } });
-  (scroll.querySelector('.tool-description') ?? scroll.querySelector('.open-strip'))?.after(gallery);
-  scroll.querySelector('.tool-description')?.remove();
+  // The start screen's New tab is the chooser (its blank card is the core's blank template, drawn first).
+  const gallery = el('div', { className: 'lbl-choose', aria: { label: t('lbl.chooseTitle') }, role: 'group' },
+    el('p', { className: 'muted lbl-empty' }, el('span', { className: 'spinner' })));
+  app.newPane!.replaceChildren(gallery);
   catalogue().then((cat) => buildGallery(app, cat, gallery))
     .catch((error) => gallery.replaceChildren(el('p', { className: 'lbl-empty', textContent: message(error) })));
   // Like the other apps' assistants, the label assistant exists once its screen has been shown.
@@ -368,7 +368,9 @@ function buildGallery(app: FileApp, cat: Catalogue, root: HTMLElement) {
     const mine = ++generation;
     target.set(prefs.target);
     shelves.forEach((b) => b.setAttribute('aria-current', String(b.dataset.shelf === prefs.shelf)));
-    const shown = cat.templates.filter((x) => prefs.shelf === 'all' || x.shelf === prefs.shelf);
+    // The blank label comes first, as on every start screen.
+    const shown = cat.templates.filter((x) => prefs.shelf === 'all' || x.shelf === prefs.shelf)
+      .sort((a, b) => Number(b.id === 'blank') - Number(a.id === 'blank'));
     note.textContent = '';
     if (prefs.target === 'sheet') {
       printerRow.replaceChildren();
@@ -401,7 +403,8 @@ function buildGallery(app: FileApp, cat: Catalogue, root: HTMLElement) {
     api<{ templates: { template: TemplateInfo; variants: Variant[] }[] }>('gallery', { lang: lang(), width, height, shape: 'rectangle', printer: printer.id })
       .then((found) => {
         if (mine !== generation) return;
-        const fits = found.templates.filter((x) => x.variants.length && shown.some((s) => s.id === x.template.id));
+        const fits = found.templates.filter((x) => x.variants.length && shown.some((s) => s.id === x.template.id))
+          .sort((a, b) => Number(b.template.id === 'blank') - Number(a.template.id === 'blank'));
         const misses = found.templates.filter((x) => !x.variants.length && shown.some((s) => s.id === x.template.id));
         cards.replaceChildren(...fits.map(({ template, variants }) => {
           const doc = variants[0].document;

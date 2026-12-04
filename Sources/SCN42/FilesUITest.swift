@@ -207,6 +207,8 @@ extension ScanWindowController {
             check(NSApp.sendAction(#selector(HistoryPanelController.removeSelected), to: historyA, from: nil), "native Remove from History action dispatches")
             check(History.shared.entries.count == oldCount - 1 && FileManager.default.fileExists(atPath: historyFile.path), "removing History leaves the saved scan file intact")
             check(historyB.table.numberOfRows == History.shared.entries.count, "removing History refreshes another open inspector")
+            try auditRecoveryAlerts(in: folder, page: { page(first.image, text: "Recovery") }, check: check)
+            try await auditQuitReview(in: folder, page: { page(first.image, text: "Quit review") }, check: check)
         } catch { check(false, "file UI fixture: \(error)") }
         print("SCN42 file UI regressions: \(count - failures)/\(count) passed")
         return failures == 0

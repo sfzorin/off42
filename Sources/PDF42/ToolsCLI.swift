@@ -62,12 +62,9 @@ enum ToolsCLI {
             do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch { fail("\(error)") }
             let base = URL(fileURLWithPath: a[0]).deletingPathExtension().lastPathComponent
             guard let data = PageOverlay.bakedData(pdf), let source = PDFDocument(data: data) else { fail("cannot prepare split pages") }
-            for (group, part) in zip(groups, PDFTools.split(source, groups: groups)) {
-                let url = dir.appendingPathComponent(PDFTools.partName(base, group))
-                guard let data = part.dataRepresentation() else { fail("cannot write split pages") }
-                write(AcroFormFixer.ensureFields(data), to: url.path)
-                print("\(url.lastPathComponent): \(part.pageCount) pages")
-            }
+            let outputs = groups.map { dir.appendingPathComponent(PDFTools.partName(base, $0)) }
+            do { try PDFTools.writeParts(source, groups: groups, to: outputs) } catch { fail(error.localizedDescription) }
+            for (url, group) in zip(outputs, groups) { print("\(url.lastPathComponent): \(group.count) pages") }
         case "--merge" where a.count >= 2:
             do {
                 let out = try PDFTools.mergeChecked(a.dropFirst().map { URL(fileURLWithPath: $0) })

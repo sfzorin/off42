@@ -29,6 +29,50 @@ fn page(text: &str) -> Page {
     }
 }
 #[test]
+fn displayed_words_keep_their_reading_direction_after_each_page_rotation() {
+    for (angle, direction, first, second) in [
+        (0, [1, 0], [30., 70., 60., 80.], [65., 70., 95., 80.]),
+        (90, [0, 1], [30., 40., 40., 70.], [30., 75., 40., 105.]),
+        (180, [-1, 0], [65., 70., 95., 80.], [30., 70., 60., 80.]),
+        (270, [0, -1], [30., 75., 40., 105.], [30., 40., 40., 70.]),
+    ] {
+        let (mut doc, _) = source(angle);
+        let capture = doc.capture_ocr(&[0]).unwrap();
+        let mut result = page("first");
+        result.words[0].rect = first;
+        result.words.push(Text {
+            text: "second".into(),
+            rect: second,
+        });
+        assert!(doc
+            .apply_ocr_oriented(&capture.source, vec![result.clone()], &[45])
+            .is_err());
+        doc.apply_ocr_oriented(&capture.source, vec![result], &[angle])
+            .unwrap();
+        let saved = Document::load_mem(&doc.save_snapshot().unwrap().0).unwrap();
+        let page = saved.get_pages()[&1];
+        assert_eq!(saved_text(&saved, page).unwrap(), "first second");
+        let form = saved_form(&saved, page)
+            .unwrap()
+            .get_plain_content()
+            .unwrap();
+        let content = lopdf::content::Content::decode(&form).unwrap();
+        let axes: Vec<_> = content
+            .operations
+            .iter()
+            .filter(|op| op.operator == "Tm")
+            .map(|op| {
+                [
+                    op.operands[0].as_i64().unwrap(),
+                    op.operands[1].as_i64().unwrap(),
+                ]
+            })
+            .collect();
+        assert_eq!(axes, [direction, direction]);
+    }
+}
+
+#[test]
 fn capture_and_apply_preserve_geometry_annotations_content_and_complete_history() {
     for rotation in [0, 90, 180, 270] {
         let (mut doc, _) = source(rotation);

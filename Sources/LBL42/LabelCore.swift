@@ -82,6 +82,13 @@ enum LabelCore {
 
     struct Variant: Decodable { let id: String; let arrangement: String; let level: Int; let `class`: String; let document: LabelModel }
     /// Layouts of a template that fit a catalogue sheet and pass every check, best first (empty: it does not fit).
+    /// Every template laid out for one roll label (`gallery`): the variants that fit, empty when it does not.
+    struct GalleryEntry: Decodable { let template: TemplateInfo; let variants: [Variant] }
+    static func gallery(lang: String, width: Double, height: Double, printer: String) throws -> [GalleryEntry] {
+        struct R: Decodable { let templates: [GalleryEntry] }
+        return try decode(R.self, "gallery", ["lang": lang, "width": width, "height": height, "shape": "rectangle", "printer": printer]).templates
+    }
+
     static func variants(_ id: String, lang: String, stock: String) throws -> [Variant] {
         struct R: Decodable { let variants: [Variant] }
         return try decode(R.self, "variants", ["id": id, "lang": lang, "stock": stock]).variants
@@ -159,6 +166,7 @@ struct Problem: Decodable, Equatable {
 
 struct Report: Decodable, Equatable {
     let labels: Int
+    let firstLabelByRow: [Int?]?
     let pages: Int
     let perPage: Int
     let skipped: Int
@@ -211,6 +219,8 @@ struct PrinterInfo: Decodable, Equatable {
     let dpi: Int
     let maxWidthMm: Double
     let defaultGapMm: Double
+    var language: String? = nil
+    var minWidthMm: Double? = nil
 }
 
 struct SymbolInfo: Decodable, Equatable {
