@@ -20,8 +20,16 @@ img42-core = { path = "../../crates/img42-core" }
 label42 = { path = "../../crates/label42" }
 marks42 = { path = "../../crates/marks42" }
 suite42-pdf-text = { path = "../../crates/suite42-pdf-text" }
-suite42-app = { path = "../../crates/suite42-app", features = ["slide-pdf"] }
+suite42-app = { path = "../../crates/suite42-app", features = ["slide-pdf", "image-pdf"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+png = "0.18"
+zune-jpeg = "0.5"
+image = { version = "0.25", default-features = false, features = ["bmp", "tiff"] }
+
+[build-dependencies]
+cc = "1"
 
 [dev-dependencies]
 zip = { version = "6", default-features = false, features = ["deflate"] }
