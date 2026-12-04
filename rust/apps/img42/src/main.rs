@@ -1460,6 +1460,25 @@ mod batch_option_tests {
 
 #[cfg(all(test, not(windows)))]
 mod linux_window {
+    /// IMG42's start window has no "New" tab: Open… is the primary button and the right side lists recent files.
+    #[test]
+    fn start_window_is_open_and_recent_only() {
+        use egui42::testing::egui_kittest::kittest::Queryable;
+        use suite42_app::App;
+        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/win42/fixtures/ocr-english.png");
+        assert_eq!(super::Img::default().start_layout(), suite42_app::start::StartLayout::OpenOnly);
+        let mut window = egui42::testing::harness_with_recent(Box::new(super::Img::default()), None, false, vec![sample.clone()]);
+        assert!(window.state().is_home());
+        assert!(window.query_all_by_label("New").next().is_none(), "no New tab");
+        assert!(window.query_all_by_label("Templates").next().is_none());
+        assert!(window.query_all_by_label("New document").next().is_none(), "no New button");
+        egui42::testing::check_start_window(&mut window, Some(&sample), "IMG42");
+        window.get_by_label_contains("ocr-english.png").click();
+        window.run_steps(3);
+        assert!(!window.state().is_home(), "a recent picture opens in the viewer");
+        assert!(window.state().app().has_image());
+    }
+
     #[test]
     fn linux_window_states() {
         let dir = std::env::temp_dir().join(format!("off42-ui-{}-{}", env!("CARGO_PKG_NAME"), std::process::id()));

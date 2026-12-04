@@ -21,3 +21,8 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 resvg = "=0.45.1"
 egui_kittest = { version = "0.37", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+# The crate's own start-window tests use the headless harness without the `kittest` feature.
+egui_kittest = { version = "0.37", features = ["eframe"] }
+tempfile = "3"

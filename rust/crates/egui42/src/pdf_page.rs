@@ -46,7 +46,7 @@ impl Preview {
         }
     }
 
-    #[cfg(feature = "kittest")]
+    #[cfg(any(test, feature = "kittest"))]
     pub(crate) fn ready(&self) -> Result<bool, &str> {
         if let Some(error) = &self.error {
             Err(error)

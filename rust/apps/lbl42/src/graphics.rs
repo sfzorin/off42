@@ -88,11 +88,11 @@ pub fn effective_stroke(e: &Element) -> Option<Stroke> {
     }
 }
 
-fn has_fill(e: &Element) -> bool {
+pub(crate) fn has_fill(e: &Element) -> bool {
     matches!(e.kind, Kind::Text(_) | Kind::Rect { .. } | Kind::Ellipse { .. } | Kind::Polygon { .. } | Kind::Star { .. } | Kind::Scallop { .. } | Kind::Tag { .. } | Kind::Path { .. })
 }
 
-fn has_outline(e: &Element) -> bool {
+pub(crate) fn has_outline(e: &Element) -> bool {
     matches!(e.kind, Kind::Line { .. } | Kind::Rect { .. } | Kind::Ellipse { .. } | Kind::Polygon { .. } | Kind::Star { .. } | Kind::Scallop { .. } | Kind::Tag { .. } | Kind::Path { .. } | Kind::Icon { .. })
 }
 
@@ -110,7 +110,7 @@ fn brush_colors(b: &Brush) -> (String, String) {
 
 impl Lbl {
     fn selected(&self) -> Result<&Element, String> {
-        let doc = self.doc.as_ref().ok_or("Choose a label in the gallery first.")?;
+        let doc = self.doc.as_ref().ok_or("Create or open a label first.")?;
         self.element.and_then(|i| doc.elements.get(i)).ok_or_else(|| "Select an element on the label first.".into())
     }
 
@@ -374,7 +374,7 @@ impl Lbl {
                 })
             }
             GROUP => {
-                let doc = self.doc.as_ref().ok_or("Choose a label in the gallery first.")?;
+                let doc = self.doc.as_ref().ok_or("Create or open a label first.")?;
                 let name = field(0)?;
                 let other = doc.elements.iter().find(|x| crate::kind_title(x) == name).map(|x| x.id.clone()).ok_or("Choose an element from the list.")?;
                 self.also.push(other);

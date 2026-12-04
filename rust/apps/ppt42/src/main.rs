@@ -790,6 +790,45 @@ impl suite42_app::App for Ppt {
         *self = Self::new(Presentation::new());
         Ok(())
     }
+    /// The start window's templates are the deck themes of the core (the six built-in themes).
+    fn templates(&self) -> Vec<suite42_app::start::TemplateCard> {
+        ppt42_core::theme::BUILT_IN
+            .iter()
+            .map(|(name, _, major, minor)| suite42_app::start::TemplateCard {
+                id: (*name).into(),
+                title: (*name).into(),
+                description: if major == minor { (*major).into() } else { format!("{major} · {minor}") },
+            })
+            .collect()
+    }
+    /// A 16:9 thumbnail in the theme's colours: background, title and subtitle lines, the first accents.
+    fn template_preview(&self, id: &str) -> Option<suite42_app::start::TemplatePreview> {
+        let theme = ppt42_core::theme::Theme::built_in(id)?;
+        let (w, h) = (160usize, 90usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        let mut fill = |x0: usize, y0: usize, rw: usize, rh: usize, c: [u8; 3]| {
+            for y in y0..(y0 + rh).min(h) {
+                for x in x0..(x0 + rw).min(w) {
+                    rgba[(y * w + x) * 4..][..4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+            }
+        };
+        fill(0, 0, w, h, theme.background());
+        fill(16, 26, 100, 10, theme.text());
+        fill(16, 44, 64, 6, theme.colors[2]);
+        for i in 0..4 {
+            fill(16 + i * 28, 66, 22, 8, theme.accent(i));
+        }
+        Some(suite42_app::start::TemplatePreview { width: w as u32, height: h as u32, rgba: rgba.into() })
+    }
+    /// A new deck with the theme already applied: no Undo step and nothing to save yet.
+    fn new_from_template(&mut self, id: &str) -> Result<(), String> {
+        let theme = ppt42_core::theme::Theme::built_in(id).ok_or("Choose a theme")?;
+        let mut deck = Presentation::new();
+        deck.set_theme(Some(theme))?;
+        *self = Self::new(deck.snapshot_copy());
+        Ok(())
+    }
     fn supports_technical_elements(&self) -> bool {
         true
     }
@@ -3533,6 +3572,25 @@ mod chart_ui_tests {
             assert_eq!(found.type_label(), "Pie");
             assert_eq!(found.series[0].values, chart.series[0].values);
         }
+    }
+    #[test]
+    fn start_window_templates_are_the_core_themes() {
+        use suite42_app::App as _;
+        let mut app = Ppt::new(Presentation::new());
+        let cards = app.templates();
+        assert_eq!(cards.iter().map(|c| c.title.clone()).collect::<Vec<_>>(), ppt42_core::theme::Theme::names());
+        let preview = app.template_preview("Midnight").unwrap();
+        assert_eq!((preview.width, preview.height, preview.rgba.len()), (160, 90, 160 * 90 * 4));
+        let midnight = ppt42_core::theme::Theme::built_in("Midnight").unwrap();
+        assert_eq!(&preview.rgba[..3], &midnight.background(), "the thumbnail uses the theme's background");
+        app.deck.edit("Old".into(), String::new()).unwrap();
+        app.new_from_template("Forest").unwrap();
+        assert_eq!(app.deck.theme().map(|t| t.name.as_str()), Some("Forest"));
+        assert_eq!(app.deck.slides().len(), 1);
+        assert!(!app.deck.slides()[0].title.contains("Old"), "a new deck replaces the old one");
+        assert!(!app.can_undo() && !app.dirty(), "a fresh deck has no Undo step and nothing to save");
+        assert!(app.new_from_template("Nope").is_err());
+        assert_eq!(app.deck.theme().map(|t| t.name.as_str()), Some("Forest"));
     }
     #[test]
     fn theme_dialog_applies_background_and_text_with_undo() {

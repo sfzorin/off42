@@ -1,7 +1,7 @@
-//! Drawing primitives for LBL42's window. The whole working surface (gallery, sheet, label, panels) is one portable
-//! `CanvasScene`, so the Win32 and egui hosts show the same thing; every clickable part is also a `Region`, which is
-//! how pointer events find what was clicked.
-use label42::design::{Mode, Target};
+//! Drawing primitives for LBL42's window. The working surface under the host's tool strip (canvas, data table and
+//! inspector) is one portable `CanvasScene`, so the Win32 and egui hosts show the same thing; every clickable part
+//! is also a `Region`, which is how pointer events find what was clicked.
+use label42::design::{Align, Mode, Target};
 use suite42_app::{Point, SceneFont, SceneItem, TextAlign};
 
 pub type Rgb = [u8; 3];
@@ -22,22 +22,32 @@ pub const ACCENT_SOFT: Rgb = [0xfc, 0xdf, 0xd8];
 pub const ACCENT_INK: Rgb = [0x7a, 0x22, 0x0c];
 pub const ERROR: Rgb = [0xb3, 0x26, 0x1e];
 pub const ERROR_SOFT: Rgb = [0xfb, 0xe4, 0xe2];
-pub const PRO: Rgb = [0x23, 0x2b, 0x38];
-pub const PRO_SOFT: Rgb = [0xe6, 0xe9, 0xee];
 pub const DESK: Rgb = [0xee, 0xf0, 0xf3];
 pub const SELECT: Rgb = [0x1a, 0x73, 0xe8];
+
+/// What the canvas shows: one label large for editing, or the whole sheet (or roll) as it prints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Label,
+    Sheet,
+}
 
 /// What a click on a region does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Hit {
-    Template(&'static str),
-    OpenFile,
-    Search,
-    Stock(String),
     Command(u16),
+    View(View),
     Mode(Mode),
     Target(Target),
+    /// The row number in the data table: selects the row (the label shows it).
     Row(usize),
+    /// A table cell: `None` is the column header (rename), `Some(row)` a value.
+    Cell(Option<usize>, usize),
+    TableScroll(i32),
+    DeleteRow(usize),
+    /// Places already used on a started sheet, one more or one fewer.
+    Skip(i32),
     Chip(String),
     Place(usize),
     Page(i32),
@@ -49,6 +59,9 @@ pub enum Hit {
     Calibrate(f64, f64),
     Nudge(f64, f64),
     Grow(f64),
+    Bold,
+    Align(Align),
+    Colour(&'static str),
     Problem(usize),
 }
 
@@ -64,7 +77,6 @@ pub struct Region {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Style {
     Normal,
-    Primary,
     Selected,
     Quiet,
 }
@@ -172,15 +184,19 @@ impl Canvas {
     }
 
     pub fn button(&mut self, r: R, label: &str, hit: Hit, style: Style) {
+        self.button_as(r, label, label, hit, style);
+    }
+
+    /// A button that shows `shown` (a symbol) and is named `name` for pointer hints and accessibility.
+    pub fn button_as(&mut self, r: R, shown: &str, name: &str, hit: Hit, style: Style) {
         let (fill, stroke, ink) = match style {
             Style::Normal => (SURFACE, [0xc7, 0xcc, 0xd4], TEXT),
-            Style::Primary => (ACCENT, ACCENT, SURFACE),
             Style::Selected => (ACCENT_SOFT, ACCENT, ACCENT_INK),
             Style::Quiet => (BG, BG, ACCENT_INK),
         };
         self.rect(r, fill, stroke);
-        self.label([r[0] + 4.0, r[1], r[2] - 8.0, r[3]], label, 12.0, style != Style::Quiet, ink, TextAlign::Center);
-        self.hit(r, hit, label);
+        self.label([r[0] + 4.0, r[1], r[2] - 8.0, r[3]], shown, 12.0, style != Style::Quiet, ink, TextAlign::Center);
+        self.hit(r, hit, name);
     }
 
     /// The region under `p`, topmost (last drawn) first.
