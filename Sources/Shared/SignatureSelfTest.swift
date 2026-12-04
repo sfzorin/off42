@@ -233,9 +233,12 @@ public enum SignatureSelfTest {
         } else { check(false, "two insertions of one signature render") }
 
         // Names in scripts the pen alphabet cannot write.
-        for name in ["Emma Clarke", "Анна Соколова", "Nguyễn Thu Hà", "Elif Yıldız", "Agnieszka Wójcik", "Kovács Eszter", "Łukasz Żak"] {
+        for name in ["Emma Clarke", "Анна Соколова", "Nguyễn Thu Hà", "Elif Yıldız", "Agnieszka Wójcik", "Kovács Eszter", "Łukasz Żak", "Lena Groß"] {
             check(SignatureGenerator.script(of: name) == .writable && SignatureGenerator.writableName(name) == name, "\(name) is written as typed")
         }
+        check(PenAlphabet.lower("ß") != nil && !PenAlphabet.capital("ß").isEmpty &&
+              hasInk(SignatureGenerator.render("Lena Groß", design: shortDesign, impression: 1, ink: .black)),
+              "a surname with sharp S has a drawable letter and renders")
         check(SignatureGenerator.writableName("林佳穎") == "Lin Jiaying" && SignatureGenerator.writableName("王伟") == "Wang Wei",
               "Chinese names are written in pinyin, surname first and the given name as one word")
         check(SignatureGenerator.personalSeals(for: "林佳穎").first?.values["chars"] == "林佳穎印"

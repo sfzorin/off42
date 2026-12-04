@@ -6,7 +6,7 @@ import { attempt, setupDialog } from './ui';
 type Command = { label: string; run: () => unknown };
 
 /** Use the same enabled commands, localized paths and handlers as the active editor's menus. */
-export function searchCommands(commands: () => Command[]) {
+export function searchCommands(commands: () => Command[], returnFocus: HTMLElement) {
   const title = t('bar.findCommand');
   const input = el('input', { type: 'search', autofocus: true, aria: { label: title }, placeholder: title });
   const close = el('button', { type: 'button', className: 'icon-button', aria: { label: t('files.close') } }, icon('close'));
@@ -15,6 +15,10 @@ export function searchCommands(commands: () => Command[]) {
   const dialog = el('dialog', { className: 'dialog command-search', aria: { label: title } },
     el('div', { className: 'command-query' }, icon('search'), input, close), results, empty);
   const listed = commands();
+  const dismiss = () => {
+    dialog.close();
+    if (returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
+  };
   const filter = () => {
     const words = input.value.trim().toLocaleLowerCase().split(/\s+/);
     const matches = listed.filter(({ label }) => words.every(word => label.toLocaleLowerCase().includes(word)));
@@ -31,10 +35,14 @@ export function searchCommands(commands: () => Command[]) {
     results.scrollTop = 0;
   };
   input.oninput = filter;
-  close.onclick = () => dialog.close();
+  close.onclick = dismiss;
+  dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
   dialog.addEventListener('keydown', event => {
     if (event.isComposing) return;
-    if (event.target === input && event.key === 'Enter') {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dismiss();
+    } else if (event.target === input && event.key === 'Enter') {
       event.preventDefault();
       results.querySelector('button')?.click();
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

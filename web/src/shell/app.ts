@@ -463,7 +463,8 @@ export async function openEditor(app: FileApp, file: OpenFile) {
     title: `${t('bar.findCommand')} (${MAC ? '⇧⌘K' : 'Alt+Q'})`,
     aria: { label: t('bar.findCommand'), keyshortcuts: MAC ? 'Meta+Shift+K' : 'Alt+Q' } }, icon('search'));
   const availableCommands = () => app.editor === state && current === app.id ? menuActions(specs()) : [];
-  commandSearch.onclick = () => searchCommands(availableCommands);
+  commandSearch.onclick = event => searchCommands(availableCommands,
+    event.detail === 0 && document.activeElement instanceof HTMLElement ? document.activeElement : commandSearch);
   const titleRow = el('div', { className: 'title-row' }, nameInput,
     el('span', { className: 'format-badge', textContent: `.${kind}`, dir: 'ltr' }));
   const privacy = el('span', { className: 'privacy-state' }, icon('lock'), el('span', { textContent: t('editor.onDevice') }));

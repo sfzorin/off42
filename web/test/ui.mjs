@@ -281,7 +281,7 @@ try {
       await query.fill('no-such-command');
       await tab.getByText('No matches', { exact: true }).waitFor();
       await query.press('Escape');
-      assert.equal(await trigger.evaluate(button => document.activeElement === button), true);
+      await tab.waitForFunction(() => document.activeElement?.matches('#documents .find-command'));
       const keys = await trigger.getAttribute('aria-keyshortcuts');
       await tab.keyboard.press(keys);
       await query.fill('rename');
