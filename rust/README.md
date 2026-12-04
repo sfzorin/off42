@@ -439,6 +439,9 @@ window directly. LBL42 uses the editor frame: Undo/Redo, Label | Sheet, insert t
 with the sheet or printer name before it. PPT42 speaker notes stay
 in **Edit Speaker Notes…** rather than a panel under the slide, and XLS42 has no selection-sum indicator.
 
+LBL42 on Windows and Linux keeps the New tab's choices between launches, lays the label-printer gallery out in the
+background, offers the Mac's Shape drop-down on the tool strip and is translated into all 20 interface languages.
+
 Start window and LBL42 editor frame, 2026-12-04 (development branch, not published): the start-window geometry
 (`win42::start_layout`), the egui start window and LBL42 chooser (kittest) and the app models pass `cargo test`;
 win42 and the seven apps compile for `x86_64-pc-windows-gnu`. The Win32 start window, its drawing, DPI and dark

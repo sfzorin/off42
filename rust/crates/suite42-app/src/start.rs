@@ -97,6 +97,12 @@ pub mod words {
     pub const LANGUAGE: &str = "Language";
     pub const RESTART: &str = "Applies after restart";
     pub const TEMPLATES: &str = "Templates";
+    pub const VERSION: &str = "Version %@";
+}
+
+/// The line under the language at the bottom of the left column, as on the Mac: "Version 0.1.0".
+pub fn version_line(translate: impl Fn(&str) -> String) -> String {
+    translate(words::VERSION).replace("%@", env!("CARGO_PKG_VERSION"))
 }
 
 /// The app's name on the start window: the product name, as on the Mac.

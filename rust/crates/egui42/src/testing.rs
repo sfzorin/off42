@@ -356,6 +356,8 @@ pub fn check_start_window(h: &mut Harness<'static, Host>, sample: Option<&Path>,
         let text = crate::ui::tr_pub(text);
         assert!(side.iter().any(|t| t.contains(&text)), "{state}: the left column shows {text:?}: {side:?}");
     }
+    let version = start::version_line(crate::ui::tr_pub);
+    assert!(side.iter().any(|t| t == &version), "{state}: the left column ends with {version:?}: {side:?}");
     let new_title = crate::ui::tr_pub(start::new_title(name));
     assert_eq!(side.iter().any(|t| t.contains(&new_title)), layout == StartLayout::Create, "{state}: primary {new_title:?} only for apps that create documents: {side:?}");
     let folder = crate::ui::tr_pub(start::words::OPEN_FOLDER);

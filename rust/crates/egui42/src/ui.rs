@@ -841,6 +841,25 @@ impl Host {
         response.on_hover_text(label)
     }
 
+    /// The entries of an app's toolbar menu (`App::toolbar_menu`); returns the chosen command.
+    fn toolbar_menu_items(&self, ui: &mut Ui, menu: &[Option<(u16, &'static str)>]) -> Option<u16> {
+        let mut picked = None;
+        for entry in menu {
+            match entry {
+                None => {
+                    ui.separator();
+                }
+                Some((id, title)) => {
+                    if self.menu_item(ui, None, &tr(title), None, self.command_enabled(*id), false).clicked() {
+                        picked = Some(*id);
+                        ui.close();
+                    }
+                }
+            }
+        }
+        picked
+    }
+
     fn menu_item(&self, ui: &mut Ui, icon: Option<Icon>, title: &str, shortcut: Option<&str>, enabled: bool, checked: bool) -> Response {
         let image = if checked {
             self.icons.image(Icon::Check, 16.0)
@@ -961,6 +980,9 @@ impl Host {
             self.files = Some(FileDialog::new(Purpose::Folder, tr(start::words::OPEN_FOLDER), self.start_dir().as_deref(), String::new(), Vec::new()));
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            // The version under the language, as on the Mac.
+            ui.label(RichText::new(start::version_line(tr)).size(11.0).color(p.muted));
+            ui.add_space(4.0);
             let current = localization::current();
             let label = tr(start::words::LANGUAGE);
             let button = egui::Button::new((self.icons.image(Icon::Globe, 18.0).tint(p.icon), RichText::new(current.name).size(13.5).color(p.text)))
@@ -1137,12 +1159,20 @@ impl Host {
 
     fn template_cards(&mut self, ui: &mut Ui, p: &Palette) {
         self.template_filters(ui, p);
+        let pending = self.app.templates_pending();
         if self.templates.is_none() {
             self.templates = Some(self.app.templates());
         }
         let templates = self.templates.clone().unwrap_or_default();
-        let note = self.app.template_note().filter(|n| !n.trim().is_empty());
         let ctx = ui.ctx().clone();
+        // The app is still working the cards out (LBL42's roll gallery): show what there is and ask again shortly.
+        let note = if pending {
+            self.templates = None;
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            Some(tr("Preparing preview…"))
+        } else {
+            self.app.template_note().filter(|n| !n.trim().is_empty())
+        };
         let previews: Vec<Option<egui::TextureHandle>> = templates.iter().map(|t| self.template_preview(&ctx, &t.id)).collect();
         let mut chosen: Option<Option<String>> = None;
         let start = ui.cursor().min;
@@ -1782,8 +1812,18 @@ impl Host {
                     }
                     let enabled = self.command_enabled(id);
                     let checked = self.app.command_state(id).checked;
-                    if self.icon_button(ui, icon, &title, enabled, checked, p).clicked() {
-                        self.command(ctx, id);
+                    let response = self.icon_button(ui, icon, &title, enabled, checked, p);
+                    match self.app.toolbar_menu(id).filter(|_| enabled) {
+                        // A command with a menu (LBL42's Shape) opens it under the button.
+                        Some(menu) => {
+                            let mut picked = None;
+                            egui::Popup::menu(&response).show(|ui| picked = self.toolbar_menu_items(ui, &menu));
+                            if let Some(command) = picked {
+                                self.command(ctx, command);
+                            }
+                        }
+                        None if response.clicked() => self.command(ctx, id),
+                        None => {}
                     }
                 }
                 if !overflow.is_empty() || primary.is_some() || caption.is_some() {
@@ -1813,14 +1853,29 @@ impl Host {
                         if overflow.is_empty() {
                             return;
                         }
+                        let mut picked = None;
                         let more = egui::containers::menu::MenuButton::from_button(egui::Button::image(self.icons.image(Icon::More, 18.0).tint(p.icon))).ui(ui, |ui| {
                             for (id, title, icon) in &overflow {
-                                if self.menu_item(ui, Some(*icon), title, None, self.command_enabled(*id), self.app.command_state(*id).checked).clicked() {
-                                    self.command(ctx, *id);
-                                    ui.close();
+                                match self.app.toolbar_menu(*id).filter(|_| self.command_enabled(*id)) {
+                                    Some(menu) => {
+                                        ui.menu_button(title, |ui| {
+                                            if let Some(command) = self.toolbar_menu_items(ui, &menu) {
+                                                picked = Some(command);
+                                            }
+                                        });
+                                    }
+                                    None => {
+                                        if self.menu_item(ui, Some(*icon), title, None, self.command_enabled(*id), self.app.command_state(*id).checked).clicked() {
+                                            picked = Some(*id);
+                                            ui.close();
+                                        }
+                                    }
                                 }
                             }
                         });
+                        if let Some(command) = picked {
+                            self.command(ctx, command);
+                        }
                         more.0.widget_info(|| WidgetInfo::labeled(Role::Button, true, "More tools"));
                         more.0.on_hover_text(tr("More"));
                     });

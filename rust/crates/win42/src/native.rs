@@ -2683,6 +2683,43 @@ unsafe fn find_replace(hwnd: HWND, replace: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Appends an app's toolbar menu (`App::toolbar_menu`) to `menu`, with each command's enabled state.
+unsafe fn append_toolbar_menu(menu: HMENU, entries: &[Option<(u16, &'static str)>]) {
+    for entry in entries {
+        match entry {
+            None => {
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            }
+            Some((id, title)) => {
+                let state = STATE.with(|s| s.borrow().as_ref().unwrap().app.command_state(*id));
+                let state = effective_command_state(*id, state);
+                let flags = MF_STRING | if state.enabled { MF_ENABLED } else { MF_GRAYED };
+                AppendMenuW(menu, flags, *id as usize, wide(&crate::localization::menu(title)).as_ptr());
+            }
+        }
+    }
+}
+
+/// Opens the menu of a toolbar `button` whose command has one; `false` when it is an ordinary command.
+unsafe fn toolbar_menu(hwnd: HWND, id: u16, button: HWND) -> bool {
+    let entries = STATE.with(|s| {
+        let s = s.borrow();
+        let s = s.as_ref()?;
+        s.toolbar.iter().any(|&(i, b)| i == id && b == button).then(|| s.app.toolbar_menu(id)).flatten()
+    });
+    let Some(entries) = entries else { return false };
+    let menu = CreatePopupMenu();
+    append_toolbar_menu(menu, &entries);
+    let mut r: RECT = zeroed();
+    GetWindowRect(button, &mut r);
+    let selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom, 0, hwnd, null());
+    DestroyMenu(menu);
+    if selected != 0 {
+        command(hwnd, selected as u16, 0);
+    }
+    true
+}
+
 unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
     trace_command("received", id, notify);
     if REFRESHING.with(|refreshing| refreshing.get()) {
@@ -2764,6 +2801,14 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
         if !items.is_empty() {
             let menu = CreatePopupMenu();
             for (id, title, state) in items {
+                // A command with a toolbar menu becomes a submenu of "More…".
+                let submenu = STATE.with(|s| s.borrow().as_ref().unwrap().app.toolbar_menu(id));
+                if let Some(entries) = submenu.filter(|_| state.enabled) {
+                    let popup = CreatePopupMenu();
+                    append_toolbar_menu(popup, &entries);
+                    AppendMenuW(menu, MF_POPUP, popup as usize, wide(&crate::localization::menu(title)).as_ptr());
+                    continue;
+                }
                 let state=effective_command_state(id,state);
                 let flags = MF_STRING
                     | if state.enabled { MF_ENABLED } else { MF_GRAYED }
@@ -3784,6 +3829,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         return 0;
                     }
                 }
+            }
+            // A toolbar button whose command has a menu (LBL42's Shape) opens that menu under the button.
+            if l != 0 && toolbar_menu(h, id as u16, l as HWND) {
+                flush_deferred_commands();
+                return 0;
             }
             command(h, (w & 0xffff) as u16, (w >> 16) as u16);
             flush_deferred_commands();

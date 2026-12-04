@@ -19,6 +19,16 @@ pub const BACKWARD: u16 = 59;
 pub const BACK: u16 = 60;
 pub const GROUP: u16 = 61;
 pub const UNGROUP: u16 = 62;
+/// One command per shape, for the toolbar's Shape menu (as on the Mac).
+pub const ADD_LINE: u16 = 63;
+pub const ADD_ELLIPSE: u16 = 64;
+pub const ADD_POLYGON: u16 = 65;
+pub const ADD_STAR: u16 = 66;
+pub const ADD_SEAL: u16 = 67;
+pub const ADD_WAVY: u16 = 68;
+pub const ADD_TAG: u16 = 69;
+/// The shape commands in `SHAPES` order.
+pub const SHAPE_COMMANDS: [u16; 6] = [ADD_ELLIPSE, ADD_POLYGON, ADD_STAR, ADD_SEAL, ADD_WAVY, ADD_TAG];
 
 pub const SHAPES: [&str; 6] = ["Ellipse", "Polygon", "Star", "Seal", "Wavy shape", "Tag"];
 const FILLS: [&str; 5] = ["None", "Solid", "Gradient", "Radial gradient", "Pattern"];
@@ -385,7 +395,14 @@ impl Lbl {
     }
 
     pub fn graphics_action(&mut self, id: u16) -> Result<(), String> {
+        if let Some(i) = SHAPE_COMMANDS.iter().position(|c| *c == id) {
+            return self.add_shape(SHAPES[i]);
+        }
         match id {
+            ADD_LINE => {
+                let w = self.doc.as_ref().map(|d| d.label.width * 0.8).ok_or("Choose a label first.")?;
+                self.add_element(tr("Line"), Kind::Line { stroke: 0.4 }, (w, 0.0))
+            }
             FRONT | FORWARD | BACKWARD | BACK => {
                 let order = match id {
                     FRONT => Order::Front,

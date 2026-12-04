@@ -98,6 +98,7 @@ fn start_window_chooser_shelves_target_printer_and_label_size() {
     let size = app.template_filters().into_iter().find(|f| f.id == "size").unwrap();
     assert_eq!(size.options, ["62 × 29 mm", "62 × 100 mm"]);
     app.set_template_filter("size", 1);
+    app.finish_roll_gallery();
     let cards = app.templates();
     assert!(!cards.is_empty(), "some templates fit 62 × 100 mm");
     assert!(cards.iter().all(|c| c.detail == "Label printer · 62 × 100 mm"));
@@ -600,6 +601,66 @@ mod linux_window {
         assert!(h.state().app().dirty());
         egui42::testing::shot(&mut h, "lbl42-10-roll");
     }
+
+    /// The tool strip's Shape button opens the Mac's Shape menu as a drop-down; an entry adds that shape.
+    #[test]
+    fn toolbar_shape_button_opens_the_shape_menu() {
+        let mut h = egui42::testing::harness(Box::new(Lbl::default()), None, false);
+        // The primary New Label action (the blank card has the same name).
+        h.query_all_by_label(&egui42::testing::tr(suite42_app::start::new_title("LBL42"))).next().unwrap().click();
+        h.run_steps(4);
+        assert!(!h.state().is_home());
+        assert!(!h.state().app().can_undo(), "a fresh blank label");
+        let bar = h.get_by_label("Toolbar").rect();
+        let shape = egui42::testing::tr("Add Shape…");
+        h.query_all_by_label(&shape).find(|n| bar.contains_rect(n.rect())).expect("Shape on the tool strip").click();
+        h.run_steps(3);
+        for entry in ["Frame", "Line", "Ellipse", "Polygon", "Star", "Seal", "Wavy shape", "Tag", "Mark…"] {
+            assert!(h.query_all_by_label(&egui42::testing::tr(entry)).next().is_some(), "the menu lists {entry}");
+        }
+        h.get_by_label(&egui42::testing::tr("Star")).click();
+        h.run_steps(4);
+        assert!(h.state().app().can_undo() && h.state().app().dirty(), "a menu entry ran its command and added the star");
+        assert!(h.query_all_by_label(&egui42::testing::tr("Seal")).next().is_none(), "the menu closed");
+    }
+}
+
+/// The Shape menu is the Mac's: Frame, Line | Ellipse, Polygon, Star, Seal, Wavy shape, Tag | Mark…; each entry adds
+/// its shape in one undo step, and every title is translated.
+#[test]
+fn shape_menu_matches_the_mac_and_adds_each_shape() {
+    use crate::graphics::*;
+    let mut app = Lbl::default();
+    app.load_template("blank").unwrap();
+    let menu = app.toolbar_menu(ADD_SHAPE).expect("Shape has a menu");
+    let titles: Vec<&str> = menu.iter().map(|e| e.map_or("|", |e| e.1)).collect();
+    assert_eq!(titles, ["Frame", "Line", "|", "Ellipse", "Polygon", "Star", "Seal", "Wavy shape", "Tag", "|", "Mark…"]);
+    assert!(app.toolbar_menu(ADD_TEXT).is_none(), "other buttons run their command");
+    for (id, title) in menu.iter().flatten().filter(|e| e.0 != ADD_MARK) {
+        let doc = step(&mut app, title, |a| a.action(*id).unwrap());
+        let e = doc.elements.last().unwrap();
+        let fits = match *title {
+            "Frame" => matches!(e.kind, Kind::Rect { .. }),
+            "Line" => matches!(e.kind, Kind::Line { .. }) && e.height == 0.0 && e.width > 0.0,
+            "Ellipse" => matches!(e.kind, Kind::Ellipse { .. }),
+            "Polygon" => matches!(e.kind, Kind::Polygon { .. }),
+            "Star" => matches!(e.kind, Kind::Star { points: 5, .. }),
+            "Seal" => matches!(e.kind, Kind::Star { points: 24, .. }),
+            "Wavy shape" => matches!(e.kind, Kind::Scallop { .. }),
+            _ => matches!(e.kind, Kind::Tag { .. }),
+        };
+        assert!(fits, "{title} added {:?}", e.kind);
+        assert!(doc.validate().is_ok(), "{title}");
+    }
+    assert!(app.input_request(ADD_MARK).is_some(), "Mark… opens the mark picker");
+    for language in suite42_app::localization::LANGUAGES.iter().filter(|l| l.code != "en") {
+        for (_, title) in menu.iter().flatten() {
+            let shown = suite42_app::localization::translate_in(*language, title);
+            assert!(!shown.is_empty(), "{}: {title}", language.code);
+        }
+        let changed = menu.iter().flatten().filter(|e| suite42_app::localization::translate_in(*language, e.1) != e.1).count();
+        assert!(changed >= 6, "{}: the Shape menu is translated ({changed} of 9 differ from English)", language.code);
+    }
 }
 
 /// Runs one editing command and checks that it changed the label, that Undo restores the label exactly and that
@@ -755,4 +816,63 @@ fn graphics_editor_shapes_icons_fill_outline_type_order_groups_and_palettes() {
     assert!(["oswald", "rubik"].contains(&t.font.as_str()));
     doc.validate().unwrap();
     assert!(app.report().unwrap().is_ok());
+}
+
+/// The roll gallery is worked out off the UI thread: right after a choice the host gets no cards and
+/// `templates_pending`, the finished list follows, and a job for an older choice never replaces a newer one.
+#[test]
+fn roll_gallery_is_computed_in_the_background_for_the_latest_choice() {
+    let mut app = Lbl::default();
+    app.set_template_filter("target", 1);
+    let brother = label42::printers::printers().iter().position(|p| p.id == "brother-ql800-300").unwrap();
+    app.set_template_filter("printer", brother);
+    assert!(app.templates_pending(), "the roll gallery starts in the background");
+    assert!(app.templates().is_empty() && app.template_note().is_none(), "nothing half-done is shown");
+    // Change the size before the first job ends: only the newest choice's cards arrive.
+    app.set_template_filter("size", 1);
+    let started = std::time::Instant::now();
+    assert!(app.templates_pending());
+    let asked = started.elapsed();
+    app.finish_roll_gallery();
+    let finished = started.elapsed();
+    assert!(asked * 3 < finished, "asking ({asked:?}) returns long before the gallery is laid out ({finished:?})");
+    let cards = app.templates();
+    assert!(!cards.is_empty());
+    assert!(cards.iter().all(|c| c.detail == "Label printer · 62 × 100 mm"), "{:?}", cards.iter().map(|c| &c.detail).collect::<Vec<_>>());
+    app.set_template_filter("size", 0);
+    app.finish_roll_gallery();
+    assert!(app.templates().iter().all(|c| c.detail == "Label printer · 62 × 29 mm"));
+    // A card opens even when asked before its gallery is ready (laid out on demand).
+    let id = app.templates()[0].id.clone();
+    app.set_template_filter("size", 1);
+    app.new_from_template(&id).unwrap();
+    assert_eq!((app.document().unwrap().label.width, app.document().unwrap().label.height), (62.0, 100.0));
+}
+
+/// The New tab's choices are kept between launches, as the Mac keeps LBL42.home.target/shelf/printer/size.
+#[test]
+fn start_window_choices_are_kept_between_launches() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("LBL42").join("home.json");
+    let mut app = Lbl::default();
+    app.remember_start(Some(path.clone()));
+    assert_eq!(app.template_filters().iter().map(|f| f.selected).collect::<Vec<_>>(), [0, 0], "defaults on the first launch");
+    let zebra = label42::printers::printers().iter().position(|p| p.id == "zebra-zd421-203").unwrap();
+    app.set_template_filter("shelf", 2);
+    app.set_template_filter("target", 1);
+    app.set_template_filter("printer", zebra);
+    app.set_template_filter("size", 2);
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["target"], "roll");
+    assert_eq!(saved["shelf"], "pro");
+    assert_eq!(saved["printer"], "zebra-zd421-203");
+    let chosen = app.template_filters();
+    let mut next = Lbl::default();
+    next.remember_start(Some(path.clone()));
+    assert_eq!(next.template_filters(), chosen, "the next launch shows the same choices");
+    // A damaged file starts from the defaults.
+    std::fs::write(&path, "not json").unwrap();
+    let mut damaged = Lbl::default();
+    damaged.remember_start(Some(path));
+    assert_eq!(damaged.template_filters().iter().map(|f| f.selected).collect::<Vec<_>>(), [0, 0]);
 }

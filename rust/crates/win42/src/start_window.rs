@@ -16,7 +16,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{SetScrollInfo, DRAWITEMSTRUCT, ODS_FOCUS, ODS_SELECTED},
+        Controls::{SetScrollInfo, BST_CHECKED, NMHDR, CDDS_PREPAINT, CDIS_FOCUS, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NMCUSTOMDRAW, NM_CUSTOMDRAW, ODS_FOCUS, ODS_SELECTED},
         HiDpi::{GetDpiForSystem, GetDpiForWindow},
         Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_CONTROL},
         WindowsAndMessaging::*,
@@ -36,6 +36,8 @@ pub(crate) enum Outcome {
 const FIRST_ID: usize = 1000;
 const SEARCH_ID: usize = 999;
 const EM_SETCUEBANNER: u32 = 0x1501;
+/// Polls an app that works its cards out in the background (`App::templates_pending`).
+const PENDING_TIMER: usize = 7;
 
 struct Preview {
     width: i32,
@@ -198,11 +200,22 @@ pub(crate) unsafe fn show() -> Outcome {
 /// Asks the app for its filters, cards, note and the matching recent rows.
 unsafe fn reload() {
     let Some((tab, recent, query)) = with(|s| (s.tab, s.recent.clone(), s.query.clone())) else { return };
-    let (filters, cards, note) = if tab == StartTab::New {
-        with_app(|a| (a.template_filters(), a.templates(), a.template_note()))
+    let (filters, cards, note, pending) = if tab == StartTab::New {
+        with_app(|a| {
+            let pending = a.templates_pending();
+            let note = if pending { Some(tr("Preparing preview…")) } else { a.template_note() };
+            (a.template_filters(), a.templates(), note, pending)
+        })
     } else {
-        (Vec::new(), Vec::new(), None)
+        (Vec::new(), Vec::new(), None, false)
     };
+    if let Some(hwnd) = with(|s| s.hwnd) {
+        if pending {
+            SetTimer(hwnd, PENDING_TIMER, 120, None);
+        } else {
+            KillTimer(hwnd, PENDING_TIMER);
+        }
+    }
     let rows = if tab == StartTab::Recent { start::recent_rows(&recent, &query) } else { Vec::new() };
     with(|s| {
         s.filters = filters;
@@ -254,6 +267,15 @@ fn label(s: &Start, item: &Item) -> String {
     }
 }
 
+/// For tabs and segments, whether this one is the selected one (`None`: not a choice).
+fn selected(s: &Start, item: &Item) -> Option<bool> {
+    match item {
+        Item::Tab(tab) => Some(*tab == s.tab),
+        Item::Segment { filter, option } => Some(s.filters.get(*filter).is_some_and(|f| f.selected == *option)),
+        _ => None,
+    }
+}
+
 /// Recreates the controls after the content changed, then focuses `focus` when it is still there.
 unsafe fn rebuild(focus: Option<Item>) {
     let Some((hwnd, pane, old)) = with(|s| (s.hwnd, s.pane, std::mem::take(&mut s.controls))) else { return };
@@ -261,16 +283,22 @@ unsafe fn rebuild(focus: Option<Item>) {
         DestroyWindow(control);
     }
     let Some(frame) = compute(hwnd) else { return };
-    let labels: Vec<String> = with(|s| frame.items.iter().map(|p| label(s, &p.item)).collect()).unwrap_or_default();
+    let labels: Vec<(String, Option<bool>)> = with(|s| frame.items.iter().map(|p| (label(s, &p.item), selected(s, &p.item))).collect()).unwrap_or_default();
     let instance = GetModuleHandleW(null());
     let mut controls = Vec::new();
-    for (index, (placed, text)) in frame.items.iter().zip(labels).enumerate() {
+    for (index, (placed, (text, on))) in frame.items.iter().zip(labels).enumerate() {
         let parent = if placed.pane { pane } else { hwnd };
+        // Tabs and segments are push-like radio buttons painted through NM_CUSTOMDRAW: their check state tells
+        // screen readers which one is selected. Everything else is an owner-drawn push button.
+        let style = match on {
+            Some(_) => (BS_RADIOBUTTON | BS_PUSHLIKE | BS_NOTIFY) as u32,
+            None => (BS_OWNERDRAW | BS_NOTIFY) as u32,
+        };
         let control = CreateWindowExW(
             0,
             wide("BUTTON").as_ptr(),
             wide(&text).as_ptr(),
-            WS_CHILD | WS_TABSTOP | (BS_OWNERDRAW | BS_NOTIFY) as u32,
+            WS_CHILD | WS_TABSTOP | style,
             0,
             0,
             0,
@@ -280,6 +308,9 @@ unsafe fn rebuild(focus: Option<Item>) {
             instance,
             null(),
         );
+        if on == Some(true) {
+            SendMessageW(control, BM_SETCHECK, BST_CHECKED as usize, 0);
+        }
         controls.push((control, placed.item.clone()));
     }
     with(|s| s.controls = controls.clone());
@@ -528,10 +559,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             command(w, l);
             0
         }
+        WM_TIMER if w == PENDING_TIMER => {
+            if !with_app(|a| a.templates_pending()) {
+                // The cards are ready: show them, keeping the keyboard focus on the same control.
+                let focus = item_of(GetFocus());
+                reload();
+                rebuild(focus);
+            }
+            0
+        }
         WM_DRAWITEM => {
             draw_item(&*(l as *const DRAWITEMSTRUCT));
             1
         }
+        WM_NOTIFY if l != 0 => custom_draw(l).unwrap_or_else(|| DefWindowProcW(h, m, w, l)),
         WM_CLOSE => {
             finish(Outcome::Exit);
             0
@@ -617,6 +658,7 @@ unsafe extern "system" fn pane_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             draw_item(&*(l as *const DRAWITEMSTRUCT));
             1
         }
+        WM_NOTIFY if l != 0 => custom_draw(l).unwrap_or_else(|| DefWindowProcW(h, m, w, l)),
         WM_SETFOCUS => {
             // The pane itself takes no input: pass focus to its first control.
             let first = with(|s| s.controls.iter().find(|c| GetParent(c.0) == h).map(|c| c.0)).flatten();
@@ -657,7 +699,7 @@ unsafe fn buffered(h: HWND, draw: impl FnOnce(HDC, RECT)) {
 
 /// The window behind the controls: the tinted left column with the app mark, name and line, and the right side.
 unsafe fn paint_side(h: HWND) {
-    let Some(app) = with(|s| s.app) else {
+    let Some((app, version)) = with(|s| (s.app, (s.frame.version.w > 0).then_some(s.frame.version))) else {
         let mut ps: PAINTSTRUCT = zeroed();
         BeginPaint(h, &mut ps);
         EndPaint(h, &ps);
@@ -675,6 +717,11 @@ unsafe fn paint_side(h: HWND) {
         draw_app_mark(dc, RECT { left: px(22), top: px(20), right: px(22) + px(34), bottom: px(20) + px(38) }, accent, app);
         ui::text(dc, RECT { left: px(20), top: px(70), right: px(geo::SIDE - 20), bottom: px(100) }, &tr(start::app_title(app)), p.text, ui::font(px(22), 600), DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         ui::text(dc, RECT { left: px(20), top: px(104), right: px(geo::SIDE - 20), bottom: px(150) }, &tr(start::tagline(app)), p.secondary, ui::font(px(13), 400), DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+        // The version under the language, as on the Mac.
+        if let Some(v) = version {
+            let area = RECT { left: px(v.x), top: px(v.y), right: px(v.x + v.w), bottom: px(v.y + v.h) };
+            ui::text(dc, area, &start::version_line(tr), ui::mix(p.secondary, side_colour(), 0.25), ui::font(px(11), 400), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        }
     });
 }
 
@@ -784,19 +831,34 @@ unsafe fn draw_preview(dc: HDC, id: &str, area: RECT) {
 }
 
 unsafe fn draw_item(dis: &DRAWITEMSTRUCT) {
-    let control = dis.hwndItem;
+    draw_control(dis.hwndItem, dis.hDC, dis.rcItem, dis.itemState & ODS_FOCUS != 0, dis.itemState & ODS_SELECTED != 0);
+}
+
+/// Paints the radio-button tabs and segments (`NM_CUSTOMDRAW`); `None` for other controls.
+unsafe fn custom_draw(l: LPARAM) -> Option<LRESULT> {
+    let header = &*(l as *const NMHDR);
+    if header.code != NM_CUSTOMDRAW {
+        return None;
+    }
+    let draw = &*(l as *const NMCUSTOMDRAW);
+    item_of(draw.hdr.hwndFrom)?;
+    if draw.dwDrawStage != CDDS_PREPAINT {
+        return Some(CDRF_DODEFAULT as LRESULT);
+    }
+    draw_control(draw.hdr.hwndFrom, draw.hdc, draw.rc, draw.uItemState & CDIS_FOCUS != 0, draw.uItemState & CDIS_SELECTED != 0);
+    Some(CDRF_SKIPDEFAULT as LRESULT)
+}
+
+unsafe fn draw_control(control: HWND, dc: HDC, rc: RECT, has_focus: bool, pressed: bool) {
     let Some(item) = item_of(control) else { return };
     let Some((look, app)) = look(&item) else { return };
-    let dc = dis.hDC;
-    let rc = dis.rcItem;
     let d = dpi(control);
     let px = |v: i32| scale(d, v);
     let one = f64::from(d) / 96.0;
     let p = ui::palette();
     let dark = crate::theme::is_dark();
     let accent = ui::accent(app);
-    let focus = dis.itemState & ODS_FOCUS != 0 && GetFocus() == control;
-    let pressed = dis.itemState & ODS_SELECTED != 0;
+    let focus = has_focus && GetFocus() == control;
     let (w, h) = (f64::from(rc.right - rc.left), f64::from(rc.bottom - rc.top));
     let focus_ring = |radius: f64, colour: Rgb| {
         if focus {

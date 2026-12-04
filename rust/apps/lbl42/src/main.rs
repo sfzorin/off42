@@ -12,6 +12,7 @@ use canvas::{Canvas, Hit, Picture, View};
 use label42::design::{Align, Code, DataTable, Element, Kind, LabelDocument, Mode, Target, Text, VAlign};
 use label42::{output, Format, Stock};
 use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
 use suite42_app::start::{TemplateCard, TemplatePreview};
 use suite42_app::{App as _, CanvasEvent, CanvasScene, CommandSpec, FileAction, InputRequest, PrintJob};
@@ -100,6 +101,83 @@ pub struct StartChoice {
     pub size: usize,
 }
 
+impl StartChoice {
+    fn printer(&self) -> &'static label42::printers::Printer {
+        let all = label42::printers::printers();
+        &all[self.printer.min(all.len() - 1)]
+    }
+
+    /// The roll label size: width, height and the size id.
+    fn size(&self) -> Option<(f64, f64, &'static str)> {
+        let sizes = roll_sizes(self.printer());
+        sizes.get(self.size.min(sizes.len().saturating_sub(1))).copied()
+    }
+
+    /// The Mac's `LBL42.home.target/shelf/printer/size`, by id so a new catalogue order keeps the choice.
+    fn to_json(&self) -> String {
+        serde_json::json!({
+            "target": if self.roll { "roll" } else { "sheet" },
+            "shelf": (["all", "home", "pro"][self.shelf.min(2)]),
+            "printer": self.printer().id,
+            "size": self.size().map(|s| s.2).unwrap_or(""),
+        })
+        .to_string()
+    }
+
+    fn from_json(raw: &str) -> Self {
+        let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+        let text = |key: &str| value.get(key).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        let mut choice = StartChoice { roll: text("target") == "roll", shelf: ["all", "home", "pro"].iter().position(|s| *s == text("shelf")).unwrap_or(0), ..Default::default() };
+        if let Some(i) = label42::printers::printers().iter().position(|p| p.id == text("printer")) {
+            choice.printer = i;
+        }
+        choice.size = roll_sizes(choice.printer()).iter().position(|s| s.2 == text("size")).unwrap_or(0);
+        choice
+    }
+}
+
+/// Where the start window's choices are kept between launches.
+fn home_path() -> Option<PathBuf> {
+    suite42_app::storage::local_data().map(|dir| dir.join("LBL42").join("home.json"))
+}
+
+/// A template laid out for the chosen printer and roll size, or `None` when no layout fits it.
+fn roll_layout(id: &str, choice: StartChoice) -> Option<LabelDocument> {
+    let printer = choice.printer();
+    let (w, h, size) = choice.size()?;
+    let placement = label42::templates::Placement { width: Some(w), height: Some(h), printer: Some(printer.id.into()), ..Default::default() };
+    let mut doc = label42::templates::variants(id, lang(), &placement).ok()?.into_iter().next()?.document;
+    doc.output.target = Target::Roll;
+    doc.output.printer = printer.id.into();
+    doc.output.media = if printer.language == label42::printers::Language::BrotherRaster { size.into() } else { String::new() };
+    Some(doc)
+}
+
+/// Templates on a shelf (0 all, 1 home and office, 2 warehouse and production), without the blank label.
+fn shelf_templates(shelf: usize) -> Vec<label42::templates::TemplateInfo> {
+    use label42::templates::Shelf;
+    label42::templates::templates(lang())
+        .into_iter()
+        .filter(|t| t.id != "blank")
+        .filter(|t| match shelf {
+            1 => t.shelf == Shelf::Home,
+            2 => t.shelf == Shelf::Pro,
+            _ => true,
+        })
+        .collect()
+}
+
+type GalleryEntry = (&'static str, String, Option<LabelDocument>);
+
+/// Every template on the shelf laid out for one roll label, worked out on a background thread as the Mac's
+/// LabelChooser does: a newer choice raises `generation`, and a finished older job is dropped.
+#[derive(Default)]
+struct RollGallery {
+    generation: u64,
+    key: Option<StartChoice>,
+    list: Option<Vec<GalleryEntry>>,
+}
+
 /// Roll sizes a printer can take: Brother QL its DK media, the others what fits between their width limits.
 pub fn roll_sizes(printer: &label42::printers::Printer) -> Vec<(f64, f64, &'static str)> {
     let parse = |s: &'static str| {
@@ -173,7 +251,9 @@ pub struct Lbl {
     cache: RefCell<Cache>,
     /// The start window's choices and, for a roll label, each template laid out for it (`None`: does not fit).
     start: StartChoice,
-    roll_gallery: RefCell<Option<(StartChoice, Vec<(&'static str, String, Option<LabelDocument>)>)>>,
+    roll_gallery: Arc<Mutex<RollGallery>>,
+    /// The file the start window's choices are saved to (`None`: not kept, as in tests).
+    home: Option<PathBuf>,
 }
 
 impl Default for Lbl {
@@ -200,7 +280,8 @@ impl Default for Lbl {
             drag: None,
             cache: RefCell::default(),
             start: StartChoice::default(),
-            roll_gallery: RefCell::default(),
+            roll_gallery: Arc::default(),
+            home: None,
         }
     }
 }
@@ -399,50 +480,82 @@ impl Lbl {
     }
 
     fn start_printer(&self) -> &'static label42::printers::Printer {
-        let all = label42::printers::printers();
-        &all[self.start.printer.min(all.len() - 1)]
+        self.start.printer()
     }
 
     /// The roll label size chosen on the start window: width, height and the size id.
     fn start_size(&self) -> Option<(f64, f64, &'static str)> {
-        let sizes = roll_sizes(self.start_printer());
-        sizes.get(self.start.size.min(sizes.len().saturating_sub(1))).copied()
+        self.start.size()
+    }
+
+    /// Keeps the start window's choices in `path` between launches and restores the saved ones.
+    pub fn remember_start(&mut self, path: Option<PathBuf>) {
+        if let Some(raw) = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
+            self.start = StartChoice::from_json(&raw);
+        }
+        self.home = path;
+    }
+
+    fn save_start(&self) {
+        if let Some(path) = &self.home {
+            // A preference that cannot be written only means the next launch starts from the defaults.
+            let _ = path.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(path, self.start.to_json());
+        }
     }
 
     /// Templates on the chosen shelf, without the blank label (the start window's blank card).
     fn shelf_templates(&self) -> Vec<label42::templates::TemplateInfo> {
-        use label42::templates::Shelf;
-        label42::templates::templates(lang())
-            .into_iter()
-            .filter(|t| t.id != "blank")
-            .filter(|t| match self.start.shelf {
-                1 => t.shelf == Shelf::Home,
-                2 => t.shelf == Shelf::Pro,
-                _ => true,
-            })
-            .collect()
+        shelf_templates(self.start.shelf)
     }
 
     /// A template laid out for the chosen printer and roll size, or `None` when no layout fits it.
     fn for_roll(&self, id: &str) -> Option<LabelDocument> {
-        let printer = self.start_printer();
-        let (w, h, size) = self.start_size()?;
-        let placement = label42::templates::Placement { width: Some(w), height: Some(h), printer: Some(printer.id.into()), ..Default::default() };
-        let mut doc = label42::templates::variants(id, lang(), &placement).ok()?.into_iter().next()?.document;
-        doc.output.target = Target::Roll;
-        doc.output.printer = printer.id.into();
-        doc.output.media = if printer.language == label42::printers::Language::BrotherRaster { size.into() } else { String::new() };
-        Some(doc)
+        roll_layout(id, self.start)
     }
 
-    /// Every template on the shelf laid out for the chosen roll label (kept until a choice changes).
-    fn with_roll_gallery<T>(&self, f: impl FnOnce(&[(&'static str, String, Option<LabelDocument>)]) -> T) -> T {
-        let fresh = self.roll_gallery.borrow().as_ref().is_some_and(|(key, _)| *key == self.start);
-        if !fresh {
-            let list = self.shelf_templates().into_iter().map(|t| (t.id, t.title, self.for_roll(t.id))).collect();
-            *self.roll_gallery.borrow_mut() = Some((self.start, list));
+    /// Starts laying the shelf out for the chosen roll label in the background unless that is done or under way.
+    fn ensure_roll_gallery(&self) {
+        let mut gallery = self.roll_gallery.lock().unwrap_or_else(|e| e.into_inner());
+        if gallery.key == Some(self.start) {
+            return;
         }
-        f(&self.roll_gallery.borrow().as_ref().unwrap().1)
+        gallery.generation += 1;
+        gallery.key = Some(self.start);
+        gallery.list = None;
+        let (generation, choice, shared) = (gallery.generation, self.start, Arc::clone(&self.roll_gallery));
+        drop(gallery);
+        std::thread::spawn(move || {
+            let shelf: Vec<(&'static str, String)> = shelf_templates(choice.shelf).into_iter().map(|t| (t.id, t.title)).collect();
+            let mut list = Vec::with_capacity(shelf.len());
+            for (id, title) in shelf {
+                // A newer choice makes this job pointless: stop early.
+                if shared.lock().map(|g| g.generation != generation).unwrap_or(true) {
+                    return;
+                }
+                list.push((id, title, roll_layout(id, choice)));
+            }
+            if let Ok(mut gallery) = shared.lock() {
+                if gallery.generation == generation {
+                    gallery.list = Some(list);
+                }
+            }
+        });
+    }
+
+    /// `f` on the finished roll gallery for the current choice, or `None` while it is being worked out.
+    fn with_roll_gallery<T>(&self, f: impl FnOnce(&[GalleryEntry]) -> T) -> Option<T> {
+        self.ensure_roll_gallery();
+        let gallery = self.roll_gallery.lock().unwrap_or_else(|e| e.into_inner());
+        gallery.list.as_deref().filter(|_| gallery.key == Some(self.start)).map(f)
+    }
+
+    /// Waits for the background roll gallery (tests and callers that need the full list now).
+    #[cfg(test)]
+    pub fn finish_roll_gallery(&self) {
+        while self.templates_pending() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     pub fn load_template(&mut self, id: &str) -> Result<(), String> {
@@ -1365,13 +1478,27 @@ impl suite42_app::App for Lbl {
             "size" => self.start.size = index,
             _ => {}
         }
+        self.save_start();
+    }
+    /// The toolbar's Shape button opens the Mac's Shape menu: Frame, Line | the six shapes | Mark.
+    fn toolbar_menu(&self, id: u16) -> Option<Vec<Option<(u16, &'static str)>>> {
+        use graphics::*;
+        (id == ADD_SHAPE).then(|| {
+            let mut menu = vec![Some((ADD_FRAME, "Frame")), Some((ADD_LINE, "Line")), None];
+            menu.extend(SHAPE_COMMANDS.iter().zip(SHAPES).map(|(id, name)| Some((*id, name))));
+            menu.extend([None, Some((ADD_MARK, "Mark…"))]);
+            menu
+        })
+    }
+    fn templates_pending(&self) -> bool {
+        self.start.roll && self.start_size().is_some() && self.with_roll_gallery(|_| ()).is_none()
     }
     fn template_note(&self) -> Option<String> {
         if !self.start.roll {
             return None;
         }
         let (w, h, _) = self.start_size()?;
-        let misses: Vec<String> = self.with_roll_gallery(|list| list.iter().filter(|e| e.2.is_none()).map(|e| e.1.clone()).collect());
+        let misses: Vec<String> = self.with_roll_gallery(|list| list.iter().filter(|e| e.2.is_none()).map(|e| e.1.clone()).collect())?;
         (!misses.is_empty()).then(|| trf("Do not fit %@ × %@ mm: %@", &[&canvas::mm(w), &canvas::mm(h), &misses.join(", ")]))
     }
     fn templates(&self) -> Vec<TemplateCard> {
@@ -1385,7 +1512,8 @@ impl suite42_app::App for Lbl {
                     .filter_map(|e| infos.iter().find(|t| t.id == e.0))
                     .map(|t| TemplateCard { id: t.id.into(), title: t.title.clone(), description: t.description.clone(), detail: detail.clone() })
                     .collect()
-            });
+            })
+            .unwrap_or_default();
         }
         let catalog = Stock::catalog().ok();
         self.shelf_templates()
@@ -1402,7 +1530,7 @@ impl suite42_app::App for Lbl {
             .collect()
     }
     fn template_preview(&self, id: &str) -> Option<TemplatePreview> {
-        let rolled = if self.start.roll { self.with_roll_gallery(|list| list.iter().find(|e| e.0 == id).and_then(|e| e.2.clone())) } else { None };
+        let rolled = if self.start.roll { self.with_roll_gallery(|list| list.iter().find(|e| e.0 == id).and_then(|e| e.2.clone())).flatten().or_else(|| self.for_roll(id)) } else { None };
         let doc = match rolled {
             Some(doc) => doc,
             None => label42::templates::template(id, lang(), None).ok()?,
@@ -1413,7 +1541,7 @@ impl suite42_app::App for Lbl {
     }
     fn new_from_template(&mut self, id: &str) -> Result<(), String> {
         if self.start.roll {
-            let doc = self.with_roll_gallery(|list| list.iter().find(|e| e.0 == id).and_then(|e| e.2.clone()));
+            let doc = self.with_roll_gallery(|list| list.iter().find(|e| e.0 == id).and_then(|e| e.2.clone())).flatten().or_else(|| self.for_roll(id));
             let doc = doc.ok_or("This template does not fit the chosen label size.")?;
             self.install(doc, Some(id.into()));
             self.diameter = 4.0;
@@ -1637,6 +1765,13 @@ impl suite42_app::App for Lbl {
             spec(DELETE_ELEMENT, "Delete Element", None, "Label"),
             spec(graphics::ADD_ICON, "Add Icon…", None, "Label"),
             spec(graphics::ADD_SHAPE, "Add Shape…", None, "Label"),
+            spec(graphics::ADD_LINE, "Line", None, "Label"),
+            spec(graphics::ADD_ELLIPSE, "Ellipse", None, "Label"),
+            spec(graphics::ADD_POLYGON, "Polygon", None, "Label"),
+            spec(graphics::ADD_STAR, "Star", None, "Label"),
+            spec(graphics::ADD_SEAL, "Seal", None, "Label"),
+            spec(graphics::ADD_WAVY, "Wavy shape", None, "Label"),
+            spec(graphics::ADD_TAG, "Tag", None, "Label"),
             spec(graphics::FILL, "Fill…", None, "Graphics"),
             spec(graphics::OUTLINE, "Outline…", None, "Graphics"),
             spec(graphics::TYPE, "Type…", None, "Graphics"),
@@ -2007,7 +2142,7 @@ impl suite42_app::App for Lbl {
         }
     }
     fn action(&mut self, id: u16) -> Result<(), String> {
-        if (graphics::FRONT..=graphics::UNGROUP).contains(&id) {
+        if (graphics::FRONT..=graphics::UNGROUP).contains(&id) || (graphics::ADD_LINE..=graphics::ADD_TAG).contains(&id) {
             return self.graphics_action(id);
         }
         match id {
@@ -2075,7 +2210,9 @@ use win42::run as run_host;
 #[cfg(not(windows))]
 use egui42::run as run_host;
 fn main() {
-    run_host(Box::new(Lbl::default()))
+    let mut app = Lbl::default();
+    app.remember_start(home_path());
+    run_host(Box::new(app))
 }
 
 #[cfg(test)]

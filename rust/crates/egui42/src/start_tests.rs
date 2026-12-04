@@ -17,11 +17,13 @@ struct Stand {
     filters: bool,
     shelf: usize,
     size: usize,
+    /// Cards worked out in the background: shown as pending for this many more questions.
+    pending: std::cell::Cell<u32>,
 }
 
 impl Stand {
     fn new(name: &'static str) -> Self {
-        Self { name, new: true, layout: None, templates: vec![], made: vec![], blank: 0, filters: false, shelf: 0, size: 0 }
+        Self { name, new: true, layout: None, templates: vec![], made: vec![], blank: 0, filters: false, shelf: 0, size: 0, pending: Default::default() }
     }
 }
 
@@ -66,7 +68,15 @@ impl App for Stand {
     fn template_note(&self) -> Option<String> {
         (self.filters && self.size > 0).then(|| format!("Do not fit {}0 mm: Jars", self.size + 1))
     }
+    fn templates_pending(&self) -> bool {
+        let left = self.pending.get();
+        self.pending.set(left.saturating_sub(1));
+        left > 0
+    }
     fn templates(&self) -> Vec<TemplateCard> {
+        if self.pending.get() > 0 {
+            return vec![];
+        }
         self.templates.iter().skip(if self.filters { self.shelf } else { 0 }).map(|(id, title)| TemplateCard { id: (*id).into(), title: (*title).into(), description: format!("About {title}"), detail: String::new() }).collect()
     }
     fn new_from_template(&mut self, id: &str) -> Result<(), String> {
@@ -233,4 +243,21 @@ fn template_filters_change_the_cards_and_show_the_note() {
     h.get_by_label("Moving boxes").click();
     h.run_steps(3);
     assert!(h.state().app().text().contains("moving"), "a filtered card opens its template: {}", h.state().app().text());
+}
+
+/// Cards an app works out in the background (LBL42's roll gallery): the New tab says it is preparing them, keeps
+/// asking, and shows the cards when they are ready.
+#[test]
+fn pending_templates_appear_when_ready() {
+    let mut app = Stand::new("LBL42");
+    app.templates = vec![("jars", "Jars")];
+    app.pending.set(40);
+    let mut h = harness(Box::new(app), None, false);
+    h.get_by_label("New").click();
+    h.run_steps(1);
+    assert!(h.query_all_by_label_contains("Preparing preview").next().is_some(), "the tab says the cards are coming");
+    assert!(h.query_all_by_label("Jars").next().is_none());
+    h.run_steps(60);
+    assert!(h.query_all_by_label("Jars").next().is_some(), "the cards arrive without a click");
+    assert!(h.query_all_by_label_contains("Preparing preview").next().is_none());
 }

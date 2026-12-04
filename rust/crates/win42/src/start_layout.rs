@@ -47,7 +47,6 @@ impl Rect {
     pub(crate) const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
         Self { x, y, w, h }
     }
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn bottom(&self) -> i32 {
         self.y + self.h
     }
@@ -88,6 +87,8 @@ pub(crate) struct Frame {
     pub note: Option<Rect>,
     /// "No recent documents" / "Nothing found", in the pane.
     pub empty: Option<Rect>,
+    /// "Version …" under the language, at the bottom of the left column.
+    pub version: Rect,
     /// Height of everything in the pane; the scroll range is `content - pane.h`.
     pub content: i32,
 }
@@ -120,7 +121,9 @@ pub(crate) fn layout(m: &Model, width: i32, height: i32, scroll: i32, measure: &
     if m.open_folder {
         side(Item::OpenFolder, &mut f);
     }
-    f.items.push(Placed { item: Item::Language, rect: Rect::new(20, (height - 16 - 34).max(y), SIDE - 40, 34), pane: false });
+    let language = Rect::new(20, (height - 16 - 18 - 34).max(y), SIDE - 40, 34);
+    f.items.push(Placed { item: Item::Language, rect: language, pane: false });
+    f.version = Rect::new(20, language.bottom() + 4, SIDE - 40, 14);
     // Tabs.
     let left = SIDE + MARGIN;
     let right_w = (width - left - MARGIN).max(CARD_W);
@@ -235,7 +238,8 @@ mod tests {
         let f = layout(&model(StartLayout::Create, StartTab::New), 920, 620, 0, &measure, &title);
         assert_eq!(items(&f)[..5], [Item::New, Item::Open, Item::Language, Item::Tab(StartTab::New), Item::Tab(StartTab::Recent)]);
         assert_eq!(f.items[0].rect, Rect::new(20, 162, 240, 40));
-        assert_eq!(f.items[2].rect.bottom(), 620 - 16, "the language sits at the bottom");
+        assert_eq!(f.items[2].rect.bottom(), 620 - 16 - 18, "the language sits at the bottom");
+        assert_eq!(f.version, Rect::new(20, 620 - 16 - 14, 240, 14), "with the version under it");
         assert!(f.search.is_none(), "no search field on New");
         // IMG42: Open first and Open Folder, only the Recent tab, with its search field.
         let mut m = model(StartLayout::OpenOnly, StartTab::Recent);

@@ -189,6 +189,12 @@ pub trait App {
     }
     /// Keep less frequent menu commands out of the primary toolbar.
     fn toolbar_command_visible(&self, _id:u16)->bool {true}
+    /// A toolbar command that opens a menu of commands instead of running itself (LBL42's Shape: Frame, Line |
+    /// Ellipse … | Mark). `None` entries are separators; titles are English sources the host translates. The menu
+    /// bar entry of the same command still runs it.
+    fn toolbar_menu(&self, _id: u16) -> Option<Vec<Option<(u16, &'static str)>>> {
+        None
+    }
     fn toolbar_command_toggle(&self,id:u16)->bool{
         use RichFormatCommand::*;
         matches!(self.rich_format_command(id),Some(Bold|Italic|Underline|AlignLeft|AlignCenter|AlignRight|Justify))
@@ -285,6 +291,11 @@ pub trait App {
     /// The person picked option `index` of the filter `id`; `templates` then reflects it.
     fn set_template_filter(&mut self, _id: &str, _index: usize) {}
     /// A line under the template cards (LBL42: templates that do not fit the chosen label size).
+    /// Whether `templates` is still being worked out in the background (LBL42's roll gallery); the host shows what it
+    /// has and asks again shortly.
+    fn templates_pending(&self) -> bool {
+        false
+    }
     fn template_note(&self) -> Option<String> {
         None
     }
