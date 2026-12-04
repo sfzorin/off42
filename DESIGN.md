@@ -334,8 +334,20 @@ Typical PDF42 layout; other apps add their own formula bar, notes, inspectors or
   Commands that edit the formatted text are disabled while the markup is shown; find and search act on it. In the
   formatted view only commands the file's markup can express stay enabled (text, Bold/Italic/Strikethrough, HTML
   Underline, paragraph styles, lists, find/replace, view and zoom).
-- Apps can show `WelcomeWindowController` (icon, actions, recent files) when no document is open;
-  SCN42 opens a new scan window by default.
+- Start window (`WelcomeWindowController`, 2026-12-04): one layout for every app and front end. A 300 pt left column
+  holds the app icon, name, tagline, the primary "New…" (⌘N) and "Open…" (⌘O) actions, the language picker and the
+  version. The right side has two tabs, "New" and "Recent", with a recent-file search; it opens on Recent when
+  recent files exist. "New" (`NewContent.cards`/`.custom`) starts with a blank card that runs the first action;
+  PPT42 lists its themes there and LBL42 its templates with a shelf filter, the A4 Sheets | Label Printer target and,
+  for a printer, the printer and label size (templates that do not fit are named in a note). DOC42 and XLS42 have
+  the blank card; PDF42 has only New Document and Open PDF… (signatures and stamps live inside the editor).
+  Exceptions: IMG42 has no "New" tab (`NewContent.none`); SCN42 has no start window and opens a scan window.
+- LBL42 editor frame (2026-12-04), shared with the web and Rust hosts: toolbar with Undo/Redo, a Label | Sheet view
+  switch (⌘1/⌘2), insert tools (Text, Code, Picture, Icon, Shape menu), the stock or printer name and the accent
+  "Print…" button; the label (or the whole sheet/roll) in the middle; the data area under it (fill mode, Paste from
+  Excel, Open Table…, + Column, the table with columns used on the label marked ●); the inspector on the right.
+  In Label view the inspector edits the selected element or the label and ends with the check of the shown label;
+  in Sheet view it holds the print target, sheet or printer settings, used stickers, test print and printing.
 - `Panels.toggleAll` saves the current visibility per window and restores it. App-specific panels must do the same;
   temporary hiding must not overwrite preferences for later windows (DOC42 ruler/comments use non-persisting setters).
 - At narrow widths, `ToolStrip` moves groups into its More menu; native toolbars use their overflow menu.

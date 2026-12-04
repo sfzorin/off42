@@ -333,4 +333,8 @@ let sharedStrings: [[String]] = [
     ["Remove", "Удалить", "Kaldır"],
     ["The font pack could not be installed.", "Не удалось установить пакет шрифтов.", "Yazı tipi paketi yüklenemedi."],
     ["Choose a folder with manifest.json (fonts42/dist or the web site's fonts/suite).", "Выберите папку с manifest.json (fonts42/dist или fonts/suite с сайта).", "manifest.json içeren bir klasör seçin (fonts42/dist veya web sitesindeki fonts/suite)."],
+    ["Nothing found", "Ничего не найдено", "Hiçbir şey bulunamadı"],
+    ["Search recent files", "Поиск по недавним", "Son dosyalarda ara"],
+    ["Start window", "Стартовое окно", "Başlangıç penceresi"],
+    ["Start with an empty file", "Начать с пустого файла", "Boş bir dosyayla başlayın"],
 ]

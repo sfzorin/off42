@@ -30,7 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         actions: [
             .init(L("Open Image…"), symbol: "photo", action: #selector(NSDocumentController.openDocument(_:))),
             .init(L("Open Folder…"), symbol: "folder", action: #selector(AppDelegate.openFolderAction(_:))),
-        ])
+        ],
+        newContent: .none)
 
     override init() {
         super.init()
