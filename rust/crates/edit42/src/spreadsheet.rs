@@ -602,25 +602,13 @@ impl SpreadsheetSession {
                     }
                 }
                 let view = w.sheet_view();
-                let visible: std::collections::BTreeSet<usize> = if w.sheet_filter().is_some() {
-                    w.visible_rows().into_iter().collect()
-                } else {
-                    Default::default()
-                };
-                let filtered: Vec<usize> = match w.sheet_filter() {
-                    Some(f) => (f.range.top + 1..=f.range.bottom)
-                        .filter(|r| !visible.contains(r) && !view.hidden_rows.contains(r))
-                        .collect(),
-                    None => Vec::new(),
-                };
+                let filtered: Vec<_> = hidden.difference(&view.hidden_rows).copied().collect();
                 json!({
                     "index": index,
                     "name": name,
                     "rows": w.rows(),
                     "cols": w.cols(),
                     "truncated": truncated,
-                    "hiddenRows": hidden,
-                    "hiddenCols": w.sheet_view().hidden_columns,
                     "cells": cells,
                     "inputs": inputs,
                     "styles": styles,
