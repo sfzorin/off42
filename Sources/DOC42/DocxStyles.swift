@@ -40,6 +40,8 @@ enum DocxStyles {
         var format = "bullet"
         var text = "%1."
         var start = 1
+        /// Paragraph style linked to this level (w:pStyle): headings numbered through their style.
+        var style: String?
     }
 
     /// Level formats of every numbering instance (overrides applied).
@@ -73,7 +75,31 @@ enum DocxStyles {
         f.format = lvl.child("numFmt")?.attr("val") ?? "bullet"
         f.text = lvl.child("lvlText")?.attr("val") ?? ""
         f.start = lvl.child("start")?.attr("val").flatMap(Int.init) ?? 1
+        f.style = lvl.child("pStyle")?.attr("val")
         return f
+    }
+
+    /// Gives a paragraph the numbering it gets from its style chain: numId and ilvl are each taken from the nearest
+    /// definition (direct first). Without any ilvl, the level is the one whose w:pStyle names the paragraph's style, as
+    /// Word does for outline-numbered headings. numId 0 (direct "no numbering") stops inheritance.
+    static func inheritNumbering(_ pPr: XMLElement, own: XMLElement?, chain: [XMLElement], styleId: String?,
+                                 formats: [String: [Int: ListFormat]]) {
+        let sources = ([own] + chain.reversed().map { $0.child("numPr") }).compactMap { $0 }
+        guard !sources.isEmpty else { return }
+        let numId = sources.lazy.compactMap { $0.child("numId")?.attr("val") }.first
+        var level = sources.lazy.compactMap { $0.child("ilvl")?.attr("val") }.first.flatMap(Int.init)
+        guard let numId else { return }
+        if level == nil, let styleId, let match = formats[numId]?.first(where: { $0.value.style == styleId }) { level = match.key }
+        if let own { pPr.removeChild(at: own.index) }
+        let numPr = XMLElement(name: "w:numPr", uri: ns)
+        let ilvl = XMLElement(name: "w:ilvl", uri: ns)
+        ilvl.addAttribute(XMLNode.attribute(withName: "w:val", uri: ns, stringValue: "\(level ?? 0)") as! XMLNode)
+        let id = XMLElement(name: "w:numId", uri: ns)
+        id.addAttribute(XMLNode.attribute(withName: "w:val", uri: ns, stringValue: numId) as! XMLNode)
+        numPr.addChild(ilvl)
+        numPr.addChild(id)
+        pPr.addChild(numPr)
+        sortBySchema(pPr)
     }
 
     static let markerStart: Character = "\u{E000}", markerEnd: Character = "\u{E001}"
@@ -209,7 +235,10 @@ enum DocxStyles {
             var inheritedP: [XMLElement] = []
             if let d = defaultPPr { inheritedP.append(d) }
             inheritedP += styleChain.compactMap { $0.child("pPr") }
-            merge(into: pPr, from: inheritedP, skip: ["pStyle", "rPr", "sectPr", "pPrChange"])
+            // Numbering is inherited per part: a style may give only the level (ilvl) and its base the list (numId).
+            let ownNumPr = pPr.child("numPr")
+            merge(into: pPr, from: inheritedP, skip: ["pStyle", "rPr", "sectPr", "pPrChange", "numPr"])
+            Self.inheritNumbering(pPr, own: ownNumPr, chain: inheritedP, styleId: styleId, formats: formats)
             // Borders and background of the paragraph (not of table cells): a marker, the system reader drops them.
             if (p.parent as? XMLElement)?.localName != "tc", let q = paragraphBoxPayload(pPr) {
                 p.insertChild(mark("q", q), at: pPr.index + 1)
@@ -478,7 +507,14 @@ enum ListMarkers {
         for m in ListNumbering.markers(text).reversed() {
             let r = m.range
             let paragraphText = (text.string as NSString).substring(with: r)
-            if paragraphText.hasPrefix("\t") { continue }   // already has a marker
+            if let current = ListNumbering.currentMarker(text, r) {
+                // The system reader writes a bullet for every list; the marker follows the list's own format.
+                let want = "\t\(m.marker)\t"
+                if (text.string as NSString).substring(with: current) != want {
+                    text.replaceCharacters(in: current, with: NSAttributedString(string: want, attributes: text.attributes(at: current.location, effectiveRange: nil)))
+                }
+                continue
+            }
             guard let style = text.attribute(.paragraphStyle, at: min(r.location, text.length - 1), effectiveRange: nil) as? NSParagraphStyle else { continue }
             let p = style.mutableCopy() as! NSMutableParagraphStyle
             let heading = (text.attribute(Styles.styleKey, at: min(r.location, text.length - 1), effectiveRange: nil) as? String)?.hasPrefix("Heading") == true

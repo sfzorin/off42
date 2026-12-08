@@ -7,10 +7,12 @@ enum Cmd {
     typealias A = AppDelegate
 
     // Scan
-    static let scan = Command(L("Scan"), #selector(W.scanAction(_:)), symbol: "scanner", shortcut: Shortcut("b"),
+    static let scan = Command(L("Scan"), #selector(W.scanAction(_:)), symbol: "scanner", shortcut: Shortcut("r"),
                               toolTip: L("Scan and add the pages to the document"), label: L("Scan"))
     static let overview = Command(L("Overview"), #selector(W.overviewAction(_:)), symbol: "viewfinder", shortcut: Shortcut("b", [.command, .shift]),
                                   toolTip: L("Quick preview of the glass to choose what to scan"), label: L("Overview"))
+    static let scanArea = Command(L("Scan Marked Area"), #selector(W.scanAreaAction(_:)), symbol: "viewfinder",
+                                  shortcut: Shortcut("r", [.command, .shift]), toolTip: L("Scan only the part marked on the overview"))
     static let cancelScan = Command(L("Stop Scanning"), #selector(W.cancelScanAction(_:)), symbol: "stop.circle", shortcut: Shortcut("."))
     static let detectPhotos = Command(L("Detect Separate Photos"), #selector(W.detectPhotosAction(_:)), symbol: "rectangle.3.group",
                                       shortcut: Shortcut("d", [.command, .option]), label: L("Detect Photos"))
@@ -37,6 +39,8 @@ enum Cmd {
     static let pagesPanel = Command(L("Pages"), #selector(W.togglePagesAction(_:)), symbol: "sidebar.left", shortcut: Shortcut("1", [.command, .option]))
     static let settingsPanel = Command(L("Scan Settings"), #selector(W.showSettingsAction(_:)), symbol: "slider.horizontal.3",
                                        shortcut: Shortcut("2", [.command, .option]), label: L("Settings"))
+    static let pagePanel = Command(L("Page Settings"), #selector(W.showPagePanelAction(_:)), symbol: "doc.text.magnifyingglass",
+                                   shortcut: Shortcut("4", [.command, .option]))
     static let historyPanel = Command(L("History"), #selector(W.showHistoryAction(_:)), symbol: "clock.arrow.circlepath",
                                       shortcut: Shortcut("3", [.command, .option]), label: L("History"))
     static let showGlass = Command(L("Show Scanner Glass"), #selector(W.showGlassAction(_:)), symbol: "rectangle.on.rectangle", shortcut: Shortcut("g", [.command, .option]))
@@ -47,8 +51,8 @@ enum Cmd {
                                    shortcut: Shortcut("0", [.command, .option]))
 
     // Page
-    static let rotateLeft = Command(L("Rotate Left"), #selector(W.rotateLeftAction(_:)), symbol: "rotate.left", shortcut: Shortcut("l"))
-    static let rotateRight = Command(L("Rotate Right"), #selector(W.rotateRightAction(_:)), symbol: "rotate.right", shortcut: Shortcut("r"))
+    static let rotateLeft = Command(L("Rotate Left"), #selector(W.rotateLeftAction(_:)), symbol: "rotate.left", shortcut: Shortcut("["))
+    static let rotateRight = Command(L("Rotate Right"), #selector(W.rotateRightAction(_:)), symbol: "rotate.right", shortcut: Shortcut("]"))
     static let deletePage = Command(L("Delete Page"), #selector(W.deletePageAction(_:)), symbol: "trash", shortcut: Shortcut(Shortcut.backspace),
                                     label: L("Delete"))
     static let moveUp = Command(L("Move Page Up"), #selector(W.movePageUpAction(_:)), symbol: "arrow.up", shortcut: Shortcut(Shortcut.upArrow, [.command, .option]))
@@ -78,16 +82,18 @@ enum Cmd {
         return item
     }
 
+    static let statusBar = Command(L("Hide Status Bar"), #selector(W.toggleStatusBarAction(_:)))
+
     static func menuBar() -> MenuBarSpec {
         var spec = MenuBarSpec(appName: "SCN42")
         spec.fileExtras = [.command(importFiles), .item(importFromDeviceItem()), .separator,
-                           .command(export), .command(exportText), .command(mail)]
+                           .command(mail)]
         spec.editExtras = [.command(copyText)]
-        spec.view = [.command(pagesPanel), .command(settingsPanel), .command(historyPanel), .separator,
-                     .command(showGlass), .separator,
+        spec.view = [.command(pagesPanel), .command(settingsPanel), .command(pagePanel), .command(historyPanel), .separator,
+                     .command(showGlass), .command(statusBar), .separator,
                      .command(zoomIn), .command(zoomOut), .command(actualSize), .command(zoomToFit)]
         spec.custom = [
-            (L("Scan"), [.command(scan), .command(overview), .command(cancelScan), .separator,
+            (L("Scan"), [.command(scan), .command(scanArea), .command(overview), .command(cancelScan), .separator,
                          .command(detectPhotos), .command(clearAreas), .separator,
                          .command(scanWithPhone), .command(scanAndPrint), .separator,
                          .item(presetsItem()), .command(savePreset), .command(deletePreset)]),

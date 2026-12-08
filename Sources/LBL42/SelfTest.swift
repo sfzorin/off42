@@ -333,6 +333,23 @@ enum LabelSelfTest {
             check(Localization.lookup(key, language: .ru) != key && Localization.lookup(key, language: .tr) != key, "“\(key)” translated")
         }
 
+        // Print check boxes ↔ the batch's row list (approved 2026-12-08).
+        check(PrintRows.format(Set([0, 1, 2, 4, 7, 8]), count: 10) == "1-3, 5, 8-9", "checked rows become a compact row list")
+        check(PrintRows.format(Set(0..<4), count: 4) == "", "all rows checked: empty list prints every row")
+        check(PrintRows.parse("1-3, 5, 8-9", count: 10) == Set([0, 1, 2, 4, 7, 8]), "a row list checks the same rows")
+        check(PrintRows.parse("", count: 3) == Set([0, 1, 2]) && PrintRows.parse("0", count: 3).isEmpty, "empty list checks all; nothing checked stays nothing")
+        do {
+            var model = try LabelCore.template("blank", lang: "en")
+            model.data = DataTable(headers: ["Name"], rows: [["a"], ["b"], ["c"]])
+            model.batch.mode = "list"
+            model.batch.rows = PrintRows.format([0, 2], count: 3)
+            let two = try LabelCore.check(model).labels
+            model.batch.rows = PrintRows.format([], count: 3)
+            let none = try? LabelCore.check(model).labels
+            check(two == 2, "two checked rows print two labels (\(two))")
+            check(none == nil || none == 0, "no checked row prints no data labels")
+        } catch { failures.append("print rows: \(error.localizedDescription)") }
+        check(PrintRows.parse("2-99", count: 4) == Set([1, 2, 3]), "a range past the table end stops at the last row")
         if failures.isEmpty {
             print("LBL42 selftest: OK (\(templates.count) templates)")
             return true

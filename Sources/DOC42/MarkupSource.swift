@@ -72,27 +72,37 @@ final class MarkupSourcePane: NSObject, NSTextViewDelegate, NSTextStorageDelegat
         scroll.hasVerticalRuler = true
         scroll.rulersVisible = true
         scroll.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
+                                                                queue: .main) { [weak self] _ in
             self?.lineNumbers.needsDisplay = true
         }
+        // Set in the initializer, so didSet does not run: apply the remembered setting explicitly.
         wrapsLines = UserDefaults.standard.object(forKey: "doc.text.wrap") as? Bool ?? true
+        applyWrap()
     }
+
+    deinit {
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+    }
+    private var scrollObserver: NSObjectProtocol?
 
     /// Long lines wrap at the window edge, or scroll sideways (View › Wrap Lines).
     var wrapsLines = true {
-        didSet {
-            guard let container = textView.textContainer else { return }
-            container.widthTracksTextView = wrapsLines
-            textView.isHorizontallyResizable = !wrapsLines
-            textView.autoresizingMask = wrapsLines ? [.width] : []
-            if wrapsLines {
-                textView.frame.size.width = scroll.contentSize.width
-                container.size = NSSize(width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
-            } else {
-                container.size = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-            }
-            lineNumbers.needsDisplay = true
+        didSet { applyWrap() }
+    }
+
+    private func applyWrap() {
+        guard let container = textView.textContainer else { return }
+        container.widthTracksTextView = wrapsLines
+        textView.isHorizontallyResizable = !wrapsLines
+        textView.autoresizingMask = wrapsLines ? [.width] : []
+        if wrapsLines {
+            textView.frame.size.width = scroll.contentSize.width
+            container.size = NSSize(width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
+        } else {
+            container.size = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         }
+        lineNumbers.needsDisplay = true
     }
 
     /// Text size (View › Zoom); the file is unaffected.

@@ -14,8 +14,10 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         get { extras.headerEditor }
         set { extras.headerEditor = newValue }
     }
-    /// Styles and Navigator on the right, status bar at the bottom.
+    /// Inspector (Text, Paragraph, Document) on the right, navigator on the left, status bar at the bottom.
     private(set) lazy var sidebar = DocSidebar(editor: self)
+    private(set) lazy var navigatorSide = DocNavigatorSidebar(editor: self)
+    private var navigatorWidth: NSLayoutConstraint?
     let statusBar = DocStatusBar()
     var cachedBodyStats: TextStats?
     private var sidebarWidth: NSLayoutConstraint?
@@ -34,6 +36,15 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         /// The core's change is being shown (not a user edit or caret move).
         var markupApplying = false
         var markupTyping: MarkupUndoRun?
+        /// Page arrangement the Pages view returns to from the Continuous view.
+        var pagedMode: PagedView.ViewMode = .single
+        /// Spelling language chosen for the document; nil follows the text's own language.
+        var proofing: String?
+        var guide: RulerGuideView?
+        /// Navigator shown before the Text view or Hide All Panels took it away.
+        var navigatorBefore: Bool?
+        /// Ruler shown in the Pages view (the Continuous and Text views have none).
+        var rulerWanted = UserDefaults.standard.object(forKey: "doc.ruler") as? Bool ?? true
     }
     let extras = Extras()
     let extras2 = EditorExtras2()
@@ -104,6 +115,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     ])
 
     var doc: TextDocument? { document as? TextDocument }
+    func toolbarItem(for command: Command) -> NSToolbarItem? { toolbarController.item(for: command) }
     var specialPopover: NSPopover?
     func setStripState(_ on: Bool, for action: Selector) { formatStrip.setState(on, for: action) }
     let comments = CommentsState()
@@ -213,19 +225,33 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         verticalRuler.paged = paged
         root.addSubview(verticalRuler)
         sidebar.translatesAutoresizingMaskIntoConstraints = false
+        navigatorSide.translatesAutoresizingMaskIntoConstraints = false
         statusBar.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(sidebar)
+        root.addSubview(navigatorSide)
         root.addSubview(statusBar)
-        let sidebarPage = UserDefaults.standard.object(forKey: "doc.sidebar") as? Int ?? -1
+        // The inspector opens on its last tab; it starts closed (Panels contract), as does the navigator.
+        let inspectorShown = UserDefaults.standard.bool(forKey: "doc.inspectorShown")
+        let sidebarPage = inspectorShown ? (UserDefaults.standard.object(forKey: "doc.sidebar") as? Int ?? 0) : -1
         sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: sidebarPage >= 0 ? DocSidebar.width : 0)
         sidebar.isHidden = sidebarPage < 0
+        let navigatorShown = UserDefaults.standard.bool(forKey: "doc.navigatorShown")
+        navigatorWidth = navigatorSide.widthAnchor.constraint(equalToConstant: navigatorShown ? DocNavigatorSidebar.width : 0)
+        navigatorSide.isHidden = !navigatorShown
         let statusShown = UserDefaults.standard.object(forKey: "doc.statusBar") as? Bool ?? true
         statusHeight = statusBar.heightAnchor.constraint(equalToConstant: statusShown ? DocStatusBar.height : 0)
         statusBar.isHidden = !statusShown
         statusBar.onZoom = { [weak self] z in self?.scrollView.magnification = z }
+        // The percentage fits the page width in the window; the word count opens Word Count statistics.
+        statusBar.zoom.onFit = { [weak self] in self?.zoomToPageWidth() }
+        statusBar.words.onClick = { [weak self] _ in self?.statisticsAction(nil) }
+        statusBar.language.onClick = { [weak self] value in
+            guard let self else { return }
+            self.proofingStatusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: value.bounds.height + 4), in: value)
+        }
         statusBar.onLayout = { [weak self] m in self?.setViewMode(m) }
-        statusBar.onMarkup = { [weak self] on in self?.setMarkupSource(shown: on) }
-        let rulerShown = UserDefaults.standard.object(forKey: "doc.ruler") as? Bool ?? true
+        statusBar.onView = { [weak self] view in self?.showView(view, remember: true) }
+        let rulerShown = extras.rulerWanted
         rulerHeight = ruler.heightAnchor.constraint(equalToConstant: rulerShown ? DocRuler.height : 0)
         rulerWidth = verticalRuler.widthAnchor.constraint(equalToConstant: rulerShown ? DocRuler.height : 0)
         ruler.isHidden = !rulerShown
@@ -233,6 +259,16 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         ruler.onMargins = { [weak self] left, right, at in self?.setMargins(left: left, right: right, at: at) }
         verticalRuler.onVerticalMargins = { [weak self] top, bottom, at in self?.setVerticalMargins(top: top, bottom: bottom, at: at) }
         ruler.onIndents = { [weak self] first, head, tail in self?.setIndents(firstLine: first, head: head, tail: tail) }
+        for r in [ruler, verticalRuler] {
+            r.onGuide = { [weak self, weak r] at in
+                guard let self, let r else { return }
+                self.showRulerGuide(at, from: r)
+            }
+            r.onDoubleClick = { [weak self] edge in
+                self?.showInspector(.document)
+                self?.sidebar.document.focusMargin(edge)
+            }
+        }
         paged.onLayout = { [weak self] in
             self?.layoutComments()
             self?.updateImageHandles()
@@ -247,7 +283,11 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
             ruler.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
             rulerHeight!,
             verticalRuler.topAnchor.constraint(equalTo: scrollView.topAnchor),
-            verticalRuler.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            verticalRuler.leadingAnchor.constraint(equalTo: navigatorSide.trailingAnchor),
+            navigatorSide.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            navigatorSide.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            navigatorSide.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            navigatorWidth!,
             verticalRuler.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
             rulerWidth!,
             scrollView.topAnchor.constraint(equalTo: ruler.bottomAnchor),
@@ -264,6 +304,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
             statusHeight!,
         ])
         if sidebarPage >= 0 { sidebar.show(DocSidebar.Page(rawValue: sidebarPage) ?? .styles) }
+        else { sidebar.show(DocSidebar.Page(rawValue: UserDefaults.standard.integer(forKey: "doc.sidebar")) ?? .styles) }
         window?.contentView = root
         scrollView.contentView.postsFrameChangedNotifications = true
         scrollView.contentView.postsBoundsChangedNotifications = true
@@ -295,7 +336,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         updateStatus()
         comments.highlightKey = ""   // edits can drop the highlight (temporary attributes)
         syncRulerSetup()
-        sidebar.navigator.scheduleReload()
+        navigatorSide.scheduleReload()
         scheduleStatusBar()
         scheduleRenumber()
     }
@@ -310,10 +351,17 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         }
     }
 
-    /// Opens or closes the side panel on a page (Styles, Navigator).
+    /// Opens the inspector on a tab, or closes it when it already shows that tab.
     func toggleSidebar(_ page: DocSidebar.Page) {
         if !sidebar.isHidden, sidebar.page == page { setSidebar(nil) } else { setSidebar(page) }
-        UserDefaults.standard.set(sidebar.isHidden ? -1 : sidebar.page.rawValue, forKey: "doc.sidebar")
+        UserDefaults.standard.set(sidebar.page.rawValue, forKey: "doc.sidebar")
+        UserDefaults.standard.set(!sidebar.isHidden, forKey: "doc.inspectorShown")
+    }
+
+    func setNavigator(shown: Bool) {
+        navigatorSide.isHidden = !shown
+        navigatorWidth?.constant = shown ? DocNavigatorSidebar.width : 0
+        if shown { navigatorSide.reload() }
     }
 
     /// Places the markup view over the rulers and pages; the side panel and status bar stay beside it.
@@ -323,7 +371,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         root.addSubview(pane)
         NSLayoutConstraint.activate([
             pane.topAnchor.constraint(equalTo: ruler.topAnchor),
-            pane.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            pane.leadingAnchor.constraint(equalTo: navigatorSide.trailingAnchor),
             pane.trailingAnchor.constraint(equalTo: sidebar.leadingAnchor),
             pane.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
         ])
@@ -363,7 +411,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         syncRulerSetup()
         layoutComments()
         sidebar.styles.syncSelection()
-        sidebar.format.sync()
+        sidebar.sync()
         scheduleStatusBar()
         if let i = extras2.imageIndex {
             let sel = textView.selectedRange()
@@ -381,7 +429,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
             if view.location != at { view.location = at }
         }
         refreshRulers()
-        sidebar.format.sync()   // page setup and text changes (including Undo/Redo) refresh the Format panel
+        sidebar.sync()   // page setup and text changes (including Undo/Redo) refresh the Paragraph and Document tabs
     }
 
     func refreshRulers() {
@@ -404,15 +452,15 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         refreshRulers()
     }
 
-    /// Window subtitle: the position ("Page 3 of 12"), plus review state. Word counts are in the status bar.
+    /// Page position in the status bar (Pages view only); the window title carries the file name alone.
     func updateStatus() {
-        var parts: [String] = []
-        if paged.viewMode != .web, !paged.cards.isEmpty {
-            parts.append(L("Page %d of %d", paged.pageNumber(at: textView.selectedRange().location), paged.cards.count))
+        if window?.subtitle.isEmpty == false { window?.subtitle = "" }
+        let pages = paged.viewMode != .web && !paged.cards.isEmpty && markupSource == nil
+        statusBar.page.isHidden = !pages
+        if pages {
+            let text = L("Page %d of %d", paged.pageNumber(at: textView.selectedRange().location), paged.cards.count)
+            if statusBar.page.stringValue != text { statusBar.page.stringValue = text }
         }
-        if isTrackingChanges { parts.append(L("Tracking changes")) }
-        let subtitle = parts.joined(separator: " · ")
-        if window?.subtitle != subtitle { window?.subtitle = subtitle }
     }
 
     var currentAttributes: [NSAttributedString.Key: Any] {
@@ -758,7 +806,6 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
     }
 
     @objc func showStampsAction(_ sender: Any?) {
-        let popover = NSPopover()
         let vc = StampLibraryViewController { [weak self] cg in
             guard let self else { return }
             // A stamp or signature is put over the text at the caret (in front of the text, multiplied like ink),
@@ -773,14 +820,8 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
             undo?.endUndoGrouping()
             undo?.setActionName(L("Signature or Stamp"))
         }
-        vc.popover = popover
-        popover.contentViewController = vc
-        popover.behavior = .transient
-        if let item = toolbarController.item(for: Cmd.stamps), window?.toolbar?.isVisible == true {
-            popover.show(relativeTo: item)
-        } else {
-            popover.show(relativeTo: textView.visibleRect, of: textView, preferredEdge: .minY)
-        }
+        vc.popover = NSPopover.present(vc, from: sender, toolbarItems: [toolbarController.item(for: Cmd.stamps), toolbarController.item(id: "insert")],
+                                       fallback: (NSRect(x: textView.visibleRect.midX, y: textView.visibleRect.minY + 20, width: 1, height: 1), textView))
     }
 
     @objc func insertPageBreakAction(_ sender: Any?) {
@@ -806,10 +847,46 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         scrollView.magnification = 1
     }
     func setZoom(_ z: CGFloat) { scrollView.magnification = z }
+    func zoomToPageWidth() {
+        guard markupSource == nil, let doc = scrollView.documentView else { return }
+        scrollView.magnify(toFit: NSRect(x: 0, y: scrollView.documentVisibleRect.midY, width: doc.bounds.width, height: 1))
+        statusBar.setZoom(scrollView.magnification)
+    }
     @objc func toggleFormatBarAction(_ sender: Any?) { formatStrip.isShown.toggle() }
+    /// View › Ruler (⌘R): rulers belong to the Pages view, where they show by default.
     @objc func toggleRulerAction(_ sender: Any?) {
-        setRuler(shown: ruler.isHidden)
-        UserDefaults.standard.set(!ruler.isHidden, forKey: "doc.ruler")
+        extras.rulerWanted = ruler.isHidden
+        UserDefaults.standard.set(extras.rulerWanted, forKey: "doc.ruler")
+        syncRulerVisibility()
+    }
+
+    /// Rulers show in the Pages view when wanted; the Continuous and Text views have none.
+    func syncRulerVisibility() {
+        let shown = extras.rulerWanted && paged.viewMode != .web && markupSource == nil
+        if shown != !ruler.isHidden { setRuler(shown: shown) }
+    }
+
+    /// Dashed line across the pages at a ruler boundary being dragged (nil removes it).
+    func showRulerGuide(_ at: CGFloat?, from r: DocRuler) {
+        let guide = extras.guide ?? {
+            let v = RulerGuideView()
+            scrollView.superview?.addSubview(v, positioned: .above, relativeTo: scrollView)
+            extras.guide = v
+            return v
+        }()
+        guard let at, let host = guide.superview else { guide.isHidden = true; return }
+        let area = scrollView.frame
+        if r === ruler {
+            let x = host.convert(NSPoint(x: at, y: 0), from: r).x
+            guide.vertical = true
+            guide.frame = NSRect(x: x - 1, y: area.minY, width: 2, height: area.height)
+        } else {
+            let y = host.convert(NSPoint(x: 0, y: at), from: r).y
+            guide.vertical = false
+            guide.frame = NSRect(x: area.minX, y: y - 1, width: area.width, height: 2)
+        }
+        guide.isHidden = false
+        guide.needsDisplay = true
     }
 
     func setRuler(shown: Bool) {
@@ -838,49 +915,6 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         paged.scrollRangeToVisible(found)
     }
 
-    static let exportFormats: [(title: String, ext: String, type: NSAttributedString.DocumentType?)] = [
-        ("PDF", "pdf", nil), ("Word (.docx)", "docx", .officeOpenXML), ("Word 97 (.doc)", "doc", .docFormat),
-        ("Rich Text (.rtf)", "rtf", .rtf), ("OpenDocument (.odt)", "odt", .openDocument), ("HTML", "html", .html),
-        ("Markdown (.md)", "md", nil), (L("Plain Text"), "txt", .plain), ("EPUB (.epub)", "epub", nil),
-    ]
-
-
-    @objc func exportAsAction(_ sender: Any?) { export(formatIndex: UserDefaults.standard.integer(forKey: "doc.exportFormat")) }
-
-    private func export(formatIndex: Int) {
-        guard let doc, let window else { return }
-        let formats = Self.exportFormats
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        popup.addItems(withTitles: formats.map(\.title))
-        popup.selectItem(at: min(formatIndex, formats.count - 1))
-        let row = NSStackView(views: [NSTextField(labelWithString: L("Format:")), popup])
-        row.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 12, right: 20)
-        row.frame.size = row.fittingSize
-        let panel = NSSavePanel()
-        panel.accessoryView = row
-        let base = doc.fileURL?.deletingPathExtension().lastPathComponent ?? doc.displayName ?? L("Document")
-        func apply() {
-            let f = formats[max(0, popup.indexOfSelectedItem)]
-            panel.allowedContentTypes = [UTType(filenameExtension: f.ext) ?? .data]
-            panel.nameFieldStringValue = base + "." + f.ext
-        }
-        apply()
-        let observer = PopupObserver(apply)
-        popup.target = observer
-        popup.action = #selector(PopupObserver.changed)
-        panel.beginSheetModal(for: window) { response in
-            _ = observer
-            guard response == .OK, let url = panel.url else { return }
-            let i = max(0, popup.indexOfSelectedItem)
-            UserDefaults.standard.set(i, forKey: "doc.exportFormat")
-            do {
-                let f = formats[i]
-                let data = f.ext == "epub" ? try doc.epubData() : f.ext == "md" ? doc.markdownData() : try f.type.map { try doc.exportData($0) } ?? doc.pdfData()
-                try data.write(to: url, options: .atomic)
-            } catch { NSApp.presentError(error) }
-        }
-    }
-
     // MARK: - Validation
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
@@ -899,6 +933,8 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         Panels.toggleAll(in: window) { [self] hide in
             if hide {
                 panelsBefore = (!ruler.isHidden, comments.shown, sidebar.isHidden ? nil : sidebar.page, !statusBar.isHidden)
+                extras.navigatorBefore = !navigatorSide.isHidden
+                setNavigator(shown: false)
                 setRuler(shown: false)
                 setComments(shown: false)
                 // Temporary: not remembered for the next window.
@@ -909,6 +945,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
                 setComments(shown: before.comments)
                 setSidebar(before.sidebar)
                 setStatusBar(shown: before.status)
+                setNavigator(shown: extras.navigatorBefore ?? false)
                 panelsBefore = nil
             }
         }
@@ -962,8 +999,9 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         case #selector(orientationAction(_:)): item.state = isLandscape == (item.tag == 1) ? .on : .off
         case #selector(togglePageNumbersAction(_:)): item.state = hasPageNumbers ? .on : .off
         case #selector(toggleStylesAction(_:)): item.state = !sidebar.isHidden && sidebar.page == .styles ? .on : .off
-        case #selector(toggleNavigatorAction(_:)): item.state = !sidebar.isHidden && sidebar.page == .navigator ? .on : .off
+        case #selector(toggleNavigatorAction(_:)): item.state = !navigatorSide.isHidden ? .on : .off
         case #selector(toggleFormatPanelAction(_:)): item.state = !sidebar.isHidden && sidebar.page == .format ? .on : .off
+        case #selector(toggleInspectorAction(_:)): item.state = !sidebar.isHidden ? .on : .off
         case #selector(toggleStatusBarAction(_:)): item.title = statusBar.isHidden ? L("Show Status Bar") : L("Hide Status Bar")
         case #selector(viewModeAction(_:)): item.state = paged.viewMode.rawValue == item.tag ? .on : .off
         case #selector(mergeCellsAction(_:)), #selector(splitCellsAction(_:)), #selector(sortTableAction(_:)), #selector(tableFormulaAction(_:)),
@@ -981,12 +1019,13 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         case #selector(resolveCommentAction(_:)):
             item.title = commentAtCursor?.resolved == true ? L("Reopen Comment") : L("Resolve Comment")
             return commentAtCursor != nil
-        case #selector(toggleCommentsAction(_:)): item.title = comments.shown ? L("Hide Comments") : L("Show Comments")
+        case #selector(toggleCommentsAction(_:)): item.state = comments.shown ? .on : .off
         case #selector(removeLinkAction(_:)): return linkAtCursor != nil
         case #selector(updateTOCAction(_:)): return TOC.range(in: storage) != nil
         case #selector(formatPainterAction(_:)): item.state = painter.armed ? .on : .off
         case #selector(toggleRulerAction(_:)):
             item.title = ruler.isHidden ? L("Show Ruler") : L("Hide Ruler")
+            return paged.viewMode != .web && markupSource == nil
         case #selector(toggleTrackChangesAction(_:)): item.state = isTrackingChanges ? .on : .off
         case #selector(toggleMarkupAction(_:)): item.state = review.showMarkup ? .on : .off
         case #selector(acceptChangeAction(_:)), #selector(rejectChangeAction(_:)): return !changesAtSelection.isEmpty

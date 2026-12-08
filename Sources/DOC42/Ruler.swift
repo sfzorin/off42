@@ -16,6 +16,11 @@ final class DocRuler: NSView {
     var onMargins: ((CGFloat, CGFloat, Int) -> Void)?
     var onVerticalMargins: ((CGFloat, CGFloat, Int) -> Void)?
     var onIndents: ((_ firstLine: CGFloat, _ head: CGFloat, _ tail: CGFloat) -> Void)?
+    /// While a boundary is dragged: its position along the ruler (in the ruler's coordinates), nil when done. The editor
+    /// draws a dashed guide across the page there.
+    var onGuide: ((CGFloat?) -> Void)?
+    /// Double click: the margin nearest the click (the editor opens the inspector's Document tab with that field).
+    var onDoubleClick: ((NSRectEdge) -> Void)?
 
     private enum Handle { case leadingMargin, trailingMargin, firstLine, head, tail }
     private struct Geometry {
@@ -152,8 +157,7 @@ final class DocRuler: NSView {
             triangle(at: x + i.tail * g.scale, top: false, active: drag?.handle == .tail)
         }
         if let drag, drag.moved {
-            let value = drag.handle == .tail ? column(g).width - drag.value : drag.value
-            let label = String(format: "%.2f %@", value / Self.cm, L("cm")) as NSString
+            let label = hint(drag) as NSString
             let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.controlAccentColor]
             let size = label.size(withAttributes: attributes)
             if horizontal {
@@ -209,6 +213,11 @@ final class DocRuler: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 2, let g = geometry {
+            let middle = g.origin + length(g) * g.scale / 2
+            onDoubleClick?(horizontal ? (axis(point) < middle ? .minX : .maxX) : (axis(point) < middle ? .minY : .maxY))
+            return
+        }
         guard let g = geometry, let handle = handle(at: point, geometry: g) else { return }
         // Capture originals before enabling preview; a click alone must never edit the document.
         let m = margins(g), i = indents(g)
@@ -229,6 +238,7 @@ final class DocRuler: NSView {
         guard abs(delta * d.geometry.scale) >= 1 || d.moved else { return }
         let g = d.geometry, m = margins(g), c = column(g)
         var value = d.original + (d.handle == .trailingMargin ? -delta : delta)
+        // Quarter centimetres on the ruler's scale; Option moves freely (finer than the 1 mm the hint shows).
         if !event.modifierFlags.contains(.option) { let snap = Self.cm / 4; value = (value / snap).rounded() * snap }
         func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { min(max(v, lo), max(lo, hi)) }
         let minimum = horizontal ? max(Self.cm * 2, CGFloat(max(1, g.setup.columns)) * 36 + CGFloat(max(0, g.setup.columns - 1)) * g.setup.columnSpacing) : Self.cm * 2
@@ -243,12 +253,41 @@ final class DocRuler: NSView {
         case .tail: value = clamp(value, Self.cm, c.width)
         }
         d.value = value; d.moved = true; drag = d; needsDisplay = true
+        onGuide?(guidePosition(d))
+    }
+
+    /// Where the dragged boundary is along the ruler.
+    private func guidePosition(_ d: Drag) -> CGFloat {
+        let g = d.geometry, m = margins(g)
+        switch d.handle {
+        case .leadingMargin: return g.origin + m.leading * g.scale
+        case .trailingMargin: return g.origin + (length(g) - m.trailing) * g.scale
+        case .firstLine, .head, .tail:
+            let c = column(g), i = indents(g), x = g.origin + c.start * g.scale
+            return x + (d.handle == .firstLine ? i.first : d.handle == .head ? i.head : i.tail) * g.scale
+        }
+    }
+
+    /// "Left margin: 3,0 cm" — what is being dragged and its value.
+    private func hint(_ d: Drag) -> String {
+        let g = d.geometry
+        let value = d.handle == .tail ? column(g).width - d.value : d.value
+        let name: String
+        switch d.handle {
+        case .leadingMargin: name = horizontal ? L("Left margin") : L("Top margin")
+        case .trailingMargin: name = horizontal ? L("Right margin") : L("Bottom margin")
+        case .firstLine: name = L("First line")
+        case .head: name = L("Left indent")
+        case .tail: name = L("Right indent")
+        }
+        return name + ": " + LocalizedDecimal.string(Double(value / Self.cm), fractionDigits: 1) + " " + L("cm")
     }
 
     override func mouseUp(with event: NSEvent) {
         guard let d = drag else { return }
         let m = margins(d.geometry), i = indents(d.geometry), width = column(d.geometry).width
         drag = nil
+        onGuide?(nil)
         if d.moved, abs(d.value - d.original) > 0.001 {
             switch d.handle {
             case .leadingMargin, .trailingMargin:
@@ -260,5 +299,5 @@ final class DocRuler: NSView {
         }
         window?.invalidateCursorRects(for: self); needsDisplay = true
     }
-    override func cancelOperation(_ sender: Any?) { drag = nil; needsDisplay = true }
+    override func cancelOperation(_ sender: Any?) { drag = nil; onGuide?(nil); needsDisplay = true }
 }

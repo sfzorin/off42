@@ -84,7 +84,7 @@ final class Filmstrip: NSView, NSCollectionViewDataSource, NSCollectionViewDeleg
                 let image = ImageLoader.thumbnail(url, maxPixels: 160)
                 OperationQueue.main.addOperation {
                     guard let item, item.url == url else { return }
-                    item.thumb.image = image.map { NSImage(cgImage: $0, size: .zero) } ?? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+                    item.thumb.image = image.map { NSImage(cgImage: $0, size: .zero) } ?? NSImage.suite("exclamationmark.triangle", nil)
                 }
             }
         }

@@ -401,6 +401,17 @@ extension SheetWindowController {
         set { UserDefaults.standard.set(newValue.sorted(), forKey: "xls.statusFunctions") }
     }
 
+    /// A status bar figure with digit grouping (approved 2026-12-08): in the active cell's number format when it has
+    /// one, otherwise "1 234 567" / "1 234,57".
+    func statusNumber(_ d: Double) -> String {
+        guard d.isFinite, abs(d) < 1e15 else { return NumberFormat.general(d) }
+        let code = sheet[grid.active].style.numberFormat
+        if code != "General", !NumberFormat.isDateFormat(code), case .number = sheet[grid.active].value {
+            return NumberFormat.format(.number(d), code, date1904: doc?.workbook.date1904 ?? false).text
+        }
+        return NumberFormat.format(.number(d), d == d.rounded() ? "#,##0" : "#,##0.00").text
+    }
+
     /// Text of the selection statistics ("Sum: 60   Average: 20   Count: 3").
     func statusText(for sel: CellRange) -> String {
         guard sel.count > 1 else { return "" }
@@ -412,10 +423,10 @@ extension SheetWindowController {
         let f = statusFunctions
         var parts: [String] = []
         if numeric > 0 {
-            if f.contains("Sum") { parts.append(L("Sum: %@", NumberFormat.general(sum))) }
-            if f.contains("Average") { parts.append(L("Average: %@", NumberFormat.general(sum / Double(numeric)))) }
-            if f.contains("Minimum") { parts.append(L("Min: %@", NumberFormat.general(minV))) }
-            if f.contains("Maximum") { parts.append(L("Max: %@", NumberFormat.general(maxV))) }
+            if f.contains("Sum") { parts.append(L("Sum: %@", statusNumber(sum))) }
+            if f.contains("Average") { parts.append(L("Average: %@", statusNumber(sum / Double(numeric)))) }
+            if f.contains("Minimum") { parts.append(L("Min: %@", statusNumber(minV))) }
+            if f.contains("Maximum") { parts.append(L("Max: %@", statusNumber(maxV))) }
             if f.contains("Count Numbers") { parts.append(L("Numbers: %d", numeric)) }
         }
         if f.contains("Count") { parts.append(L("Count: %d", count)) }
@@ -439,6 +450,7 @@ extension SheetWindowController {
         if f.contains(name) { f.remove(name) } else { f.insert(name) }
         statusFunctions = f
         status.menu = statusMenu
+        status.clickMenu = status.menu
         selectionDidChange()
     }
 }

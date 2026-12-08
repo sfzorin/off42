@@ -11,6 +11,8 @@ enum MarkTool: Int, CaseIterable {
     // Shapes
     case line, arrow, rectangle, roundedRect, oval, bubble, star, polygon, loupe, spotlight, pixelate
     case text
+    /// Click an object: Vision selects it and offers Remove Background, Copy, Select Background, Refine.
+    case object
 
     var title: String {
         switch self {
@@ -35,6 +37,7 @@ enum MarkTool: Int, CaseIterable {
         case .spotlight: return L("Spotlight")
         case .pixelate: return L("Pixelate")
         case .text: return L("Text")
+        case .object: return L("Select Object")
         }
     }
 
@@ -60,13 +63,14 @@ enum MarkTool: Int, CaseIterable {
         case .spotlight: return "circle.dotted.and.circle"
         case .pixelate: return "checkerboard.rectangle"
         case .text: return "character.textbox"
+        case .object: return "viewfinder"
         }
     }
 
     static let selectionTools: [MarkTool] = [.selectRect, .selectEllipse, .selectLasso, .smartLasso]
     static let shapeTools: [MarkTool] = [.line, .arrow, .rectangle, .roundedRect, .oval, .bubble, .star, .polygon, .loupe, .spotlight, .pixelate]
 
-    var isSelectionTool: Bool { Self.selectionTools.contains(self) || self == .instantAlpha }
+    var isSelectionTool: Bool { Self.selectionTools.contains(self) || self == .instantAlpha || self == .object }
 
     var markKind: Mark.Kind? {
         switch self {

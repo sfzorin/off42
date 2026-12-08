@@ -245,7 +245,7 @@ enum Renderer {
             let s = NSAttributedString(string: L("Click to add picture"), attributes: [.font: NSFont(name: "Helvetica Neue", size: 14) ?? .systemFont(ofSize: 14),
                                                                                        .foregroundColor: NSColor(white: 0.5, alpha: 1)])
             let sz = s.size()
-            if let img = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 28, weight: .light)) {
+            if let img = NSImage.suite("photo", nil, pointSize: 28) {
                 let tinted = NSImage(size: img.size, flipped: false) { b in img.draw(in: b); NSColor(white: 0.55, alpha: 1).set(); b.fill(using: .sourceAtop); return true }
                 tinted.draw(in: CGRect(x: r.midX - img.size.width / 2, y: r.midY - img.size.height - 4, width: img.size.width, height: img.size.height),
                             from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)

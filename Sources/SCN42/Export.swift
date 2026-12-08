@@ -87,6 +87,15 @@ enum OpenAfter: Int, CaseIterable, Codable {
     }
 }
 
+/// Runs of pages between blank pages; blank pages themselves are dropped. Without blanks: one run.
+func splitAtBlankPages<T>(_ pages: [T], isBlank: (T) -> Bool) -> [[T]] {
+    var runs: [[T]] = [[]]
+    for p in pages {
+        if isBlank(p) { if !(runs.last?.isEmpty ?? true) { runs.append([]) } } else { runs[runs.count - 1].append(p) }
+    }
+    return runs.filter { !$0.isEmpty }
+}
+
 struct SaveOptions: Codable, Equatable {
     var format: SaveFormat = .pdf
     var compression: Compression = .balanced
@@ -98,6 +107,8 @@ struct SaveOptions: Codable, Equatable {
     var folder: String?
     var openAfter: OpenAfter = .finder
     var counter = 1
+    /// Save As: one file per run of pages between blank pages (the blank pages are left out).
+    var splitAtBlankPages: Bool?
 
     static var defaultTemplate: String { L("Scan") + " YYYY-MM-DD HH-mm" }
 

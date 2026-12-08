@@ -36,6 +36,31 @@ public enum CertificateStore {
         return array.compactMap(SigningIdentity.init).filter { seen.insert($0.displayName).inserted }
     }
 
+    /// Identities that can sign documents now: valid today and, when the certificate restricts key usage, allowed
+    /// digital signatures or non-repudiation (approved 2026-12-08: Keychain TLS and mail certificates are not offered).
+    public static func signingIdentities(at date: Date = Date()) -> [SigningIdentity] {
+        identities().filter { canSignDocuments($0.identity, at: date) }
+    }
+
+    public static func canSignDocuments(_ identity: SecIdentity, at date: Date = Date()) -> Bool {
+        var cert: SecCertificate?
+        guard SecIdentityCopyCertificate(identity, &cert) == errSecSuccess, let cert else { return false }
+        return canSignDocuments(cert, at: date)
+    }
+
+    public static func canSignDocuments(_ cert: SecCertificate, at date: Date = Date()) -> Bool {
+        let keys = [kSecOIDKeyUsage, kSecOIDX509V1ValidityNotBefore, kSecOIDX509V1ValidityNotAfter] as CFArray
+        guard let values = SecCertificateCopyValues(cert, keys, nil) as? [String: [String: Any]] else { return true }
+        let now = date.timeIntervalSinceReferenceDate
+        if let notAfter = (values[kSecOIDX509V1ValidityNotAfter as String]?[kSecPropertyKeyValue as String] as? NSNumber)?.doubleValue, notAfter < now { return false }
+        if let notBefore = (values[kSecOIDX509V1ValidityNotBefore as String]?[kSecPropertyKeyValue as String] as? NSNumber)?.doubleValue, notBefore > now { return false }
+        if let usage = (values[kSecOIDKeyUsage as String]?[kSecPropertyKeyValue as String] as? NSNumber)?.intValue {
+            // digitalSignature (bit 0) or nonRepudiation / contentCommitment (bit 1).
+            return usage & 0b11 != 0
+        }
+        return true
+    }
+
     /// Imports a .p12/.pfx. With `toKeychain` the identity is also added to the login Keychain.
     public static func importPKCS12(_ data: Data, password: String, toKeychain: Bool) throws -> SigningIdentity {
         var options: [String: Any] = [kSecImportExportPassphrase as String: password]

@@ -52,7 +52,7 @@ final class ChartDataEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         typePopup.removeAllItems()
         for k in ChartKind.allCases {
             typePopup.addItem(withTitle: k.name)
-            typePopup.lastItem?.image = NSImage(systemSymbolName: k.symbol, accessibilityDescription: k.name)
+            typePopup.lastItem?.image = NSImage.suite(k.symbol, k.name)
         }
         typePopup.selectItem(at: ChartKind.allCases.firstIndex(of: kind) ?? 0)
         typePopup.target = self

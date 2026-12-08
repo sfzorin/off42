@@ -165,6 +165,18 @@ final class PresentationDocument: NSDocument {
 
     override func writableTypes(for saveOperation: NSDocument.SaveOperationType) -> [String] { Self.writableTypes }
 
+    /// A new presentation is saved through the same panel as Save As.
+    override func save(_ sender: Any?) {
+        if fileURL == nil, let controller, controller.window != nil { controller.runSaveAsPanel(); return }
+        super.save(sender)
+    }
+
+    /// File › Save As…: every format, PDF/images/movie/outline included (SaveAs.swift); there is no Export.
+    override func saveAs(_ sender: Any?) {
+        guard let controller, controller.window != nil else { super.saveAs(sender); return }
+        controller.runSaveAsPanel()
+    }
+
     override func prepareSavePanel(_ savePanel: NSSavePanel) -> Bool {
         savePanel.isExtensionHidden = false
         return true

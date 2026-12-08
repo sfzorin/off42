@@ -188,8 +188,9 @@ extension DocWindowController {
         case "sidebar":
             switch arg {
             case "styles": setSidebar(.styles)
-            case "navigator": setSidebar(.navigator)
-            default: setSidebar(nil)
+            case "navigator": setNavigator(shown: true)
+            case "document": setSidebar(.document)
+            default: setSidebar(nil); setNavigator(shown: false)
             }
         case "charpanel": setSidebar(.styles); sidebar.styles.kind.selectedSegment = 1; sidebar.styles.reload()
         case "statusbar": setStatusBar(shown: arg != "off")

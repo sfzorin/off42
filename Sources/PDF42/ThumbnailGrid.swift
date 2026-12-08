@@ -11,6 +11,23 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
     var onDropFiles: (([URL], Int) -> Void)?
     /// Page label (logical number) for a page index, nil to show the physical number.
     var labelProvider: ((Int) -> String?)?
+    /// Rotate left (-90), right (90) or delete (0) the page at an index: the buttons on a selected page in the grid.
+    var onPageAction: ((Int, Int) -> Void)?
+    /// The Thumbnails view (status bar switch): large pages in rows instead of the sidebar column.
+    var isGrid = false {
+        didSet {
+            guard isGrid != oldValue, let layout = collection.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
+            layout.sectionInset = isGrid ? NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24) : NSEdgeInsets(top: 6, left: 6, bottom: 12, right: 6)
+            layout.minimumInteritemSpacing = isGrid ? 20 : 10
+            layout.minimumLineSpacing = isGrid ? 20 : 6
+            laidOutWidth = 0
+            reload()
+        }
+    }
+    /// The Thumbnails view's grid follows every reload, refresh and selection of the sidebar column.
+    weak var mirror: ThumbnailGrid?
+    /// Page size in the grid (⌘+ / ⌘− in the Thumbnails view).
+    var gridPictureWidth: CGFloat = 180 { didSet { if isGrid { laidOutWidth = 0; reload() } } }
 
     private let collection = NSCollectionView()
     private var cache: [ObjectIdentifier: NSImage] = [:]
@@ -47,6 +64,7 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
 
     /// Restore page identities after a reorder or Undo, rather than retaining stale numeric indices.
     func selectPages(_ pages: [PDFPage]) {
+        mirror?.selectPages(pages)
         guard let doc = pdfView?.document else { return }
         collection.selectionIndexPaths = Set(pages.compactMap { page in
             let i = doc.index(for: page)
@@ -55,6 +73,7 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
     }
 
     func reload() {
+        mirror?.reload()
         cache.removeAll()
         collection.reloadData()
         pageChanged()
@@ -62,6 +81,7 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
 
     /// Page labels changed: only the captions.
     func reloadLabels() {
+        mirror?.reloadLabels()
         let selection = collection.selectionIndexPaths
         collection.reloadData()
         collection.selectionIndexPaths = selection
@@ -69,6 +89,7 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
 
     /// Re-render one page (after annotations changed).
     func refresh(_ page: PDFPage) {
+        mirror?.refresh(page)
         cache[ObjectIdentifier(page)] = nil
         if let i = pdfView?.document?.index(for: page), i != NSNotFound { collection.reloadItems(at: [IndexPath(item: i, section: 0)]) }
     }
@@ -104,6 +125,11 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
             let n = indexPath.item + 1
             let label = labelProvider?(indexPath.item).flatMap { $0 == "\(n)" ? nil : $0 }
             item.configure(image: image(for: page), number: label.map { "\($0) (\(n))" } ?? "\(n)", size: Self.pictureSize(page, fitting: pictureBox))
+            item.showsActions = isGrid
+            item.onAction = { [weak self, weak item] action in
+                guard let self, let item, let path = self.collection.indexPath(for: item) else { return }
+                self.onPageAction?(path.item, action)
+            }
         }
         return item
     }
@@ -111,6 +137,7 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
     /// Thumbnail keeps the page's proportions: landscape pages are wide, portrait ones tall.
     /// Pages grow with the sidebar, so a wide sidebar shows readable pages instead of small ones in empty space.
     var pictureBox: NSSize {
+        if isGrid { return NSSize(width: gridPictureWidth, height: (gridPictureWidth * 1.3).rounded()) }
         let inset = (collection.collectionViewLayout as? NSCollectionViewFlowLayout).map { $0.sectionInset.left + $0.sectionInset.right } ?? 12
         let w = min(240, max(104, collection.bounds.width - inset - 28))
         return NSSize(width: w, height: (w * 1.3).rounded())
@@ -129,6 +156,7 @@ final class ThumbnailGrid: NSScrollView, NSCollectionViewDataSource, NSCollectio
                         sizeForItemAt indexPath: IndexPath) -> NSSize {
         let box = pictureBox
         let picture = pdfView?.document?.page(at: indexPath.item).map { Self.pictureSize($0, fitting: box) } ?? NSSize(width: 110, height: 136)
+        if isGrid { return NSSize(width: box.width + 16, height: box.height + 36) }
         // One centred column at any sidebar width: a two-column flow staggered pages of different heights.
         let inset = (collectionViewLayout as? NSCollectionViewFlowLayout).map { $0.sectionInset.left + $0.sectionInset.right } ?? 12
         return NSSize(width: max(130, collectionView.bounds.width - inset), height: picture.height + 32)
@@ -193,6 +221,10 @@ final class ThumbnailItem: NSCollectionViewItem {
     private let ring = SelectionRing()
     private var pictureWidth: NSLayoutConstraint?
     private var pictureHeight: NSLayoutConstraint?
+    /// Rotate left, rotate right and delete on the selected page (Thumbnails view).
+    private let actions = NSStackView()
+    var showsActions = false { didSet { actions.isHidden = !(showsActions && isSelected) } }
+    var onAction: ((Int) -> Void)?
 
     override func loadView() {
         let v = NSView()
@@ -205,7 +237,23 @@ final class ThumbnailItem: NSCollectionViewItem {
         label.alignment = .center
         label.font = .systemFont(ofSize: 11, weight: .medium)
         ring.isHidden = true
-        for s in [ring, picture, label] as [NSView] {
+        for (symbol, title, tag) in [("rotate.left", L("Rotate Left"), -90), ("rotate.right", L("Rotate Right"), 90), ("trash", L("Delete Page"), 0)] {
+            let b = NSButton(image: NSImage.suite(symbol, title, pointSize: 12) ?? NSImage(), target: self, action: #selector(actionClicked(_:)))
+            b.bezelStyle = .accessoryBarAction
+            b.isBordered = true
+            b.tag = tag
+            b.toolTip = title
+            b.setAccessibilityLabel(title)
+            b.identifier = NSUserInterfaceItemIdentifier("PDF42.thumb.\(tag == 0 ? "delete" : tag < 0 ? "rotateLeft" : "rotateRight")")
+            actions.addArrangedSubview(b)
+        }
+        actions.spacing = 2
+        actions.wantsLayer = true
+        actions.layer?.cornerRadius = 7
+        actions.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor
+        actions.edgeInsets = NSEdgeInsets(top: 2, left: 3, bottom: 2, right: 3)
+        actions.isHidden = true
+        for s in [ring, picture, label, actions] as [NSView] {
             s.translatesAutoresizingMaskIntoConstraints = false
             v.addSubview(s)
         }
@@ -218,6 +266,8 @@ final class ThumbnailItem: NSCollectionViewItem {
             ring.trailingAnchor.constraint(equalTo: picture.trailingAnchor, constant: 4),
             ring.topAnchor.constraint(equalTo: picture.topAnchor, constant: -4),
             ring.bottomAnchor.constraint(equalTo: picture.bottomAnchor, constant: 4),
+            actions.centerXAnchor.constraint(equalTo: picture.centerXAnchor),
+            actions.bottomAnchor.constraint(equalTo: picture.bottomAnchor, constant: -8),
         ])
         pictureWidth = picture.widthAnchor.constraint(equalToConstant: 110)
         pictureHeight = picture.heightAnchor.constraint(equalToConstant: 136)
@@ -242,8 +292,11 @@ final class ThumbnailItem: NSCollectionViewItem {
         didSet {
             ring.isHidden = !isSelected
             label.textColor = isSelected ? .controlAccentColor : .secondaryLabelColor
+            actions.isHidden = !(showsActions && isSelected)
         }
     }
+
+    @objc private func actionClicked(_ sender: NSButton) { onAction?(sender.tag) }
 }
 
 /// Accent outline drawn around a selected page thumbnail; the colour is resolved in updateLayer,

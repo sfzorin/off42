@@ -4,10 +4,10 @@ import PDFKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var welcome = WelcomeWindowController(
-        app: .pdf, tagline: L("View and edit PDF"),
+        app: .pdf, caption: Theme42.App.pdf.caption,
         actions: [
-            .init(L("New Document"), symbol: "doc.badge.plus", action: #selector(NSDocumentController.newDocument(_:))),
-            .init(L("Open PDF…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
+            .init(L("Open PDF…"), action: #selector(NSDocumentController.openDocument(_:))),
+            .init(L("New Document"), action: #selector(NSDocumentController.newDocument(_:))),
         ])
 
     func applicationWillFinishLaunching(_ notification: Notification) {

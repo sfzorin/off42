@@ -64,6 +64,26 @@ enum UITest {
         check("unfreeze", w.sheet.frozenRows == 0)
         w.freezeAction(nil)
         check("freeze at B2", w.sheet.frozenRows == 1 && w.sheet.frozenCols == 1)
+        w.freezeAction(nil); select("A1"); w.freezeAction(nil)
+        check("freeze at A1 keeps the header row", w.sheet.frozenRows == 1 && w.sheet.frozenCols == 0)
+        w.freezeAction(nil)
+        check("unfreeze from A1", w.sheet.frozenRows == 0 && w.sheet.frozenCols == 0)
+        // Name box: a typed range selects its cells.
+        w.goTo("C3:D4")
+        check("name box range", w.grid.selection == CellRange(CellRef("C3")!, CellRef("D4")!))
+
+        // Insert › Table: header, filter, band rule and totals (SUBTOTAL) from the block around the cursor.
+        w.setInput("Region", at: CellRef("H1")!); w.setInput("Q1", at: CellRef("I1")!)
+        w.setInput("North", at: CellRef("H2")!); w.setInput("10", at: CellRef("I2")!)
+        w.setInput("South", at: CellRef("H3")!); w.setInput("32", at: CellRef("I3")!)
+        select("H2"); w.insertTableAction(nil)
+        check("table filter", w.sheet.autoFilter == CellRange(CellRef("H1")!, CellRef("I3")!), "\(String(describing: w.sheet.autoFilter))")
+        check("table header bold", cell("H1").style.bold && cell("I1").style.fill != nil)
+        check("table totals", cell("H4").input == L("Total") && cell("I4").input == "=SUBTOTAL(109,I2:I3)" && cell("I4").value == .number(42),
+              "\(cell("I4").input) \(cell("I4").value)")
+        check("table bands", w.sheet.conditionalFormats.contains { $0.range == CellRange(CellRef("H2")!, CellRef("I3")!) })
+        doc.undoManager?.undo()
+        check("undo table", w.sheet.autoFilter == nil && cell("I4").input.isEmpty && !cell("H1").style.bold)
 
         w.setInput("3", at: CellRef("D1")!); w.setInput("1", at: CellRef("D2")!); w.setInput("2", at: CellRef("D3")!)
         select("D1", to: "D3"); w.sortAscending(nil)

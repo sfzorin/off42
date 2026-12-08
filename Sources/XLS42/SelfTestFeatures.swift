@@ -17,6 +17,28 @@ extension SelfTest {
             return c
         }
 
+        // Fill handle series (approved 2026-12-08): months, weekdays, numbers; ⌥ copies.
+        func fill(_ inputs: [String], _ n: Int, copy: Bool = false) -> [String] {
+            let src = inputs.indices.map { CellRef(row: $0, col: 0) }
+            let dst = (0..<n).map { CellRef(row: inputs.count + $0, col: 0) }
+            return SheetWindowController.fillSeries(inputs.map(cell), from: src, to: dst, forward: true, copy: copy, date1904: false).map(\.input)
+        }
+        check("fill months", fill(["January"], 3) == ["February", "March", "April"], "\(fill(["January"], 3))")
+        check("fill short months wrap", fill(["Nov", "Dec"], 2) == ["Jan", "Feb"], "\(fill(["Nov", "Dec"], 2))")
+        check("fill weekdays keep case", fill(["MON"], 2) == ["TUE", "WED"], "\(fill(["MON"], 2))")
+        check("fill number step", fill(["2", "4"], 2) == ["6", "8"], "\(fill(["2", "4"], 2))")
+        check("fill text number", fill(["Item 9"], 2) == ["Item 10", "Item 11"])
+        check("fill with option copies", fill(["January"], 2, copy: true) == ["January", "January"] && fill(["2", "4"], 2, copy: true) == ["2", "4"])
+
+        // Formula reference colours (approved 2026-12-08): same reference, same colour; strings skipped.
+        let refs = FormulaReferences.find("=SUM(B2:C4)+'My sheet'!A1+\"D9\"+b2:c4+$E$5")
+        check("references found", refs.map(\.text) == ["B2:C4", "A1", "b2:c4", "$E$5"], "\(refs.map(\.text))")
+        check("references: sheet prefix", refs.count == 4 && refs[1].sheet == "My sheet" && refs[0].sheet == nil)
+        check("references: same range same colour", refs.count == 4 && refs[0].color == refs[2].color && refs[0].color != refs[1].color)
+        check("references: no function names", FormulaReferences.find("=LOG10(A1)+ATAN2(1,2)").map(\.text) == ["A1"])
+        check("relabel keeps $", FormulaReferences.relabel("$B$2:C4", to: CellRange(CellRef("D5")!, CellRef("E8")!)) == "$D$5:E8")
+        check("relabel single", FormulaReferences.relabel("B$2", to: CellRange(CellRef("C7")!, CellRef("C7")!)) == "C$7")
+
         // Function catalog: every entry is implemented, described and translated.
         let calc = Calculator(Workbook())
         let unknown = FunctionCatalog.all.filter { f in

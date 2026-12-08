@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import PDFKit
 
 /// Headless regressions for malformed PDFs and safe attachment extraction.
@@ -172,6 +173,39 @@ enum PDFSelfTest {
         }
     }
 
+    /// Find and Redact sets (approved 2026-12-08): phone numbers, e-mail, Luhn-valid card numbers, passports, names.
+    static func testRedactionSets() {
+        let text = "Call +7 (912) 345-67-89 or mail anna.k@example.com. Card 4111 1111 1111 1111, not 4111 1111 1111 1112. Passport 45 01 123456. Date 2026-12-08."
+        func found(_ p: RedactInspector.Preset) -> [String] {
+            RedactInspector.ranges(of: p, in: text).map { (text as NSString).substring(with: $0) }
+        }
+        equal(found(.emails), ["anna.k@example.com"], "e-mail")
+        check(found(.phones).contains { $0.contains("912") }, "phone")
+        check(!found(.phones).contains { $0.contains("2026") }, "a date is not a phone number")
+        equal(found(.cards), ["4111 1111 1111 1111"], "only Luhn-valid card numbers")
+        check(found(.passports).contains("45 01 123456"), "passport series and number")
+        check(RedactInspector.luhn("79927398713") == false, "Luhn needs 13–19 digits")
+        let names = RedactInspector.ranges(of: .names, in: "The contract was signed by John Smith in London.")
+            .map { ("The contract was signed by John Smith in London." as NSString).substring(with: $0) }
+        check(names.contains { $0.contains("Smith") }, "personal names: \(names)")
+        // Matches map to page text: a one-page PDF with an e-mail finds one selection.
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 300, height: 200)
+        if let consumer = CGDataConsumer(data: data), let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) {
+            ctx.beginPDFPage(nil)
+            let ns = NSGraphicsContext(cgContext: ctx, flipped: false)
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = ns
+            ("Write to anna.k@example.com today" as NSString).draw(at: CGPoint(x: 20, y: 100), withAttributes: [.font: NSFont.systemFont(ofSize: 12)])
+            NSGraphicsContext.restoreGraphicsState()
+            ctx.endPDFPage(); ctx.closePDF()
+        }
+        if let pdf = PDFDocument(data: data as Data) {
+            let matches = RedactInspector.find(in: pdf, text: "", presets: [.emails])
+            equal(matches.count, 1, "e-mail found on the page")
+            equal(matches.first?.text, "anna.k@example.com")
+        } else { check(false, "fixture PDF") }
+    }
+
     static func run() -> Int32 {
         failures = 0
         let checks: [(String, () throws -> Void)] = [
@@ -200,6 +234,7 @@ enum PDFSelfTest {
             ("testBatchSigningSignsEveryFileAndReportsFailures", testBatchSigningSignsEveryFileAndReportsFailures),
             ("testVerificationReportListsSignatureDetails", testVerificationReportListsSignatureDetails),
             ("testCompletionCertificateRoundTrip", testCompletionCertificateRoundTrip),
+            ("testRedactionSets", testRedactionSets),
         ]
         for (name, run) in checks {
             let before = failures

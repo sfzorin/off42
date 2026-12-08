@@ -189,7 +189,7 @@ enum ImageWriter {
 
     /// Writes `image` atomically. `quality` applies to lossy formats.
     static func write(_ image: CGImage, to url: URL, type: String, quality: Double = 0.92, metadataFrom source: URL? = nil,
-                      description: String?? = .none, dpi: CGFloat? = nil) throws {
+                      description: String?? = .none, dpi: CGFloat? = nil, removeLocation: Bool = false) throws {
         guard writableTypes.contains(where: { $0.identifier == type }), quality.isFinite, (0...1).contains(quality),
               dpi.map({ $0.isFinite && $0 > 0 }) ?? true,
               (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true else {
@@ -197,6 +197,7 @@ enum ImageWriter {
         }
         if type == OpenRaster.type.identifier { try OpenRaster.write(image, to: url); return }
         var props = metadata(from: source)
+        if removeLocation { props[kCGImagePropertyGPSDictionary] = nil }
         if let dpi, dpi.isFinite, dpi > 0 {
             props[kCGImagePropertyDPIWidth] = dpi
             props[kCGImagePropertyDPIHeight] = dpi

@@ -718,6 +718,17 @@ struct PPTXWriter {
 
     func transition(_ t: Transition) -> String {
         guard t.kind != .none || t.advanceAfter != nil else { return "" }
+        if t.kind == .magicMove {
+            // PowerPoint's Morph, with a fade for readers that do not know it.
+            var fade = t
+            fade.kind = .fade
+            let dur = " p14:dur=\"\(Int(t.duration * 1000))\""
+            let adv = t.advanceAfter.map { " advTm=\"\(Int($0 * 1000))\"" } ?? ""
+            return "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">"
+                + "<mc:Choice xmlns:p159=\"http://schemas.microsoft.com/office/powerpoint/2015/09/main\" xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" Requires=\"p159\">"
+                + "<p:transition spd=\"slow\"\(dur)\(adv)><p159:morph option=\"byObject\"/></p:transition></mc:Choice>"
+                + "<mc:Fallback>\(transition(fade))</mc:Fallback></mc:AlternateContent>"
+        }
         let spd = t.duration <= 0.5 ? "fast" : t.duration <= 0.85 ? "med" : "slow"
         var x = "<p:transition spd=\"\(spd)\"\(t.advanceAfter.map { " advTm=\"\(Int($0 * 1000))\"" } ?? "")>"
         switch t.kind {
@@ -729,6 +740,7 @@ struct PPTXWriter {
         case .dissolve: x += "<p:dissolve/>"
         case .split: x += "<p:split orient=\"horz\" dir=\"out\"/>"
         case .zoom: x += "<p:zoom/>"
+        case .magicMove: x += "<p:fade/>"
         }
         return x + "</p:transition>"
     }

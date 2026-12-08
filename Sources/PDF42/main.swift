@@ -27,6 +27,8 @@ if CommandLine.arguments.contains("--selftest") {
     if !AppStoreEdition.selfCheck() || !cryptoPro { exit(1) }
 }
 #endif
+// Suite icon set (Shared/SuiteIconSelfTest.swift).
+if CommandLine.arguments.contains("--selftest"), SuiteIconSelfTest.run() != 0 { exit(1) }
 
 let args = CommandLine.arguments
 if args.count >= 2, args[1] == "--selftest" {

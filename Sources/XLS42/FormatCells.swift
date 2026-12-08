@@ -126,7 +126,12 @@ extension SheetWindowController {
         return redNegative ? base + ";[Red]-" + base : base
     }
 
-    @objc func formatCellsAction(_ sender: Any?) {
+    /// Format › Cells… (⌥⌘1) opens the inspector's Cell tab: the formatting applies at once there (no window).
+    @objc func formatCellsAction(_ sender: Any?) { showInspector(.cell) }
+
+    /// The former tabbed Format Cells window, kept only for the regression checks of its border and number logic
+    /// until they drive the inspector (DeepCommonUITest); no menu or toolbar opens it.
+    @objc func formatCellsDialog(_ sender: Any?) {
         guard grid.commitEdit(move: nil) else { return }
         let range = clampedSelection
         guard guardCellOperation(range) else { return }

@@ -109,7 +109,8 @@ extension ImageWindowController {
         canvas.markup.endTextEditing()
         guard let window, let image = finalImage() else { completion?(false); return }
         let panel = NSSavePanel()
-        let options = ExportOptions(sourceType: preferred ?? loaded?.typeIdentifier.flatMap(UTType.init), hasAlpha: image.alphaInfo != .none, panel: panel)
+        let options = ExportOptions(sourceType: preferred ?? loaded?.typeIdentifier.flatMap(UTType.init), hasAlpha: image.alphaInfo != .none, panel: panel,
+                                    image: image, hasLocation: url.map { ImageLoader.properties($0)[kCGImagePropertyGPSDictionary] != nil } ?? false)
         panel.accessoryView = options.view
         panel.title = saveAs ? L("Save As") : L("Export")
         panel.prompt = saveAs ? L("Save") : L("Export")
@@ -123,7 +124,7 @@ extension ImageWindowController {
             guard let self, r == .OK, let dest = panel.url else { completion?(false); return }
             do {
                 try self.writeExport(to: dest, type: options.type.identifier, quality: options.quality, saveAs: saveAs,
-                                     resize: options.resized)
+                                     resize: options.resized, removeLocation: options.removeLocation)
                 completion?(true)
             } catch {
                 self.showError(error)
@@ -135,11 +136,11 @@ extension ImageWindowController {
     /// Save As adopts the chosen destination regardless of its folder or whether it is already in the image set.
     /// Export elsewhere preserves the source editing session; export over the current file establishes a new baseline.
     func writeExport(to destination: URL, type: String, quality: Double = 0.9, saveAs: Bool,
-                     resize: (CGImage) -> CGImage? = { $0 }) throws {
+                     resize: (CGImage) -> CGImage? = { $0 }, removeLocation: Bool = false) throws {
         canvas.markup.endTextEditing()
         guard let rendered = finalImage(), let output = resize(rendered) else { throw CocoaError(.fileWriteUnknown) }
         try ImageWriter.write(output, to: destination, type: type, quality: quality, metadataFrom: url,
-                              description: .some(imageDescription), dpi: imageDPI)
+                              description: .some(imageDescription), dpi: imageDPI, removeLocation: removeLocation)
         // Export can replace a neighbour that was already decoded or is still being prefetched.
         invalidateCache(destination)
         if saveAs || destination.standardizedFileURL == url?.standardizedFileURL {
@@ -356,6 +357,11 @@ final class ExportOptions: NSObject {
     private let qualityLabel = NSTextField(labelWithString: L("Quality:"))
     private let qualityValue = NSTextField(labelWithString: "")
     private let sizePopup = NSPopUpButton()
+    private let locationBox = NSButton(checkboxWithTitle: L("Remove location"), target: nil, action: nil)
+    /// The file size of the chosen format, quality and size, encoded in the background while the panel is open.
+    private let estimate = NSTextField(labelWithString: "")
+    private let image: CGImage?
+    private var estimateGeneration = 0
     private weak var panel: NSSavePanel?
     let types: [UTType]
 
@@ -364,8 +370,9 @@ final class ExportOptions: NSObject {
         (L("Fit in %d px", 3840), nil, 3840), (L("Fit in %d px", 2048), nil, 2048), (L("Fit in %d px", 1024), nil, 1024),
     ]
 
-    init(sourceType: UTType?, hasAlpha: Bool, panel: NSSavePanel) {
+    init(sourceType: UTType?, hasAlpha: Bool, panel: NSSavePanel, image: CGImage? = nil, hasLocation: Bool = false) {
         self.panel = panel
+        self.image = image
         var list: [UTType] = [.png, .jpeg, .heic, .tiff, OpenRaster.type]
         if ImageWriter.writableTypes.contains(.webP) { list.append(.webP) }
         if let avif = UTType("public.avif"), ImageWriter.writableTypes.contains(avif) { list.append(avif) }
@@ -381,7 +388,15 @@ final class ExportOptions: NSObject {
             [NSTextField(labelWithString: L("Format:")), formatPopup],
             [qualityLabel, NSStackView(views: [qualitySlider, qualityValue])],
             [NSTextField(labelWithString: L("Size:")), sizePopup],
+            [NSGridCell.emptyContentView, locationBox],
+            [NSTextField(labelWithString: L("File size:")), estimate],
         ])
+        locationBox.state = hasLocation ? .on : .off
+        locationBox.isEnabled = hasLocation
+        locationBox.toolTip = hasLocation ? L("The GPS position stored by the camera is left out of the copy") : L("This image has no location")
+        locationBox.identifier = NSUserInterfaceItemIdentifier("IMG42.save.removeLocation")
+        estimate.textColor = .secondaryLabelColor
+        estimate.identifier = NSUserInterfaceItemIdentifier("IMG42.save.estimate")
         grid.rowSpacing = 8
         grid.columnSpacing = 8
         grid.column(at: 0).xPlacement = .trailing
@@ -405,6 +420,8 @@ final class ExportOptions: NSObject {
         formatPopup.action = #selector(formatChanged)
         qualitySlider.target = self
         qualitySlider.action = #selector(qualityChanged)
+        sizePopup.target = self
+        sizePopup.action = #selector(updateEstimate)
         formatChanged()
         qualityChanged()
     }
@@ -412,6 +429,31 @@ final class ExportOptions: NSObject {
     var type: UTType { types[max(0, formatPopup.indexOfSelectedItem)] }
     var fileExtension: String { type == OpenRaster.type ? "ora" : (type.preferredFilenameExtension ?? "png") }
     var quality: Double { qualitySlider.doubleValue }
+    var removeLocation: Bool { locationBox.isEnabled && locationBox.state == .on }
+
+    /// Encodes the image as it would be saved and shows the size ("About 2.4 MB"); repeated changes cancel older runs.
+    @objc func updateEstimate() {
+        estimateGeneration += 1
+        let generation = estimateGeneration
+        guard let image, type != OpenRaster.type, type != .webP else { estimate.stringValue = "—"; return }
+        estimate.stringValue = L("Calculating…")
+        let id = type.identifier, q = quality
+        let resized = resized(image)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let bytes = resized.flatMap { Self.encodedSize($0, type: id, quality: q) }
+            DispatchQueue.main.async {
+                guard let self, generation == self.estimateGeneration else { return }
+                self.estimate.stringValue = bytes.map { L("About %@", ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file)) } ?? "—"
+            }
+        }
+    }
+
+    static func encodedSize(_ image: CGImage, type: String, quality: Double) -> Int? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, type as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? data.length : nil
+    }
 
     @objc private func formatChanged() {
         let lossy = type.conforms(to: .jpeg) || type == .heic || type.identifier == "public.avif"
@@ -423,10 +465,14 @@ final class ExportOptions: NSObject {
             let name = (panel.nameFieldStringValue as NSString).deletingPathExtension
             if !name.isEmpty { panel.nameFieldStringValue = name + "." + fileExtension }
         }
+        updateEstimate()
     }
 
     @objc private func qualityChanged() {
         qualityValue.stringValue = "\(Int((quality * 100).rounded())) %"
+        // Dragging the slider re-estimates once it settles.
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(updateEstimate), object: nil)
+        perform(#selector(updateEstimate), with: nil, afterDelay: 0.25)
     }
 
     func resized(_ image: CGImage) -> CGImage? {

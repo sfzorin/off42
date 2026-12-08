@@ -310,8 +310,11 @@ final class CodeTextView: NSTextView {
         let ns = string as NSString
         let lines = selectedLines
         let text = ns.substring(with: lines)
-        var parts = text.components(separatedBy: "\n")
-        let trailing = parts.last == ""
+        // Markup sources keep CRLF: split on the file's own line break so no line carries a stray CR.
+        let nl = newline
+        var parts = text.components(separatedBy: nl)
+        // The empty last line of a file is one empty part, not a line followed by a break.
+        let trailing = parts.count > 1 && parts.last == ""
         if trailing { parts.removeLast() }
         let width = indentUnit == "\t" ? 4 : indentUnit.count
         parts = parts.map { line in
@@ -320,8 +323,9 @@ final class CodeTextView: NSTextView {
             let spaces = line.prefix { $0 == " " }.count
             return String(line.dropFirst(min(spaces, width)))
         }
-        let result = parts.joined(separator: "\n") + (trailing ? "\n" : "")
-        replace(lines, with: result, select: NSRange(location: lines.location, length: (result as NSString).length - (trailing ? 1 : 0)),
+        let result = parts.joined(separator: nl) + (trailing ? nl : "")
+        guard result != text else { return }
+        replace(lines, with: result, select: NSRange(location: lines.location, length: (result as NSString).length - (trailing ? (nl as NSString).length : 0)),
                 action: right ? L("Shift Right") : L("Shift Left"))
     }
 
@@ -330,8 +334,9 @@ final class CodeTextView: NSTextView {
         let ns = string as NSString
         let lines = selectedLines
         let text = ns.substring(with: lines)
-        var parts = text.components(separatedBy: "\n")
-        let trailing = parts.last == ""
+        let nl = newline
+        var parts = text.components(separatedBy: nl)
+        let trailing = parts.count > 1 && parts.last == ""
         if trailing { parts.removeLast() }
         let result: String
         if let prefix = language.lineComment {
@@ -349,9 +354,9 @@ final class CodeTextView: NSTextView {
                 let i = line.index(line.startIndex, offsetBy: indent)
                 return String(line[..<i]) + prefix + " " + line[i...]
             }
-            result = parts.joined(separator: "\n")
+            result = parts.joined(separator: nl)
         } else if let (open, close) = language.blockComment {
-            let body = parts.joined(separator: "\n")
+            let body = parts.joined(separator: nl)
             let trimmed = body.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix(open), trimmed.hasSuffix(close), trimmed.count >= open.count + close.count {
                 var inner = String(trimmed.dropFirst(open.count).dropLast(close.count))
@@ -363,20 +368,27 @@ final class CodeTextView: NSTextView {
                 result = open + " " + body + " " + close
             }
         } else { NSSound.beep(); return }
-        let full = result + (trailing ? "\n" : "")
+        let full = result + (trailing ? nl : "")
+        guard full != text else { return }
         replace(lines, with: full, select: NSRange(location: lines.location, length: (result as NSString).length), action: L("Toggle Comment"))
     }
 
     /// Indentation step used by the file: tabs, else the smallest common space indent (2 or 4).
     static func indentUnit(for text: String, language: SourceLanguage) -> String {
-        var tabs = 0, spaces = 0, smallest = Int.max
+        var tabs = 0, spaces = 0, smallest = Int.max, common = 0
+        func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
         for line in text.split(separator: "\n", omittingEmptySubsequences: true).prefix(2000) {
             if line.hasPrefix("\t") { tabs += 1; continue }
             let n = line.prefix { $0 == " " }.count
-            if n > 0, n < line.count { spaces += 1; smallest = min(smallest, n) }
+            // " * text" and " */" continue a doc comment; their single space is alignment, not an indent step.
+            guard n > 0, n < line.count, line.dropFirst(n).first != "*" else { continue }
+            spaces += 1
+            smallest = min(smallest, n)
+            common = gcd(common, n)
         }
         if tabs > spaces || (tabs == 0 && spaces == 0 && ["go", "makefile"].contains(language.id)) { return "\t" }
         if spaces == 0 { return language.isCode ? "    " : "\t" }
+        if common >= 4 || common == 2 { return String(repeating: " ", count: min(common, 4)) }
         return String(repeating: " ", count: smallest >= 4 ? 4 : max(2, smallest))
     }
 }
@@ -421,10 +433,21 @@ final class LineNumberRuler: NSRulerView {
         }
         starts = result
         startsValid = true
-        let digits = max(3, String(result.count).count)
-        let width = CGFloat(digits) * 7.5 + 18
-        if abs(ruleThickness - width) > 0.5 { ruleThickness = width }
+        updateThickness(lines: result.count)
         return result
+    }
+
+    /// The numbers' font: one point smaller than the text, so it follows zoom.
+    var numberFont: NSFont {
+        NSFont.monospacedDigitSystemFont(ofSize: max(9, ((codeView?.font?.pointSize) ?? 12) - 1), weight: .regular)
+    }
+
+    /// Wide enough for the largest line number at the current text size.
+    func updateThickness(lines: Int? = nil) {
+        let digits = max(3, String(lines ?? (startsValid ? starts.count : 1)).count)
+        let digit = ("0" as NSString).size(withAttributes: [.font: numberFont]).width
+        let width = ceil(CGFloat(digits) * digit + 18)
+        if abs(ruleThickness - width) > 0.5 { ruleThickness = width }
     }
 
     /// 1-based line of a UTF-16 offset.
@@ -448,7 +471,7 @@ final class LineNumberRuler: NSRulerView {
         let visible = scroll.contentView.bounds
         let glyphs = lm.glyphRange(forBoundingRect: visible, in: tc)
         let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-        let font = NSFont.monospacedDigitSystemFont(ofSize: max(9, ((tv.font?.pointSize) ?? 12) - 1), weight: .regular)
+        let font = numberFont
         let current = line(at: tv.selectedRange().location)
         let length = (tv.string as NSString).length
         var index = line(at: chars.location) - 1

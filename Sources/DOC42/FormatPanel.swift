@@ -5,6 +5,9 @@ import Shared
 /// paragraph alignment, spacing and indents for the selection, and the page's orientation, margins and columns.
 /// Every control applies through the same undoable editor methods as the menus and the Paragraph… dialog.
 final class FormatPanel: NSView, NSTextFieldDelegate {
+    /// The inspector's Paragraph tab, or its Document tab (page, margins, headers and footers, proofing, track changes).
+    enum Part { case paragraph, document }
+    let part: Part
     private weak var editor: DocWindowController?
     private var syncing = false
 
@@ -18,17 +21,26 @@ final class FormatPanel: NSView, NSTextFieldDelegate {
     let orientation = NSSegmentedControl()
     let margins = NSPopUpButton()
     let columns = NSSegmentedControl()
+    let paper = NSPopUpButton()
+    let top = NSTextField(), bottom = NSTextField(), leftMargin = NSTextField(), rightMargin = NSTextField()
+    let gap = NSTextField()
+    let diagram = MarginDiagram()
+    let pageNumbers = NSButton(checkboxWithTitle: L("Page number at the bottom"), target: nil, action: nil)
+    let differentFirst = NSButton(checkboxWithTitle: L("Different first page"), target: nil, action: nil)
+    let proofing = NSPopUpButton()
+    let track = NSButton(checkboxWithTitle: L("Track Changes"), target: nil, action: nil)
 
     static let multiples: [CGFloat] = [1, 1.15, 1.5, 2]
 
-    init(editor: DocWindowController) {
+    init(editor: DocWindowController, part: Part) {
         self.editor = editor
+        self.part = part
         super.init(frame: .zero)
 
         alignment.segmentCount = 4
         for (i, (sym, tip)) in [("text.alignleft", L("Left")), ("text.aligncenter", L("Centre")), ("text.alignright", L("Right")),
                                 ("text.justify", L("Justify"))].enumerated() {
-            alignment.setImage(NSImage(systemSymbolName: sym, accessibilityDescription: tip), forSegment: i)
+            alignment.setImage(NSImage.suite(sym, tip), forSegment: i)
             alignment.setToolTip(tip, forSegment: i)
         }
         alignment.trackingMode = .selectOne
@@ -42,8 +54,9 @@ final class FormatPanel: NSView, NSTextFieldDelegate {
 
         orientation.segmentCount = 2
         for (i, (sym, title)) in [("rectangle.portrait", L("Portrait")), ("rectangle", L("Landscape"))].enumerated() {
-            orientation.setImage(NSImage(systemSymbolName: sym, accessibilityDescription: title), forSegment: i)
-            orientation.setLabel(title, forSegment: i)
+            orientation.setImage(NSImage.suite(sym, title), forSegment: i)
+            orientation.setToolTip(title, forSegment: i)
+            if part == .paragraph { orientation.setLabel(title, forSegment: i) }
             orientation.setImageScaling(.scaleProportionallyDown, forSegment: i)
         }
         orientation.trackingMode = .selectOne
@@ -60,7 +73,7 @@ final class FormatPanel: NSView, NSTextFieldDelegate {
         columns.segmentCount = 3
         for (i, (sym, tip)) in [("rectangle", L("One Column")), ("rectangle.split.2x1", L("Two Columns")),
                                 ("rectangle.split.3x1", L("Three Columns"))].enumerated() {
-            columns.setImage(NSImage(systemSymbolName: sym, accessibilityDescription: tip), forSegment: i)
+            columns.setImage(NSImage.suite(sym, tip), forSegment: i)
             columns.setToolTip(tip, forSegment: i)
         }
         columns.trackingMode = .selectOne
@@ -68,37 +81,77 @@ final class FormatPanel: NSView, NSTextFieldDelegate {
         columns.target = self
         columns.action = #selector(columnsChanged)
 
-        let more = link(L("Paragraph…"), #selector(DocWindowController.paragraphAction(_:)))
-        let setup = link(L("Document Setup…"), #selector(DocWindowController.documentSetupAction(_:)))
-        let headers = link(L("Header and Footer…"), #selector(DocWindowController.headerFooterAction(_:)))
-
-        let stack = NSStackView(views: [
-            header(L("Paragraph")), alignment,
-            grid([(L("Line spacing:"), [lineSpacing]),
-                  (L("Spacing before:"), measure(before, unit: L("pt"), step: 2, max: 400)),
-                  (L("Spacing after:"), measure(after, unit: L("pt"), step: 2, max: 400)),
-                  (L("Left indent:"), measure(left, unit: L("cm"), step: 0.25, max: 20)),
-                  (L("Right indent:"), measure(right, unit: L("cm"), step: 0.25, max: 20)),
-                  (L("First line:"), measure(first, unit: L("cm"), step: 0.25, min: -20, max: 20))]),
-            more,
-            separator(),
-            header(L("Page")), orientation,
-            caption(L("Margins")), margins,
-            grid([(L("Columns"), [columns])]),
-            setup, headers,
-        ])
+        let stack: NSStackView
+        switch part {
+        case .paragraph:
+            let more = link(L("Paragraph…"), #selector(DocWindowController.paragraphAction(_:)))
+            stack = NSStackView(views: [
+                Inspector42.header(L("Alignment")), alignment,
+                Inspector42.header(L("Spacing and Indents")),
+                grid([(L("Line spacing:"), [lineSpacing]),
+                      (L("Spacing before:"), measure(before, unit: L("pt"), step: 2, max: 400)),
+                      (L("Spacing after:"), measure(after, unit: L("pt"), step: 2, max: 400)),
+                      (L("Left indent:"), measure(left, unit: L("cm"), step: 0.25, max: 20)),
+                      (L("Right indent:"), measure(right, unit: L("cm"), step: 0.25, max: 20)),
+                      (L("First line:"), measure(first, unit: L("cm"), step: 0.25, min: -20, max: 20))]),
+                more,
+            ])
+            stack.setCustomSpacing(16, after: alignment)
+            for v in [alignment] {
+                v.translatesAutoresizingMaskIntoConstraints = false
+                v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
+            }
+        case .document:
+            paper.addItems(withTitles: DocWindowController.papers.map(\.0))
+            paper.target = self
+            paper.action = #selector(paperChanged)
+            paper.identifier = NSUserInterfaceItemIdentifier("DOC42.document.paper")
+            let note = NSTextField(wrappingLabelWithString: L("Margins can also be dragged on the ruler."))
+            note.font = .systemFont(ofSize: 11)
+            note.textColor = .secondaryLabelColor
+            pageNumbers.target = self
+            pageNumbers.action = #selector(pageNumbersChanged)
+            differentFirst.target = self
+            differentFirst.action = #selector(differentFirstChanged)
+            track.target = self
+            track.action = #selector(trackChanged)
+            proofing.target = self
+            proofing.action = #selector(proofingChanged)
+            proofing.identifier = NSUserInterfaceItemIdentifier("DOC42.document.proofing")
+            let headers = link(L("Header and Footer…"), #selector(DocWindowController.headerFooterAction(_:)))
+            let fields = grid([(L("Top"), measure(top, unit: L("cm"), step: 0.1, max: 30)),
+                               (L("Bottom"), measure(bottom, unit: L("cm"), step: 0.1, max: 30)),
+                               (L("Left"), measure(leftMargin, unit: L("cm"), step: 0.1, max: 30)),
+                               (L("Right"), measure(rightMargin, unit: L("cm"), step: 0.1, max: 30))])
+            fields.column(at: 0).width = 56
+            let marginRow = NSStackView(views: [diagram, fields])
+            marginRow.alignment = .centerY
+            marginRow.spacing = 12
+            stack = NSStackView(views: [
+                Inspector42.header(L("Page")),
+                grid([(L("Size"), [paper]), (L("Orientation"), [orientation]), (L("Columns"), [columns]),
+                      (L("Column spacing"), measure(gap, unit: L("cm"), step: 0.1, max: 10))]),
+                Inspector42.header(L("Margins")), margins, marginRow, note,
+                Inspector42.header(L("Headers and Footers")), pageNumbers, differentFirst, headers,
+                Inspector42.header(L("Document")),
+                grid([(L("Proofing language"), [proofing])]), track,
+            ])
+            stack.setCustomSpacing(16, after: stack.views[1])
+            stack.setCustomSpacing(16, after: note)
+            stack.setCustomSpacing(16, after: headers)
+            for v in [margins, note] as [NSView] {
+                v.translatesAutoresizingMaskIntoConstraints = false
+                v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
+            }
+            for v in [paper, orientation, proofing] as [NSView] {
+                v.translatesAutoresizingMaskIntoConstraints = false
+                v.widthAnchor.constraint(equalToConstant: 132).isActive = true
+            }
+        }
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
-        stack.setCustomSpacing(16, after: more)
-        stack.setCustomSpacing(16, after: stack.views[4])
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 16, right: 14)
-        stack.setCustomSpacing(4, after: stack.views[7])
-        // Margin preset names are long ("GOST (left 3, right 1.5 cm)"): the popup gets the full panel width.
-        for v in [alignment, orientation, margins] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
-        }
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: Inspector42.inset, bottom: 16, right: Inspector42.inset)
 
         let flipped = Flipped()
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -125,27 +178,6 @@ final class FormatPanel: NSView, NSTextFieldDelegate {
     private final class Flipped: NSView { override var isFlipped: Bool { true } }
 
     // MARK: - Building
-
-    private func header(_ s: String) -> NSTextField {
-        let t = NSTextField(labelWithString: s)
-        t.font = .systemFont(ofSize: 13, weight: .bold)
-        return t
-    }
-
-    private func caption(_ s: String) -> NSTextField {
-        let t = NSTextField(labelWithString: s)
-        t.font = .systemFont(ofSize: 12)
-        t.textColor = .secondaryLabelColor
-        return t
-    }
-
-    private func separator() -> NSView {
-        let b = NSBox()
-        b.boxType = .separator
-        b.translatesAutoresizingMaskIntoConstraints = false
-        b.widthAnchor.constraint(equalToConstant: DocSidebar.width - 28).isActive = true
-        return b
-    }
 
     private func link(_ title: String, _ action: Selector) -> NSButton {
         let b = NSButton(title: title, target: nil, action: action)
@@ -237,6 +269,32 @@ final class FormatPanel: NSView, NSTextFieldDelegate {
             margins.setTitle(L("Custom"))
         }
         columns.selectedSegment = max(0, min(2, setup.columns - 1))
+        guard part == .document else { return }
+        let portrait = NSSize(width: min(setup.size.width, setup.size.height), height: max(setup.size.width, setup.size.height))
+        if let i = DocWindowController.papers.firstIndex(where: { abs($0.1.width - portrait.width) < 2 && abs($0.1.height - portrait.height) < 2 }) {
+            paper.selectItem(at: i)
+        } else {
+            paper.selectItem(at: -1)
+            paper.setTitle(L("Custom") + " · " + DocWindowController.pageMeasurementText(portrait.width) + " × "
+                           + DocWindowController.pageMeasurementText(portrait.height) + " " + L("cm"))
+        }
+        show(setup.margins.top / k, in: top, digits: 2)
+        show(setup.margins.bottom / k, in: bottom, digits: 2)
+        show(setup.margins.left / k, in: leftMargin, digits: 2)
+        show(setup.margins.right / k, in: rightMargin, digits: 2)
+        show(setup.columnSpacing / k, in: gap, digits: 2)
+        diagram.setup = setup
+        pageNumbers.state = editor.hasPageNumbers ? .on : .off
+        differentFirst.state = setup.effectiveHeaderFooter.differentFirst ? .on : .off
+        track.state = editor.isTrackingChanges ? .on : .off
+        editor.fillProofingMenu(proofing)
+    }
+
+    /// Puts the cursor in a margin field (a double click on the ruler at that margin).
+    func focusMargin(_ edge: NSRectEdge) {
+        let f: NSTextField = [NSRectEdge.minY: top, .maxY: bottom, .minX: leftMargin, .maxX: rightMargin][edge] ?? top
+        window?.makeFirstResponder(f)
+        f.selectText(nil)
     }
 
     // MARK: - Actions
@@ -272,7 +330,7 @@ final class FormatPanel: NSView, NSTextFieldDelegate {
 
     @objc private func stepped(_ s: NSStepper) {
         guard let (id, _) = steppers.first(where: { $0.value === s }),
-              let f = [before, after, left, right, first].first(where: { ObjectIdentifier($0) == id }) else { return }
+              let f = [before, after, left, right, first, top, bottom, leftMargin, rightMargin, gap].first(where: { ObjectIdentifier($0) == id }) else { return }
         f.stringValue = LocalizedDecimal.string(s.doubleValue, fractionDigits: f === before || f === after ? 0 : 2)
         commit(f)
     }
@@ -297,6 +355,21 @@ final class FormatPanel: NSView, NSTextFieldDelegate {
             }
         case right: applyParagraph(L("Indent")) { $0.tailIndent = -max(0, v * k) }
         case first: applyParagraph(L("Indent")) { $0.firstLineHeadIndent = max(0, $0.headIndent + v * k) }
+        case gap:
+            if editor?.changeSetup(L("Column Spacing"), { $0.columnSpacing = max(0, v * k) }) != true { NSSound.beep() }
+            sync()
+        case top, bottom, leftMargin, rightMargin:
+            let points = max(0, v * k)
+            let ok = editor?.changeSetup(L("Margins")) {
+                switch f {
+                case top: $0.margins.top = points
+                case bottom: $0.margins.bottom = points
+                case leftMargin: $0.margins.left = points
+                default: $0.margins.right = points
+                }
+            } ?? false
+            if !ok { NSSound.beep() }
+            sync()
         default: break
         }
     }
@@ -321,12 +394,71 @@ final class FormatPanel: NSView, NSTextFieldDelegate {
             send(DocWindowController.marginPresetAction, tag: i)
         } else {
             sync()
-            editor?.documentSetupAction(nil)
+            focusMargin(.minY)
         }
+    }
+
+    @objc private func paperChanged() {
+        guard !syncing, let editor, paper.indexOfSelectedItem >= 0 else { return }
+        let size = DocWindowController.papers[paper.indexOfSelectedItem].1
+        let landscape = editor.currentSetup.isLandscape
+        editor.changeSetup(L("Paper Size")) { $0.size = landscape ? NSSize(width: size.height, height: size.width) : size }
+        sync()
+    }
+
+    @objc private func pageNumbersChanged() {
+        guard !syncing, let editor else { return }
+        if (pageNumbers.state == .on) != editor.hasPageNumbers { editor.togglePageNumbersAction(nil) }
+        sync()
+    }
+
+    @objc private func differentFirstChanged() {
+        guard !syncing, let editor else { return }
+        editor.setDifferentFirstPage(differentFirst.state == .on)
+        sync()
+    }
+
+    @objc private func trackChanged() {
+        guard !syncing, let editor else { return }
+        if (track.state == .on) != editor.isTrackingChanges { editor.toggleTrackChangesAction(nil) }
+        sync()
+    }
+
+    @objc private func proofingChanged() {
+        guard !syncing, let editor else { return }
+        editor.setProofingLanguage(proofing.selectedItem?.representedObject as? String)
+        sync()
     }
 
     @objc private func columnsChanged() {
         guard !syncing else { return }
         send(DocWindowController.columnsAction, tag: columns.selectedSegment)
+    }
+}
+
+/// Small page picture in the Document tab: the page in its orientation, the text area inside its margins.
+final class MarginDiagram: NSView {
+    var setup = PageSetup() { didSet { needsDisplay = true } }
+    override var intrinsicContentSize: NSSize { NSSize(width: 64, height: 84) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let size = setup.size
+        let scale = min((bounds.width - 4) / max(1, size.width), (bounds.height - 4) / max(1, size.height))
+        let w = size.width * scale, h = size.height * scale
+        let page = NSRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+        NSColor.separatorColor.setFill()
+        page.fill()
+        NSColor.white.setFill()
+        page.insetBy(dx: 0.5, dy: 0.5).fill()
+        let m = setup.margins
+        let text = NSRect(x: page.minX + m.left * scale, y: page.minY + m.bottom * scale,
+                          width: max(1, w - (m.left + m.right) * scale), height: max(1, h - (m.top + m.bottom) * scale))
+        NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
+        text.fill()
+        NSColor.controlAccentColor.withAlphaComponent(0.6).setStroke()
+        let path = NSBezierPath(rect: text.insetBy(dx: 0.5, dy: 0.5))
+        path.lineWidth = 1
+        path.setLineDash([2, 2], count: 2, phase: 0)
+        path.stroke()
     }
 }

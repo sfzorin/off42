@@ -130,7 +130,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// Small button bar under a list; the buttons send their commands up the responder chain.
     private static func bar(_ buttons: [(Command, String)], more: [Command?]) -> NSView {
         var views: [NSView] = buttons.map { command, symbol in
-            let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: command.title) ?? NSImage(), target: nil, action: command.action)
+            let b = NSButton(image: NSImage.suite(symbol, command.title) ?? NSImage(), target: nil, action: command.action)
             b.bezelStyle = .accessoryBarAction
             b.isBordered = false
             b.toolTip = command.fullToolTip

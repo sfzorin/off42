@@ -34,6 +34,11 @@ enum ImageFormats {
     static func isSVG(_ url: URL) -> Bool { type(of: url)?.conforms(to: svg) == true || url.pathExtension.lowercased() == "svg" }
     static func isPDF(_ url: URL) -> Bool { type(of: url)?.conforms(to: .pdf) == true }
 
+    /// Illustrator and EPS files: opened by the vector editor only.
+    static let vectorSourceExtensions: Set<String> = ["ai", "eps", "epsf", "epsi"]
+    static let vectorSourceTypes: [UTType] = vectorSourceExtensions.compactMap { UTType(filenameExtension: $0) }
+    static func isVectorSource(_ url: URL) -> Bool { vectorSourceExtensions.contains(url.pathExtension.lowercased()) }
+
     /// Images directly inside a folder (not recursive, no hidden files).
     static func images(in folder: URL) -> [URL] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isHiddenKey]

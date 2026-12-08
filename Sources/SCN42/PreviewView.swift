@@ -207,6 +207,8 @@ final class PreviewController: NSViewController {
     let emptyTitle = NSTextField(labelWithString: "")
     let emptyHint = NSTextField(wrappingLabelWithString: "")
     private var imageSize: CGSize = .zero
+    /// The shown image or its zoom changed (status bar zoom).
+    var onZoomChange: (() -> Void)?
 
     static let background = NSColor(name: "SCN42.previewBackground") { a in
         a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 0.13, alpha: 1) : NSColor(white: 0.90, alpha: 1)
@@ -268,6 +270,7 @@ final class PreviewController: NSViewController {
         empty.isHidden = image != nil
         if changed { scroll.magnification = 1 }
         layoutCanvas()
+        onZoomChange?()
     }
 
     /// The canvas fills the visible area at magnification 1 (zoom to fit), with a margin.
@@ -287,6 +290,7 @@ final class PreviewController: NSViewController {
         let m = scroll.magnification
         layoutCanvas()
         scroll.magnification = m
+        onZoomChange?()
     }
 
     func zoom(by factor: CGFloat) {
@@ -301,5 +305,20 @@ final class PreviewController: NSViewController {
         scroll.minMagnification = min(scroll.minMagnification, magnification / 2)
         scroll.maxMagnification = max(scroll.maxMagnification, magnification * 2)
         scroll.animator().magnification = magnification
+    }
+
+    /// Zoom as a share of the scan's actual size (1 = one image pixel per screen pixel), for the status bar.
+    var zoomFactor: CGFloat? {
+        guard canvas.frame.width > 0, imageSize.width > 0, let scale = view.window?.backingScaleFactor else { return nil }
+        return scroll.magnification * canvas.frame.width * scale / imageSize.width
+    }
+
+    func setZoomFactor(_ z: CGFloat) {
+        guard canvas.frame.width > 0, imageSize.width > 0, let scale = view.window?.backingScaleFactor else { return }
+        let magnification = z * imageSize.width / scale / canvas.frame.width
+        guard magnification.isFinite, magnification > 0 else { return }
+        scroll.minMagnification = min(scroll.minMagnification, magnification)
+        scroll.maxMagnification = max(scroll.maxMagnification, magnification)
+        scroll.magnification = magnification
     }
 }

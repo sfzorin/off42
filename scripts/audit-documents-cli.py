@@ -43,6 +43,30 @@ with tempfile.TemporaryDirectory(prefix="suite42-document-cli-") as directory:
     assert all(heading in plain for heading in ["Feature Test", "Introduction", "Conclusion"])
     print(f"PASS --stats reopens the real demo: {information['pages']} pages, {information['characters']} characters")
 
+    # Headings numbered through their styles (as Word saves outline numbering): Heading 2 gives only the level,
+    # its base Heading 1 the list; the levels name their styles. Regression 2026-12-08: every heading showed "•".
+    w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    outline = root / "outline.docx"
+    def para(style, words):
+        return f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>{words}</w:t></w:r></w:p>'
+    with zipfile.ZipFile(outline, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>')
+        z.writestr("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/_rels/document.xml.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>')
+        z.writestr("word/styles.xml", f'<?xml version="1.0"?><w:styles {w}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+                   '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:outlineLvl w:val="0"/></w:pPr></w:style>'
+                   '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Heading1"/><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr><w:outlineLvl w:val="1"/></w:pPr></w:style></w:styles>')
+        z.writestr("word/numbering.xml", f'<?xml version="1.0"?><w:numbering {w}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="multilevel"/>'
+                   '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:pStyle w:val="Heading1"/><w:lvlText w:val="%1."/></w:lvl>'
+                   '<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:pStyle w:val="Heading2"/><w:lvlText w:val="%1.%2."/></w:lvl>'
+                   '</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>')
+        z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document {w}><w:body>' + para("Heading1", "Results") + para("Heading2", "Regions")
+                   + para("Heading2", "Channels") + para("Normal", "Body text.") + para("Heading1", "Costs") + '</w:body></w:document>')
+    run("--export", outline, root / "outline.txt")
+    numbered = [line.strip() for line in (root / "outline.txt").read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert numbered == ["1.\tResults", "1.1.\tRegions", "1.2.\tChannels", "Body text.", "2.\tCosts"], numbered
+    print("PASS headings numbered through their styles show 1. / 1.1. / 1.2. / 2., not bullets")
+
     # Independent EPUB fixture: the package is produced by Python, not DOC42.
     epub = root / "external.epub"
     def chunk(kind, data):

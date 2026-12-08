@@ -1,7 +1,7 @@
 import AppKit
 import Shared
 
-final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, NSToolbarItemValidation, NSTextFieldDelegate {
+final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, NSToolbarItemValidation, NSTextFieldDelegate, NSComboBoxDelegate {
     let grid = GridView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     let scrollView = NSScrollView()
     private lazy var columnHeader = HeaderView(grid: grid, columns: true)
@@ -12,6 +12,8 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     private var rowGutterWidth: NSLayoutConstraint?
     private var colGutterHeight: NSLayoutConstraint?
     private let signatureHint = NSTextField(labelWithString: "")
+    private var hintTop: NSLayoutConstraint!
+    private var hintLeading: NSLayoutConstraint!
     var functionWizard: FunctionWizard?
     var findPanel: FindReplacePanel?
     /// Tests: refusals and validation errors are recorded instead of shown.
@@ -22,23 +24,31 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     /// Tests: the range Create Labels… would hand to LBL42.
     var lastLabelHandoff: (headers: [String], rows: [[String]], rowNumbers: [Int], source: String)?
     /// Status bar: selection statistics and zoom (View › Status Bar).
-    let statusBar = NSVisualEffectView()
+    let statusBar = StatusBar42()
+    lazy var statusViewSwitch = makeViewSwitch()
     private var statusBarHeight: NSLayoutConstraint?
-    let zoomSlider = NSSlider(value: 100, minValue: 30, maxValue: 400, target: nil, action: nil)
-    let zoomLabel = NSTextField(labelWithString: "100%")
+    var zoomSlider: NSSlider { statusBar.zoom.slider }
+    var zoomLabel: NSTextField { statusBar.zoom.percent }
     var statusBarHidden: Bool { statusBar.isHidden }
-    private let toolbarController = ToolbarController(identifier: "XLS42.toolbar", elements: Cmd.toolbar,
+    let toolbarController = ToolbarController(identifier: "XLS42.toolbar", elements: Cmd.toolbar,
                                                                    optional: Cmd.toolbarOptional)
-    private let nameBox = NSTextField()
+    private let nameBox = NSComboBox()
     private let formulaField = NSTextField()
     /// Field editor of the formula bar while it is being edited.
     var formulaFieldEditor: NSTextView? { formulaField.currentEditor() as? NSTextView }
     var formulaBarString: String { formulaField.stringValue }
-    private let tabs = NSStackView()
-    let status = NSTextField(labelWithString: "")
-    private let sheetInfo = NSTextField(labelWithString: "")
-    private lazy var fontPopup = stripPopUp(["Calibri", "Arial", "Helvetica Neue", "Times New Roman", "Georgia", "Verdana", "Courier New", "Menlo"],
-                                            width: 128, toolTip: L("Font"), target: self, action: #selector(fontChanged(_:)))
+    lazy var inspector = CellInspector(controller: self)
+    /// Open note cards (NoteCards.swift), the note under the pointer and the one being written.
+    var noteCards: [CellRef: NoteCardView] = [:]
+    var noteCardsSheet = -1
+    var hoverNote: CellRef?
+    var editingNote: CellRef?
+    private var inspectorWidth: NSLayoutConstraint?
+    let tabBar = SheetTabBar(frame: NSRect(x: 0, y: 0, width: 600, height: SheetTabBar.height))
+    /// Selection statistics; a click picks which ones (Sum, Average, Count…).
+    let status = StatusValue("")
+    private let sheetInfo = StatusValue("")
+    private lazy var fontPopup = stripPopUp([], width: 128, toolTip: L("Font"), target: self, action: #selector(fontChanged(_:)))
     private lazy var sizeStepper: SizeStepper = {
         let s = SizeStepper(toolTip: L("Font size"))
         s.target = self
@@ -92,8 +102,11 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         shouldCascadeWindows = true
         setupContent()
         window.toolbar = toolbarController.toolbar
-        window.addTitlebarAccessoryViewController(formatStrip)
+        // Formula bar right under the toolbar; the format bar (View › Show Format Bar) is off by default — the
+        // inspector's Cell and Text tabs hold that formatting (approved 2026-12-08).
         window.addTitlebarAccessoryViewController(formulaBar)
+        window.addTitlebarAccessoryViewController(formatStrip)
+        formatStrip.isShown = UserDefaults.standard.bool(forKey: "xls.formatBar")
         window.center()
     }
 
@@ -101,13 +114,17 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
     override var document: AnyObject? {
         didSet {
-            guard document != nil else { return }
+            guard let doc else { return }
+            // The sheet that was open when the file was saved, where it was left.
+            if doc.workbook.sheets.indices.contains(doc.workbook.activeSheet), !doc.workbook.sheets[doc.workbook.activeSheet].hidden {
+                sheetIndex = doc.workbook.activeSheet
+            }
             reloadTabs()
             grid.rebuildLayout()
             updateOutlineGutters()
-            grid.select(CellRef(row: 0, col: 0))
-            // A split saved in the file, once the scroll view has its size.
-            DispatchQueue.main.async { [weak self] in self?.restoreSplit() }
+            grid.select(sheet.view.active)
+            // The saved scroll position and split, once the scroll view has its size.
+            DispatchQueue.main.async { [weak self] in self?.restoreView(); self?.restoreSplit() }
         }
     }
 
@@ -134,45 +151,26 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         grid.overlay = freezeOverlay
         grid.hostEditor(in: freezeOverlay)
 
-        // Bottom bar: sheet tabs + selection statistics
-        tabs.spacing = 2
-        status.font = .systemFont(ofSize: 11)
-        status.textColor = .secondaryLabelColor
-        status.alignment = .right
+        // Sheet tabs under the grid, above the status bar (SheetTabs.swift).
+        tabBar.onSelect = { [weak self] i in self?.switchToSheet(i) }
+        tabBar.onAdd = { [weak self] in self?.addSheet(nil) }
+        tabBar.onMove = { [weak self] i, before in self?.moveSheet(i, before: before, copy: false) }
+        tabBar.onRename = { [weak self] i, name in self?.renameSheet(at: i, to: name) }
+        tabBar.menuFor = { [weak self] i in self?.tabMenu(for: i) }
+        // Status bar (suite StatusBar42): sheet position and the selection statistics (click to choose them) on the
+        // left; zoom on the right, where the percentage fits the used columns in the window.
         status.lineBreakMode = .byTruncatingHead
-        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let bottom = NSStackView(views: [tabs, NSView()])
-        bottom.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 12)
-        // Status bar: selection statistics (right-click to choose them) and a zoom slider.
-        zoomSlider.target = self
-        zoomSlider.action = #selector(zoomSliderChanged(_:))
-        zoomSlider.controlSize = .small
-        zoomSlider.toolTip = L("Zoom")
-        zoomSlider.translatesAutoresizingMaskIntoConstraints = false
-        zoomSlider.widthAnchor.constraint(equalToConstant: 120).isActive = true
-        zoomLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        zoomLabel.textColor = .secondaryLabelColor
-        zoomLabel.alignment = .right
-        zoomLabel.translatesAutoresizingMaskIntoConstraints = false
-        zoomLabel.widthAnchor.constraint(equalToConstant: 40).isActive = true
         status.menu = statusMenu
-        let statusRow = NSStackView(views: [sheetInfo, NSView(), status, zoomSlider, zoomLabel])
-        statusRow.spacing = 10
-        statusRow.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 12)
-        statusRow.translatesAutoresizingMaskIntoConstraints = false
-        statusBar.material = .titlebar
-        statusBar.translatesAutoresizingMaskIntoConstraints = false
-        statusBar.addSubview(statusRow)
-        sheetInfo.font = .systemFont(ofSize: 11)
-        sheetInfo.textColor = .secondaryLabelColor
-        bottom.translatesAutoresizingMaskIntoConstraints = false
-        let bottomBackground = NSVisualEffectView()
-        bottomBackground.material = .titlebar
-        bottomBackground.translatesAutoresizingMaskIntoConstraints = false
-        bottomBackground.addSubview(bottom)
-        let line = NSBox()
-        line.boxType = .separator
-        line.translatesAutoresizingMaskIntoConstraints = false
+        status.clickMenu = statusMenu
+        statusBar.leading.addArrangedSubview(sheetInfo)
+        statusBar.leading.addArrangedSubview(status)
+        statusBar.zoom.setRange(0.3, 4)
+        statusBar.accessories.addArrangedSubview(statusViewSwitch)
+        statusBar.zoom.onChange = { [weak self] _ in
+            guard let self else { return }
+            self.zoomSliderChanged(self.zoomSlider)
+        }
+        statusBar.zoom.onFit = { [weak self] in self?.zoomToFitColumns() }
 
         let root = NSView()
         let corner = CornerView()
@@ -182,32 +180,42 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         signatureHint.isBordered = true
         signatureHint.isHidden = true
         signatureHint.lineBreakMode = .byTruncatingTail
-        for v in [scrollView, freezeOverlay, bottomBackground, line, columnHeader, rowHeader, corner, rowGutter, colGutter, signatureHint, statusBar] as [NSView] {
+        for v in [scrollView, freezeOverlay, tabBar, inspector, columnHeader, rowHeader, corner, rowGutter, colGutter, signatureHint, statusBar] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
         let rgw = rowGutter.widthAnchor.constraint(equalToConstant: 0), cgh = colGutter.heightAnchor.constraint(equalToConstant: 0)
-        let sbh = statusBar.heightAnchor.constraint(equalToConstant: 22)
+        // The inspector (Cell | Text | Sheet) on the right of the grid, above the sheet tabs; closed by default.
+        let shown = UserDefaults.standard.bool(forKey: "xls.inspectorShown")
+        inspector.isHidden = !shown
+        let iw = inspector.widthAnchor.constraint(equalToConstant: shown ? CellInspector.width : 0)
+        inspectorWidth = iw
+        let sbh = statusBar.heightAnchor.constraint(equalToConstant: StatusBar42.height)
         statusBarHeight = sbh
         rowGutterWidth = rgw
         colGutterHeight = cgh
         NSLayoutConstraint.activate([
-            rgw, cgh, sbh,
+            rgw, cgh, sbh, iw,
+            inspector.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            inspector.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            inspector.bottomAnchor.constraint(equalTo: tabBar.topAnchor),
             statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            statusRow.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor),
-            statusRow.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor),
-            statusRow.topAnchor.constraint(equalTo: statusBar.topAnchor),
-            statusRow.bottomAnchor.constraint(equalTo: statusBar.bottomAnchor),
             colGutter.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
             colGutter.leadingAnchor.constraint(equalTo: rowGutter.trailingAnchor),
-            colGutter.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            colGutter.trailingAnchor.constraint(equalTo: inspector.leadingAnchor),
             rowGutter.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
             rowGutter.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             rowGutter.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
-            signatureHint.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 1),
-            signatureHint.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 120),
+            {
+                hintTop = signatureHint.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 1)
+                return hintTop
+            }(),
+            {
+                hintLeading = signatureHint.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 120)
+                return hintLeading
+            }(),
             signatureHint.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -10),
             corner.topAnchor.constraint(equalTo: colGutter.bottomAnchor),
             corner.leadingAnchor.constraint(equalTo: rowGutter.trailingAnchor),
@@ -215,7 +223,7 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             corner.heightAnchor.constraint(equalToConstant: 22),
             columnHeader.topAnchor.constraint(equalTo: corner.topAnchor),
             columnHeader.leadingAnchor.constraint(equalTo: corner.trailingAnchor),
-            columnHeader.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            columnHeader.trailingAnchor.constraint(equalTo: inspector.leadingAnchor),
             columnHeader.heightAnchor.constraint(equalTo: corner.heightAnchor),
             rowHeader.topAnchor.constraint(equalTo: corner.bottomAnchor),
             rowHeader.leadingAnchor.constraint(equalTo: rowGutter.trailingAnchor),
@@ -227,19 +235,12 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             freezeOverlay.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
             scrollView.topAnchor.constraint(equalTo: corner.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: corner.trailingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomBackground.topAnchor),
-            line.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            line.bottomAnchor.constraint(equalTo: bottomBackground.topAnchor),
-            bottomBackground.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            bottomBackground.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            bottomBackground.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            bottomBackground.heightAnchor.constraint(equalToConstant: 30),
-            bottom.leadingAnchor.constraint(equalTo: bottomBackground.leadingAnchor),
-            bottom.trailingAnchor.constraint(equalTo: bottomBackground.trailingAnchor),
-            bottom.topAnchor.constraint(equalTo: bottomBackground.topAnchor),
-            bottom.bottomAnchor.constraint(equalTo: bottomBackground.bottomAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: inspector.leadingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: tabBar.topAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            tabBar.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            tabBar.heightAnchor.constraint(equalToConstant: SheetTabBar.height),
         ])
         window?.contentView = root
 
@@ -252,9 +253,20 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         nameBox.alignment = .center
         nameBox.bezelStyle = .roundedBezel
         nameBox.delegate = self
-        nameBox.toolTip = L("Cell address — type one to go there")
+        nameBox.toolTip = L("Cell address or name — type one to go there, or pick a named range")
         nameBox.translatesAutoresizingMaskIntoConstraints = false
-        nameBox.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        nameBox.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        nameBox.identifier = NSUserInterfaceItemIdentifier("XLS42.nameBox")
+        nameBox.completes = true
+        nameBox.numberOfVisibleItems = 12
+        NotificationCenter.default.addObserver(forName: NSComboBox.willPopUpNotification, object: nameBox, queue: .main) { [weak self] _ in
+            self?.fillNameBox()
+        }
+        NotificationCenter.default.addObserver(forName: NSComboBox.selectionDidChangeNotification, object: nameBox, queue: .main) { [weak self] _ in
+            guard let self, self.nameBox.indexOfSelectedItem >= 0 else { return }
+            let name = self.nameBox.itemObjectValue(at: self.nameBox.indexOfSelectedItem) as? String ?? ""
+            DispatchQueue.main.async { self.goTo(name) }
+        }
 
         let fx = NSButton(title: "fx", target: self, action: #selector(insertFunctionAction(_:)))
         fx.isBordered = false
@@ -319,6 +331,7 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         grid.rebuildLayout()
         updateOutlineGutters()
         selectionDidChange()
+        refreshPageLayout()
     }
 
     /// Shows the grouping gutters only when the sheet has outline levels.
@@ -331,9 +344,28 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         headersNeedDisplay()
     }
 
+    /// The function hint sits under the cell being edited (approved 2026-12-08), or under the formula bar when the
+    /// formula is typed there.
     func showSignatureHint(_ text: NSAttributedString) {
         signatureHint.attributedStringValue = text
         signatureHint.isHidden = false
+        guard let root = signatureHint.superview, hintTop != nil else { return }
+        // Distance below the safe area's top edge (the constraint's reference), whatever the root's flipping.
+        func below(_ rect: NSRect) -> CGFloat {
+            root.isFlipped ? rect.maxY - root.safeAreaRect.minY : root.safeAreaRect.maxY - rect.minY
+        }
+        if grid.isEditing, window?.firstResponder !== formulaField.currentEditor() {
+            let viewport = scrollView.convert(scrollView.contentView.frame, to: root)
+            var r = grid.convert(grid.rect(grid.active), to: root)
+            if grid.active.row < sheet.frozenRows || grid.active.col < sheet.frozenCols {
+                r = freezeOverlay.convert(grid.rect(grid.active).offsetBy(dx: -grid.paneOffset.x, dy: -grid.paneOffset.y), to: root)
+            }
+            hintTop.constant = max(1, min(below(r), below(viewport) - 24) + 3)
+            hintLeading.constant = max(4, min(r.minX, root.bounds.width - 260))
+        } else {
+            hintTop.constant = 1
+            hintLeading.constant = 120
+        }
     }
 
     func hideSignatureHint() { signatureHint.isHidden = true }
@@ -346,8 +378,8 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             hideSignatureHint()
         }
         let style = sheet[grid.active].style
-        fontPopup.selectItem(withTitle: style.fontName ?? "Calibri")
-        if fontPopup.selectedItem == nil, let name = style.fontName { fontPopup.addItem(withTitle: name); fontPopup.selectItem(withTitle: name) }
+        // System fonts, recently used on top (Shared FontList); a missing document font keeps its name.
+        FontList.select(fontPopup, family: style.fontName ?? "Calibri", prefix: "xls")
         sizeStepper.value = style.fontSize
         textColorButton.color = style.textColor ?? .black
         fillColorButton.color = style.fill
@@ -365,7 +397,29 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             numberFormatPopup.setTitle(style.numberFormat)
         }
         updateStatus()
+        inspector.sync()
+        updateNoteCards()
         window?.toolbar?.validateVisibleItems()
+    }
+
+    // MARK: - Inspector
+
+    /// View › Inspector (⌥⌘I) and the toolbar inspector button: shows or hides the Cell | Text | Sheet inspector.
+    @objc func toggleInspectorAction(_ sender: Any?) { setInspector(shown: inspector.isHidden) }
+
+    func setInspector(shown: Bool, remember: Bool = true) {
+        inspector.isHidden = !shown
+        inspectorWidth?.constant = shown ? CellInspector.width : 0
+        if remember { UserDefaults.standard.set(shown, forKey: "xls.inspectorShown") }
+        if shown { inspector.sync() }
+        window?.toolbar?.validateVisibleItems()
+    }
+
+    /// Opens the inspector at a tab (Format › Cells… opens Cell).
+    func showInspector(_ page: CellInspector.Page) {
+        setInspector(shown: true)
+        inspector.show(page)
+        UserDefaults.standard.set(page.rawValue, forKey: "xls.inspectorTab")
     }
 
     private func updateStatus() {
@@ -383,15 +437,23 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     @objc func zoomSliderChanged(_ sender: NSSlider) { grid.zoom = CGFloat((sender.doubleValue / 5).rounded() * 5 / 100) }
 
     func zoomDidChange() {
-        zoomSlider.doubleValue = Double(grid.zoom * 100)
-        zoomLabel.stringValue = "\(Int((grid.zoom * 100).rounded()))%"
+        statusBar.zoom.setZoom(grid.zoom)
+    }
+
+    /// Zoom so the used columns fill the window width (the status bar percentage).
+    func zoomToFitColumns() {
+        let lastColumn = (sheet.usedRange?.end.col ?? 9) + 1
+        let width = grid.x(lastColumn) / max(grid.zoom, 0.01)
+        let visible = scrollView.contentView.bounds.width
+        guard width > 0, visible > 0 else { return }
+        grid.zoom = min(4, max(0.3, ((visible / width) * 20).rounded(.down) / 20))
     }
 
     @objc func toggleStatusBarAction(_ sender: Any?) { setStatusBarHidden(!statusBar.isHidden) }
 
     func setStatusBarHidden(_ hidden: Bool) {
         statusBar.isHidden = hidden
-        statusBarHeight?.constant = hidden ? 0 : 22
+        statusBarHeight?.constant = hidden ? 0 : StatusBar42.height
     }
 
     /// Caret in the formula bar while it is being edited.
@@ -399,6 +461,10 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
     func editorTextChanged(_ text: String) {
         if window?.firstResponder !== formulaField.currentEditor() { formulaField.stringValue = text }
+        grid.refreshReferences()
+        if let storage = formulaFieldEditor?.textStorage, window?.firstResponder === formulaFieldEditor {
+            FormulaReferences.color(storage, FormulaReferences.find(text), base: formulaField.textColor ?? .textColor)
+        }
         updateSignatureHint(text)
     }
 
@@ -425,60 +491,46 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     // MARK: - Sheet tabs
 
     private func reloadTabs() {
-        tabs.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (i, s) in (doc?.workbook.sheets ?? []).enumerated() where !s.hidden {
-            let b = SheetTabButton(title: s.name, target: self, action: #selector(tabClicked(_:)))
-            b.tabColor = s.tabColor
-            b.tag = i
-            b.bezelStyle = .accessoryBarAction
-            b.setButtonType(.pushOnPushOff)
-            b.state = i == sheetIndex ? .on : .off
-            b.font = .systemFont(ofSize: 12, weight: i == sheetIndex ? .semibold : .regular)
-            let menu = NSMenu()
-            menu.addItem(withTitle: L("Rename…"), action: #selector(renameSheet(_:)), keyEquivalent: "").tag = i
-            menu.addItem(withTitle: L("Duplicate"), action: #selector(duplicateSheet(_:)), keyEquivalent: "").tag = i
-            menu.addItem(withTitle: L("Move or Copy…"), action: #selector(moveCopySheetAction(_:)), keyEquivalent: "").tag = i + 1
-            menu.addItem(withTitle: L("Tab Colour…"), action: #selector(tabColorAction(_:)), keyEquivalent: "").tag = i + 1
-            menu.addItem(withTitle: L("Hide Sheet"), action: #selector(hideSheetAction(_:)), keyEquivalent: "").tag = i + 1
-            menu.addItem(withTitle: L("Show Sheet…"), action: #selector(showSheetAction(_:)), keyEquivalent: "")
-            menu.addItem(.separator())
-            menu.addItem(withTitle: L("Delete Sheet"), action: #selector(deleteSheet(_:)), keyEquivalent: "").tag = i
-            menu.items.forEach { $0.target = self }
-            b.menu = menu
-            tabs.addArrangedSubview(b)
+        tabBar.tabs = (doc?.workbook.sheets ?? []).enumerated().compactMap { i, s in
+            s.hidden ? nil : SheetTabBar.Tab(index: i, name: s.name, color: s.tabColor)
         }
-        let add = NSButton(image: Theme42.symbol("plus", size: 12) ?? NSImage(), target: self, action: #selector(addSheet(_:)))
-        add.bezelStyle = .accessoryBarAction
-        add.toolTip = L("New Sheet")
-        tabs.addArrangedSubview(add)
+        tabBar.selected = sheetIndex
     }
 
-    func selectSheet(_ index: Int) {
+    /// Context menu of a sheet tab.
+    func tabMenu(for i: Int) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: L("Rename…"), action: #selector(renameSheet(_:)), keyEquivalent: "").tag = i
+        menu.addItem(withTitle: L("Duplicate"), action: #selector(duplicateSheet(_:)), keyEquivalent: "").tag = i
+        menu.addItem(withTitle: L("Move or Copy…"), action: #selector(moveCopySheetAction(_:)), keyEquivalent: "").tag = i + 1
+        menu.addItem(withTitle: L("Tab Colour…"), action: #selector(tabColorAction(_:)), keyEquivalent: "").tag = i + 1
+        menu.addItem(withTitle: L("Hide Sheet"), action: #selector(hideSheetAction(_:)), keyEquivalent: "").tag = i + 1
+        menu.addItem(withTitle: L("Show Sheet…"), action: #selector(showSheetAction(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: L("Delete Sheet"), action: #selector(deleteSheet(_:)), keyEquivalent: "").tag = i
+        menu.items.forEach { $0.target = self }
+        return menu
+    }
+
+    /// Switches to a sheet, keeping where the current one was left and showing the new one where it was left.
+    func switchToSheet(_ index: Int) {
         guard let doc, doc.workbook.sheets.indices.contains(index) else { return }
         guard grid.commitEdit(move: nil) else { return }
+        if index == sheetIndex { window?.makeFirstResponder(grid); return }
         storeSplit()
+        storeView()
         sheetIndex = index
+        doc.workbook.activeSheet = index
         reloadTabs()
         grid.rebuildLayout()
         updateOutlineGutters()
-        grid.select(CellRef(row: 0, col: 0))
+        restoreView()
         restoreSplit()
+        refreshPageLayout()
+        window?.makeFirstResponder(grid)
     }
 
-    @objc private func tabClicked(_ sender: NSButton) {
-        guard grid.commitEdit(move: nil) else { return }
-        if sender.tag == sheetIndex, NSApp.currentEvent?.clickCount == 2 {
-            renameSheet(sender)
-            return
-        }
-        storeSplit()
-        sheetIndex = sender.tag
-        reloadTabs()
-        grid.rebuildLayout()
-        updateOutlineGutters()
-        grid.select(CellRef(row: 0, col: 0))
-        restoreSplit()
-    }
+    func selectSheet(_ index: Int) { switchToSheet(index) }
 
     @objc func addSheet(_ sender: Any?) {
         guard let doc, guardStructure() else { return }
@@ -492,14 +544,18 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
     @objc private func renameSheet(_ sender: Any?) { renameSheet(at: commandTag(of: sender)) }
 
+    /// Rename… (menu, double click on the tab): the name is edited in place on the tab.
     func renameSheet(at i: Int) {
         guard let doc, doc.workbook.sheets.indices.contains(i), guardStructure() else { return }
         guard grid.commitEdit(move: nil) else { return }
-        let field = NSTextField(string: doc.workbook.sheets[i].name)
-        let alert = NSAlert.form(L("Rename Sheet"), ok: L("Rename"), rows: [(L("Name:"), field)])
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        if i != sheetIndex { switchToSheet(i) }
+        tabBar.beginRename(i)
+    }
+
+    /// Applies a name typed on a tab (one undo step); an invalid or taken name beeps and keeps the old one.
+    func renameSheet(at i: Int, to typed: String) {
+        guard let doc, doc.workbook.sheets.indices.contains(i), guardStructure() else { return }
+        let name = typed.trimmingCharacters(in: .whitespaces)
         guard Self.validSheetName(name), doc.workbook.sheetIndex(named: name) == nil || doc.workbook.sheetIndex(named: name) == i else { NSSound.beep(); return }
         let old = doc.workbook.sheets[i].name
         doc.change(L("Rename Sheet")) { wb in
@@ -735,7 +791,9 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
 
     @objc private func fontChanged(_ sender: NSPopUpButton) {
-        let name = sender.titleOfSelectedItem
+        guard let name = FontList.selection(of: sender) else { return }
+        FontList.noteUsed(name, prefix: "xls")
+        FontList.fill(sender, selected: name, prefix: "xls")
         modifyStyle(L("Font")) { $0.fontName = name }
     }
 
@@ -891,6 +949,8 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         }
     }
 
+    func autofitRowsPublic(_ rows: ClosedRange<Int>) { autofitRows(rows, undoable: false) }
+
     private func autofitRows(_ rows: ClosedRange<Int>, undoable: Bool = true) {
         guard let doc else { return }
         var heights: [Int: CGFloat] = [:]
@@ -984,17 +1044,19 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         }
     }
 
-    /// Freezes rows above and columns left of the active cell; again to unfreeze.
+    /// Freezes rows above and columns left of the active cell; again to unfreeze. From A1 it freezes the header
+    /// row (approved 2026-12-08: the toolbar button at the top row keeps the headers in view).
     @objc func freezeAction(_ sender: Any?) {
         let ref = grid.active
         let frozen = sheet.frozenRows > 0 || sheet.frozenCols > 0
-        setFreeze(rows: frozen ? 0 : ref.row, cols: frozen ? 0 : ref.col)
+        let header = ref.row == 0 && ref.col == 0
+        setFreeze(rows: frozen ? 0 : header ? 1 : ref.row, cols: frozen ? 0 : ref.col)
     }
 
     @objc func freezeTopRowAction(_ sender: Any?) { setFreeze(rows: sheet.frozenRows == 1 && sheet.frozenCols == 0 ? 0 : 1, cols: 0) }
     @objc func freezeFirstColumnAction(_ sender: Any?) { setFreeze(rows: 0, cols: sheet.frozenCols == 1 && sheet.frozenRows == 0 ? 0 : 1) }
 
-    private func setFreeze(rows: Int, cols: Int) {
+    func setFreeze(rows: Int, cols: Int) {
         // Freezing replaces a split window (as in Excel and Calc).
         if grid.split != nil, rows > 0 || cols > 0 { setSplit(nil) }
         // Start from the top-left so the frozen part shows the first rows/columns.
@@ -1015,75 +1077,6 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
     /// Selection for printing (limited to the used area).
     var printSelection: CellRange { clampedSelection }
-
-    @objc func exportPDFAction(_ sender: Any?) {
-        guard let doc, let window else { return }
-        guard grid.commitEdit(move: nil) else { return }
-        var options = SheetExport.Options.saved
-        let scope = NSPopUpButton(frame: .zero, pullsDown: false)
-        scope.addItems(withTitles: [L("Current sheet"), L("All sheets"), L("Selection")])
-        scope.selectItem(at: options.scope.rawValue)
-        let orientation = NSPopUpButton(frame: .zero, pullsDown: false)
-        orientation.addItems(withTitles: [L("Automatic"), L("Portrait"), L("Landscape")])
-        orientation.selectItem(at: options.orientation.rawValue)
-        let fit = NSButton(checkboxWithTitle: L("Fit all columns to page width"), target: nil, action: nil)
-        fit.state = options.fitWidth ? .on : .off
-        let gridlines = NSButton(checkboxWithTitle: L("Print gridlines"), target: nil, action: nil)
-        gridlines.state = options.gridlines ? .on : .off
-        let grid = NSGridView(views: [
-            [NSTextField(labelWithString: L("Export:")), scope],
-            [NSTextField(labelWithString: L("Orientation:")), orientation],
-            [NSGridCell.emptyContentView, fit],
-            [NSGridCell.emptyContentView, gridlines],
-        ])
-        grid.rowSpacing = 8
-        grid.column(at: 0).xPlacement = .trailing
-        let box = NSView(frame: NSRect(origin: .zero, size: NSSize(width: grid.fittingSize.width + 40, height: grid.fittingSize.height + 24)))
-        grid.frame.origin = NSPoint(x: 20, y: 12)
-        grid.frame.size = grid.fittingSize
-        box.addSubview(grid)
-
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = (doc.fileURL?.deletingPathExtension().lastPathComponent ?? doc.displayName ?? "XLS42") + ".pdf"
-        panel.accessoryView = box
-        let selection = clampedSelection
-        let active = sheetIndex
-        panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let url = panel.url else { return }
-            options.scope = SheetExport.Scope(rawValue: scope.indexOfSelectedItem) ?? .sheet
-            options.orientation = SheetExport.Orientation(rawValue: orientation.indexOfSelectedItem) ?? .auto
-            options.fitWidth = fit.state == .on
-            options.gridlines = gridlines.state == .on
-            options.save()
-            let data = SheetExport.pdf(doc.workbook, activeSheet: active, selection: selection, options: options, base: doc.printInfo)
-            do { try data.write(to: url, options: .atomic) } catch { NSApp.presentError(error) }
-        }
-    }
-
-    @objc func exportCSVAction(_ sender: Any?) {
-        guard let window else { return }
-        guard grid.commitEdit(move: nil) else { return }
-        let panel = NSSavePanel()
-        let delimiter = SheetExportDelimiter(frame: .zero, pullsDown: false)
-        delimiter.panel = panel
-        delimiter.addItems(withTitles: [L("Semicolon (;) — Excel with comma decimals"), L("Comma (,)"), L("Tab")])
-        delimiter.selectItem(at: doc?.fileType.map(SpreadsheetFile.isTSV) == true ? 2 : (NumberFormat.decimal == "," ? 0 : 1))
-        delimiter.target = delimiter
-        delimiter.action = #selector(SheetExportDelimiter.updateFormat)
-        let row = NSStackView(views: [NSTextField(labelWithString: L("Delimiter:")), delimiter])
-        row.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 12, right: 20)
-        row.frame.size = row.fittingSize
-        panel.nameFieldStringValue = sheet.name + ".csv"
-        delimiter.updateFormat()
-        panel.accessoryView = row
-        let current = sheet
-        let date1904 = doc?.workbook.date1904 ?? false
-        panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let url = panel.url else { return }
-            do { try SheetExport.writeCSV(current, to: url, delimiter: delimiter.character, date1904: date1904) } catch { NSApp.presentError(error) }
-        }
-    }
 
     @objc func importCSVAction(_ sender: Any?) {
         guard let doc, let window else { return }
@@ -1109,7 +1102,10 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     @objc func zoomOutAction(_ sender: Any?) { grid.zoom = max(0.3, grid.zoom - 0.1) }
     @objc func actualSizeAction(_ sender: Any?) { grid.zoom = 1 }
 
-    @objc func toggleFormatBarAction(_ sender: Any?) { formatStrip.isShown.toggle() }
+    @objc func toggleFormatBarAction(_ sender: Any?) {
+        formatStrip.isShown.toggle()
+        UserDefaults.standard.set(formatStrip.isShown, forKey: "xls.formatBar")
+    }
     @objc func toggleFormulaBarAction(_ sender: Any?) { formulaBar.isHidden.toggle() }
     @objc func toggleAllPanelsAction(_ sender: Any?) {
         // The status bar hides with the other panels and comes back as it was.
@@ -1177,12 +1173,7 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if control === nameBox, selector == #selector(insertNewline(_:)) {
-            let text = nameBox.stringValue.trimmingCharacters(in: .whitespaces)
-            if let range = CellRange(text) {
-                grid.select(range.start)
-                if range.count > 1 { grid.select(range.end, extend: true) }
-            } else { NSSound.beep() }
-            window?.makeFirstResponder(grid)
+            goTo(nameBox.stringValue)
             return true
         }
         if control === formulaField {
@@ -1198,6 +1189,34 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             }
         }
         return false
+    }
+
+    /// Defined names and the print area, listed in the name box's menu.
+    private func fillNameBox() {
+        nameBox.removeAllItems()
+        var items = (doc?.workbook.names.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }) ?? []
+        if sheet.printArea != nil { items.append(L("Print Area")) }
+        nameBox.addItems(withObjectValues: items)
+    }
+
+    /// Goes to a cell, a range, "Sheet!A1:B2" or a defined name (the name box).
+    func goTo(_ typed: String) {
+        let text = typed.trimmingCharacters(in: .whitespaces)
+        var target = text
+        if text == L("Print Area"), let area = sheet.printArea { target = area.a1 }
+        else if let key = doc?.workbook.names.keys.first(where: { $0.caseInsensitiveCompare(text) == .orderedSame }),
+                let value = doc?.workbook.names[key] { target = value }
+        var sheetName: String?
+        if let bang = target.lastIndex(of: "!") {
+            sheetName = String(target[..<bang]).trimmingCharacters(in: CharacterSet(charactersIn: "'="))
+            target = String(target[target.index(after: bang)...])
+        }
+        target = target.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "="))
+        guard let range = CellRange(target) else { NSSound.beep(); selectionDidChange(); return }
+        if let sheetName, let i = doc?.workbook.sheetIndex(named: sheetName), i != sheetIndex { switchToSheet(i) }
+        grid.select(range.start)
+        if range.count > 1 { grid.select(range.end, extend: true) }
+        window?.makeFirstResponder(grid)
     }
 
     // MARK: - Validation
@@ -1219,6 +1238,9 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         case #selector(toggleStrike(_:)): item.state = style.strike ? .on : .off
         case #selector(toggleWrap(_:)): item.state = style.wrap ? .on : .off
         case #selector(toggleGridlines(_:)): item.state = sheet.showGridlines ? .on : .off
+        case #selector(toggleInspectorAction(_:)): item.title = !inspector.isHidden ? L("Hide Inspector") : L("Show Inspector")
+        case #selector(toggleNotesAction(_:)): item.state = notesShown ? .on : .off
+        case #selector(togglePageLayoutAction(_:)): item.state = pageLayoutShown ? .on : .off
         case #selector(toggleFormatBarAction(_:)):
             item.title = formatStrip.isShown ? L("Hide Format Bar") : L("Show Format Bar")
         case #selector(freezeAction(_:)):
@@ -1258,16 +1280,3 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
 extension SheetWindowController: PanelHiding {}
 
-private final class SheetExportDelimiter: NSPopUpButton {
-    weak var panel: NSSavePanel?
-    var character: Character { [";", ",", "\t"][indexOfSelectedItem] }
-
-    @objc func updateFormat() {
-        guard let panel else { return }
-        let name = panel.nameFieldStringValue as NSString
-        let stem = ["csv", "tsv"].contains(name.pathExtension.lowercased()) ? name.deletingPathExtension : name as String
-        let tab = character == "\t"
-        panel.allowedContentTypes = [tab ? .tabSeparatedText : .commaSeparatedText]
-        panel.nameFieldStringValue = stem + (tab ? ".tsv" : ".csv")
-    }
-}

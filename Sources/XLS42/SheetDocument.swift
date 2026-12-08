@@ -42,8 +42,19 @@ final class SheetDocument: NSDocument {
 
     override func save(_ sender: Any?) {
         guard signatureState.confirmSave() else { return }
+        // A new workbook is saved through the same panel as Save As: every format, with its loss warning.
+        if fileURL == nil, let editor, editor.window != nil { editor.runSaveAsPanel(); return }
         super.save(sender)
     }
+
+    /// File › Save As…: format choice (CSV, TSV and PDF included), loss warning and options in the panel (SaveAs.swift).
+    override func saveAs(_ sender: Any?) {
+        guard let editor, editor.window != nil else { super.saveAs(sender); return }
+        editor.runSaveAsPanel()
+    }
+
+    /// Delimiter chosen in Save As for a CSV conversion (nil: comma).
+    var csvDelimiter: Character?
 
     private static let workbookType = "org.openxmlformats.spreadsheetml.sheet"
 
@@ -52,7 +63,7 @@ final class SheetDocument: NSDocument {
     }
 
     private static var multipleSheetsMessage: String {
-        L("CSV and TSV store one sheet. Save the workbook as XLSX or ODS to keep all sheets, or export the current sheet from the File menu.")
+        L("CSV and TSV store one sheet. Save the workbook as XLSX or ODS to keep all sheets, or save the current sheet as CSV with Save As.")
     }
 
     // Close and Quit use this entry point as well as the Save command. Keep AppKit's
@@ -107,7 +118,7 @@ final class SheetDocument: NSDocument {
         workbook = restored
         if let editor {
             editor.workbookDidChange()
-            editor.grid.select(CellRef(row: 0, col: 0))
+            editor.restoreView()
             editor.restoreSplit()
         }
     }
@@ -118,12 +129,13 @@ final class SheetDocument: NSDocument {
             throw NSError(domain: "XLS42", code: 1, userInfo: [NSLocalizedDescriptionKey: editor?.lastAlertMessage ?? L("Invalid value")])
         }
         editor?.storeSplit()
+        editor?.storeView()
         if typeName.lowercased() == "public.xml" || typeName.lowercased() == "excel 2003 xml spreadsheet" { return try SpreadsheetML.write(workbook) }
         if Self.isCSV(typeName) {
             guard workbook.sheets.count == 1 else {
                 throw NSError(domain: "XLS42", code: 2, userInfo: [NSLocalizedDescriptionKey: Self.multipleSheetsMessage])
             }
-            let delimiter: Character = SpreadsheetFile.isTSV(typeName) ? "\t" : ","
+            let delimiter: Character = SpreadsheetFile.isTSV(typeName) ? "\t" : csvDelimiter ?? ","
             return try XLSX.writeCSV(workbook.sheets[0], delimiter: delimiter, date1904: workbook.date1904)
         }
         return try SpreadsheetFile.writePackage(workbook, ods: typeName.contains("opendocument") || typeName.lowercased().hasSuffix("ods"))

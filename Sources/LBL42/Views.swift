@@ -28,6 +28,7 @@ final class SheetView: NSView {
     var markingUsed = false { didSet { needsDisplay = true; window?.invalidateCursorRects(for: self) } }
     var onToggleUsed: ((_ slots: Set<Int>, _ used: Bool) -> Void)?
     var onSelectLabel: ((Int) -> Void)?
+    var onOpenLabel: ((Int) -> Void)?
     private var hoverSlot: Int?
     private var paint: (used: Bool, slots: Set<Int>)?
 
@@ -59,7 +60,7 @@ final class SheetView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.underPageBackgroundColor.setFill()
+        Theme42.desk.setFill()
         bounds.fill()
         let r = pageRect
         NSGraphicsContext.saveGraphicsState()
@@ -138,6 +139,8 @@ final class SheetView: NSView {
             onToggleUsed?([s], makeUsed)
         } else if preview.slots.indices.contains(s), let label = preview.slots[s] {
             onSelectLabel?(label)
+            // Double-click: edit this label drawn large.
+            if event.clickCount == 2 { onOpenLabel?(label) }
         }
     }
 
@@ -223,7 +226,7 @@ final class LabelCanvas: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.underPageBackgroundColor.setFill()
+        Theme42.desk.setFill()
         bounds.fill()
         let r = labelRect
         NSGraphicsContext.saveGraphicsState()

@@ -273,10 +273,9 @@ extension DocWindowController {
 
     // MARK: Menu commands
 
-    /// Format › Styles (⌘T): the Styles panel.
+    /// Format › Styles (⌥⌘T, F11): the inspector's Text tab.
     @objc func toggleStylesAction(_ sender: Any?) { toggleSidebar(.styles) }
-    /// View › Navigator (F5).
-    @objc func toggleNavigatorAction(_ sender: Any?) { toggleSidebar(.navigator) }
+    /// The inspector's Paragraph tab.
     @objc func toggleFormatPanelAction(_ sender: Any?) { toggleSidebar(.format) }
 
     @objc func newStyleAction(_ sender: Any?) { newStyleFromSelection(character: false) }

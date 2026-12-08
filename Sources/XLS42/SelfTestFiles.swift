@@ -17,6 +17,21 @@ extension SelfTest {
         }
         func formats(_ wb: Workbook) -> [(String, Data)] { [("xlsx", XLSX.write(wb)), ("ods", ODS.write(wb))] }
 
+        // Sheet view state and note authors (approved 2026-12-08): active sheet, selection, first visible cell.
+        do {
+            var wb = Workbook()
+            wb.sheets = [Sheet(name: "One"), Sheet(name: "Two")]
+            put(&wb, 1, "C5", "x")
+            wb.sheets[1].comments[ref("C5")] = "Check"
+            wb.sheets[1].commentAuthors[ref("C5")] = "Anna K."
+            wb.sheets[1].view = SheetViewState(active: ref("C5"), selection: CellRange(ref("B3"), ref("D7")), topLeft: ref("A2"))
+            wb.activeSheet = 1
+            let back = try? SpreadsheetFile.read(XLSX.write(wb), typeName: "xlsx")
+            check("xlsx view state round trip", back?.activeSheet == 1 && back?.sheets[1].view == wb.sheets[1].view,
+                  "\(String(describing: back?.activeSheet)) \(String(describing: back?.sheets[1].view))")
+            check("xlsx note author round trip", back?.sheets[1].commentAuthors[ref("C5")] == "Anna K.")
+        }
+
         // Saving must preserve formula literals, including small numbers in scientific notation.
         var precise = Workbook()
         for (i, literal) in ["1.23456789012345", "0.000000123456789012345", "1234567890123456"].enumerated() {

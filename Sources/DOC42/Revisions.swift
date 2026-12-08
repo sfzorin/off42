@@ -128,15 +128,23 @@ final class ReviewState {
 
 // MARK: - Change card in the margin
 
-/// Card of one tracked change: author, date, what was inserted or deleted, accept and reject.
+/// Card of one tracked change: initials, author, date, what was inserted (underlined in the author's colour) or
+/// deleted (struck through), ✓ accept and ✕ reject. Flat on the desk; raised when the caret is in the change.
 final class RevisionCardView: NSView {
     private(set) var change: Revisions.Change
     private let author = NSTextField(labelWithString: "")
+    private let avatar = NSTextField(labelWithString: "")
     private let date = NSTextField(labelWithString: "")
     private let body = NSTextField(wrappingLabelWithString: "")
     private lazy var acceptButton = button("checkmark", L("Accept Change"), #selector(accept))
     private lazy var rejectButton = button("xmark", L("Reject Change"), #selector(reject))
-    var color: NSColor = .systemPurple { didSet { needsDisplay = true } }
+    var color: NSColor = .systemPurple {
+        didSet {
+            avatar.layer?.backgroundColor = color.cgColor
+            if oldValue != color { update(change, text: lastText) }
+        }
+    }
+    private var lastText = ""
     var onSelect: (() -> Void)?
     var onAccept: (() -> Void)?
     var onReject: (() -> Void)?
@@ -153,7 +161,14 @@ final class RevisionCardView: NSView {
         body.textColor = .labelColor
         body.maximumNumberOfLines = 4
         body.lineBreakMode = .byTruncatingTail
-        for v in [author, date, body, acceptButton, rejectButton] as [NSView] { addSubview(v) }
+        avatar.font = .systemFont(ofSize: 9.5, weight: .semibold)
+        avatar.textColor = .white
+        avatar.alignment = .center
+        avatar.wantsLayer = true
+        avatar.layer?.cornerRadius = 10
+        avatar.layer?.backgroundColor = color.cgColor
+        wantsLayer = true
+        for v in [avatar, author, date, body, acceptButton, rejectButton] as [NSView] { addSubview(v) }
         update(change, text: text)
     }
 
@@ -162,7 +177,7 @@ final class RevisionCardView: NSView {
     override var isFlipped: Bool { true }
 
     private func button(_ symbol: String, _ tip: String, _ action: Selector) -> NSButton {
-        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage(), target: self, action: action)
+        let b = NSButton(image: NSImage.suite(symbol, tip) ?? NSImage(), target: self, action: action)
         b.isBordered = false
         b.toolTip = tip
         b.contentTintColor = .secondaryLabelColor
@@ -171,7 +186,9 @@ final class RevisionCardView: NSView {
 
     func update(_ change: Revisions.Change, text: String) {
         self.change = change
+        lastText = text
         author.stringValue = change.author.isEmpty ? L("Author") : change.author
+        avatar.stringValue = String(change.author.split(separator: " ").compactMap(\.first).prefix(2)).uppercased()
         let f = DateFormatter()
         f.dateStyle = .short
         f.timeStyle = .short
@@ -181,34 +198,41 @@ final class RevisionCardView: NSView {
         let label = change.kind == .insertion ? L("Inserted:") : L("Deleted:")
         let s = NSMutableAttributedString(string: label + " ", attributes: [.font: NSFont.boldSystemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
         var a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]
-        if change.kind == .deletion { a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-        s.append(NSAttributedString(string: "«" + shown + "»", attributes: a))
+        if change.kind == .deletion {
+            a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            a[.foregroundColor] = NSColor.systemRed
+        } else {
+            a[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            a[.foregroundColor] = color
+        }
+        s.append(NSAttributedString(string: shown, attributes: a))
         body.attributedStringValue = s
         layoutContent()
     }
 
     func layoutContent() {
         let w = CommentCardView.width, pad: CGFloat = 10
-        author.frame = NSRect(x: pad + 8, y: 8, width: w - 2 * pad - 56, height: 15)
-        date.frame = NSRect(x: pad + 8, y: 23, width: w - 2 * pad - 56, height: 14)
+        avatar.frame = NSRect(x: pad, y: 10, width: 20, height: 20)
+        author.frame = NSRect(x: pad + 26, y: 8, width: w - 2 * pad - 74, height: 15)
+        date.frame = NSRect(x: pad + 26, y: 23, width: w - 2 * pad - 74, height: 14)
         acceptButton.frame = NSRect(x: w - 54, y: 8, width: 20, height: 20)
         rejectButton.frame = NSRect(x: w - 30, y: 8, width: 20, height: 20)
-        let textWidth = w - 2 * pad - 8
+        let textWidth = w - 2 * pad
         body.preferredMaxLayoutWidth = textWidth
         let h = min(64, max(15, body.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth, height: 10_000)).height ?? 15))
-        body.frame = NSRect(x: pad + 8, y: 41, width: textWidth, height: h)
+        body.frame = NSRect(x: pad, y: 41, width: textWidth, height: h)
         setFrameSize(NSSize(width: w, height: 41 + h + 9))
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        NSColor.controlBackgroundColor.setFill()
+        let path = NSBezierPath(roundedRect: bounds, xRadius: isActive ? 12 : 10, yRadius: isActive ? 12 : 10)
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        (isActive ? NSColor.controlBackgroundColor : NSColor.white.withAlphaComponent(dark ? 0.045 : 0.55)).setFill()
         path.fill()
-        (isActive ? color : NSColor.separatorColor).setStroke()
-        path.lineWidth = isActive ? 1.5 : 0.5
-        path.stroke()
-        color.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 8, y: 10, width: 3, height: bounds.height - 20), xRadius: 1.5, yRadius: 1.5).fill()
+        layer?.shadowOpacity = isActive ? (dark ? 0.45 : 0.10) : 0
+        layer?.shadowRadius = 10
+        layer?.shadowOffset = NSSize(width: 0, height: -6)
+        layer?.shadowColor = NSColor.black.cgColor
     }
 
     override func mouseDown(with event: NSEvent) { onSelect?() }

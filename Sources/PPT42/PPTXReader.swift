@@ -1001,7 +1001,12 @@ struct PPTXReader {
         var t = Transition()
         var tr = slide.child("transition")
         if tr == nil, let alt = slide.children("AlternateContent").first(where: { $0.descendants("transition").isEmpty == false }) {
-            tr = alt.child("Fallback")?.child("transition") ?? alt.child("Choice")?.child("transition")
+            // Morph (Choice) is read as Magic Move; other extended transitions use their fallback.
+            if let choice = alt.child("Choice")?.child("transition"), !choice.descendants("morph").isEmpty {
+                tr = choice
+            } else {
+                tr = alt.child("Fallback")?.child("transition") ?? alt.child("Choice")?.child("transition")
+            }
         }
         guard let tr else { return t }
         switch tr.a("spd") {
@@ -1020,6 +1025,7 @@ struct PPTXReader {
             case "dissolve", "randomBar": t.kind = .dissolve
             case "split": t.kind = .split
             case "zoom": t.kind = .zoom
+            case "morph": t.kind = .magicMove
             case "sndAc", "extLst": continue
             default: if t.kind == .none { t.kind = .fade }
             }

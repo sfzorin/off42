@@ -1,9 +1,9 @@
 import AppKit
 
-/// Colours of the sheet chrome and of cells without explicit colours, for light and dark appearance.
-/// Explicit fills and colours from the file are kept; text and borders that would vanish against the
-/// dark sheet background (black text with no fill, say) are lifted to readable values. Printing and
-/// PDF export always use the light palette.
+/// Colours of the sheet chrome and of cells without explicit colours. The sheet itself is white in both
+/// appearances, as it prints (approved 2026-12-08): cells, gridlines, charts and buttons on the grid keep the
+/// file's colours exactly; only the chrome around it (column/row headers, outline gutters) follows dark mode.
+/// `readable(_:on:minimum:)` stays for chrome text that must stand out on a dark header.
 struct SheetPalette: Equatable {
     let dark: Bool
 
@@ -19,26 +19,26 @@ struct SheetPalette: Equatable {
 
     private static func rgb(_ v: CGFloat) -> NSColor { NSColor(srgbRed: v, green: v, blue: v, alpha: 1) }
 
-    var background: NSColor { dark ? Self.rgb(0.118) : .white }
-    var text: NSColor { dark ? Self.rgb(0.90) : .black }
-    var grid: NSColor { dark ? Self.rgb(0.235) : Self.rgb(0.886) }
+    var background: NSColor { .white }
+    var text: NSColor { .black }
+    var grid: NSColor { Self.rgb(0.886) }
     var headerFill: NSColor { dark ? Self.rgb(0.17) : Self.rgb(0.965) }
     var headerLine: NSColor { dark ? Self.rgb(0.30) : Self.rgb(0.82) }
     var headerText: NSColor { dark ? Self.rgb(0.68) : Self.rgb(0.35) }
     var frozenLine: NSColor { dark ? Self.rgb(0.50) : Self.rgb(0.55) }
     var gutterFill: NSColor { dark ? Self.rgb(0.15) : Self.rgb(0.955) }
     var gutterLine: NSColor { dark ? Self.rgb(0.55) : Self.rgb(0.45) }
-    var buttonFill: NSColor { dark ? Self.rgb(0.25) : .white }
-    var buttonStroke: NSColor { dark ? Self.rgb(0.45) : Self.rgb(0.6) }
-    var buttonGlyph: NSColor { dark ? Self.rgb(0.85) : Self.rgb(0.25) }
+    var buttonFill: NSColor { .white }
+    var buttonStroke: NSColor { Self.rgb(0.6) }
+    var buttonGlyph: NSColor { Self.rgb(0.25) }
     var cornerGlyph: NSColor { dark ? Self.rgb(0.40) : Self.rgb(0.75) }
-    var hintFill: NSColor { dark ? NSColor(srgbRed: 0.26, green: 0.24, blue: 0.15, alpha: 1) : NSColor(srgbRed: 1, green: 0.99, blue: 0.88, alpha: 1) }
-    var chartFill: NSColor { dark ? Self.rgb(0.16) : .white }
-    var chartFrame: NSColor { dark ? Self.rgb(0.32) : Self.rgb(0.82) }
-    var chartLabel: NSColor { dark ? Self.rgb(0.70) : Self.rgb(0.35) }
-    var chartTitle: NSColor { dark ? Self.rgb(0.92) : Self.rgb(0.2) }
-    var chartGrid: NSColor { dark ? Self.rgb(0.26) : Self.rgb(0.9) }
-    var chartAxis: NSColor { dark ? Self.rgb(0.55) : Self.rgb(0.6) }
+    var hintFill: NSColor { NSColor(srgbRed: 1, green: 0.99, blue: 0.88, alpha: 1) }
+    var chartFill: NSColor { .white }
+    var chartFrame: NSColor { Self.rgb(0.82) }
+    var chartLabel: NSColor { Self.rgb(0.35) }
+    var chartTitle: NSColor { Self.rgb(0.2) }
+    var chartGrid: NSColor { Self.rgb(0.9) }
+    var chartAxis: NSColor { Self.rgb(0.6) }
 
     // MARK: - Cell colours
 
@@ -61,18 +61,12 @@ struct SheetPalette: Equatable {
     /// default is black or white by the fill's lightness; in dark mode, unreadable colours on the
     /// sheet background are lightened.
     func textColor(_ explicit: NSColor?, fill: NSColor?) -> NSColor {
-        if let fill {
-            let auto = Self.luminance(fill) > 0.3 ? NSColor.black : Self.rgb(0.95)
-            guard let explicit else { return dark ? auto : .black }
-            // Dark mode only: text that would disappear into its fill (black on navy) gets black/white.
-            return dark && Self.contrast(explicit, fill) < 2 ? auto : explicit
-        }
-        guard let explicit else { return text }
-        return dark ? readable(explicit, on: background, minimum: 3) : explicit
+        if fill != nil { return explicit ?? .black }
+        return explicit ?? text
     }
 
-    /// Border colour on the sheet: black hairlines stay visible on the dark background.
-    func borderColor(_ c: NSColor) -> NSColor { dark ? readable(c, on: background, minimum: 2.2) : c }
+    /// Border colour on the sheet: the file's colour (the sheet is white in both appearances).
+    func borderColor(_ c: NSColor) -> NSColor { c }
 
     /// `c` lightened just enough to reach the contrast ratio against `bg` (greys become the default text grey).
     func readable(_ c: NSColor, on bg: NSColor, minimum: CGFloat) -> NSColor {

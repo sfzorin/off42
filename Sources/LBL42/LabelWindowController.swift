@@ -27,6 +27,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     lazy var inspector = Inspector(owner: self)
     private let summary = NSTextField(labelWithString: "")
     private let problemsButton = NSButton(title: "", target: nil, action: nil)
+    private let statusBar = StatusBar42()
     private let pageLabel = NSTextField(labelWithString: "")
     private let previousPage = NSButton(image: Theme42.symbol("chevron.left") ?? NSImage(), target: nil, action: nil)
     private let nextPage = NSButton(image: Theme42.symbol("chevron.right") ?? NSImage(), target: nil, action: nil)
@@ -37,6 +38,8 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     private let stockButton = NSButton(title: "", target: nil, action: nil)
     /// "Label | Sheet": the label drawn large for editing, or the whole sheet (or roll) as it will print.
     private let viewControl = NSSegmentedControl(labels: [L("Label"), L("Sheet")], trackingMode: .selectOne, target: nil, action: nil)
+    /// Centre of the toolbar (approved 2026-12-08): what the labels are printed on.
+    private let targetControl = NSSegmentedControl(labels: [L("A4 Sheets"), L("Label Printer")], trackingMode: .selectOne, target: nil, action: nil)
     private let printButton = NSButton(title: L("Print…"), target: nil, action: #selector(NSDocument.printDocument(_:)))
     private(set) var showingSheet = false
     private let labelStage = NSView()
@@ -65,7 +68,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         dataPane.rebuild()
         inspector.rebuild()
         scheduleRender(delay: 0)
-        if markingUsedHint { banner.show(.info, L("Started a sheet before? Click “Used Stickers” and tap the ones already peeled off.")) }
+        if markingUsedHint { banner.show(.info, L("Started a sheet before? Use Missing Labels and click the places where the labels are gone.")) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -88,23 +91,32 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         viewControl.setToolTip(L("Edit the label drawn large"), forSegment: 0)
         viewControl.setToolTip(L("The whole sheet or roll as it will print"), forSegment: 1)
         viewControl.setAccessibilityLabel(L("View"))
+        targetControl.target = self
+        targetControl.action = #selector(targetChanged(_:))
+        targetControl.setToolTip(L("Labels on sheets for an office printer"), forSegment: 0)
+        targetControl.setToolTip(L("Labels on a roll for a label printer"), forSegment: 1)
+        targetControl.setAccessibilityLabel(L("Print on"))
+        targetControl.identifier = NSUserInterfaceItemIdentifier("LBL42.target")
         printButton.bezelStyle = .push
         printButton.bezelColor = Theme42.App.lbl.accent
         printButton.contentTintColor = .white
         printButton.font = .systemFont(ofSize: 13, weight: .semibold)
         printButton.toolTip = L("Print the sheets or the roll")
-        toolbarController = ToolbarController(identifier: "LBL42.toolbar", elements: [
-            .group(id: "lbl.history", label: L("Undo"), [Cmd.undo, Cmd.redo]),
-            .space,
+        toolbarController = ToolbarController(identifier: "LBL42.toolbar.target", elements: [
+            // Toolbar contract (DESIGN.md): left — view, Insert ▾, shapes; right — sheet, Print (the main action), Share.
             .view(id: "lbl.view", label: L("View"), viewControl),
-            .space,
-            .group(id: "lbl.insert", label: L("Insert"), [Cmd.text, Cmd.code, Cmd.picture, Cmd.icon]),
+            .labeledMenu(id: "lbl.insert", label: L("Insert"), symbol: "plus", toolTip: L("Insert"),
+                         [Cmd.text, Cmd.code, Cmd.picture, Cmd.icon, nil, Cmd.importData]),
             .menu(id: "lbl.shape", label: L("Shape"), symbol: "star", toolTip: L("Add a shape"),
                   [Cmd.frame, Cmd.line, nil, Cmd.ellipse, Cmd.polygon, Cmd.star, Cmd.seal, Cmd.scallop, Cmd.tag, nil, Cmd.mark]),
             .flexibleSpace,
+            .view(id: "lbl.target", label: L("Print on"), targetControl),
+            .flexibleSpace,
             .view(id: "lbl.stock", label: L("Sheet"), stockButton),
             .view(id: "lbl.print", label: L("Print"), printButton),
-        ], optional: [.command(Cmd.exportPDF), .command(Cmd.importData), .command(Cmd.testSheet), .command(Cmd.used)])
+            .share,
+        ], optional: [.group(id: "lbl.history", label: L("Undo"), [Cmd.undo, Cmd.redo]),
+                      .command(Cmd.exportPDF), .command(Cmd.importData), .command(Cmd.testSheet), .command(Cmd.used)])
         window?.toolbar = toolbarController.toolbar
         window?.toolbarStyle = .unified
         toolbarController.toolbar.displayMode = .iconOnly
@@ -113,10 +125,11 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     private func buildLayout() {
         guard let window else { return }
         sheet.onSelectLabel = { [weak self] label in self?.selectLabel(label) }
+        sheet.onOpenLabel = { [weak self] label in self?.selectLabel(label); self?.setView(sheet: false) }
         sheet.onToggleUsed = { [weak self] slots, used in self?.setUsed(slots, used) }
         roll.autoScales = true
         roll.displayMode = .singlePageContinuous
-        roll.backgroundColor = .underPageBackgroundColor
+        roll.backgroundColor = Theme42.desk
         canvas.onSelect = { [weak self] id in self?.select(element: id, fromCanvas: true) }
         canvas.onFrame = { [weak self] id, r, done in
             guard let self, let old = self.file.model.element(id) else { return }
@@ -198,16 +211,23 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         split.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
         split.autosaveName = "LBL42Frame"
 
-        summary.font = .systemFont(ofSize: 12)
+        summary.font = .systemFont(ofSize: 11)
+        summary.textColor = .secondaryLabelColor
         summary.lineBreakMode = .byTruncatingTail
+        summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         problemsButton.bezelStyle = .recessed
         problemsButton.image = Theme42.symbol("exclamationmark.triangle.fill")?.tinted(.systemRed)
         problemsButton.imagePosition = .imageLeading
         problemsButton.target = self
         problemsButton.action = #selector(showProblemsAction(_:))
-        let bar = NSStackView(views: [summary, NSView(), problemsButton])
-        bar.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 10)
-        bar.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        // Suite status bar: what will print on the left, problems on the right (the sheet always fits; no zoom).
+        let bar = statusBar
+        bar.isHidden = UserDefaults.standard.object(forKey: "lbl.statusBar") as? Bool == false
+        bar.leading.addArrangedSubview(summary)
+        problemsButton.controlSize = .small
+        bar.accessories.addArrangedSubview(problemsButton)
+        bar.zoom.isHidden = true
+        bar.heightAnchor.constraint(equalToConstant: StatusBar42.height).isActive = true
 
         let stack = NSStackView(views: [banner, split, bar])
         stack.orientation = .vertical
@@ -297,6 +317,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
 
     private func refreshControls() {
+        targetControl.selectedSegment = file.model.output.target == "roll" ? 1 : 0
         let m = file.model
         let isSheet = m.output.target != "roll"
         if !isSheet, markingUsed { markingUsed = false; sheet.markingUsed = false }
@@ -411,7 +432,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             parts.append(L("%d labels on the roll", r.labels))
         } else {
             parts.append(r.pages == 1 ? L("%d labels on 1 sheet", r.labels) : L("%d labels on %d sheets", r.labels, r.pages))
-            if r.skipped > 0 { parts.append(L("%d used stickers skipped", r.skipped)) }
+            if r.skipped > 0 { parts.append(L("%d places without a label skipped", r.skipped)) }
             if r.free > 0 { parts.append(L("%d left free on the last sheet", r.free)) }
         }
         summary.stringValue = parts.joined(separator: "  ·  ")
@@ -504,6 +525,8 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         dataPane.rebuild()
     }
 
+    @objc private func targetChanged(_ sender: NSSegmentedControl) { setTarget(roll: sender.selectedSegment == 1) }
+
     func setTarget(roll: Bool) {
         guard roll != (file.model.output.target == "roll") else { return }
         edit(roll ? L("Print on a Label Printer") : L("Print on A4 Sheets")) { m in
@@ -525,7 +548,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         if markingUsed {
             page = 0
             scheduleRender(delay: 0)
-            banner.show(.info, L("Click or drag across the stickers that are already gone. They stay remembered in this file."), action: L("Done")) { [weak self] in
+            banner.show(.info, L("Click or drag across the places where the label is gone. They are remembered in this file."), action: L("Done")) { [weak self] in
                 self?.toggleUsedAction(nil)
             }
         } else if banner.currentStyle == .info {
@@ -534,7 +557,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
 
     private func setUsed(_ slots: Set<Int>, _ used: Bool) {
-        edit(used ? L("Mark Used Stickers") : L("Unmark Used Stickers"), coalesce: "used") { m in
+        edit(used ? L("Mark Missing Labels") : L("Unmark Missing Labels"), coalesce: "used") { m in
             var set = Set(m.output.used)
             if used { set.formUnion(slots) } else { set.subtract(slots) }
             m.output.used = set.sorted()
@@ -542,7 +565,7 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
 
     @objc func clearUsedAction(_ sender: Any?) {
-        edit(L("Clear Used Stickers")) { $0.output.used = [] }
+        edit(L("New Sheet — All Labels in Place")) { $0.output.used = [] }
     }
 
     @objc func previousPageAction(_ sender: Any?) { if page > 0 { selectedTableRow = nil; page -= 1; scheduleRender(delay: 0) } }
@@ -946,10 +969,18 @@ final class LabelWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         }
     }
 
+    @objc func toggleStatusBarAction(_ sender: Any?) {
+        statusBar.isHidden.toggle()
+        UserDefaults.standard.set(!statusBar.isHidden, forKey: "lbl.statusBar")
+    }
+
     // MARK: - Validation
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleStatusBarAction(_:)):
+            item.title = statusBar.isHidden ? L("Show Status Bar") : L("Hide Status Bar")
+            return true
         case #selector(deleteElementAction(_:)), #selector(duplicateElementAction(_:)),
              #selector(bringToFrontAction(_:)), #selector(bringForwardAction(_:)), #selector(sendBackwardAction(_:)), #selector(sendToBackAction(_:)):
             return selectedElement != nil

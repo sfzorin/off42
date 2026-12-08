@@ -51,7 +51,7 @@ enum MediaFiles {
         let img = NSImage(size: size, flipped: false) { r in
             NSColor(srgbRed: 0.18, green: 0.43, blue: 0.86, alpha: 1).setFill()
             NSBezierPath(roundedRect: r, xRadius: 48, yRadius: 48).fill()
-            if let s = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 120, weight: .regular)) {
+            if let s = NSImage.suite("speaker.wave.2.fill", nil, pointSize: 120) {
                 let tinted = NSImage(size: s.size, flipped: false) { b in s.draw(in: b); NSColor.white.set(); b.fill(using: .sourceAtop); return true }
                 tinted.draw(in: CGRect(x: (r.width - s.size.width) / 2, y: (r.height - s.size.height) / 2, width: s.size.width, height: s.size.height))
             }

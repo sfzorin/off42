@@ -8,7 +8,7 @@ extension SheetWindowController {
 
     /// Extends `source` over `target`: numbers and dates continue a series, text with a trailing
     /// number increments, formulas shift their relative references.
-    func autoFill(from source: CellRange, to target: CellRange) {
+    func autoFill(from source: CellRange, to target: CellRange, copy: Bool = false) {
         guard grid.commitEdit(move: nil), let doc, source != target,
               target.contains(source.start), target.contains(source.end),
               guardCellOperation(source), guardCellOperation(target),
@@ -43,37 +43,98 @@ extension SheetWindowController {
                     cell.array = false
                     return cell
                 }
-                let numbers = cells.compactMap { c -> Double? in if !c.isFormula, case .number(let d) = c.value { return d }; return nil }
-                let isDate = cells.first.map { NumberFormat.isDateFormat($0.style.numberFormat) } ?? false
-                var step: Double? = nil
-                if numbers.count == cells.count, !numbers.isEmpty {
-                    if numbers.count >= 2 { step = (numbers.last! - numbers.first!) / Double(numbers.count - 1) }
-                    else if isDate { step = 1 }
-                }
-                for (k, ref) in dst.enumerated() {
-                    let pattern = forward ? k % cells.count : (cells.count - 1 - k % cells.count)
-                    var c = cells[pattern]
-                    let from = src[pattern]
-                    if c.isFormula {
-                        c.input = Formula.shifted(c.input, rows: ref.row - from.row, cols: ref.col - from.col)
-                    } else if let step {
-                        let base = forward ? numbers.last! : numbers.first!
-                        let v = base + step * Double(k + 1) * (forward ? 1 : -1)
-                        c.value = .number(v)
-                        c.input = isDate ? XLSX.inputText(for: c.value, style: c.style, date1904: wb.date1904) : Value.formatGeneral(v)
-                    } else if case .string(let text) = c.value, let m = text.range(of: "\\d+$", options: .regularExpression), let n = Int(text[m]) {
-                        let delta = (k / cells.count + 1) * (forward ? 1 : -1)
-                        let next = String(text[..<m.lowerBound]) + String(max(0, n + delta))
-                        c.input = next
-                        c.value = .string(next)
-                    }
-                    wb.sheets[sheetIndex][ref] = c
-                }
+                let filled = Self.fillSeries(cells, from: src, to: dst, forward: forward, copy: copy, date1904: wb.date1904)
+                for (ref, c) in zip(dst, filled) { wb.sheets[sheetIndex][ref] = c }
             }
         }
         grid.selection = CellRange(CellRef(row: min(source.start.row, target.start.row), col: min(source.start.col, target.start.col)),
                                    CellRef(row: max(source.end.row, target.end.row), col: max(source.end.col, target.end.col)))
         selectionDidChange()
+    }
+
+    /// Cells a fill writes into `dst` (in fill order) from the source cells of one row or column: formulas are
+    /// shifted; numbers and dates continue their step; month and weekday names (system language and English)
+    /// and text ending in a number continue; ⌥ (`copy`) repeats the source instead.
+    static func fillSeries(_ cells: [Cell], from src: [CellRef], to dst: [CellRef], forward: Bool, copy: Bool, date1904: Bool) -> [Cell] {
+        guard !cells.isEmpty else { return [] }
+        let numbers = cells.compactMap { c -> Double? in if !c.isFormula, case .number(let d) = c.value { return d }; return nil }
+        let isDate = cells.first.map { NumberFormat.isDateFormat($0.style.numberFormat) } ?? false
+        var step: Double? = nil
+        if !copy, numbers.count == cells.count {
+            if numbers.count >= 2 { step = (numbers.last! - numbers.first!) / Double(numbers.count - 1) }
+            else if isDate { step = 1 }
+        }
+        // Month and weekday names: the position of each source cell in its list.
+        let lists = copy ? [] : FillLists.all
+        var listMatch: (list: [String], positions: [Int], step: Int)?
+        if !copy, numbers.isEmpty {
+            for list in lists {
+                let positions = cells.compactMap { c -> Int? in
+                    guard !c.isFormula, case .string(let t) = c.value else { return nil }
+                    return list.firstIndex { $0.compare(t, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+                }
+                if positions.count == cells.count {
+                    let n = list.count
+                    let st = positions.count >= 2 ? ((positions[1] - positions[0]) % n + n) % n : 1
+                    listMatch = (list, positions, st == 0 ? 1 : st)
+                    break
+                }
+            }
+        }
+        return dst.enumerated().map { k, ref in
+            let pattern = forward ? k % cells.count : (cells.count - 1 - k % cells.count)
+            var c = cells[pattern]
+            let from = src[pattern]
+            if c.isFormula {
+                c.input = Formula.shifted(c.input, rows: ref.row - from.row, cols: ref.col - from.col)
+            } else if copy {
+                // ⌥: the source repeats as it is.
+            } else if let step {
+                let base = forward ? numbers.last! : numbers.first!
+                let v = base + step * Double(k + 1) * (forward ? 1 : -1)
+                c.value = .number(v)
+                c.input = isDate ? XLSX.inputText(for: c.value, style: c.style, date1904: date1904) : Value.formatGeneral(v)
+            } else if let m = listMatch, case .string(let original) = c.value {
+                let n = m.list.count
+                let base = forward ? m.positions.last! : m.positions.first!
+                let i = ((base + m.step * (k + 1) * (forward ? 1 : -1)) % n + n) % n
+                var next = m.list[i]
+                // Keep the source's case: "JAN" → "FEB", "jan" → "feb".
+                if original == original.uppercased() && original != original.lowercased() { next = next.uppercased() }
+                else if original == original.lowercased() && original != original.uppercased() { next = next.lowercased() }
+                c.input = next
+                c.value = .string(next)
+            } else if case .string(let text) = c.value, let m = text.range(of: "\\d+$", options: .regularExpression), let n = Int(text[m]) {
+                let delta = (k / cells.count + 1) * (forward ? 1 : -1)
+                let next = String(text[..<m.lowerBound]) + String(max(0, n + delta))
+                c.input = next
+                c.value = .string(next)
+            }
+            return c
+        }
+    }
+
+    /// The value the fill handle would put in the last cell of `target` (shown beside the pointer while dragging).
+    func fillPreview(from source: CellRange, to target: CellRange, copy: Bool) -> String? {
+        guard source != target, target.contains(source.start), target.contains(source.end), let doc else { return nil }
+        let vertical = target.cols == source.cols
+        let forward = vertical ? target.end.row > source.end.row : target.end.col > source.end.col
+        let line = vertical ? source.start.col : source.start.row
+        let src: [CellRef] = vertical ? source.rows.map { CellRef(row: $0, col: line) } : source.cols.map { CellRef(row: line, col: $0) }
+        let count = vertical ? target.rows.count - source.rows.count : target.cols.count - source.cols.count
+        guard count > 0 else { return nil }
+        let dst: [CellRef] = (1...count).map { k in
+            vertical ? CellRef(row: forward ? source.end.row + k : source.start.row - k, col: line)
+                     : CellRef(row: line, col: forward ? source.end.col + k : source.start.col - k)
+        }
+        let cells = src.map { ref -> Cell in
+            var cell = sheet[ref]
+            if cell.input.isEmpty && !cell.value.isEmpty { cell.input = XLSX.inputText(for: cell.value, style: cell.style, date1904: doc.workbook.date1904) }
+            return cell
+        }
+        guard let last = Self.fillSeries(cells, from: src, to: dst, forward: forward, copy: copy, date1904: doc.workbook.date1904).last else { return nil }
+        if last.isFormula { return last.input }
+        return NumberFormat.format(last.value, last.style.numberFormat, date1904: doc.workbook.date1904).text
     }
 
     // MARK: - Hide / unhide
@@ -141,18 +202,32 @@ extension SheetWindowController {
         return out.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    func applyFilter(column: Int, allowed: Set<String>?) {
+    /// Filters a column by its ticked values and, optionally, a condition (both must pass); other columns' filters stay.
+    func applyFilter(column: Int, allowed: Set<String>?, condition: ColumnFilter? = nil) {
         guard let doc else { return }
         doc.change(L("Filter"), recalc: false) { wb in
             var s = wb.sheets[sheetIndex]
             s.filterValues[column] = allowed
+            s.customFilters[column] = condition
             s.filterHidden = []
             if let f = s.autoFilter, f.end.row > f.start.row {
-                for r in (f.start.row + 1)...f.end.row {
+                let rows = Array((f.start.row + 1)...f.end.row)
+                let calc = Calculator(wb)
+                var columns: [Int: [Value]] = [:]
+                for col in s.customFilters.keys { columns[col] = rows.map { s[CellRef(row: $0, col: col)].value } }
+                for r in rows {
+                    var hidden = false
                     for (col, values) in s.filterValues {
                         let c = s[CellRef(row: r, col: col)]
-                        if !values.contains(NumberFormat.format(c.value, c.style.numberFormat, date1904: wb.date1904).text) { s.filterHidden.insert(r); break }
+                        if !values.contains(NumberFormat.format(c.value, c.style.numberFormat, date1904: wb.date1904).text) { hidden = true; break }
                     }
+                    if !hidden {
+                        for (col, cf) in s.customFilters {
+                            let c = s[CellRef(row: r, col: col)]
+                            if !DataTools.matches(c.value, cf, column: columns[col] ?? [], calc: calc, format: c.style.numberFormat) { hidden = true; break }
+                        }
+                    }
+                    if hidden { s.filterHidden.insert(r) }
                 }
             }
             wb.sheets[sheetIndex] = s
@@ -160,7 +235,7 @@ extension SheetWindowController {
     }
 
     func showFilter(column: Int, from viewportPoint: NSPoint) {
-        let vc = FilterPopover(items: filterItems(column), allowed: sheet.filterValues[column]) { [weak self] allowed, sort in
+        let vc = FilterPopover(items: filterItems(column), allowed: sheet.filterValues[column], condition: sheet.customFilters[column]) { [weak self] allowed, sort, condition in
             guard let self else { return }
             if let sort {
                 self.grid.select(CellRef(row: (self.sheet.autoFilter?.start.row ?? 0) + 1, col: column))
@@ -168,7 +243,7 @@ extension SheetWindowController {
                 self.grid.active = CellRef(row: (self.sheet.autoFilter?.start.row ?? 0) + 1, col: column)
                 sort ? self.sortAscending(nil) : self.sortDescending(nil)
             } else {
-                self.applyFilter(column: column, allowed: allowed)
+                self.applyFilter(column: column, allowed: allowed, condition: condition)
             }
         }
         let popover = NSPopover()
@@ -210,32 +285,17 @@ extension SheetWindowController {
 
     // MARK: - Comments
 
+    /// Insert › Note… (⌥⌘M): the note is written on its card beside the cell (NoteCards.swift), no window.
     @objc func editCommentAction(_ sender: Any?) {
-        guard let doc, let window else { return }
-        let ref = grid.active
-        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 90))
-        field.string = sheet.comments[ref] ?? ""
-        field.font = .systemFont(ofSize: 13)
-        let scroll = NSScrollView(frame: field.frame)
-        scroll.documentView = field
-        scroll.borderType = .bezelBorder
-        let alert = NSAlert()
-        alert.messageText = L("Comment for %@", ref.a1)
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: L("Save"))
-        alert.addButton(withTitle: L("Cancel"))
-        alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { response in
-            guard response == .alertFirstButtonReturn else { return }
-            let text = field.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            doc.change(L("Comment"), recalc: false) { $0.sheets[self.sheetIndex].comments[ref] = text.isEmpty ? nil : text }
-        }
+        guard grid.commitEdit(move: nil) else { return }
+        beginNote(at: grid.active)
     }
 
     @objc func deleteCommentAction(_ sender: Any?) {
         let range = clampedSelection
         doc?.change(L("Delete Comment"), recalc: false) { wb in
             for ref in wb.sheets[sheetIndex].comments.keys where range.contains(ref) { wb.sheets[sheetIndex].comments[ref] = nil }
+            for ref in wb.sheets[sheetIndex].commentAuthors.keys where range.contains(ref) { wb.sheets[sheetIndex].commentAuthors[ref] = nil }
         }
     }
 
@@ -325,7 +385,6 @@ extension SheetWindowController {
     }
 
     @objc func showStampsAction(_ sender: Any?) {
-        let popover = NSPopover()
         let vc = StampLibraryViewController { [weak self] cg in
             let rep = NSBitmapImageRep(cgImage: cg)
             guard let png = rep.representation(using: .png, properties: [:]) else { return }
@@ -334,10 +393,8 @@ extension SheetWindowController {
             let width = MarkPlacement.standard(aspect: aspect).widthPoints
             self?.insertPicture(png, size: NSSize(width: width, height: width / aspect))
         }
-        vc.popover = popover
-        popover.contentViewController = vc
-        popover.behavior = .transient
-        popover.show(relativeTo: grid.visibleRect, of: grid, preferredEdge: .minY)
+        vc.popover = NSPopover.present(vc, from: sender, toolbarItems: [toolbarController.item(id: "insert")],
+                                       fallback: (NSRect(x: grid.visibleRect.midX, y: grid.visibleRect.minY + 20, width: 1, height: 1), grid))
     }
 
     @objc func insertChartAction(_ sender: Any?) {
@@ -408,16 +465,23 @@ extension SheetWindowController {
 }
 
 /// Filter drop-down: sort buttons and a checklist of the column's values.
-final class FilterPopover: NSViewController {
+/// Column filter popover (approved 2026-12-08): sort, a condition, a search over the values and the value list.
+final class FilterPopover: NSViewController, NSSearchFieldDelegate {
     weak var popover: NSPopover?
     private let items: [String]
     private var checked: Set<String>
-    private let done: (Set<String>?, Bool?) -> Void
+    private let done: (Set<String>?, Bool?, ColumnFilter?) -> Void
     private var boxes: [NSButton] = []
+    private let all = NSButton(checkboxWithTitle: L("(Select All)"), target: nil, action: nil)
+    let search = NSSearchField()
+    let conditionOp = NSPopUpButton(frame: .zero, pullsDown: false)
+    let conditionValue = NSTextField()
+    private let initialCondition: FilterCondition?
 
-    init(items: [String], allowed: Set<String>?, done: @escaping (Set<String>?, Bool?) -> Void) {
+    init(items: [String], allowed: Set<String>?, condition: ColumnFilter? = nil, done: @escaping (Set<String>?, Bool?, ColumnFilter?) -> Void) {
         self.items = items
         checked = allowed ?? Set(items)
+        initialCondition = condition?.conditions.first
         self.done = done
         super.init(nibName: nil, bundle: nil)
     }
@@ -428,12 +492,37 @@ final class FilterPopover: NSViewController {
         let asc = NSButton(title: L("Sort A→Z"), target: self, action: #selector(sortAsc))
         let desc = NSButton(title: L("Sort Z→A"), target: self, action: #selector(sortDesc))
         [asc, desc].forEach { $0.bezelStyle = .accessoryBarAction; $0.controlSize = .small }
-        let all = NSButton(checkboxWithTitle: L("(Select All)"), target: self, action: #selector(toggleAll(_:)))
+        // Condition: "Any value" or one of the standard filter conditions with its value.
+        conditionOp.addItem(withTitle: L("Any value"))
+        for (op, title) in SheetWindowController.filterOps {
+            conditionOp.addItem(withTitle: title)
+            conditionOp.lastItem?.representedObject = op.rawValue
+        }
+        conditionOp.identifier = NSUserInterfaceItemIdentifier("XLS42.filter.condition")
+        conditionOp.target = self
+        conditionOp.action = #selector(conditionChanged)
+        conditionOp.controlSize = .small
+        conditionValue.placeholderString = L("Value")
+        conditionValue.controlSize = .small
+        conditionValue.identifier = NSUserInterfaceItemIdentifier("XLS42.filter.value")
+        if let c = initialCondition, let i = conditionOp.itemArray.firstIndex(where: { ($0.representedObject as? String) == c.op.rawValue }) {
+            conditionOp.selectItem(at: i)
+            conditionValue.stringValue = c.value
+        }
+        let conditionRow = NSStackView(views: [conditionOp, conditionValue])
+        conditionValue.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        search.placeholderString = L("Search")
+        search.controlSize = .small
+        search.delegate = self
+        search.identifier = NSUserInterfaceItemIdentifier("XLS42.filter.search")
+        all.target = self
+        all.action = #selector(toggleAll(_:))
         all.state = checked.count == items.count ? .on : .off
         let list = NSStackView()
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 4
+        list.detachesHiddenViews = true
         for item in items.prefix(500) {
             let b = NSButton(checkboxWithTitle: item.isEmpty ? L("(Blanks)") : item, target: self, action: #selector(toggled(_:)))
             b.identifier = NSUserInterfaceItemIdentifier(item)
@@ -442,27 +531,54 @@ final class FilterPopover: NSViewController {
             list.addArrangedSubview(b)
         }
         let scroll = NSScrollView()
+        let flipped = FlippedClip()
+        scroll.contentView = flipped
         scroll.documentView = list
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         list.translatesAutoresizingMaskIntoConstraints = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.heightAnchor.constraint(equalToConstant: min(220, CGFloat(items.count) * 22 + 8)).isActive = true
-        scroll.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        scroll.widthAnchor.constraint(equalToConstant: 240).isActive = true
         list.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
+        list.topAnchor.constraint(equalTo: flipped.topAnchor).isActive = true
         let ok = NSButton(title: L("OK"), target: self, action: #selector(apply))
         ok.keyEquivalent = "\r"
         let clear = NSButton(title: L("Clear Filter"), target: self, action: #selector(clearFilter))
         let buttons = NSStackView(views: [clear, NSView(), ok])
-        let root = NSStackView(views: [NSStackView(views: [asc, desc]), all, scroll, buttons])
+        let root = NSStackView(views: [NSStackView(views: [asc, desc]), conditionRow, search, all, scroll, buttons])
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = 8
         root.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-        buttons.translatesAutoresizingMaskIntoConstraints = false
-        buttons.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
+        for v in [buttons, conditionRow, search] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
+        }
         view = root
+        conditionChanged()
     }
+
+    private var condition: ColumnFilter? {
+        guard let raw = conditionOp.selectedItem?.representedObject as? String, let op = FilterCondition.Op(rawValue: raw) else { return nil }
+        return ColumnFilter(conditions: [FilterCondition(op: op, value: conditionValue.stringValue)])
+    }
+
+    @objc func conditionChanged() {
+        let op = (conditionOp.selectedItem?.representedObject as? String).flatMap(FilterCondition.Op.init)
+        conditionValue.isEnabled = op != nil && op != .empty && op != .notEmpty
+    }
+
+    /// Typing in the search box shows only the matching values; Select All then acts on those.
+    func controlTextDidChange(_ obj: Notification) {
+        let q = search.stringValue.trimmingCharacters(in: .whitespaces)
+        for b in boxes {
+            let item = b.identifier?.rawValue ?? ""
+            b.isHidden = !q.isEmpty && item.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil
+        }
+    }
+
+    private var shownBoxes: [NSButton] { boxes.filter { !$0.isHidden } }
 
     @objc private func toggled(_ sender: NSButton) {
         guard let v = sender.identifier?.rawValue else { return }
@@ -470,20 +586,43 @@ final class FilterPopover: NSViewController {
     }
 
     @objc private func toggleAll(_ sender: NSButton) {
-        checked = sender.state == .on ? Set(items) : []
-        boxes.forEach { $0.state = sender.state }
+        for b in shownBoxes {
+            b.state = sender.state
+            if let v = b.identifier?.rawValue { if sender.state == .on { checked.insert(v) } else { checked.remove(v) } }
+        }
     }
 
-    @objc private func apply() {
+    @objc func apply() {
         popover?.performClose(nil)
-        done(checked.count == items.count ? nil : checked, nil)
+        // With a search typed, only the matching values that are ticked pass (as in Excel).
+        var values = checked
+        if !search.stringValue.isEmpty { values = values.intersection(shownBoxes.compactMap { $0.identifier?.rawValue }) }
+        done(values.count == items.count ? nil : values, nil, condition)
     }
 
     @objc private func clearFilter() {
         popover?.performClose(nil)
-        done(nil, nil)
+        done(nil, nil, nil)
     }
 
-    @objc private func sortAsc() { popover?.performClose(nil); done(nil, true) }
-    @objc private func sortDesc() { popover?.performClose(nil); done(nil, false) }
+    @objc private func sortAsc() { popover?.performClose(nil); done(nil, true, nil) }
+    @objc private func sortDesc() { popover?.performClose(nil); done(nil, false, nil) }
+}
+
+private final class FlippedClip: NSClipView { override var isFlipped: Bool { true } }
+
+/// Lists the fill handle continues: month and weekday names, full and short, in the system language and English.
+enum FillLists {
+    static let all: [[String]] = {
+        var lists: [[String]] = []
+        for id in Set([Locale.current.identifier, "en_US"]).sorted() {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: id)
+            for list in [f.standaloneMonthSymbols, f.monthSymbols, f.shortStandaloneMonthSymbols, f.shortMonthSymbols,
+                         f.standaloneWeekdaySymbols, f.weekdaySymbols, f.shortStandaloneWeekdaySymbols, f.shortWeekdaySymbols] {
+                if let list, !list.isEmpty, !lists.contains(list) { lists.append(list.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }) }
+            }
+        }
+        return lists
+    }()
 }

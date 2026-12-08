@@ -109,7 +109,7 @@ final class InfoPanelController: NSViewController {
             mapsURL = URL(string: String(format: "maps://?ll=%.6f,%.6f&q=%.6f,%.6f", la, lo, la, lo))
             let maps = NSButton(title: L("Show in Maps"), target: self, action: #selector(openMaps))
             maps.bezelStyle = .push
-            maps.image = NSImage(systemSymbolName: "map", accessibilityDescription: nil)
+            maps.image = NSImage.suite("map", nil)
             maps.imagePosition = .imageLeading
             add(maps)
         }
@@ -169,8 +169,7 @@ final class InfoPanelController: NSViewController {
     @discardableResult
     private func section(_ title: String, _ rows: [(String, String)], small: Bool = false) -> NSView? {
         guard !rows.isEmpty else { return nil }
-        let header = NSTextField(labelWithString: title)
-        header.font = .systemFont(ofSize: 13, weight: .bold)
+        let header = Inspector42.header(title)
         stack.addArrangedSubview(header)
         stack.setCustomSpacing(4, after: header)
         if let prev = stack.arrangedSubviews.dropLast().last { stack.setCustomSpacing(16, after: prev) }

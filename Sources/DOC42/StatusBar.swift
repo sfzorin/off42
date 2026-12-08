@@ -2,34 +2,130 @@ import AppKit
 import Shared
 import NaturalLanguage
 
-/// Bottom bar: words (of the selection), language, view layout, zoom slider.
-/// The page position is the window subtitle (DocWindowController.updateStatus), so it is not repeated here.
-final class DocStatusBar: NSView {
-    static let height: CGFloat = 24
-    let words = NSTextField(labelWithString: "")
-    let language = NSTextField(labelWithString: "")
+/// Bottom bar: page, words (of the selection), language, review state, view layout, zoom slider.
+/// Views of a document: pages as printed, one continuous formatted column, or the file's own text.
+enum DocView: Int, CaseIterable {
+    case pages, continuous, text
+
+    var title: String { [L("Pages"), L("Continuous"), L("Text")][rawValue] }
+    /// ⌘1, ⌘2, ⌘3 (View menu and button tooltips).
+    var key: String { "\(rawValue + 1)" }
+    var symbol: String { ["pages", "continuous", "code"][rawValue] }
+}
+
+/// Word-style view buttons at the right end of the status bar, left of zoom: one per available view.
+final class DocViewButtons: NSStackView {
+    private(set) var buttons: [NSButton] = []
+    var onSelect: ((DocView) -> Void)?
+    private(set) var available: [DocView] = []
+    private(set) var current: DocView = .pages
+
+    init() {
+        super.init(frame: .zero)
+        spacing = 2
+        identifier = NSUserInterfaceItemIdentifier("DOC42.viewSwitch")
+        setAccessibilityLabel(L("View"))
+        for view in DocView.allCases {
+            let b = NSButton(image: Theme42.symbol(view.symbol, size: 11) ?? NSImage(), target: self, action: #selector(clicked(_:)))
+            b.setButtonType(.pushOnPushOff)
+            b.isBordered = false
+            b.imagePosition = .imageOnly
+            b.tag = view.rawValue
+            b.wantsLayer = true
+            b.layer?.cornerRadius = 4
+            b.toolTip = "\(view.title) ⌘\(view.key)"
+            b.setAccessibilityLabel(view.title)
+            b.setAccessibilityHelp("⌘\(view.key)")
+            b.identifier = NSUserInterfaceItemIdentifier("DOC42.view.\(["pages", "continuous", "text"][view.rawValue])")
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 18).isActive = true
+            buttons.append(b)
+            addArrangedSubview(b)
+        }
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    func button(_ view: DocView) -> NSButton { buttons[view.rawValue] }
+
+    /// Only the views the format has; no buttons at all when there is a single view.
+    func show(_ views: [DocView], current: DocView) {
+        available = views
+        self.current = current
+        isHidden = views.count < 2
+        for view in DocView.allCases { button(view).isHidden = !views.contains(view) }
+        refresh()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refresh()
+    }
+
+    private func refresh() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for view in DocView.allCases {
+                let b = button(view), on = view == current
+                b.state = on ? .on : .off
+                b.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
+                b.layer?.backgroundColor = on ? NSColor.controlAccentColor.withAlphaComponent(0.2).cgColor : nil
+            }
+        }
+    }
+
+    @objc private func clicked(_ sender: NSButton) {
+        guard let view = DocView(rawValue: sender.tag) else { return }
+        refresh()   // a push-on/off button flips itself; the controller decides
+        onSelect?(view)
+    }
+}
+
+/// DOC42's status bar on the suite `StatusBar42`: page (Pages view), words (of the selection), language, the track
+/// changes indicator and the count of changes and comments; page layout, views and zoom on the right. It is the only
+/// place for the document's state: the window title carries the file name alone.
+final class DocStatusBar: StatusBar42 {
+    let page = StatusValue("", toolTip: L("Page"))
+    let words: StatusValue
+    let language: StatusValue
+    /// "● Tracking Changes" while edits are recorded.
+    let tracking = StatusValue("", toolTip: L("Track Changes"))
+    /// "2 changes, 1 comment": a click goes to the next one.
+    let review = StatusValue("", toolTip: L("Go to the next change or comment"))
+    /// Page arrangement of the Pages view: single, two (book) or several pages.
     let layout = NSSegmentedControl()
-    /// Formatted | Markup, for Markdown and HTML files.
-    let markup = NSSegmentedControl(labels: [L("Formatted"), L("Markup")], trackingMode: .selectOne, target: nil, action: nil)
-    let zoom = NSSlider(value: 100, minValue: 25, maxValue: 300, target: nil, action: nil)
-    let zoomLabel = NSTextField(labelWithString: "100%")
-    var onZoom: ((CGFloat) -> Void)?
+    /// Pages | Continuous | Text, immediately left of the zoom control.
+    let views = DocViewButtons()
+    var onZoom: ((CGFloat) -> Void)? {
+        get { zoom.onChange }
+        set { zoom.onChange = newValue }
+    }
     var onLayout: ((PagedView.ViewMode) -> Void)?
-    var onMarkup: ((Bool) -> Void)?
+    var onView: ((DocView) -> Void)? {
+        get { views.onSelect }
+        set { views.onSelect = newValue }
+    }
 
     override init(frame: NSRect) {
+        words = StatusValue("", toolTip: L("Word count"))
+        language = StatusValue("", toolTip: L("Language"))
         super.init(frame: frame)
-        for f in [words, language, zoomLabel] {
-            f.font = .systemFont(ofSize: 11)
-            f.textColor = .secondaryLabelColor
-            f.lineBreakMode = .byTruncatingTail
-        }
-        words.toolTip = L("Word count")
-        language.toolTip = L("Language")
-        layout.segmentCount = 4
-        let symbols = ["doc", "book", "square.grid.2x2", "globe"]
-        let tips = [L("Single Page"), L("Book View (Two Pages)"), L("Multiple Pages"), L("Web Layout")]
-        for i in 0..<4 {
+        leading.addArrangedSubview(page)
+        leading.addArrangedSubview(words)
+        leading.addArrangedSubview(language)
+        leading.addArrangedSubview(tracking)
+        leading.addArrangedSubview(review)
+        tracking.stringValue = "● " + L("Tracking Changes")
+        tracking.textColor = .systemRed
+        tracking.identifier = NSUserInterfaceItemIdentifier("DOC42.status.tracking")
+        review.identifier = NSUserInterfaceItemIdentifier("DOC42.status.review")
+        page.identifier = NSUserInterfaceItemIdentifier("DOC42.status.page")
+        for v in [page, tracking, review] { v.isHidden = true }
+        layout.segmentCount = 3
+        let symbols = ["doc", "book", "square.grid.2x2"]
+        let tips = [L("Single Page"), L("Book View (Two Pages)"), L("Multiple Pages")]
+        for i in 0..<3 {
             layout.setImage(Theme42.symbol(symbols[i], size: 11), forSegment: i)
             layout.setToolTip(tips[i], forSegment: i)
             layout.setWidth(26, forSegment: i)
@@ -40,77 +136,14 @@ final class DocStatusBar: NSView {
         layout.segmentStyle = .texturedRounded
         layout.target = self
         layout.action = #selector(layoutChanged(_:))
-        markup.selectedSegment = 0
-        markup.controlSize = .mini
-        markup.segmentStyle = .texturedRounded
-        markup.font = .systemFont(ofSize: 10)
-        markup.setToolTip(L("Formatted document"), forSegment: 0)
-        markup.setToolTip(L("Markdown or HTML text of the file"), forSegment: 1)
-        markup.identifier = NSUserInterfaceItemIdentifier("DOC42.markupSwitch")
-        markup.target = self
-        markup.action = #selector(markupChanged(_:))
-        markup.isHidden = true
-        zoom.controlSize = .mini
-        zoom.target = self
-        zoom.action = #selector(zoomChanged(_:))
-        zoom.toolTip = L("Zoom")
-        zoomLabel.alignment = .right
-        let left = NSStackView(views: [words, language])
-        left.spacing = 18
-        let right = NSStackView(views: [markup, layout, zoom, zoomLabel])
-        right.spacing = 8
-        for v in [left, right] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
-        }
-        NSLayoutConstraint.activate([
-            left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            left.centerYAnchor.constraint(equalTo: centerYAnchor),
-            right.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            right.centerYAnchor.constraint(equalTo: centerYAnchor),
-            left.trailingAnchor.constraint(lessThanOrEqualTo: right.leadingAnchor, constant: -12),
-            zoom.widthAnchor.constraint(equalToConstant: 110),
-            zoomLabel.widthAnchor.constraint(equalToConstant: 38),
-        ])
-        left.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        accessories.addArrangedSubview(layout)
+        accessories.addArrangedSubview(views)
+        zoom.setRange(0.25, 3)
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
-        bounds.fill()
-        NSColor.separatorColor.setFill()
-        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
-    }
-
-    override var isFlipped: Bool { false }
-
-    func setZoom(_ z: CGFloat) {
-        zoom.doubleValue = Double(z * 100)
-        zoomLabel.stringValue = "\(Int((z * 100).rounded()))%"
-    }
-
-    @objc private func zoomChanged(_ sender: NSSlider) {
-        let z = CGFloat(sender.doubleValue / 100)
-        zoomLabel.stringValue = "\(Int((z * 100).rounded()))%"
-        onZoom?(z)
-    }
-
-    /// Segment labels: Formatted | Markup for Markdown/HTML, Pages | Text (or Code) for text and source files.
-    func showTextLabels(source: SourceLanguage?) {
-        let second = source == nil ? L("Markup") : source!.isCode ? L("Code") : L("Text")
-        let first = source == nil ? L("Formatted") : L("Pages")
-        guard markup.label(forSegment: 1) != second || markup.label(forSegment: 0) != first else { return }
-        markup.setLabel(first, forSegment: 0)
-        markup.setLabel(second, forSegment: 1)
-        markup.setToolTip(source == nil ? L("Formatted document") : L("Pages as printed"), forSegment: 0)
-        markup.setToolTip(source == nil ? L("Markdown or HTML text of the file") : L("Text of the file"), forSegment: 1)
-    }
-
-    @objc private func markupChanged(_ sender: NSSegmentedControl) {
-        onMarkup?(sender.selectedSegment == 1)
-    }
+    func setZoom(_ z: CGFloat) { zoom.setZoom(z) }
 
     @objc private func layoutChanged(_ sender: NSSegmentedControl) {
         onLayout?(PagedView.ViewMode(rawValue: sender.selectedSegment) ?? .single)
@@ -141,11 +174,13 @@ extension DocWindowController {
                 facts.append(pane.textView.newline == "\r\n" || doc.lineEnding == "\r\n" ? "CRLF" : "LF")
             }
             statusBar.language.stringValue = facts.joined(separator: " · ")
+            for v in [statusBar.page, statusBar.tracking, statusBar.review] { v.isHidden = true }
             languageKey = -1
             syncMarkupControls()
             return
         }
         guard !statusBar.isHidden, let storage = textView.textStorage else { return }
+        updateReviewStatus()
         let sel = textView.selectedRange()
         let body = NSRange(location: 0, length: storage.length)
         let all = cachedBodyStats ?? TextStats.of(storage, body, layout: nil)
@@ -158,10 +193,12 @@ extension DocWindowController {
         }
         if languageKey != storage.length / 500 {
             languageKey = storage.length / 500
-            statusBar.language.stringValue = DocStatusBar.languageName(storage.string)
+            // Markdown and HTML name their format before the text's language.
+            let format = markupSession.map { $0.kind == .markdown ? "Markdown" : "HTML" }
+            statusBar.language.stringValue = [format, DocStatusBar.languageName(storage.string)].compactMap { $0 }
+                .filter { !$0.isEmpty }.joined(separator: " · ")
         }
         statusBar.setZoom(scroller.magnification)
-        statusBar.layout.selectedSegment = paged.viewMode.rawValue
         syncMarkupControls()
     }
 
@@ -182,11 +219,13 @@ extension DocWindowController {
 
     func setViewMode(_ m: PagedView.ViewMode) {
         if paged.viewMode != m { headerEditor?.commit() }
+        if m != .web { extras.pagedMode = m }
         paged.viewMode = m
         if m == .multi, scroller.magnification > 0.6 { scroller.magnification = 0.5 }
         if m == .book, scroller.magnification > 0.8 { scroller.magnification = 0.7 }
         if m == .single || m == .web { scroller.magnification = max(scroller.magnification, 1) }
         syncRulerSetup()
+        syncRulerVisibility()
         updateStatusBar()
     }
 }

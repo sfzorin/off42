@@ -28,6 +28,8 @@ final class SlideCanvas: NSView {
     /// Slide shown while dragging (committed on mouse up).
     private var live: Slide?
     private var guides: [(CGPoint, CGPoint)] = []
+    /// Equal-spacing markers while dragging: the gap segments (slide points) and their length in pt.
+    private var spacings: [(CGPoint, CGPoint)] = []
     private var rubber: CGRect?
     private var creating: (start: CGPoint, end: CGPoint)?
     private let margin: CGFloat = 28
@@ -77,6 +79,7 @@ final class SlideCanvas: NSView {
         if frame.size != CGSize(width: w, height: h) { setFrameSize(CGSize(width: w, height: h)) }
         editor.layout()
         needsDisplay = true
+        owner?.statusBar.zoom.setZoom(scale)
     }
 
     override func viewDidMoveToSuperview() {
@@ -110,7 +113,7 @@ final class SlideCanvas: NSView {
         let v = visibleSize, s = deck.size
         let want = CGSize(width: max(v.width, s.width * scale + margin * 2), height: max(v.height, s.height * scale + margin * 2))
         if abs(want.width - frame.width) > 0.5 || abs(want.height - frame.height) > 0.5 { DispatchQueue.main.async { [weak self] in self?.updateFrame() } }
-        NSColor.underPageBackgroundColor.setFill()
+        Theme42.desk.setFill()
         dirtyRect.fill()
         guard !deck.slides.isEmpty || isMaster else {
             let s = NSAttributedString(string: L("No slides. Add one with Insert › New Slide."), attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.secondaryLabelColor])
@@ -149,6 +152,32 @@ final class SlideCanvas: NSView {
             ctx.move(to: toView(a)); ctx.addLine(to: toView(b))
         }
         ctx.strokePath()
+        // Equal spacing: a bracket across each equal gap with its size in points.
+        for (a, b) in spacings {
+            let va = toView(a), vb = toView(b)
+            let horizontal = abs(a.y - b.y) < 0.01
+            ctx.move(to: va); ctx.addLine(to: vb)
+            let n: CGFloat = 4
+            if horizontal {
+                ctx.move(to: CGPoint(x: va.x, y: va.y - n)); ctx.addLine(to: CGPoint(x: va.x, y: va.y + n))
+                ctx.move(to: CGPoint(x: vb.x, y: vb.y - n)); ctx.addLine(to: CGPoint(x: vb.x, y: vb.y + n))
+            } else {
+                ctx.move(to: CGPoint(x: va.x - n, y: va.y)); ctx.addLine(to: CGPoint(x: va.x + n, y: va.y))
+                ctx.move(to: CGPoint(x: vb.x - n, y: vb.y)); ctx.addLine(to: CGPoint(x: vb.x + n, y: vb.y))
+            }
+            ctx.strokePath()
+            let length = horizontal ? abs(b.x - a.x) : abs(b.y - a.y)
+            let label = NSAttributedString(string: L("%@ pt", LocalizedDecimal.string(Double(length), fractionDigits: abs(length - length.rounded()) < 0.05 ? 0 : 1)),
+                                           attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.white])
+            let sz = label.size()
+            let mid = CGPoint(x: (va.x + vb.x) / 2, y: (va.y + vb.y) / 2)
+            let box = CGRect(x: mid.x - sz.width / 2 - 4, y: mid.y - sz.height / 2 - 1 + (horizontal ? -sz.height : 0), width: sz.width + 8, height: sz.height + 2)
+            NSGraphicsContext.saveGraphicsState()
+            NSColor.systemPink.setFill()
+            NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3).fill()
+            label.draw(at: CGPoint(x: box.minX + 4, y: box.minY + 1))
+            NSGraphicsContext.restoreGraphicsState()
+        }
         ctx.restoreGState()
         if let rubber {
             let vr = toView(rubber)
@@ -391,6 +420,7 @@ final class SlideCanvas: NSView {
         let shift = event.modifierFlags.contains(.shift)
         let noSnap = event.modifierFlags.contains(.command) || !owner.snapToGuides
         guides = []
+        spacings = []
         switch drag {
         case .create(let start):
             var end = p
@@ -449,7 +479,7 @@ final class SlideCanvas: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard let owner else { return }
-        defer { drag = nil; guides = []; rubber = nil; creating = nil; needsDisplay = true }
+        defer { drag = nil; guides = []; spacings = []; rubber = nil; creating = nil; needsDisplay = true }
         guard let drag else { return }
         switch drag {
         case .create(let start):
@@ -554,7 +584,48 @@ final class SlideCanvas: NSView {
         var g: [(CGPoint, CGPoint)] = []
         if let (d, t) = best([r.minX, r.midX, r.maxX], xs) { dx = d; g.append((CGPoint(x: t, y: 0), CGPoint(x: t, y: size.height))) }
         if let (d, t) = best([r.minY, r.midY, r.maxY], ys) { dy = d; g.append((CGPoint(x: 0, y: t), CGPoint(x: size.width, y: t))) }
+        // Equal spacing with the neighbours in the same row (column), when no edge or centre snapped on that axis.
+        let others = s.objects.filter { !excluding.contains($0.id) }.map { bounds(of: $0) }
+        spacings = []
+        if dx == 0, let (d, marks) = Self.equalSpacing(r, others, threshold: threshold, horizontal: true) { dx = d; spacings += marks }
+        if dy == 0, let (d, marks) = Self.equalSpacing(r.offsetBy(dx: dx, dy: 0), others, threshold: threshold, horizontal: false) { dy = d; spacings += marks }
         return (dx, dy, g)
+    }
+
+    /// Offset along one axis that makes `r`'s gap to its neighbours equal (between two of them, or the same as the
+    /// gap next to one of them), and the gap segments to mark.
+    static func equalSpacing(_ r: CGRect, _ others: [CGRect], threshold: CGFloat, horizontal: Bool) -> (CGFloat, [(CGPoint, CGPoint)])? {
+        func lo(_ b: CGRect) -> CGFloat { horizontal ? b.minX : b.minY }
+        func hi(_ b: CGRect) -> CGFloat { horizontal ? b.maxX : b.maxY }
+        func overlaps(_ b: CGRect) -> Bool { horizontal ? (b.minY < r.maxY && b.maxY > r.minY) : (b.minX < r.maxX && b.maxX > r.minX) }
+        let row = others.filter(overlaps)
+        let before = row.filter { hi($0) <= lo(r) + threshold }.sorted { hi($0) > hi($1) }
+        let after = row.filter { lo($0) >= hi(r) - threshold }.sorted { lo($0) < lo($1) }
+        let len = hi(r) - lo(r)
+        // The across-axis position of a marker: the middle of the overlap of the two boxes.
+        func cross(_ a: CGRect, _ b: CGRect) -> CGFloat {
+            horizontal ? (max(a.minY, b.minY) + min(a.maxY, b.maxY)) / 2 : (max(a.minX, b.minX) + min(a.maxX, b.maxX)) / 2
+        }
+        func seg(_ from: CGFloat, _ to: CGFloat, at c: CGFloat) -> (CGPoint, CGPoint) {
+            horizontal ? (CGPoint(x: from, y: c), CGPoint(x: to, y: c)) : (CGPoint(x: c, y: from), CGPoint(x: c, y: to))
+        }
+        var candidates: [(target: CGFloat, marks: (CGFloat) -> [(CGPoint, CGPoint)])] = []
+        if let a = before.first, let b = after.first {
+            let start = (hi(a) + lo(b) - len) / 2
+            if start > hi(a) {
+                candidates.append((start, { s in [seg(hi(a), s, at: cross(a, r)), seg(s + len, lo(b), at: cross(b, r))] }))
+            }
+        }
+        if before.count >= 2 {
+            let a = before[0], a2 = before[1], gap = lo(a) - hi(a2)
+            if gap > 0 { candidates.append((hi(a) + gap, { s in [seg(hi(a2), lo(a), at: cross(a2, a)), seg(hi(a), s, at: cross(a, r))] })) }
+        }
+        if after.count >= 2 {
+            let b = after[0], b2 = after[1], gap = lo(b2) - hi(b)
+            if gap > 0 { candidates.append((lo(b) - gap - len, { s in [seg(s + len, lo(b), at: cross(b, r)), seg(hi(b), lo(b2), at: cross(b, b2))] })) }
+        }
+        guard let best = candidates.min(by: { abs($0.target - lo(r)) < abs($1.target - lo(r)) }), abs(best.target - lo(r)) <= threshold else { return nil }
+        return (best.target - lo(r), best.marks(best.target))
     }
 
     /// New frame when dragging resize handle `h` (0…7 clockwise from top-left) to `p`, keeping the opposite side fixed.
@@ -623,7 +694,7 @@ final class SlideCanvas: NSView {
             case 27:
                 if let drag {
                     if case .rubber(_, let base) = drag { owner.selection = base }
-                    self.drag = nil; live = nil; guides = []; rubber = nil; creating = nil; moved = false
+                    self.drag = nil; live = nil; guides = []; spacings = []; rubber = nil; creating = nil; moved = false
                     needsDisplay = true
                 } else if insertTool != nil { insertTool = nil } else { owner.selection = [] }
                 return

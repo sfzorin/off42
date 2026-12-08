@@ -82,9 +82,8 @@ final class GridView: NSView, NSTextFieldDelegate {
             rowOffsets.append(rowOffsets[r] + (printMode ? height : floor(height)))
         }
         setFrameSize(NSSize(width: colOffsets[colCount] + 1, height: rowOffsets[rowCount] + 1))
-        removeAllToolTips()
-        if !printMode, !sheet.comments.isEmpty { addToolTip(bounds, owner: self, userData: nil) }
         needsDisplay = true
+        if !printMode { controller?.updateNoteCards() }
         controller?.headersNeedDisplay()
         if isEditing, let ref = editingCell { positionEditor(ref) }
     }
@@ -223,13 +222,14 @@ final class GridView: NSView, NSTextFieldDelegate {
 
         // Comment markers, filter buttons, floating objects
         if !printMode {
-            NSColor.systemRed.setFill()
+            // Notes: a yellow corner (the card opens beside the cell, NoteCards.swift).
+            NoteCardView.marker.setFill()
             for (ref, _) in sheet.comments where rect(ref).intersects(dirty) {
                 let r = rect(ref)
                 let tri = NSBezierPath()
-                tri.move(to: NSPoint(x: r.maxX - 6, y: r.minY))
+                tri.move(to: NSPoint(x: r.maxX - 8, y: r.minY))
                 tri.line(to: NSPoint(x: r.maxX, y: r.minY))
-                tri.line(to: NSPoint(x: r.maxX, y: r.minY + 6))
+                tri.line(to: NSPoint(x: r.maxX, y: r.minY + 8))
                 tri.close()
                 tri.fill()
             }
@@ -239,14 +239,37 @@ final class GridView: NSView, NSTextFieldDelegate {
             if hasListDropdown(active), rect(active).intersects(dirty) || listButtonRect(active).intersects(dirty) { drawListButton(active) }
         }
         drawObjects(dirty)
-        if !printMode { drawSelection() }
+        if !printMode { drawPageLayout(dirty); drawSelection(); drawReferences() }
         if let target = fillTarget {
             let path = NSBezierPath(rect: rect(target).insetBy(dx: 0.5, dy: 0.5))
             path.setLineDash([4, 3], count: 2, phase: 0)
             path.lineWidth = 1.5
             NSColor.controlAccentColor.setStroke()
             path.stroke()
+            drawFillHint(below: rect(target))
         }
+    }
+
+    /// The value the last filled cell will get, in a small label under the fill outline (⌥ copies instead).
+    private func drawFillHint(below r: NSRect) {
+        guard let text = fillHint, !text.isEmpty else { return }
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white]
+        let size = (text as NSString).size(withAttributes: attributes)
+        let box = NSRect(x: r.maxX - size.width / 2 - 8, y: r.maxY + 6, width: size.width + 16, height: size.height + 6)
+        NSColor(white: 0.15, alpha: 0.92).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
+        (text as NSString).draw(at: NSPoint(x: box.minX + 8, y: box.minY + 3), withAttributes: attributes)
+    }
+
+    private func updateFillHint(option: Bool) {
+        let old = fillHint
+        fillHint = fillTarget.flatMap { controller?.fillPreview(from: selection, to: $0, copy: option) }
+        if old != fillHint { needsDisplay = true }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        if case .fill = drag, fillTarget != nil { updateFillHint(option: event.modifierFlags.contains(.option)) }
+        super.flagsChanged(with: event)
     }
 
     // MARK: - Filter buttons, objects
@@ -267,7 +290,7 @@ final class GridView: NSView, NSTextFieldDelegate {
         path.lineWidth = 0.5
         path.stroke()
         let symbol = active ? "line.3.horizontal.decrease" : "chevron.down"
-        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: b.height * 0.5, weight: .bold)) {
+        if let img = NSImage.suite(symbol, nil, pointSize: b.height * 0.5) {
             let tinted = NSImage(size: img.size, flipped: false) { r in
                 img.draw(in: r)
                 (active ? NSColor.white : palette.buttonGlyph).set()
@@ -511,6 +534,129 @@ final class GridView: NSView, NSTextFieldDelegate {
         line(style.bottom, NSPoint(x: r.minX, y: r.maxY), NSPoint(x: r.maxX, y: r.maxY))
     }
 
+    // MARK: - Page Layout view (approved 2026-12-08)
+
+    private func drawPageLayout(_ dirty: NSRect) {
+        guard let p = pageLayout else { return }
+        let printed = rect(p.range)
+        // Dim what is not printed.
+        NSColor(white: 0.5, alpha: 0.12).setFill()
+        for r in [NSRect(x: dirty.minX, y: dirty.minY, width: dirty.width, height: max(0, printed.minY - dirty.minY)),
+                  NSRect(x: dirty.minX, y: printed.maxY, width: dirty.width, height: max(0, dirty.maxY - printed.maxY)),
+                  NSRect(x: dirty.minX, y: printed.minY, width: max(0, printed.minX - dirty.minX), height: printed.height),
+                  NSRect(x: printed.maxX, y: printed.minY, width: max(0, dirty.maxX - printed.maxX), height: printed.height)] where r.width > 0 && r.height > 0 {
+            r.fill()
+        }
+        let blue = NSColor.systemBlue
+        // Page numbers, large and faint, in the middle of each page.
+        let rowEdges = p.rows.map { y($0) } + [printed.maxY], colEdges = p.cols.map { x($0) } + [printed.maxX]
+        var number = 1
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 30 * min(1.5, max(0.6, scale)), weight: .semibold),
+                                                         .foregroundColor: NSColor(white: 0.5, alpha: 0.25)]
+        for c in 0..<(colEdges.count - 1) {
+            for r in 0..<(rowEdges.count - 1) {
+                let page = NSRect(x: colEdges[c], y: rowEdges[r], width: colEdges[c + 1] - colEdges[c], height: rowEdges[r + 1] - rowEdges[r])
+                defer { number += 1 }
+                guard page.intersects(dirty) else { continue }
+                let text = L("Page %d", number) as NSString
+                let size = text.size(withAttributes: attributes)
+                if size.width < page.width - 8, size.height < page.height - 8 {
+                    text.draw(at: NSPoint(x: page.midX - size.width / 2, y: page.midY - size.height / 2), withAttributes: attributes)
+                }
+            }
+        }
+        // Page edges: automatic breaks dashed, manual ones solid; the printed range outlined.
+        blue.setStroke()
+        let outline = NSBezierPath(rect: printed.insetBy(dx: 0.5, dy: 0.5))
+        outline.lineWidth = 2
+        outline.stroke()
+        func line(_ from: NSPoint, _ to: NSPoint, manual: Bool) {
+            let path = NSBezierPath()
+            path.move(to: from)
+            path.line(to: to)
+            path.lineWidth = manual ? 2 : 1.5
+            if !manual { path.setLineDash([6, 4], count: 2, phase: 0) }
+            path.stroke()
+        }
+        for row in p.rows.dropFirst() where row != breakDrag?.from {
+            line(NSPoint(x: printed.minX, y: y(row)), NSPoint(x: printed.maxX, y: y(row)), manual: p.manual.contains(row))
+        }
+        for col in p.cols.dropFirst() { line(NSPoint(x: x(col), y: printed.minY), NSPoint(x: x(col), y: printed.maxY), manual: false) }
+        if let drag = breakDrag {
+            NSColor.controlAccentColor.setStroke()
+            line(NSPoint(x: printed.minX, y: y(drag.to)), NSPoint(x: printed.maxX, y: y(drag.to)), manual: true)
+        }
+    }
+
+    /// A row break under the pointer (Page Layout view).
+    private func pageBreak(at point: NSPoint) -> Int? {
+        guard let p = pageLayout, rect(p.range).insetBy(dx: -4, dy: 0).contains(point) else { return nil }
+        return p.rows.dropFirst().first { abs(y($0) - point.y) <= 4 }
+    }
+
+    // MARK: - Formula references (approved 2026-12-08)
+
+    /// References in the formula being edited, each with its colour (the same in the text and on the grid).
+    private(set) var editingReferences: [FormulaReference] = []
+
+    /// Colours the references in the in-cell editor and boxes them on the grid.
+    func refreshReferences() {
+        editingReferences = isEditing ? FormulaReferences.find(editor.stringValue) : []
+        if let storage = (editor.currentEditor() as? NSTextView)?.textStorage {
+            FormulaReferences.color(storage, editingReferences, base: editor.textColor ?? .textColor)
+        }
+        needsDisplay = true
+        overlay?.panesNeedDisplay()
+    }
+
+    /// References on this sheet (or naming it).
+    private var visibleReferences: [(Int, FormulaReference)] {
+        guard isEditing else { return [] }
+        return editingReferences.enumerated().filter { $0.element.sheet == nil || $0.element.sheet?.caseInsensitiveCompare(sheet.name) == .orderedSame }
+    }
+
+    private func drawReferences() {
+        for (_, r) in visibleReferences {
+            let box = rect(r.cells).insetBy(dx: 0.5, dy: 0.5)
+            r.color.withAlphaComponent(0.08).setFill()
+            box.fill()
+            r.color.setStroke()
+            let path = NSBezierPath(rect: box)
+            path.lineWidth = 1.5
+            path.stroke()
+            r.color.setFill()
+            for corner in [NSPoint(x: box.minX, y: box.minY), NSPoint(x: box.maxX, y: box.minY),
+                           NSPoint(x: box.minX, y: box.maxY), NSPoint(x: box.maxX, y: box.maxY)] {
+                NSRect(x: corner.x - 2.5, y: corner.y - 2.5, width: 5, height: 5).fill()
+            }
+        }
+    }
+
+    /// The reference box under the pointer: (index, resize) — the bottom-right square resizes, the border moves.
+    private func referenceBox(at p: NSPoint) -> (Int, Bool)? {
+        for (i, r) in visibleReferences.reversed() {
+            let box = rect(r.cells)
+            if NSRect(x: box.maxX - 5, y: box.maxY - 5, width: 10, height: 10).contains(p) { return (i, true) }
+            let outer = box.insetBy(dx: -3, dy: -3), inner = box.insetBy(dx: 3, dy: 3)
+            if outer.contains(p), !inner.contains(p) { return (i, false) }
+        }
+        return nil
+    }
+
+    /// Writes a moved/resized range back into the formula text, keeping its $ markers.
+    private func replaceReference(_ i: Int, with range: CellRange) {
+        guard editingReferences.indices.contains(i) else { return }
+        let r = editingReferences[i]
+        let text = FormulaReferences.relabel(r.text, to: range)
+        guard text != r.text else { return }
+        let s = (editor.stringValue as NSString).replacingCharacters(in: r.range, with: text)
+        editor.stringValue = s
+        window?.makeFirstResponder(editor)
+        editor.currentEditor()?.selectedRange = NSRange(location: r.range.location + (text as NSString).length, length: 0)
+        positionEditor(editingCell ?? active)
+        controller?.editorTextChanged(s)
+    }
+
     private func drawSelection() {
         let accent = NSColor.controlAccentColor
         let selRect = rect(expandedSelection)
@@ -704,9 +850,13 @@ final class GridView: NSView, NSTextFieldDelegate {
 
     private var dragging = false
 
-    private enum Drag { case none, select, fill, moveObject(NSPoint, NSRect), resizeObject(NSRect) }
+    private enum Drag { case none, select, fill, moveObject(NSPoint, NSRect), resizeObject(NSRect), moveReference(Int, CellRef, CellRange, Bool) }
     private var drag: Drag = .none
     private(set) var fillTarget: CellRange?
+    private(set) var fillHint: String?
+    /// Page Layout view: where the printed pages start (nil in Normal view).
+    var pageLayout: PageLayoutMarks? { didSet { needsDisplay = true } }
+    private var breakDrag: (from: Int, to: Int)?
 
     private var handleRect: NSRect {
         let r = rect(expandedSelection)
@@ -716,6 +866,18 @@ final class GridView: NSView, NSTextFieldDelegate {
     override func mouseDown(with event: NSEvent) {
         let point = gridPoint(event)
         let ref = cell(at: point)
+        // Page Layout view: a page break can be dragged to another row.
+        if !isEditing, let row = pageBreak(at: point) {
+            breakDrag = (row, row)
+            dragging = true
+            return
+        }
+        // A formula's coloured range box: its border moves the reference, its corner squares resize it.
+        if isEditing, let (i, resize) = referenceBox(at: point) {
+            drag = .moveReference(i, ref, editingReferences[i].cells, resize)
+            dragging = true
+            return
+        }
         if !isEditing {
             // Floating objects (topmost first)
             if let o = objects.reversed().first(where: { objectRect($0).insetBy(dx: -4, dy: -4).contains(point) }) {
@@ -773,6 +935,13 @@ final class GridView: NSView, NSTextFieldDelegate {
         guard dragging else { return }
         autoscroll(with: event)
         let point = gridPoint(event)
+        if var drag = breakDrag {
+            let ref = cell(at: point)
+            drag.to = point.y - y(ref.row) > (y(ref.row + 1) - y(ref.row)) / 2 ? ref.row + 1 : ref.row
+            breakDrag = drag
+            needsDisplay = true
+            return
+        }
         switch drag {
         case .fill:
             let ref = cell(at: point)
@@ -786,10 +955,23 @@ final class GridView: NSView, NSTextFieldDelegate {
             else if best == right { t = CellRange(s.start, CellRef(row: s.end.row, col: ref.col)) }
             else { t = CellRange(CellRef(row: s.start.row, col: ref.col), s.end) }
             fillTarget = t == s ? nil : t
+            updateFillHint(option: event.modifierFlags.contains(.option))
             needsDisplay = true
             return
         case .moveObject(let start, let original):
             controller?.previewObject(selectedObject, frame: original.offsetBy(dx: point.x - start.x, dy: point.y - start.y))
+            return
+        case .moveReference(let i, let start, let original, let resize):
+            let now = cell(at: point)
+            let moved: CellRange
+            if resize {
+                moved = CellRange(original.start, CellRef(row: max(original.start.row, now.row), col: max(original.start.col, now.col)))
+            } else {
+                let dr = max(-original.start.row, now.row - start.row), dc = max(-original.start.col, now.col - start.col)
+                moved = CellRange(CellRef(row: original.start.row + dr, col: original.start.col + dc),
+                                  CellRef(row: original.end.row + dr, col: original.end.col + dc))
+            }
+            replaceReference(i, with: moved)
             return
         case .resizeObject(let original):
             var w = max(20, point.x - original.minX), h = max(20, point.y - original.minY)
@@ -811,10 +993,17 @@ final class GridView: NSView, NSTextFieldDelegate {
 
     override func mouseUp(with event: NSEvent) {
         dragging = false
+        if let drag = breakDrag {
+            breakDrag = nil
+            needsDisplay = true
+            if drag.to != drag.from { controller?.movePageBreak(from: drag.from, to: drag.to) }
+            return
+        }
         switch drag {
         case .fill:
-            if let t = fillTarget { controller?.autoFill(from: selection, to: t) }
+            if let t = fillTarget { controller?.autoFill(from: selection, to: t, copy: event.modifierFlags.contains(.option)) }
             fillTarget = nil
+            fillHint = nil
             needsDisplay = true
         case .moveObject(_, let original), .resizeObject(let original):
             controller?.commitObject(selectedObject, original: original)
@@ -1068,9 +1257,24 @@ final class CellEditorField: NSTextField {
     required init?(coder: NSCoder) { fatalError("not supported") }
 }
 
-extension GridView: NSViewToolTipOwner {
-    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        sheet.comments[cell(at: point)] ?? ""
+extension GridView {
+    /// Notes open while the pointer is over their cell.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self && $0.userInfo?["notes"] != nil }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: ["notes": true]))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard !printMode, !sheet.comments.isEmpty else { return }
+        controller?.hoverCell(cell(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        controller?.hoverCell(nil)
     }
 }
 
@@ -1302,8 +1506,70 @@ final class FreezeOverlay: NSView {
     override var isFlipped: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // The freeze line can be dragged (approved 2026-12-08): a few points either side of it belong to the overlay.
+        let local = convert(point, from: superview)
+        if lineAxis(at: local) != nil { return self }
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
+    }
+
+    private enum Axis { case rows, cols }
+    private var dragAxis: Axis?
+    private var dragPoint: NSPoint?
+    private var downEvent: NSEvent?
+
+    private func lineAxis(at p: NSPoint) -> Axis? {
+        guard let grid, grid.split == nil, bounds.contains(p) else { return nil }
+        let fw = grid.frozenWidth, fh = grid.frozenHeight
+        if fh > 0, abs(p.y - fh) <= 4 { return .rows }
+        if fw > 0, abs(p.x - fw) <= 4 { return .cols }
+        return nil
+    }
+
+    override func resetCursorRects() {
+        guard let grid, grid.split == nil else { return }
+        let fw = grid.frozenWidth, fh = grid.frozenHeight
+        if fh > 0 { addCursorRect(NSRect(x: 0, y: fh - 4, width: bounds.width, height: 8), cursor: .resizeUpDown) }
+        if fw > 0 { addCursorRect(NSRect(x: fw - 4, y: 0, width: 8, height: bounds.height), cursor: .resizeLeftRight) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dragAxis = lineAxis(at: convert(event.locationInWindow, from: nil))
+        dragPoint = nil
+        downEvent = event
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard dragAxis != nil else { return }
+        dragPoint = convert(event.locationInWindow, from: nil)
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { dragAxis = nil; dragPoint = nil; downEvent = nil; needsDisplay = true }
+        guard let grid else { return }
+        // A click without a drag selects the cell under the line, as if the line were not there.
+        guard let axis = dragAxis, let p = dragPoint, let controller = grid.controller else {
+            if let down = downEvent { grid.mouseDown(with: down); grid.mouseUp(with: event) }
+            return
+        }
+        let sheet = controller.sheet
+        let o = grid.scrollOrigin
+        switch axis {
+        case .rows:
+            let y = p.y <= grid.frozenHeight ? p.y : o.y + p.y
+            controller.setFreeze(rows: boundary(y, grid.y), cols: sheet.frozenCols)
+        case .cols:
+            let x = p.x <= grid.frozenWidth ? p.x : o.x + p.x
+            controller.setFreeze(rows: sheet.frozenRows, cols: boundary(x, grid.x))
+        }
+    }
+
+    /// The row (column) edge nearest to a grid coordinate.
+    private func boundary(_ v: CGFloat, _ edge: (Int) -> CGFloat) -> Int {
+        var i = 0
+        while i < 1_000_000, edge(i + 1) <= v { i += 1 }
+        return v - edge(i) > (edge(i + 1) - edge(i)) / 2 ? i + 1 : i
     }
 
     /// Re-lays out panes after scrolling, resizing or changing the freeze.
@@ -1319,15 +1585,24 @@ final class FreezeOverlay: NSView {
         left.frame = NSRect(x: 0, y: fh, width: fw, height: max(0, size.height - fh))
         for pane in [corner, top, left] where !pane.isHidden { pane.needsDisplay = true }
         needsDisplay = true
+        window?.invalidateCursorRects(for: self)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let grid else { return }
         let fw = grid.frozenWidth, fh = grid.frozenHeight
         SheetPalette.for(self).frozenLine.setFill()
-        let w: CGFloat = grid.split != nil ? 3 : 1
+        // A thick grey line (approved 2026-12-08) that can be dragged to freeze more or fewer rows/columns.
+        let w: CGFloat = grid.split != nil ? 3 : 2
         if fw > 0 { NSRect(x: fw - w / 2, y: 0, width: w, height: bounds.height).fill() }
         if fh > 0 { NSRect(x: 0, y: fh - w / 2, width: bounds.width, height: w).fill() }
+        if let p = dragPoint, let axis = dragAxis {
+            NSColor.controlAccentColor.withAlphaComponent(0.8).setFill()
+            switch axis {
+            case .rows: NSRect(x: 0, y: p.y - 1, width: bounds.width, height: 2).fill()
+            case .cols: NSRect(x: p.x - 1, y: 0, width: 2, height: bounds.height).fill()
+            }
+        }
     }
 }
 
@@ -1391,4 +1666,73 @@ final class FrozenPane: NSView {
     override func mouseDragged(with event: NSEvent) { grid?.mouseDragged(with: event) }
     override func mouseUp(with event: NSEvent) { grid?.mouseUp(with: event) }
     override func menu(for event: NSEvent) -> NSMenu? { grid?.menu(for: event) }
+}
+
+/// A cell reference in a formula being typed.
+struct FormulaReference {
+    let range: NSRange      // of the cell part (without "Sheet!")
+    let text: String
+    let cells: CellRange
+    let sheet: String?
+    let color: NSColor
+}
+
+enum FormulaReferences {
+    static let palette: [NSColor] = [.systemBlue, .systemRed, .systemPurple, .systemGreen, .systemOrange, .systemTeal, .systemPink, .systemBrown]
+
+    private static let regex = try! NSRegularExpression(pattern:
+        #"(?<![\p{L}\p{N}_.$!])((?:'(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_.]*)!)?(\$?[A-Za-z]{1,3}\$?[0-9]+(?::\$?[A-Za-z]{1,3}\$?[0-9]+)?)(?![\p{L}\p{N}_(])"#)
+
+    /// References outside string literals; the same reference gets the same colour each time.
+    static func find(_ text: String) -> [FormulaReference] {
+        guard text.hasPrefix("=") else { return [] }
+        var units = Array(text.utf16)
+        var quoted = false
+        for i in units.indices {
+            if units[i] == 34 { quoted.toggle(); continue }
+            if quoted { units[i] = 32 }
+        }
+        let masked = String(utf16CodeUnits: units, count: units.count)
+        let ns = masked as NSString
+        var colors: [String: Int] = [:]
+        return regex.matches(in: masked, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+            let part = ns.substring(with: m.range(at: 2))
+            guard let cells = CellRange(part.replacingOccurrences(of: "$", with: "")) else { return nil }
+            var sheet: String?
+            if m.range(at: 1).location != NSNotFound {
+                sheet = String(ns.substring(with: m.range(at: 1)).dropLast())
+                if sheet!.hasPrefix("'") { sheet = String(sheet!.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'") }
+            }
+            let key = (sheet?.lowercased() ?? "") + "!" + cells.a1
+            let index = colors[key] ?? colors.count
+            colors[key] = index
+            return FormulaReference(range: m.range(at: 2), text: part, cells: cells, sheet: sheet, color: palette[index % palette.count])
+        }
+    }
+
+    /// Colours reference text in a field editor.
+    static func color(_ storage: NSTextStorage, _ refs: [FormulaReference], base: NSColor) {
+        let full = NSRange(location: 0, length: storage.length)
+        storage.beginEditing()
+        storage.addAttribute(.foregroundColor, value: base, range: full)
+        for r in refs where NSMaxRange(r.range) <= storage.length { storage.addAttribute(.foregroundColor, value: r.color, range: r.range) }
+        storage.endEditing()
+    }
+
+    /// "$B$2:C4" moved to D5:E8 → "$D$5:E8".
+    static func relabel(_ original: String, to range: CellRange) -> String {
+        let parts = original.split(separator: ":").map(String.init)
+        func label(_ ref: CellRef, like part: String) -> String {
+            let colAbs = part.hasPrefix("$")
+            let rowAbs = part.dropFirst(colAbs ? 1 : 0).contains("$")
+            let a1 = ref.a1
+            let letters = a1.prefix { $0.isLetter }, digits = a1.drop { $0.isLetter }
+            return (colAbs ? "$" : "") + letters + (rowAbs ? "$" : "") + digits
+        }
+        if parts.count == 2 || range.count > 1 {
+            let first = parts.first ?? "", second = parts.count > 1 ? parts[1] : first
+            return label(range.start, like: first) + ":" + label(range.end, like: second)
+        }
+        return label(range.start, like: parts.first ?? "")
+    }
 }

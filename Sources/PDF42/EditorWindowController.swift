@@ -7,7 +7,23 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     let pdfView = EditorPDFView()
     private(set) lazy var sidebar = SidebarViewController(pdfView: pdfView)
     private let splitController = NSSplitViewController()
+    var splitViewController: NSSplitViewController { splitController }
+    let redactInspector = RedactInspector()
     let banner = BannerView()
+    /// Suite status bar: the current page's size on the left, zoom on the right (% fits the page).
+    let statusBar = StatusBar42()
+    let pageSizeValue = StatusValue("", toolTip: L("Page Size"))
+    let pageValue = StatusValue("", toolTip: L("Go to Page…"))
+    let signatureIcon = NSImageView()
+    let signatureValue = StatusValue("")
+    let signatureItem = NSStackView()
+    let markupValue = StatusValue("", toolTip: L("Go to the next markup"))
+    let viewSwitch = NSSegmentedControl()
+    /// The Thumbnails view: every page in a grid (drag to reorder, rotate, delete, drop files between pages).
+    let pageGrid = ThumbnailGrid(frame: .zero)
+    var signaturePopover: NSPopover?
+    /// An edit was made to a signed document: the status bar warns that saving removes the signatures.
+    var signedEditPending = false
     private let toolbarController = ToolbarController(identifier: "PDF42.toolbar", elements: Cmd.toolbar, optional: Cmd.toolbarOptional)
     private let colorButton = ColorButton(symbol: "paintpalette", toolTip: L("Colour of the tool or selected annotation"),
                                           color: .systemRed, allowsNone: false)
@@ -23,13 +39,29 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         }
         return menu
     }()
-    private lazy var markupStrip = ToolStrip([
+    /// Font size of new text boxes (the text tool's setting on the right of the markup strip).
+    private lazy var fontSizeButton: StripButton = {
+        let menu = NSMenu()
+        for size in [9, 10, 11, 12, 14, 16, 18, 24, 36] as [CGFloat] {
+            let item = NSMenuItem(title: "\(Int(size)) pt", action: #selector(fontSizeChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = Int(size)
+            menu.addItem(item)
+        }
+        let b = StripButton(symbol: "textformat.size", toolTip: L("Font size"), menu: menu)
+        b.identifier = NSUserInterfaceItemIdentifier("PDF42.markup.fontSize")
+        return b
+    }()
+    /// Markup strip (approved 2026-12-08): select; highlight, underline, strike out; pencil and shapes; text and note;
+    /// edit text, redact, form fields, crop; on the right the chosen tool's colour, line width and font size.
+    private(set) lazy var markupStrip = ToolStrip([
         .group([.tool(Cmd.tool(.select))]),
         .tools([Cmd.tool(.highlight), Cmd.tool(.underline), Cmd.tool(.strikeOut)]),
-        .tools([Cmd.tool(.ink), Cmd.tool(.rectangle), Cmd.tool(.oval), Cmd.tool(.whiteout)]),
-        .group([.tool(Cmd.tool(.text)), .tool(Cmd.tool(.note)), .tool(Cmd.tool(.editText)), .tool(Cmd.tool(.redact)), .tool(Cmd.tool(.link))]),
-        .tools([Cmd.tool(.textField), Cmd.tool(.checkBox), Cmd.tool(.choiceField)]),
-        .group([.view(colorButton), .view(widthButton)]),
+        .tools([Cmd.tool(.ink), Cmd.tool(.rectangle), Cmd.tool(.oval)]),
+        .tools([Cmd.tool(.text), Cmd.tool(.note)]),
+        .group([.tool(Cmd.tool(.editText)), .tool(Cmd.tool(.whiteout)), .tool(Cmd.tool(.redact)), .tool(Cmd.tool(.textField)),
+                .tool(Cmd.tool(.checkBox)), .tool(Cmd.tool(.choiceField)), .tool(Cmd.tool(.crop))]),
+        .group([.view(colorButton), .view(widthButton), .view(fontSizeButton)]),
     ])
 
     private var colors: [Tool: NSColor] = Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0, $0.defaultColor) })
@@ -62,7 +94,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         setupContent()
         window.toolbar = toolbarController.toolbar
         toolbarController.searchItem?.visibilityPriority = .high
-        markupStrip.isShown = false
+        markupStrip.isShown = UserDefaults.standard.object(forKey: "pdf.markupBar") as? Bool ?? true
         window.addTitlebarAccessoryViewController(markupStrip)
         window.setContentSize(Self.windowSize(for: pdf))
         window.center()
@@ -147,6 +179,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     /// A pinch or a scale set elsewhere ends the automatic modes.
     @objc private func pdfViewScaleChanged(_ note: Notification) {
+        statusBar.zoom.setZoom(pdfView.scaleFactor)
         if !applyingZoom, zoomMode != .custom { zoomMode = .custom }
     }
 
@@ -157,11 +190,29 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         pdfView.displayMode = .singlePageContinuous
         pdfView.displaysPageBreaks = true
         pdfView.pageShadowsEnabled = true
-        pdfView.backgroundColor = .underPageBackgroundColor
+        pdfView.backgroundColor = Theme42.desk
 
         let content = NSViewController()
         let container = NSView()
-        let stack = NSStackView(views: [banner, pdfView])
+        makeStatusValues()
+        pageGrid.isGrid = true
+        pageGrid.isHidden = true
+        pageGrid.pdfView = pdfView
+        sidebar.thumbnails.mirror = pageGrid
+        pageGrid.onMove = { [weak self] indices, target in self?.movePages(indices, to: target) }
+        pageGrid.onDropFiles = { [weak self] urls, target in self?.insertFiles(urls, at: target) }
+        pageGrid.onPageAction = { [weak self] index, action in self?.pageGridAction(index, action) }
+        pageGrid.identifier = NSUserInterfaceItemIdentifier("PDF42.pageGrid")
+        statusBar.zoom.setRange(0.1, 8)
+        statusBar.zoom.onChange = { [weak self] z in
+            guard let self else { return }
+            self.zoomMode = .custom
+            self.pdfView.autoScales = false
+            self.pdfView.scaleFactor = max(self.pdfView.minScaleFactor, min(self.pdfView.maxScaleFactor, z))
+        }
+        statusBar.zoom.onFit = { [weak self] in self?.zoomMode = .page }
+        statusBar.isHidden = UserDefaults.standard.object(forKey: "pdf.statusBar") as? Bool == false
+        let stack = NSStackView(views: [banner, pdfView, pageGrid, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -173,6 +224,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             banner.widthAnchor.constraint(equalTo: stack.widthAnchor),
             pdfView.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            pageGrid.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            statusBar.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            statusBar.heightAnchor.constraint(equalToConstant: StatusBar42.height),
         ])
         content.view = container
 
@@ -183,6 +237,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let contentItem = NSSplitViewItem(viewController: content)
         splitController.addSplitViewItem(sidebarItem)
         splitController.addSplitViewItem(contentItem)
+        redactInspector.editor = self
+        let inspectorItem = NSSplitViewItem(inspectorWithViewController: redactInspector)
+        inspectorItem.minimumThickness = 240
+        inspectorItem.maximumThickness = 360
+        inspectorItem.canCollapse = true
+        inspectorItem.isCollapsed = !UserDefaults.standard.bool(forKey: "pdf.inspector")
+        splitController.addSplitViewItem(inspectorItem)
         splitController.splitView.autosaveName = "PDF42.split"
         window?.contentViewController = splitController
 
@@ -217,6 +278,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         resetSearch()
         updateSubtitle()
         warnedSignedEdit = false
+        signedEditPending = false
         updateSignatureBanner()
     }
 
@@ -263,35 +325,37 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             text += searchResults.isEmpty ? L(" · not found") : L(" · %d of %d", searchIndex + 1, searchResults.count)
         }
         window?.subtitle = text
+        syncStatusBar()
     }
 
-    func updateSignatureBanner() {
-        guard let signatures = pdfDoc?.signatures, !signatures.isEmpty else {
-            banner.hide()
-            return
+    /// Page size of the current page in millimetres (inches in the US locale) and the zoom.
+    func syncStatusBar() {
+        guard let page = pdfView.currentPage else { pageSizeValue.stringValue = ""; return }
+        let size = Self.displayedSize(page)
+        let metric = Locale.current.measurementSystem != .us
+        let f = { (v: CGFloat) -> String in
+            metric ? String(Int((v / 72 * 25.4).rounded())) : String(format: "%.1f", Double(v / 72))
         }
-        let names = Array(Set(signatures.map(\.signer))).sorted().joined(separator: ", ")
-        let details = L("Details")
-        if signatures.contains(where: { $0.status == .invalid }) {
-            banner.show(.error, L("Signature invalid — the document was changed after signing (%@)", names), action: details, handler: showSignatures)
-        } else if signatures.contains(where: { $0.status == .notChecked }) {
-            banner.show(.warning, L("Signed by %@ with a GOST signature. Install CryptoPro CSP to verify it", names), action: details, handler: showSignatures)
-        } else if signatures.contains(where: { $0.powerOfAttorney.contains { $0.level == .error } }) {
-            banner.show(.error, L("Signed by %@, but the power of attorney does not match the signature", names), action: details, handler: showSignatures)
-        } else if signatures.contains(where: { $0.status == .untrusted }) {
-            banner.show(.warning, L("Signed by %@. The signature is intact, but the certificate is not confirmed by a certification authority", names), action: details, handler: showSignatures)
-        } else if signatures.last?.coversWholeFile == false {
-            banner.show(.info, L("Signed by %@. The document was extended after signing", names), action: details, handler: showSignatures)
-        } else {
-            banner.show(.success, L("Signed by %@ · all signatures are valid", names), action: details, handler: showSignatures)
-        }
+        pageSizeValue.stringValue = "\(f(size.width)) × \(f(size.height)) \(metric ? "mm" : "in")"
+        statusBar.zoom.setZoom(pdfView.scaleFactor)
+        syncStatusValues()
     }
+
+    @objc func toggleStatusBarAction(_ sender: Any?) {
+        statusBar.isHidden.toggle()
+        UserDefaults.standard.set(!statusBar.isHidden, forKey: "pdf.statusBar")
+        syncStatusBar()
+    }
+
+    /// Signatures are reported in the status bar (approved 2026-12-08), not in a banner over the document.
+    func updateSignatureBanner() { updateSignatureStatus() }
 
     @objc private func didEdit(_ note: Notification) {
+        syncStatusValues()
         guard !warnedSignedEdit, pdfDoc?.signatures.isEmpty == false else { return }
         warnedSignedEdit = true
-        banner.show(.warning, L("The document is signed: saving changes will invalidate the signatures. Use “Save As…”"),
-                    action: L("Details"), handler: showSignatures)
+        signedEditPending = true
+        updateSignatureStatus()
     }
 
     private func showSignatures() {
@@ -317,6 +381,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             && !(annotation?.isKind(.stamp) == true && !(annotation is PageOverlay)) && annotation?.isWhiteout != true
         widthButton.isEnabled = annotation.map(\.hasEditableBorder)
             ?? [.ink, .rectangle, .oval].contains(tool)
+        fontSizeButton.isEnabled = tool == .text || annotation?.isKind(.freeText) == true
+        fontSizeButton.dropDown?.items.forEach { $0.state = CGFloat($0.tag) == fontSize ? .on : .off }
         let width = annotation?.border?.lineWidth ?? pdfView.lineWidth
         widthMenu.items.forEach { $0.state = widths.indices.contains($0.tag) && widths[$0.tag] == width ? .on : .off }
     }
@@ -327,7 +393,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     @objc func toggleMarkupAction(_ sender: Any?) {
         markupStrip.isShown.toggle()
+        UserDefaults.standard.set(markupStrip.isShown, forKey: "pdf.markupBar")
         if !markupStrip.isShown { setTool(.select) }
+    }
+
+    @objc private func fontSizeChosen(_ sender: NSMenuItem) {
+        fontSize = CGFloat(sender.tag)
+        annotationSelectionChanged()
     }
 
     @objc private func colorChanged(_ sender: ColorButton) {
@@ -372,7 +444,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
     // MARK: - Annotation editing (undoable)
 
-    private func stamp(_ annotation: PDFAnnotation) {
+    func stamp(_ annotation: PDFAnnotation) {
         annotation.userName = NSFullUserName()
         annotation.modificationDate = Date()
     }
@@ -599,21 +671,18 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     // MARK: - Signatures & stamps (images)
 
     @objc func showStampsAction(_ sender: Any?) {
-        let popover = NSPopover()
-        let vc = StampLibraryViewController { [weak self] image in self?.insertImage(image) }
+        // The chosen signature follows the pointer until a click puts it on the page (Esc cancels).
+        let vc = StampLibraryViewController { [weak self] image in
+            guard let self else { return }
+            if ProcessInfo.processInfo.environment["K42_SCRIPT"] != nil { self.insertImage(image) } else { self.pdfView.beginPlacing(image) }
+        }
         // The resolution dialog: the scan's own resolution on a scanned page, the maximum on a vector page.
         vc.placement = { [weak self] aspect in
             guard let self, let page = self.pdfView.currentPage else { return MarkPlacement.standard(aspect: aspect) }
             return MarkPlacement(widthPoints: Self.markWidth(aspect: aspect, on: page), scanDPI: ScanResolution.dpi(of: page))
         }
-        vc.popover = popover
-        popover.contentViewController = vc
-        popover.behavior = .transient
-        if let item = toolbarController.item(for: Cmd.stamps) ?? toolbarController.item(id: "sign"), window?.toolbar?.isVisible == true {
-            popover.show(relativeTo: item)
-        } else {
-            popover.show(relativeTo: NSRect(x: pdfView.bounds.midX, y: pdfView.bounds.maxY - 20, width: 1, height: 1), of: pdfView, preferredEdge: .minY)
-        }
+        vc.popover = NSPopover.present(vc, from: sender, toolbarItems: [toolbarController.item(for: Cmd.stamps), toolbarController.item(id: "sign")],
+                                       fallback: (NSRect(x: pdfView.bounds.midX, y: pdfView.bounds.maxY - 20, width: 1, height: 1), pdfView))
     }
 
     @objc func insertImageAction(_ sender: Any?) {
@@ -625,6 +694,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     static func markWidth(aspect: CGFloat, on page: PDFPage) -> CGFloat {
         let box = page.bounds(for: .cropBox)
         return min(170, box.width * 0.4, box.height * 0.6 * aspect)
+    }
+
+    /// Puts a signature or stamp where it was placed with the pointer.
+    func placeImage(_ image: CGImage, on page: PDFPage, in rect: CGRect) {
+        let annotation = ImageStampAnnotation(image: image, bounds: rect)
+        stamp(annotation)
+        add(annotation, to: page, name: L("Signature or Stamp"))
+        setTool(.select)
+        pdfView.selectAnnotation(annotation, on: page)
     }
 
     /// Places an image (signature, seal) in the middle of the visible part of the current page.
@@ -658,7 +736,22 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         }
         let stamp = pdfView.selectedAnnotation as? ImageStampAnnotation
         let stampPage = pdfView.selectedPage
-        guard let (chosen, visible, chosenAttachments) = SignDialog.run(stampSelected: stamp != nil) else { return }
+        // Scripted checks keep the modal form; people get the popover at Sign ▾ (approved 2026-12-08).
+        if ProcessInfo.processInfo.environment["K42_SCRIPT"] != nil {
+            guard let result = SignDialog.run(stampSelected: stamp != nil) else { return }
+            sign(result, stamp: stamp, stampPage: stampPage, alreadySigned: alreadySigned)
+            return
+        }
+        let vc = SignPopoverController(stampSelected: stamp != nil)
+        vc.onSign = { [weak self] result in self?.sign(result, stamp: stamp, stampPage: stampPage, alreadySigned: alreadySigned) }
+        vc.popover = NSPopover.present(vc, from: sender, toolbarItems: [toolbarController.item(id: "sign"), toolbarController.item(for: Cmd.sign)],
+                                       fallback: (NSRect(x: pdfView.bounds.midX, y: pdfView.bounds.maxY - 20, width: 1, height: 1), pdfView))
+    }
+
+    private func sign(_ result: (options: PDFSigner.Options, visible: Bool, attachments: [EmbeddedFile]), stamp: ImageStampAnnotation?,
+                      stampPage: PDFPage?, alreadySigned: Bool) {
+        guard let doc = pdfDoc, let pdf else { return }
+        let (chosen, visible, chosenAttachments) = result
         var options = chosen
 
         prepareForSave()
@@ -979,15 +1072,23 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         if splitController.splitViewItems.first?.isCollapsed == true { splitController.toggleSidebar(nil) }
     }
 
-    @objc func zoomInAction(_ sender: Any?) { zoomMode = .custom; pdfView.zoomIn(nil) }
-    @objc func zoomOutAction(_ sender: Any?) { zoomMode = .custom; pdfView.zoomOut(nil) }
+    @objc func zoomInAction(_ sender: Any?) {
+        if pageView == .thumbnails { pageGrid.gridPictureWidth = min(480, pageGrid.gridPictureWidth * 1.25); return }
+        zoomMode = .custom; pdfView.zoomIn(nil)
+    }
+    @objc func zoomOutAction(_ sender: Any?) {
+        if pageView == .thumbnails { pageGrid.gridPictureWidth = max(90, pageGrid.gridPictureWidth / 1.25); return }
+        zoomMode = .custom; pdfView.zoomOut(nil)
+    }
     @objc func zoomToFitAction(_ sender: Any?) { zoomMode = .page }
     @objc func fitWidthAction(_ sender: Any?) { zoomMode = .width }
     @objc func actualSizeAction(_ sender: Any?) { zoomMode = .custom; pdfView.autoScales = false; pdfView.scaleFactor = 1 }
 
     @objc func setDisplayModeAction(_ sender: Any?) {
+        if pageView == .thumbnails { setPageView(.page) }
         pdfView.displayMode = PDFDisplayMode(rawValue: commandTag(of: sender)) ?? .singlePageContinuous
         applyZoom()
+        syncStatusValues()
     }
 
     @objc func nextPageAction(_ sender: Any?) { pdfView.goToNextPage(nil) }
@@ -1057,7 +1158,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     /// Pages selected in the thumbnail sidebar, or the current page.
     var targetIndices: [Int] {
         guard let pdf else { return [] }
-        let selected = sidebar.thumbnails.selectedPages.map { pdf.index(for: $0) }.filter { $0 >= 0 && $0 < pdf.pageCount }
+        let source = pageGrid.isHidden ? sidebar.thumbnails : pageGrid
+        let selected = source.selectedPages.map { pdf.index(for: $0) }.filter { $0 >= 0 && $0 < pdf.pageCount }
         if !selected.isEmpty { return Array(Set(selected)).sorted() }
         return currentIndex >= 0 && currentIndex < pdf.pageCount ? [currentIndex] : []
     }
@@ -1279,6 +1381,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleStatusBarAction(_:)) {
+            item.title = statusBar.isHidden ? L("Show Status Bar") : L("Hide Status Bar")
+            return true
+        }
         if item.action == #selector(toggleAllPanelsAction(_:)) {
             item.title = Panels.allHidden(in: window) ? L("Show All Panels") : L("Hide All Panels")
             return true
@@ -1302,6 +1408,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             menuItem?.state = tag == pdfView.displayMode.rawValue ? .on : .off
         case #selector(toggleMarkupAction(_:)):
             menuItem?.title = markupStrip.isShown ? L("Hide Markup Toolbar") : L("Show Markup Toolbar")
+        case #selector(toggleInspectorAction(_:)):
+            menuItem?.title = inspectorItem?.isCollapsed == false ? L("Hide Inspector") : L("Show Inspector")
         case #selector(showThumbnailsAction(_:)):
             menuItem?.state = sidebar.mode == .thumbnails ? .on : .off
         case #selector(showOutlineAction(_:)):

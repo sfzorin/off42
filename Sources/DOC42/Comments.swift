@@ -1,11 +1,13 @@
 import AppKit
 import Shared
 
-/// Card of one comment in the margin to the right of the pages: author, date, editable text, resolve and delete.
+/// Card of one comment in the margin to the right of the pages: initials, author, date, editable text, resolve and
+/// delete. A card lies flat on the desk; the active one (at the caret) is raised. No coloured bars or frames.
 final class CommentCardView: NSView, NSTextFieldDelegate {
     let comment: DocComment
     let field = NSTextField(string: "")
     private let author = NSTextField(labelWithString: "")
+    private let avatar = NSTextField(labelWithString: "")
     private let date = NSTextField(labelWithString: "")
     private lazy var resolveButton = button("checkmark.circle", L("Resolve"), #selector(resolve))
     private lazy var deleteButton = button("trash", L("Delete Comment"), #selector(remove))
@@ -21,6 +23,13 @@ final class CommentCardView: NSView, NSTextFieldDelegate {
         self.comment = comment
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 80))
         author.font = .boldSystemFont(ofSize: 11)
+        avatar.font = .systemFont(ofSize: 9.5, weight: .semibold)
+        avatar.textColor = .white
+        avatar.alignment = .center
+        avatar.wantsLayer = true
+        avatar.layer?.cornerRadius = 10
+        avatar.layer?.backgroundColor = CommentCardView.color(for: comment.author).cgColor
+        wantsLayer = true
         author.textColor = .labelColor
         date.font = .systemFont(ofSize: 10)
         date.textColor = .secondaryLabelColor
@@ -35,7 +44,7 @@ final class CommentCardView: NSView, NSTextFieldDelegate {
         field.lineBreakMode = .byWordWrapping
         field.placeholderString = L("Comment")
         field.delegate = self
-        for v in [author, date, field, resolveButton, deleteButton] as [NSView] { addSubview(v) }
+        for v in [avatar, author, date, field, resolveButton, deleteButton] as [NSView] { addSubview(v) }
         update()
     }
 
@@ -44,7 +53,7 @@ final class CommentCardView: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
 
     private func button(_ symbol: String, _ tip: String, _ action: Selector) -> NSButton {
-        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage(), target: self, action: action)
+        let b = NSButton(image: NSImage.suite(symbol, tip) ?? NSImage(), target: self, action: action)
         b.isBordered = false
         b.toolTip = tip
         b.contentTintColor = .secondaryLabelColor
@@ -53,12 +62,13 @@ final class CommentCardView: NSView, NSTextFieldDelegate {
 
     func update() {
         author.stringValue = comment.author.isEmpty ? L("Author") : comment.author
+        avatar.stringValue = String(comment.initials.prefix(2)).uppercased()
         let f = DateFormatter()
         f.dateStyle = .short
         f.timeStyle = .short
         date.stringValue = f.string(from: comment.date) + (comment.resolved ? " · " + L("Resolved") : "")
         if field.stringValue != comment.text { field.stringValue = comment.text }
-        resolveButton.image = NSImage(systemSymbolName: comment.resolved ? "checkmark.circle.fill" : "checkmark.circle", accessibilityDescription: nil)
+        resolveButton.image = NSImage.suite(comment.resolved ? "checkmark.circle.fill" : "checkmark.circle", nil)
         resolveButton.toolTip = comment.resolved ? L("Reopen") : L("Resolve")
         alphaValue = comment.resolved ? 0.6 : 1
         layoutContent()
@@ -67,8 +77,9 @@ final class CommentCardView: NSView, NSTextFieldDelegate {
     /// Lays out the subviews and sets its own height.
     func layoutContent() {
         let w = Self.width, pad: CGFloat = 10
-        author.frame = NSRect(x: pad, y: 8, width: w - 2 * pad - 48, height: 15)
-        date.frame = NSRect(x: pad, y: 23, width: w - 2 * pad - 48, height: 14)
+        avatar.frame = NSRect(x: pad, y: 10, width: 20, height: 20)
+        author.frame = NSRect(x: pad + 26, y: 8, width: w - 2 * pad - 74, height: 15)
+        date.frame = NSRect(x: pad + 26, y: 23, width: w - 2 * pad - 74, height: 14)
         resolveButton.frame = NSRect(x: w - 54, y: 8, width: 20, height: 20)
         deleteButton.frame = NSRect(x: w - 30, y: 8, width: 20, height: 20)
         let textWidth = w - 2 * pad
@@ -78,12 +89,25 @@ final class CommentCardView: NSView, NSTextFieldDelegate {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        NSColor.controlBackgroundColor.setFill()
+        let path = NSBezierPath(roundedRect: bounds, xRadius: isActive ? 12 : 10, yRadius: isActive ? 12 : 10)
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if isActive {
+            NSColor.controlBackgroundColor.setFill()
+        } else {
+            (dark ? NSColor.white.withAlphaComponent(0.045) : NSColor.white.withAlphaComponent(0.55)).setFill()
+        }
         path.fill()
-        (isActive ? NSColor(calibratedRed: 0.95, green: 0.7, blue: 0.1, alpha: 1) : NSColor.separatorColor).setStroke()
-        path.lineWidth = isActive ? 1.5 : 0.5
-        path.stroke()
+        layer?.shadowOpacity = isActive ? (dark ? 0.45 : 0.10) : 0
+        layer?.shadowRadius = 10
+        layer?.shadowOffset = NSSize(width: 0, height: -6)
+        layer?.shadowColor = NSColor.black.cgColor
+    }
+
+    /// A steady colour per author (initials circle).
+    static func color(for author: String) -> NSColor {
+        let palette: [NSColor] = [.systemPurple, .systemGreen, .systemBlue, .systemOrange, .systemPink, .systemTeal, .systemIndigo]
+        let sum = author.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
+        return palette[abs(sum) % palette.count]
     }
 
     override func mouseDown(with event: NSEvent) { onSelect?() }

@@ -48,7 +48,7 @@ public struct Command {
     public var shortLabel: String { label ?? title.replacingOccurrences(of: "…", with: "") }
 
     public var image: NSImage? {
-        symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: title) }
+        symbol.flatMap { NSImage.suite($0, title) }
     }
 
     /// Tooltip with the shortcut appended, e.g. "Повернуть влево (⌘L)".
@@ -63,10 +63,8 @@ public struct Command {
         item.keyEquivalentModifierMask = shortcut?.modifiers ?? []
         item.tag = tag
         item.toolTip = toolTip
-        // Menus in current macOS show SF Symbols next to items.
-        if let symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
-            item.image = image.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-        }
+        // Menu items show the suite icon next to the title, at menu size (16 pt).
+        if let symbol { item.image = NSImage.suite(symbol, title, pointSize: 11.5) }
         return item
     }
 }

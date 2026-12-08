@@ -22,7 +22,7 @@ final class ScanToolbar: NSObject, NSSharingServicePickerDelegate {
         (scanners.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
 
         phoneButton.bezelStyle = .toolbar
-        phoneButton.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: Cmd.scanWithPhone.shortLabel)
+        phoneButton.image = NSImage.suite("iphone", Cmd.scanWithPhone.shortLabel)
         phoneButton.imagePosition = .imageOnly
         phoneButton.toolTip = Cmd.scanWithPhone.fullToolTip
         phoneButton.target = owner
@@ -30,26 +30,28 @@ final class ScanToolbar: NSObject, NSSharingServicePickerDelegate {
         phoneButton.sendAction(on: .leftMouseDown)
 
         share.bezelStyle = .toolbar
-        share.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: L("Share"))
+        share.image = NSImage.suite("square.and.arrow.up", L("Share"))
         share.imagePosition = .imageOnly
         share.toolTip = L("Share")
         share.target = self
         share.action = #selector(shareClicked(_:))
         share.sendAction(on: .leftMouseDown)
 
+        // Toolbar contract (DESIGN.md): the main action, Scan, carries its label next to the scanner it uses.
         controller = ToolbarController(identifier: "SCN42.toolbar", elements: [
             .view(id: "scanner", label: L("Scanner"), scanners),
+            .labeled(Cmd.scan),
             .view(id: "iphone", label: L("iPhone"), phoneButton),
             .flexibleSpace,
             .group(id: "rotate", label: L("Rotate"), [Cmd.rotateLeft, Cmd.rotateRight]),
             .command(Cmd.recognize),
-            .command(Cmd.save),
-            .view(id: "share", label: L("Share"), share),
+            .share,
+            .command(Cmd.settingsPanel),
         ], optional: [
-            // Scan and Overview are the inspector's buttons (one home per action); page deletion and enhancement
-            // are in the Page menu.
-            .command(Cmd.scan), .command(Cmd.overview), .command(Cmd.deletePage), .command(Cmd.enhance), .command(Cmd.stamps),
+            // Page deletion and enhancement are in the Page menu; Save is in File.
+            .command(Cmd.overview), .command(Cmd.save), .command(Cmd.deletePage), .command(Cmd.enhance), .command(Cmd.stamps),
         ])
+        controller.shareItems = { [weak owner] in owner?.shareItems() ?? [] }
     }
 
     func reloadScanners(_ list: [ScannerBackend], selected: ScannerBackend?) {

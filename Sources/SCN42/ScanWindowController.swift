@@ -1,16 +1,21 @@
 import AppKit
 import Shared
 
-/// Settings or History in the right-hand inspector.
+/// Inspector (approved 2026-12-08): Scan | Page | Document. Scan holds every scanner setting and is open by
+/// default; Page the selected page; Document the scans saved so far.
 final class InspectorController: NSViewController {
-    let switcher = NSSegmentedControl(labels: [L("Settings"), L("History")], trackingMode: .selectOne, target: nil, action: nil)
+    enum Tab: Int { case scan, page, document }
+    let switcher = InspectorTabs([L("Scan"), L("Page"), L("Document")])
     let settings: SettingsPanelController
+    let page: PagePanelController
     let history: HistoryPanelController
     private let container = NSView()
-    var showsHistory: Bool { switcher.selectedSegment == 1 }
+    var tab: Tab { Tab(rawValue: switcher.selectedSegment) ?? .scan }
+    var showsHistory: Bool { tab == .document }
 
-    init(settings: SettingsPanelController, history: HistoryPanelController) {
+    init(settings: SettingsPanelController, page: PagePanelController, history: HistoryPanelController) {
         self.settings = settings
+        self.page = page
         self.history = history
         super.init(nibName: nil, bundle: nil)
     }
@@ -19,39 +24,33 @@ final class InspectorController: NSViewController {
 
     override func loadView() {
         let root = NSView()
-        switcher.target = self
-        switcher.action = #selector(switched)
-        switcher.selectedSegment = 0
-        switcher.segmentDistribution = .fillEqually
-        for v in [switcher, container] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(v)
-        }
+        switcher.onChange = { [weak self] i in self?.show(Tab(rawValue: i) ?? .scan) }
+        let below = switcher.pin(in: root)
+        container.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(container)
         NSLayoutConstraint.activate([
-            switcher.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 10),
-            switcher.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            switcher.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            container.topAnchor.constraint(equalTo: switcher.bottomAnchor, constant: 4),
+            container.topAnchor.constraint(equalTo: below, constant: 4),
             container.leadingAnchor.constraint(equalTo: root.leadingAnchor), container.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             container.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         view = root
-        show(history: false)
+        show(.scan)
     }
 
-    @objc private func switched() { show(history: switcher.selectedSegment == 1) }
+    func show(history h: Bool) { show(h ? .document : .scan) }
 
-    func show(history h: Bool) {
-        switcher.selectedSegment = h ? 1 : 0
+    func show(_ t: Tab) {
+        switcher.selectedSegment = t.rawValue
         container.subviews.forEach { $0.removeFromSuperview() }
-        let v = h ? history.view : settings.view
+        let v = t == .document ? history.view : t == .page ? page.view : settings.view
         v.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(v)
         NSLayoutConstraint.activate([
             v.leadingAnchor.constraint(equalTo: container.leadingAnchor), v.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             v.topAnchor.constraint(equalTo: container.topAnchor), v.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
-        if h { history.reload() }
+        if t == .document { history.reload() }
+        if t == .page { page.update() }
     }
 }
 
@@ -65,14 +64,17 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let preview = PreviewController()
     let settingsPanel = SettingsPanelController()
     let historyPanel = HistoryPanelController()
-    lazy var inspector = InspectorController(settings: settingsPanel, history: historyPanel)
+    let pagePanel = PagePanelController()
+    /// The large Scan button in the middle of an empty window.
+    let emptyScanButton = NSButton(title: L("Scan"), target: nil, action: #selector(ScanWindowController.scanAction(_:)))
+    lazy var inspector = InspectorController(settings: settingsPanel, page: pagePanel, history: historyPanel)
     let banner = BannerView()
     let statusIcon = NSImageView()
     let statusLabel = NSTextField(labelWithString: "")
     let spinner = NSProgressIndicator()
     let viewSwitch = NSSegmentedControl(labels: [L("Glass"), L("Pages")], trackingMode: .selectOne, target: nil, action: nil)
     let countLabel = NSTextField(labelWithString: "")
-    let statusBar = NSStackView()
+    let statusBar = StatusBar42()
     let statusLine = NSBox()
     var sidebarItem: NSSplitViewItem!
     var inspectorItem: NSSplitViewItem!
@@ -112,6 +114,8 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var copierCopies: Int?
     var scannedThisRun: [ScanPage] = []
     var blanksThisRun = 0
+    /// Blank pages left out by this scan, kept so that "Restore" can put them back.
+    var removedBlanks: [ScanPage] = []
     var scanHadError = false
     var busyText: String?
     var savedURL: URL?
@@ -161,37 +165,60 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let main = NSViewController()
         let root = NSView()
         _ = settingsPanel.view
+        _ = preview.view
+        emptyScanButton.bezelStyle = .push
+        emptyScanButton.controlSize = .large
+        emptyScanButton.font = .systemFont(ofSize: 15, weight: .semibold)
+        emptyScanButton.imagePosition = .imageLeading
+        emptyScanButton.toolTip = Cmd.scan.fullToolTip
+        emptyScanButton.identifier = NSUserInterfaceItemIdentifier("SCN42.emptyScan")
+        emptyScanButton.target = self
+        preview.empty.addArrangedSubview(emptyScanButton)
+        preview.empty.setCustomSpacing(18, after: preview.emptyHint)
 
 
         statusIcon.image = Theme42.symbol("circle.fill", size: 8)
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        statusLabel.font = .systemFont(ofSize: 11.5)
+        statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        countLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         countLabel.textColor = .secondaryLabelColor
         viewSwitch.controlSize = .small
         viewSwitch.target = self
         viewSwitch.action = #selector(viewSwitched)
         viewSwitch.setToolTip(L("The scanner glass (overview and scan areas)"), forSegment: 0)
         viewSwitch.setToolTip(L("The scanned pages"), forSegment: 1)
-        statusBar.setViews([statusIcon, spinner, statusLabel], in: .leading)
-        statusBar.setViews([viewSwitch], in: .center)
-        statusBar.setViews([countLabel], in: .trailing)
-        statusBar.spacing = 6
-        statusBar.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
-
-        let line = statusLine
-        line.boxType = .separator
-        let stack = NSStackView(views: [banner, preview.view, line, statusBar])
+        // Suite status bar: scanner state and page count on the left; Glass | Pages and zoom on the right.
+        statusBar.leading.spacing = 6
+        for v in [statusIcon, spinner, statusLabel] as [NSView] { statusBar.leading.addArrangedSubview(v) }
+        statusBar.leading.setCustomSpacing(18, after: statusLabel)
+        statusBar.leading.addArrangedSubview(countLabel)
+        statusBar.accessories.addArrangedSubview(viewSwitch)
+        statusBar.zoom.setRange(0.1, 4)
+        statusBar.zoom.onChange = { [weak self] z in self?.preview.setZoomFactor(z) }
+        statusBar.zoom.onFit = { [weak self] in
+            self?.preview.zoomToFit()
+            self?.syncStatusZoom()
+        }
+        preview.onZoomChange = { [weak self] in self?.syncStatusZoom() }
+        preview.scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: preview.scroll.contentView,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncStatusZoom() }
+        }
+        statusLine.boxType = .separator
+        statusLine.isHidden = true   // StatusBar42 draws its own top line
+        let stack = NSStackView(views: [banner, preview.view, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
         for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         banner.heightAnchor.constraint(equalToConstant: Theme42.bannerHeight).isActive = true
-        statusBar.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        statusBar.heightAnchor.constraint(equalToConstant: StatusBar42.height).isActive = true
+        statusBar.isHidden = UserDefaults.standard.object(forKey: "scn.statusBar") as? Bool == false
         preview.view.setContentHuggingPriority(.defaultLow, for: .vertical)
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
@@ -208,10 +235,12 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             Store.lastAreas = a
             self?.updateStatus()
         }
+        pagePanel.owner = self
         pageList.onSelect = { [weak self] _ in
             guard let self else { return }
             if self.showingGlass && !self.pageList.selection.isEmpty { self.showingGlass = false }
             self.refreshPreview()
+            self.pagePanel.update()
         }
         pageList.onMove = { [weak self] rows, to in self?.doc.move(rows, to: to) }
         pageList.onDropFiles = { [weak self] urls, row in self?.importFiles(urls, at: row) }
@@ -225,12 +254,16 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let mainItem = NSSplitViewItem(viewController: main)
         mainItem.minimumThickness = 380
         inspectorItem = NSSplitViewItem(inspectorWithViewController: inspector)
-        inspectorItem.minimumThickness = 300
+        inspectorItem.minimumThickness = Theme42.inspectorWidth
         inspectorItem.maximumThickness = 380
         inspectorItem.canCollapse = true
         split.splitViewItems = [sidebarItem, mainItem, inspectorItem]
         contentViewController = split
         window?.setContentSize(NSSize(width: 1180, height: 780))
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.split.fitInspector(self.inspectorItem)
+        }
     }
 
     // MARK: - State
@@ -311,14 +344,39 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         spinner.isHidden = !working
         if working { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         countLabel.stringValue = pages.isEmpty ? "" : pagesText(pages.count)
-        settingsPanel.scanButton.isEnabled = canScan
         settingsPanel.overviewButton.isEnabled = canOverview
         toolbarImpl.share.isEnabled = !pages.isEmpty && !hasPendingWork
         toolbarImpl.phoneButton.isEnabled = !hasPendingWork
         toolbarImpl.scanners.isEnabled = !hasPendingWork
-        settingsPanel.scanButton.title = isScanning ? L("Scanning…") : (rescanTarget != nil ? L("Rescan Page") : L("Scan"))
+        updateScanButtons()
+        if inspector.tab == .page { pagePanel.update() }
         window?.subtitle = pages.isEmpty ? "" : pagesText(pages.count)
         window?.toolbar?.validateVisibleItems()
+    }
+
+    /// While scanning, Scan becomes a red Stop (⌘.) in the inspector, the toolbar and the empty window; with photos
+    /// found on the glass it reads "Scan 3 Photos".
+    func updateScanButtons() {
+        let stop = isScanning
+        let photos = settings.source == .flatbed && overview != nil && areas.count > 1 ? areas.count : 0
+        let title = stop ? L("Stop") : rescanTarget != nil ? L("Rescan Page") : photos > 0 ? L("Scan %d Photos", photos) : L("Scan")
+        let action = stop ? #selector(cancelScanAction(_:)) : #selector(scanAction(_:))
+        for b in [settingsPanel.scanButton, emptyScanButton] {
+            b.title = title
+            b.action = action
+            b.bezelColor = stop ? .systemRed : .controlAccentColor
+            b.image = Theme42.symbol(stop ? "stop.circle" : "scanner", size: 15, weight: .semibold)
+            b.isEnabled = stop || canScan
+        }
+        emptyScanButton.isHidden = !pages.isEmpty || showingGlass
+        if let item = toolbarImpl.controller.item(for: Cmd.scan), let button = item.view as? NSButton {
+            button.title = stop ? L("Stop") : L("Scan")
+            button.image = NSImage.suite(stop ? "stop.circle" : "scanner", button.title)
+            button.contentTintColor = stop ? .systemRed : nil
+            button.action = action
+            item.action = action
+            item.label = button.title
+        }
     }
 
     var canScan: Bool { scanner?.status.canScan == true && preparedSource == settings.source && !hasPendingWork && !windowIsClosed && settingsPanel.hasValidInput }
@@ -391,6 +449,12 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
     }
 
+    /// Shows the preview's zoom in the status bar.
+    func syncStatusZoom() {
+        if let z = preview.zoomFactor { statusBar.zoom.setZoom(z) }
+        statusBar.zoom.isHidden = preview.canvas.image == nil
+    }
+
     @objc func statusChanged(_ note: Notification) {
         guard let s = note.object as? ScannerBackend, s === scanner else { return }
         // Capabilities are refreshed after this window prepares its chosen source, not on every
@@ -453,10 +517,14 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     @objc func toggleAllPanelsAction(_ sender: Any?) {
         Panels.toggleAll(in: window) { [weak self] hidden in
-            self?.statusBar.isHidden = hidden
-            self?.statusLine.isHidden = hidden
+            self?.statusBar.isHidden = hidden || UserDefaults.standard.object(forKey: "scn.statusBar") as? Bool == false
             if hidden { self?.banner.hide() }
         }
+    }
+
+    @objc func toggleStatusBarAction(_ sender: Any?) {
+        statusBar.isHidden.toggle()
+        UserDefaults.standard.set(!statusBar.isHidden, forKey: "scn.statusBar")
     }
 
     // MARK: - Validation
@@ -464,8 +532,10 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(togglePagesAction(_:)): item.state = sidebarItem.isCollapsed ? .off : .on
-        case #selector(showSettingsAction(_:)): item.state = !inspectorItem.isCollapsed && !inspector.showsHistory ? .on : .off
+        case #selector(showSettingsAction(_:)): item.state = !inspectorItem.isCollapsed && inspector.tab == .scan ? .on : .off
+        case #selector(showPagePanelAction(_:)): item.state = !inspectorItem.isCollapsed && inspector.tab == .page ? .on : .off
         case #selector(showHistoryAction(_:)): item.state = !inspectorItem.isCollapsed && inspector.showsHistory ? .on : .off
+        case #selector(toggleStatusBarAction(_:)): item.title = statusBar.isHidden ? L("Show Status Bar") : L("Hide Status Bar")
         case #selector(showGlassAction(_:)): item.state = showingGlass ? .on : .off
         case #selector(toggleAllPanelsAction(_:)): item.state = Panels.allHidden(in: window) ? .on : .off
         case #selector(insertHereAction(_:)): item.state = insertionIndex != nil ? .on : .off

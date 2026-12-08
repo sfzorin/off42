@@ -64,7 +64,7 @@ enum CommentDates {
 
 extension DeckWindowController {
     @objc func insertCommentAction(_ sender: Any?) {
-        showInspector(true, tab: 4)
+        showInspector(true, tab: InspectorController.commentsPage)
         inspector.focusNewComment()
     }
 

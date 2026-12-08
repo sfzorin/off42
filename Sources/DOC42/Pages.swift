@@ -92,7 +92,17 @@ final class PagedView: NSView, NSLayoutManagerDelegate {
     }
     /// Height of the web layout page (grows with the text).
     private var webHeight: CGFloat = 900
-    private var webWidth: CGFloat { max(360, (enclosingScrollView?.contentView.bounds.width ?? 800) - Self.gap * 2 - sideWidth) }
+    /// Continuous view sheet heights by section (a section without an entry uses webHeight).
+    private var webHeights: [Int: CGFloat] = [:]
+    /// Heights known to overflow a section's sheet (cleared when the text changes).
+    private var webFloors: [Int: CGFloat] = [:]
+    /// Continuous view width the pages were last asked to take (one reconcile per width change).
+    private var requestedWebWidth: CGFloat = 0
+    /// Continuous view: a 640 pt text column (plus its 36 pt sides) centred, narrower only when the window is.
+    static let continuousColumn: CGFloat = 640
+    private var webWidth: CGFloat {
+        min(Self.continuousColumn + 72, max(360, (enclosingScrollView?.contentView.bounds.width ?? 800) - Self.gap * 2 - sideWidth))
+    }
 
     func fieldContext(page: Int) -> FieldContext {
         FieldContext(page: page, pages: cards.count, info: info(), storage: layoutManager.textStorage)
@@ -171,7 +181,7 @@ final class PagedView: NSView, NSLayoutManagerDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard NSGraphicsContext.currentContextDrawingToScreen() else { return }
-        NSColor.underPageBackgroundColor.setFill()
+        Theme42.desk.setFill()
         dirtyRect.fill()
     }
 
@@ -199,7 +209,7 @@ final class PagedView: NSView, NSLayoutManagerDelegate {
         let s = setup.with(sections.first { $0.index >= index }?.section)
         guard viewMode == .web else { return s }
         var w = s
-        w.size = NSSize(width: webWidth, height: webHeight)
+        w.size = NSSize(width: webWidth, height: webHeights[webSection(at: index)] ?? webHeight)
         w.margins = NSEdgeInsets(top: 28, left: 36, bottom: 28, right: 36)
         w.columns = 1
         return w
@@ -209,6 +219,7 @@ final class PagedView: NSView, NSLayoutManagerDelegate {
         guard let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedAttributes) || storage.editedMask.contains(.editedCharacters) else { return }
         sectionCache = nil
         keptGroups = [:]
+        webFloors = [:]
         layoutManager.notesChanged()
         editCount += 1
         churn = 0
@@ -310,7 +321,15 @@ final class PagedView: NSView, NSLayoutManagerDelegate {
 
     func relayout() {
         let visibleWidth = enclosingScrollView?.contentView.bounds.width ?? 0
-        if viewMode == .web, let c = cards.first, abs(c.setup.size.width - webWidth) > 1 { applySetup(); return }
+        // Continuous view: a new window width reaches the pages in the next reconcile pass. Invalidating here
+        // (relayout also runs from addPage inside a TextKit layout callback) restarted layout while it was still
+        // adding pages, so a narrow window could keep adding them forever.
+        if viewMode == .web, let c = cards.first, abs(c.setup.size.width - webWidth) > 1, abs(requestedWebWidth - webWidth) > 1 {
+            requestedWebWidth = webWidth
+            sectionCache = nil
+            churn = 0
+            scheduleReconcile()
+        }
         let pageWidth = cards.map(\.setup.size.width).max() ?? setup.size.width
         let breaks = sections
         for (i, card) in cards.enumerated() {
@@ -321,11 +340,16 @@ final class PagedView: NSView, NSLayoutManagerDelegate {
         }
         switch viewMode {
         case .single, .web:
-            let width = max(visibleWidth, pageWidth + Self.gap * 2 + sideWidth)
+            // With the comment column open, the page moves left (down to a small edge) before the window scrolls.
+            let edge: CGFloat = sideWidth > 0 ? 12 : Self.gap
+            let width = max(visibleWidth, pageWidth + edge * 2 + sideWidth)
             var y = Self.gap
             for card in cards {
                 let s = card.setup.size
-                card.frame = NSRect(x: floor((width - sideWidth - s.width) / 2), y: y, width: s.width, height: s.height)
+                // Each page centres in the visible width when it fits there (a wider landscape page scrolls alone).
+                let span = max(visibleWidth, s.width + edge * 2 + sideWidth)
+                let centred = floor((span - sideWidth - s.width) / 2)
+                card.frame = NSRect(x: max(edge, centred), y: y, width: s.width, height: s.height)
                 y += s.height + Self.gap
             }
             setFrameSize(NSSize(width: width, height: y))
@@ -385,21 +409,49 @@ final class PagedView: NSView, NSLayoutManagerDelegate {
         return result
     }
 
-    /// Web layout: the page grows (or shrinks) with the text.
+    /// Continuous view: each section's sheet grows (or shrinks) with its own text. A page or section break still
+    /// starts a new sheet; only text that overflows its sheet doubles the height (a break no longer does).
     private func fitWebHeight() -> Bool {
-        guard viewMode == .web, let c = cards.first?.textViews.first?.textContainer else { return false }
-        let used = layoutManager.usedRect(for: c).height
+        guard viewMode == .web, let storage = layoutManager.textStorage else { return false }
+        let text = storage.string as NSString
         let visible = (enclosingScrollView?.contentView.bounds.height ?? 600) - Self.gap * 2
-        let wanted = max(visible, used + 56 + 300)
-        guard cards.count > 1 || abs(wanted - webHeight) > 250 || used + 56 + 40 > webHeight else { return false }
-        webHeight = max(wanted, webHeight * (cards.count > 1 ? 2 : 1))
-        if abs(wanted - webHeight) > 250, cards.count == 1 { webHeight = wanted }
-        sectionCache = nil
-        return true
+        var heights: [Int: (used: CGFloat, overflow: Bool)] = [:]
+        for (i, card) in cards.enumerated() {
+            guard let c = card.textViews.first?.textContainer else { continue }
+            let range = layoutManager.characterRange(forGlyphRange: layoutManager.glyphRange(for: c), actualGlyphRange: nil)
+            guard range.length > 0 || i == 0 else { continue }
+            let key = webSection(at: range.location)
+            let end = NSMaxRange(range)
+            let overflow = i < cards.count - 1 && end > 0 && end < storage.length && text.character(at: end - 1) != 0x0C
+            let old = heights[key]
+            heights[key] = (max(old?.used ?? 0, layoutManager.usedRect(for: c).height), (old?.overflow ?? false) || overflow)
+        }
+        var changed = false
+        let lastKey = heights.keys.max()
+        for (key, h) in heights {
+            let current = webHeights[key] ?? webHeight
+            // A sheet that ends at a break fits its text; the last one keeps room to type into.
+            let last = key == lastKey
+            var wanted = h.used + 56 + (last ? 300 : 60)
+            if heights.count == 1 { wanted = max(visible, wanted) }
+            // A height that overflowed once is never tried again (until the text changes): no ping-pong.
+            if h.overflow { webFloors[key] = max(webFloors[key] ?? 0, current + 1) }
+            wanted = max(wanted, webFloors[key] ?? 0)
+            let next: CGFloat
+            if h.overflow { next = max(wanted, current * 2) }
+            else if !last || abs(wanted - current) > 250 || h.used + 56 + 40 > current { next = wanted }
+            else { continue }
+            if abs(next - current) > 0.5 { webHeights[key] = next; changed = true }
+        }
+        if changed { sectionCache = nil }
+        return changed
     }
 
+    /// Section number of a character in the Continuous view (sheets are sized per section).
+    private func webSection(at index: Int) -> Int { sections.firstIndex { $0.index >= index } ?? sections.count }
+
     /// Width the view needs at least (widest page, gaps, side panel).
-    var minimumWidth: CGFloat { (cards.map(\.setup.size.width).max() ?? setup.size.width) + Self.gap * 2 + sideWidth }
+    var minimumWidth: CGFloat { (cards.map(\.setup.size.width).max() ?? setup.size.width) + (sideWidth > 0 ? 24 : Self.gap * 2) + sideWidth }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) { relayout() }
 

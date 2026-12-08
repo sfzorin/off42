@@ -12,7 +12,9 @@ enum LocalizationAudit {
             [view] + view.subviews.flatMap(descendants)
         }
         let views = window?.contentView.map(descendants) ?? []
-        let picker = views.compactMap { $0 as? LanguagePicker }.first
+        // The language picker lives in Settings (⌘,) since the start window was redesigned (2026-12-08).
+        let settingsViews = SettingsWindowController.shared.window?.contentView.map(descendants) ?? []
+        let picker = (views + settingsViews).compactMap { $0 as? LanguagePicker }.first
         let codes = picker?.itemArray.compactMap { $0.representedObject as? String } ?? []
         check(Bundle.main.infoDictionary?["CFBundleLocalizations"] as? [String] == Language.allCases.map(\.rawValue),
               "App metadata must declare the same 20 languages")

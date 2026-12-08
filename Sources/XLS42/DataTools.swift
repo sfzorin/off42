@@ -24,6 +24,7 @@ enum DataTools {
         for (ref, cell) in s.cells { if let to = movedRef(ref) { cells[to] = cell } }
         s.cells = cells
         s.comments = Dictionary(uniqueKeysWithValues: s.comments.compactMap { k, v in movedRef(k).map { ($0, v) } })
+        s.commentAuthors = Dictionary(uniqueKeysWithValues: s.commentAuthors.compactMap { k, v in movedRef(k).map { ($0, v) } })
         s.hyperlinks = Dictionary(uniqueKeysWithValues: s.hyperlinks.compactMap { k, v in movedRef(k).map { ($0, v) } })
         if rows {
             s.rowHeights = Dictionary(uniqueKeysWithValues: s.rowHeights.compactMap { k, v in moved(k).map { ($0, v) } })
@@ -207,6 +208,7 @@ enum DataTools {
                 if cell.input.isEmpty, !cell.value.isEmpty { cell.value = .empty }   // spilled values recompute
                 wb.sheets[si][dst] = cell
                 if let c = original.comments[src] { wb.sheets[si].comments[dst] = c } else { wb.sheets[si].comments[dst] = nil }
+                wb.sheets[si].commentAuthors[dst] = original.commentAuthors[src]
                 if let h = original.hyperlinks[src] { wb.sheets[si].hyperlinks[dst] = h } else { wb.sheets[si].hyperlinks[dst] = nil }
             }
         }

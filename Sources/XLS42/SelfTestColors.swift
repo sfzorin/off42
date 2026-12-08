@@ -22,20 +22,13 @@ extension SelfTest {
               && same(light.borderColor(.black), .black))
         check("appearance resolves palette", SheetPalette.current(NSAppearance(named: .darkAqua)) == dark && SheetPalette.current(NSAppearance(named: .aqua)) == light)
 
-        // Dark mode: cells without a fill are dark with light text.
-        check("dark: background dark, default text light", SheetPalette.luminance(dark.background) < 0.05 && SheetPalette.contrast(dark.textColor(nil, fill: nil), dark.background) > 10)
-        check("dark: black text on no fill becomes readable", SheetPalette.contrast(dark.textColor(.black, fill: nil), dark.background) >= 3)
-        let lifted = dark.textColor(blue, fill: nil)
-        check("dark: dark blue text lifted but stays blue", SheetPalette.contrast(lifted, dark.background) >= 3
-              && (lifted.usingColorSpace(.sRGB)!.blueComponent > lifted.usingColorSpace(.sRGB)!.redComponent))
-        check("dark: bright explicit colour kept", same(dark.textColor(red, fill: nil), red))
-        // Explicit fills stay; text on them stays readable.
-        check("dark: text on a light fill is black", same(dark.textColor(nil, fill: yellow), .black) && same(dark.textColor(.black, fill: yellow), .black))
-        check("dark: text on a dark fill is light", SheetPalette.contrast(dark.textColor(nil, fill: navy), navy) > 4.5
-              && SheetPalette.contrast(dark.textColor(.black, fill: navy), navy) > 4.5)
-        check("dark: explicit white on red kept", same(dark.textColor(.white, fill: red), .white))
-        check("dark: black borders visible", SheetPalette.contrast(dark.borderColor(.black), dark.background) >= 2.2 && same(dark.borderColor(red), red))
-        check("dark: chrome differs from light", !same(dark.headerFill, light.headerFill) && !same(dark.grid, light.grid) && !same(dark.chartFill, light.chartFill))
+        // Dark appearance (approved 2026-12-08): the sheet stays white like paper and keeps the file's colours;
+        // only the headers around it are dark.
+        check("dark: sheet white, default text black", same(dark.background, .white) && same(dark.textColor(nil, fill: nil), .black))
+        check("dark: explicit colours kept exactly", same(dark.textColor(blue, fill: nil), blue) && same(dark.textColor(red, fill: nil), red)
+              && same(dark.textColor(.black, fill: navy), .black) && same(dark.textColor(nil, fill: yellow), .black))
+        check("dark: borders and gridlines as on paper", same(dark.borderColor(.black), .black) && same(dark.grid, light.grid) && same(dark.chartFill, light.chartFill))
+        check("dark: header chrome differs from light", !same(dark.headerFill, light.headerFill) && !same(dark.headerText, light.headerText))
 
         // Grid views: printing is always light, the window follows its appearance.
         let grid = GridView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))

@@ -79,6 +79,9 @@ extension DocWindowController {
             defer { imported.updateChangeCount(.changeCleared); imported.close(); importedEditor.paged.detach() }
             check(imported.fileURL == nil && imported.fileType == "org.openxmlformats.wordprocessingml.document" && imported.isDocumentEdited,
                   "EPUB opens as an edited untitled DOCX, not its source")
+            check(importedEditor.availableViews == [.continuous] && importedEditor.currentView == .continuous
+                  && importedEditor.paged.viewMode == .web && importedEditor.statusBar.views.isHidden,
+                  "EPUB shows only the Continuous view, without view buttons")
             importedEditor.textView.setSelectedRange(NSRange(location: imported.storage.length, length: 0))
             importedEditor.textView.insertText(" Edited", replacementRange: importedEditor.textView.selectedRange())
             var saved = false, saveError: Error?
@@ -89,6 +92,8 @@ extension DocWindowController {
             while !saved && Date() < saveDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
             check(saved && saveError == nil && imported.fileURL == docx && (try? Data(contentsOf: source)) == bytes,
                   "native Save As writes DOCX and preserves source EPUB")
+            check(importedEditor.availableViews == [.pages, .continuous] && !importedEditor.statusBar.views.isHidden,
+                  "an EPUB saved as DOCX offers the Pages and Continuous views")
             let reopened = TextDocument()
             try reopened.read(from: docx, ofType: "org.openxmlformats.wordprocessingml.document")
             check(reopened.storage.string.contains("EPUB source 世界") && reopened.storage.string.contains("Edited"),
@@ -98,6 +103,7 @@ extension DocWindowController {
             check((try? Data(contentsOf: source)) == bytes && exportedText.contains("Edited"),
                   "explicit EPUB export reopens without modifying source")
         } catch { check(false, "EPUB lifecycle failed: \(error)") }
+        do { try auditViewsAndSaveAs(check) } catch { check(false, "views and Save As failed: \(error)") }
         do {
             try fixture("Page setup and document lifecycle\nРусский и Türkçe текст.") { document, editor, undo in
                 let original = document.setup

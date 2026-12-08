@@ -2,7 +2,7 @@ import AppKit
 import Shared
 
 extension DocWindowController {
-    /// K42_SCRIPT=auditmarkup: Markdown and HTML files in temporary windows — the Formatted | Markup switch, edits in
+    /// K42_SCRIPT=auditmarkup: Markdown and HTML files in temporary windows — the Continuous | Text view buttons, edits in
     /// both views through the shared core (keyboard, Enter, formatting, styles, lists, replace all), Undo/Redo, and
     /// saving that keeps the file's own text everywhere it was not edited.
     func auditMarkup() -> Bool {
@@ -15,7 +15,12 @@ extension DocWindowController {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("doc42-markup-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let savedSidebar = UserDefaults.standard.object(forKey: "doc.sidebar")
+        let savedView = UserDefaults.standard.object(forKey: "doc.view.markup")
+        UserDefaults.standard.removeObject(forKey: "doc.view.markup")   // Markdown/HTML open in the Continuous view
         defer {
+            if let savedView { UserDefaults.standard.set(savedView, forKey: "doc.view.markup") } else {
+                UserDefaults.standard.removeObject(forKey: "doc.view.markup")
+            }
             try? FileManager.default.removeItem(at: folder)
             if let savedSidebar { UserDefaults.standard.set(savedSidebar, forKey: "doc.sidebar") } else {
                 UserDefaults.standard.removeObject(forKey: "doc.sidebar")
@@ -82,26 +87,31 @@ extension DocWindowController {
         guard let (doc, editor, window, undo) = open("note.md", markdown, type: "net.daringfireball.markdown") else { return false }
         defer { undo.removeAllActions(); doc.updateChangeCount(.changeCleared); editor.close(); doc.close() }
         settle(window)
-        let switcher = editor.statusBar.markup
+        let switcher = editor.statusBar.views
         check(MarkupSession.available && doc.markup != nil, "Markdown opens through the shared markup core")
-        check(!switcher.isHidden && switcher.selectedSegment == 0, "Markdown file shows the Formatted | Markup switch")
+        check(!switcher.isHidden && switcher.available == [.continuous, .text] && switcher.current == .continuous
+              && editor.paged.viewMode == .web, "Markdown file shows the Continuous | Text buttons on Continuous (not paginated)")
         // Markdown has bold and pipe tables (Insert Table writes one) but no underline.
         check(!validated(editor, #selector(DocWindowController.toggleUnderline(_:))).0 && validated(editor, #selector(DocWindowController.toggleBold(_:))).0
               && validated(editor, #selector(DocWindowController.insertTableAction(_:))).0,
               "formatted Markdown offers only commands the source can express")
-        check(validated(editor, #selector(DocWindowController.toggleMarkupSourceAction(_:))) == (true, .off), "View › Markup View is available, unchecked")
+        check(validated(editor, #selector(DocWindowController.toggleMarkupSourceAction(_:))) == (true, .off)
+              && validated(editor, #selector(DocWindowController.showTextViewAction(_:))) == (true, .off)
+              && validated(editor, #selector(DocWindowController.showContinuousViewAction(_:))) == (true, .on)
+              && !validated(editor, #selector(DocWindowController.showPagesViewAction(_:))).0, "View › Text is available, unchecked; no Pages")
         check(saved(doc) == markdown, "an unedited Markdown file saves byte for byte")
-        switcher.selectedSegment = 1
-        _ = switcher.sendAction(switcher.action, to: switcher.target)
+        switcher.button(.text).performClick(nil)
         settle(window)
         guard let pane = editor.markupSource else {
-            check(false, "Markup segment shows the markup")
+            check(false, "Text button shows the markup")
             return false
         }
-        check(pane.textView.string == markdown && window.firstResponder === pane.textView, "Markup segment shows the file text and focuses it")
+        check(pane.textView.string == markdown && window.firstResponder === pane.textView, "Text button shows the file text and focuses it")
         check(pane.scroll.frame.width > 200 && pane.scroll.frame.height > 200 && !pane.scroll.isHiddenOrHasHiddenAncestor, "markup view covers the page area")
         check(editor.sidebar.isHidden && !editor.formatStripShown, "side panel and format bar step aside for the markup")
-        check(validated(editor, #selector(DocWindowController.toggleMarkupSourceAction(_:))) == (true, .on), "View › Markup View is checked")
+        check(validated(editor, #selector(DocWindowController.toggleMarkupSourceAction(_:))) == (true, .on)
+              && validated(editor, #selector(DocWindowController.showTextViewAction(_:))) == (true, .on) && switcher.current == .text,
+              "View › Text is checked and its button highlighted")
         check(!validated(editor, #selector(DocWindowController.toggleBold(_:))).0 && !validated(editor, #selector(DocWindowController.insertTableAction(_:))).0,
               "formatting and insert commands are off while the markup is shown")
         let headingColor = pane.textView.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
@@ -114,8 +124,8 @@ extension DocWindowController {
         check(pendingSave == markdown.replacingOccurrences(of: "First", with: "Opening"), "saving applies pending markup edits verbatim")
         gesture(undo) { editor.setMarkupSource(shown: false) }
         settle(window)
-        check(editor.markupSource == nil && switcher.selectedSegment == 0 && !editor.sidebar.isHidden && editor.formatStripShown,
-              "Formatted segment returns with the side panel and format bar")
+        check(editor.markupSource == nil && switcher.current == .continuous && !editor.sidebar.isHidden && editor.formatStripShown,
+              "Continuous view returns with the side panel and format bar")
         check(doc.storage.string.contains("Opening paragraph") && !doc.storage.string.contains("First"), "formatted text shows the markup edit")
         check(saved(doc) == markdown.replacingOccurrences(of: "First", with: "Opening"), "the markup edit saves as typed")
         undo.undo(); settle(window)
@@ -187,7 +197,8 @@ extension DocWindowController {
         guard let (hdoc, heditor, hwindow, hundo) = open("page.html", html, type: "public.html") else { return false }
         defer { hundo.removeAllActions(); hdoc.updateChangeCount(.changeCleared); heditor.close(); hdoc.close() }
         settle(hwindow)
-        check(!heditor.statusBar.markup.isHidden && saved(hdoc) == html, "HTML page shows the switch and saves byte for byte")
+        check(!heditor.statusBar.views.isHidden && heditor.statusBar.views.available == [.continuous, .text] && saved(hdoc) == html,
+              "HTML page shows the Continuous | Text buttons and saves byte for byte")
         gesture(hundo) { _ = type("delta", over: "gamma", in: heditor.textView) }
         check(saved(hdoc) == html.replacingOccurrences(of: "gamma", with: "delta"), "HTML word edit keeps tags, classes and styles")
         heditor.textView.setSelectedRange((heditor.textView.string as NSString).range(of: "Alpha"))
@@ -209,7 +220,9 @@ extension DocWindowController {
               "HTML markup edit applies and saves as typed")
         hdoc.fileType = "org.openxmlformats.wordprocessingml.document"
         heditor.updateStatusBar()
-        check(heditor.statusBar.markup.isHidden && !validated(heditor, #selector(DocWindowController.toggleMarkupSourceAction(_:))).0,
+        check(heditor.statusBar.views.available == [.pages, .continuous] && heditor.statusBar.views.button(.text).isHidden
+              && !validated(heditor, #selector(DocWindowController.toggleMarkupSourceAction(_:))).0
+              && !validated(heditor, #selector(DocWindowController.showTextViewAction(_:))).0,
               "another file type has no markup view")
 
         print("DOC markup UI regressions: \(checked - failed)/\(checked) passed")

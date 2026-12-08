@@ -11,6 +11,7 @@ struct EditState {
     var dpi: CGFloat
     var pixelSelection: PixelSelection? = nil
     var selectedMarkID: UUID? = nil
+    var edits = 0
 }
 
 extension ImageWindowController {
@@ -49,6 +50,7 @@ extension ImageWindowController {
         originalDPI = savedDPI.isFinite && savedDPI > 0 ? savedDPI : 72
         imageDPI = originalDPI
         confirmedOverwrite = false
+        editCount = 0
         // Edits belong to this image; file operations (trash, lossless rotation) stay undoable.
         undo.removeAllActions(withTarget: self)
         if inspectorShows === adjustPanel { adjustPanel.set(adjustments) }
@@ -67,7 +69,7 @@ extension ImageWindowController {
 
     var state: EditState {
         EditState(base: base, marks: canvas.markup.marks, adjustments: adjustments, imageDescription: imageDescription,
-                  dpi: imageDPI, pixelSelection: canvas.markup.pixelSelection, selectedMarkID: canvas.markup.selectedID)
+                  dpi: imageDPI, pixelSelection: canvas.markup.pixelSelection, selectedMarkID: canvas.markup.selectedID, edits: editCount)
     }
 
     func restore(_ s: EditState) {
@@ -82,6 +84,7 @@ extension ImageWindowController {
         adjustments = s.adjustments
         imageDescription = s.imageDescription
         imageDPI = s.dpi
+        editCount = s.edits
         autoFilters = nil
         if inspectorShows === adjustPanel { adjustPanel.set(adjustments) }
         refreshDisplay(resize: sizeChanged)
@@ -91,11 +94,17 @@ extension ImageWindowController {
     }
 
     func registerUndo(_ old: EditState, _ name: String) {
+        editCount += 1
+        registerUndoStep(old, name)
+    }
+
+    /// Undo/Redo swap states without counting a new edit; the edit count travels with the state.
+    private func registerUndoStep(_ old: EditState, _ name: String) {
         editGeneration = UUID()
         undo.registerUndo(withTarget: self) { target in
             let current = target.state
             target.restore(old)
-            target.registerUndo(current, name)
+            target.registerUndoStep(current, name)
         }
         undo.setActionName(name)
         updateSubtitle()
@@ -297,6 +306,38 @@ extension ImageWindowController {
     @objc func toggleMarkupAction(_ sender: Any?) {
         markupBar.show(!markupBar.strip.isShown)
         rememberPanels()
+        updateEditButton()
+    }
+
+    /// Edit (E) ↔ Done: the viewer shows no strip; editing shows it. Done ends text editing and keeps the edits.
+    @objc func toggleEditAction(_ sender: Any?) {
+        // SVG files are edited as vectors and OpenRaster files as layered drawings, in their own windows.
+        if !markupBar.strip.isShown, let url, !isDirty {
+            if ImageFormats.isSVG(url) { VectorWindowController.open(url: url); return }
+            if url.pathExtension.lowercased() == "ora" {
+                do { try PaintWindowController.open(url) } catch { _ = presentError(error) }
+                return
+            }
+        }
+        if markupBar.strip.isShown { canvas.markup.endTextEditing() }
+        toggleMarkupAction(sender)
+    }
+
+    var isEditingImage: Bool { markupBar.strip.isShown }
+
+    func updateEditButton() {
+        guard let item = toolbarImpl.controller.item(for: Cmd.edit) else { return }
+        let on = isEditingImage
+        item.label = on ? L("Done") : L("Edit Image")
+        item.toolTip = on ? L("Finish editing (E)") : L("Edit the image (E)")
+        if let button = item.view as? NSButton {
+            button.title = item.label
+            button.image = on ? NSImage.suite("checkmark", L("Done")) : NSImage.suite("pencil", L("Edit Image"))
+            button.contentTintColor = on ? .controlAccentColor : nil
+            button.setAccessibilityLabel(item.label)
+        } else {
+            item.image = on ? NSImage.suite("checkmark", L("Done")) : NSImage.suite("pencil", L("Edit Image"))
+        }
     }
 
     @objc func selectToolAction(_ sender: Any?) {
@@ -318,7 +359,6 @@ extension ImageWindowController {
     }
 
     @objc func showStampsAction(_ sender: Any?) {
-        let popover = NSPopover()
         let vc = StampLibraryViewController { [weak self] image in
             guard let self else { return }
             if !self.markupBar.strip.isShown { self.markupBar.show(true) }
@@ -327,14 +367,8 @@ extension ImageWindowController {
         }
         // A picture has its own resolution: the mark is drawn to match it.
         vc.placement = { [weak self] aspect in MarkPlacement.standard(aspect: aspect, scanDPI: self.map { max(72, $0.imageDPI) }) }
-        vc.popover = popover
-        popover.contentViewController = vc
-        popover.behavior = .transient
-        if let view = sender as? NSView, view.window != nil {
-            popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
-        } else {
-            popover.show(relativeTo: NSRect(x: canvas.bounds.midX, y: canvas.bounds.maxY - 20, width: 1, height: 1), of: canvas, preferredEdge: .minY)
-        }
+        vc.popover = NSPopover.present(vc, from: sender, toolbarItems: [toolbarImpl.controller.item(for: Cmd.stamps)],
+                                       fallback: (NSRect(x: canvas.bounds.midX, y: canvas.bounds.maxY - 20, width: 1, height: 1), canvas))
     }
 
     // MARK: - Pixel selection

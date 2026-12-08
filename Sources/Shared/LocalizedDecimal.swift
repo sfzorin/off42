@@ -14,4 +14,12 @@ public enum LocalizedDecimal {
     public static func string(_ value: Double, fractionDigits: Int) -> String {
         localize(String(format: "%.\(max(0, fractionDigits))f", value))
     }
+
+    /// Reads a typed number with either separator ("1,5", "1.5", " 2 "); nil when it is not a finite number.
+    public static func parse(_ text: String) -> Double? {
+        let t = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\u{00A0}", with: "")
+            .replacingOccurrences(of: ",", with: ".")
+        guard let v = Double(t), v.isFinite else { return nil }
+        return v
+    }
 }

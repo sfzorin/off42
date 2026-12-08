@@ -152,6 +152,30 @@ enum ImagePixelAudit {
         check(SmartLasso.refine(stroke: stroke, radius: .infinity, image: circle, subject: nil) == nil, "Smart Lasso rejects nonfinite radius")
         check(SmartLasso.resampleClosed(stroke, spacing: 0).isEmpty, "Smart Lasso rejects zero sample spacing instead of looping")
         check(SmartLasso.resampleClosed([.zero, CGPoint(x: 1e30, y: 1), CGPoint(x: 2, y: 2)], spacing: 1).isEmpty, "Smart Lasso bounds pathological contour expansion")
+        // Approved UI 2026-12-08: straighten keeps the proportions inside the turned image; object masks give bounds;
+        // the Save As estimate encodes the chosen format.
+        let flat = fixture(width: 200, height: 100)
+        if let (turned, t) = StraightenRuler.straighten(flat, degrees: 10) {
+            let k = min(200 / (200 * cos(0.1745) + 100 * sin(0.1745)), 100 / (200 * sin(0.1745) + 100 * cos(0.1745)))
+            check(abs(CGFloat(turned.width) - 200 * k) <= 1 && abs(CGFloat(turned.height) - 100 * k) <= 1,
+                  "Straighten crops to the largest same-ratio rectangle inside the turned image")
+            let centre = CGPoint(x: 100, y: 50).applying(t)
+            check(abs(centre.x - CGFloat(turned.width) / 2) < 1 && abs(centre.y - CGFloat(turned.height) / 2) < 1,
+                  "Straighten maps the image centre to the new centre for marks")
+            let alpha = pixels(turned)
+            check(stride(from: 3, to: alpha.count, by: 4).allSatisfy { alpha[$0] == 255 }, "Straighten leaves no transparent corners")
+        } else { check(false, "Straighten renders") }
+        if let maskCtx = PixelSelection.grayContext(CGSize(width: 40, height: 30)) {
+            maskCtx.setFillColor(gray: 0, alpha: 1); maskCtx.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+            maskCtx.setFillColor(gray: 1, alpha: 1); maskCtx.fill(CGRect(x: 10, y: 20, width: 8, height: 6))   // bottom-left origin
+            if let m = maskCtx.makeImage(), let sel = ImageWindowController.selection(from: m) {
+                check(sel.bounds == CGRect(x: 10, y: 4, width: 8, height: 6), "Object mask bounds are in top-left image coordinates")
+            } else { check(false, "Object mask becomes a selection") }
+        }
+        let png = ExportOptions.encodedSize(flat, type: "public.png", quality: 1) ?? 0
+        let lo = ExportOptions.encodedSize(flat, type: "public.jpeg", quality: 0.2) ?? 0
+        let hi = ExportOptions.encodedSize(flat, type: "public.jpeg", quality: 1) ?? 0
+        check(png > 0 && lo > 0 && lo < hi, "Save As estimate encodes the chosen format and quality")
         print("IMG42 pixel regressions: \(count - failed)/\(count) passed")
         return failed
     }

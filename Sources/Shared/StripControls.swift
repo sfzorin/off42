@@ -30,8 +30,7 @@ public final class StripButton: NSButton {
         isBordered = false
         setButtonType(.momentaryChange)
         imagePosition = .imageOnly
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+        image = NSImage.suite(symbol, toolTip, pointSize: 13)
         self.toolTip = toolTip
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: 26).isActive = true
@@ -39,8 +38,7 @@ public final class StripButton: NSButton {
     }
 
     public func setSymbol(_ name: String) {
-        image = NSImage(systemSymbolName: name, accessibilityDescription: toolTip)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+        image = NSImage.suite(name, toolTip, pointSize: 13)
         needsDisplay = true
     }
 
@@ -95,8 +93,7 @@ public final class StripButton: NSButton {
         }
         tinted.draw(in: rect)
         if dropDown != nil {
-            let chevron = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 7, weight: .bold))
+            let chevron = NSImage.suite("chevron.down", nil, pointSize: 7)
             if let chevron {
                 let c = NSImage(size: chevron.size, flipped: false) { b in
                     chevron.draw(in: b)
@@ -172,8 +169,7 @@ public final class ColorButton: NSButton {
             NSColor.labelColor.withAlphaComponent(0.07).setFill()
             NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
         }
-        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium)) {
+        if let image = NSImage.suite(symbol, toolTip, pointSize: 12) {
             let size = image.size
             let tinted = NSImage(size: size, flipped: false) { b in
                 image.draw(in: b)
@@ -235,7 +231,7 @@ public final class ColorPaletteViewController: NSViewController {
 
         var footer: [NSView] = []
         if allowsNone {
-            let none = NSButton(title: L("No Colour"), image: NSImage(systemSymbolName: "slash.circle", accessibilityDescription: nil) ?? NSImage(),
+            let none = NSButton(title: L("No Colour"), image: NSImage.suite("slash.circle", nil) ?? NSImage(),
                                 target: self, action: #selector(pickNone))
             none.bezelStyle = .accessoryBarAction
             none.imagePosition = .imageLeading
@@ -243,7 +239,7 @@ public final class ColorPaletteViewController: NSViewController {
             footer.append(none)
         }
         footer.append(NSView())
-        let more = NSButton(title: L("More Colours…"), image: NSImage(systemSymbolName: "eyedropper", accessibilityDescription: nil) ?? NSImage(),
+        let more = NSButton(title: L("More Colours…"), image: NSImage.suite("eyedropper", nil) ?? NSImage(),
                             target: self, action: #selector(more))
         more.bezelStyle = .accessoryBarAction
         more.imagePosition = .imageLeading

@@ -97,7 +97,8 @@ struct ScanSettings: Codable, Equatable {
     var autoCrop = true
     var deskew = true
     var autoRotate = true
-    var removeBlank = false
+    /// On from the start (approved 2026-12-08); a removed page can be put back from the banner.
+    var removeBlank = true
     var enhancement: Enhancement = .document
     var descreen = false
     var detectPhotos = false

@@ -36,8 +36,10 @@ final class MarkupBar: NSObject, NSMenuDelegate {
         fillButton.target = self
         fillButton.action = #selector(fillChanged(_:))
         strip = ToolStrip([
-            .group([.tool(Cmd.tool(.select)), .view(selectionButton), .tool(Cmd.tool(.instantAlpha)), .tool(Cmd.tool(.sketch)), .tool(Cmd.tool(.draw))]),
-            .group([.view(shapesButton), .tool(Cmd.tool(.text)), .command(Cmd.stamps), .command(Cmd.adjust), .command(Cmd.resize)]),
+            // Selection, object, crop, adjustments | pencil, arrows and shapes, text, loupe, blur | the tool's settings.
+            .group([.tool(Cmd.tool(.select)), .view(selectionButton), .tool(Cmd.tool(.object)), .command(Cmd.cropToSelection), .command(Cmd.adjust)]),
+            .group([.tool(Cmd.tool(.sketch)), .tool(Cmd.tool(.draw)), .view(shapesButton), .tool(Cmd.tool(.text)), .tool(Cmd.tool(.loupe)),
+                    .tool(Cmd.tool(.pixelate)), .command(Cmd.stamps), .command(Cmd.resize)]),
             .group([.view(styleButton), .view(borderButton), .view(fillButton), .view(textButton), .command(Cmd.imageDescription)]),
         ])
         rebuildMenus()
@@ -63,12 +65,14 @@ final class MarkupBar: NSObject, NSMenuDelegate {
         }
         if !strip.isShown { strip.isShown = true }
         selectionChanged()
+        owner.updateStraightenRuler()
     }
 
     func show(_ on: Bool) {
         strip.isShown = on
         owner?.canvas.markup.markupActive = on
         if on { setTool(owner?.canvas.markup.tool ?? .select) }
+        owner?.updateStraightenRuler()
     }
 
     // MARK: Menus

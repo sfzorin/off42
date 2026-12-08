@@ -82,10 +82,14 @@ extension DocWindowController {
         check(doc.sourceLanguage?.id == "swift" && pane.language.id == "swift", "language is detected from the file name")
         check(view.string == swift.replacingOccurrences(of: "\r\n", with: "\n"), "code view shows the file text (CRLF read as lines)")
         check(window.firstResponder === view && pane.scroll.frame.height > 200 && !pane.scroll.isHiddenOrHasHiddenAncestor, "code view is shown and focused")
-        let switcher = editor.statusBar.markup
-        check(!switcher.isHidden && switcher.selectedSegment == 1 && switcher.label(forSegment: 1) == L("Code") && switcher.label(forSegment: 0) == L("Pages"),
-              "status bar shows the Pages | Code switch on Code")
-        check(validated(editor, #selector(DocWindowController.toggleMarkupSourceAction(_:))) == (true, .on), "View › Code View is checked")
+        let switcher = editor.statusBar.views
+        check(switcher.isHidden && switcher.available == [.text] && editor.availableViews == [.text] && switcher.current == .text,
+              "a source file has only the Text view: no view buttons")
+        check(validated(editor, #selector(DocWindowController.showTextViewAction(_:))) == (true, .on)
+              && !validated(editor, #selector(DocWindowController.showPagesViewAction(_:))).0
+              && !validated(editor, #selector(DocWindowController.showContinuousViewAction(_:))).0
+              && !validated(editor, #selector(DocWindowController.toggleMarkupSourceAction(_:))).0,
+              "View › Text is checked; Pages, Continuous and the ⌥⌘U toggle are unavailable")
         check(!validated(editor, #selector(DocWindowController.toggleBold(_:))).0 && !validated(editor, #selector(DocWindowController.insertTableAction(_:))).0,
               "formatting and insert commands are off in the code view")
         check(validated(editor, #selector(DocWindowController.goToLineAction(_:))).0 && validated(editor, #selector(DocWindowController.toggleLineCommentAction(_:))).0,
@@ -154,26 +158,30 @@ extension DocWindowController {
         pane.goToLine(5)
         check(pane.caretPosition == (5, 1), "Go to Line moves to the start of that line")
 
-        // Edit, switch to Pages (one document undo step), save restores CRLF.
+        // Edit; Pages is refused for a source file (the text stays shown); save restores CRLF.
         view.setSelectedRange((view.string as NSString).range(of: "say hello"))
         view.insertText("greet the user", replacementRange: view.selectedRange())
         let edited = swift.replacingOccurrences(of: "say hello", with: "greet the user")
         check(saved(doc) == Data([0xEF, 0xBB, 0xBF]) + Data(edited.utf8), "saving applies pending text edits with CRLF and BOM")
-        switcher.selectedSegment = 0
-        _ = switcher.sendAction(switcher.action, to: switcher.target)
+        editor.showPagesViewAction(nil)
+        editor.toggleMarkupSourceAction(nil)
         settle(window)
-        check(editor.markupSource == nil && doc.storage.string.contains("greet the user"), "Pages segment shows the edited text on pages")
+        check(editor.markupSource === pane && view.string.contains("greet the user"), "Pages and the toggle keep a source file in its text")
+        // Printing still lays the text out on pages: the pending edit reaches the document as one undo step.
+        doc.commitPendingEdits()
+        check(doc.storage.string.contains("greet the user"), "the text edit reaches the printed pages")
         let pageFont = doc.storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
         check(pageFont?.isFixedPitch == true, "source pages use a monospaced font")
         if let docUndo = doc.undoManager {
             docUndo.undo()
-            check(doc.storage.string.contains("say hello") && saved(doc) == swiftBytes, "Undo in Pages restores the file")
+            check(doc.storage.string.contains("say hello") && saved(doc) == swiftBytes, "Undo of the applied edit restores the file")
             docUndo.redo()
             check(doc.storage.string.contains("greet the user"), "Redo reapplies the text edit")
         }
-        editor.setMarkupSource(shown: true)
+        editor.closeMarkupSource(apply: true)
+        editor.applyFormatViews()
         settle(window)
-        check(editor.markupSource?.textView.string == edited.replacingOccurrences(of: "\r\n", with: "\n"), "Code segment shows the pages' text again")
+        check(editor.markupSource?.textView.string == edited.replacingOccurrences(of: "\r\n", with: "\n"), "the Text view shows the document's text again")
 
         // Revert: reread from disk, still in the code view.
         try? doc.revert(toContentsOf: doc.fileURL!, ofType: doc.fileType!)
@@ -186,7 +194,7 @@ extension DocWindowController {
         defer { tdoc.updateChangeCount(.changeCleared); teditor.close(); tdoc.close() }
         settle(twindow)
         let tpane = teditor.markupSource
-        check(tpane?.language == .plain && teditor.statusBar.markup.label(forSegment: 1) == L("Text"), "a .txt file opens in the Text view")
+        check(tpane?.language == .plain && teditor.statusBar.views.isHidden && teditor.currentView == .text, "a .txt file opens in the Text view, without view buttons")
         check(tpane.map { color($0.textView, of: "milk") == NSColor.labelColor } == true, "plain text is not highlighted")
         if let tv = tpane?.textView {
             caret(tv, after: "bread")
@@ -198,8 +206,8 @@ extension DocWindowController {
         }
         tdoc.fileType = "org.openxmlformats.wordprocessingml.document"
         settle(twindow)
-        check(teditor.markupSource == nil && tdoc.sourceLanguage == nil && teditor.statusBar.markup.isHidden
-              && tdoc.storage.string.contains("eggs"), "saving as Word turns the text file into an ordinary document")
+        check(teditor.markupSource == nil && tdoc.sourceLanguage == nil && teditor.statusBar.views.available == [.pages, .continuous]
+              && !teditor.statusBar.views.isHidden && tdoc.storage.string.contains("eggs"), "saving as Word turns the text file into an ordinary document")
 
         // JSON, YAML and a shell script by #!: language and keys/comments.
         let json = "{\n  \"name\": \"off42\",\n  \"count\": 3\n}\n"
@@ -221,6 +229,51 @@ extension DocWindowController {
             check(seditor.markupSource?.language.id == "shell", "a #! line picks the language of a file without extension")
             sdoc.updateChangeCount(.changeCleared); seditor.close(); sdoc.close()
         }
+
+        // Regressions from the 2026-12-08 review.
+        // ⇧Tab and Toggle Comment on the empty last line of a file added a line break each time.
+        if let (edoc, eeditor, ewindow) = open("eof.py", Data("x = 1\n".utf8), type: "public.python-script"),
+           let ev = eeditor.markupSource?.textView {
+            settle(ewindow)
+            ev.setSelectedRange(NSRange(location: (ev.string as NSString).length, length: 0))
+            keyPress { ev.insertBacktab(nil) }
+            eeditor.toggleLineCommentAction(nil)
+            check(ev.string == "x = 1\n" && ev.undoManager?.canUndo != true, "⇧Tab and ⌘/ on the empty last line change nothing", ev.string)
+            edoc.updateChangeCount(.changeCleared); eeditor.close(); edoc.close()
+        } else { check(false, "eof.py opens in the code view") }
+        // Wrap Lines off was not applied to a newly opened file (didSet does not run in the initializer).
+        UserDefaults.standard.set(false, forKey: "doc.text.wrap")
+        if let (wdoc, weditor, wwindow) = open("wide.txt", Data(String(repeating: "word ", count: 400).utf8), type: "public.plain-text"),
+           let wpane = weditor.markupSource {
+            settle(wwindow)
+            check(!wpane.wrapsLines && wpane.textView.isHorizontallyResizable && wpane.textView.textContainer?.widthTracksTextView == false,
+                  "a file opened with Wrap Lines off scrolls sideways")
+            // Line numbers stay inside the ruler when the text is zoomed.
+            let before = wpane.lineNumbers.ruleThickness
+            wpane.setFontSize(30)
+            settle(wwindow)
+            _ = wpane.lineNumbers.lineStarts
+            let digit = ("0" as NSString).size(withAttributes: [.font: wpane.lineNumbers.numberFont]).width
+            check(wpane.lineNumbers.ruleThickness > before && wpane.lineNumbers.ruleThickness >= 3 * digit + 18,
+                  "the line-number ruler widens with the text size", "\(before) → \(wpane.lineNumbers.ruleThickness)")
+            wdoc.updateChangeCount(.changeCleared); weditor.close(); wdoc.close()
+        } else { check(false, "wide.txt opens in the text view") }
+        UserDefaults.standard.removeObject(forKey: "doc.text.wrap")
+        // Toggle Comment in a CRLF Markdown source kept the CR inside the comment.
+        let crlf = MarkupSourcePane(kind: .markdown)
+        crlf.load("# T\r\n\r\ntext\r\nmore\r\n")
+        crlf.textView.setSelectedRange((crlf.textView.string as NSString).range(of: "text"))
+        crlf.textView.toggleComment()
+        check(crlf.textView.string == "# T\r\n\r\n<!-- text -->\r\nmore\r\n", "Toggle Comment keeps CRLF line breaks", crlf.textView.string)
+        crlf.textView.toggleComment()
+        check(crlf.textView.string == "# T\r\n\r\ntext\r\nmore\r\n", "Toggle Comment again restores the CRLF line", crlf.textView.string)
+        // A doc comment's " * " lines made a 4-space file use 2 spaces.
+        let javadoc = "/**\n * Docs.\n */\nclass A {\n    void f() {\n        g();\n    }\n}\n"
+        check(CodeTextView.indentUnit(for: javadoc, language: SourceLanguage.detect(fileName: "A.java", text: javadoc)) == "    ",
+              "doc-comment lines do not change the indentation unit")
+        // Insert Link: an e-mail address becomes a mailto: link.
+        check(Self.linkAddress("name@example.com") == "mailto:name@example.com" && Self.linkAddress("www.off42.cc") == "https://www.off42.cc"
+              && Self.linkAddress("docs/a@2x.png") == "docs/a@2x.png", "typed link addresses are completed")
 
         print("DOC code UI regressions: \(checked - failed)/\(checked) passed")
         return failed == 0

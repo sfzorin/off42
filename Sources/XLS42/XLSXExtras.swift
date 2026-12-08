@@ -95,9 +95,17 @@ extension XLSX {
         // Comments
         for (_, (type, target)) in rels where type.hasSuffix("/comments") {
             guard let data = zip[target], let c = (try? XMLDocument(data: data))?.rootElement() else { continue }
+            let authors = (c.child("authors")?.children("author") ?? []).map { $0.stringValue ?? "" }
             for comment in c.child("commentList")?.children("comment") ?? [] {
                 guard let ref = comment.attr("ref").flatMap(CellRef.init) else { continue }
-                sheet.comments[ref] = comment.child("text")?.allText.trimmingCharacters(in: .whitespacesAndNewlines)
+                var text = comment.child("text")?.allText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if let id = comment.attr("authorId").flatMap(Int.init), authors.indices.contains(id), !authors[id].isEmpty, authors[id] != "XLS42" {
+                    let author = authors[id]
+                    sheet.commentAuthors[ref] = author
+                    // Excel starts a note with its author's name on a bold line: the card shows the name itself.
+                    if text.hasPrefix(author + ":") { text = String(text.dropFirst(author.count + 1)).trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+                sheet.comments[ref] = text
             }
         }
         // Hyperlinks: external targets in the relationships, places in the workbook as location.
@@ -373,7 +381,11 @@ extension XLSX {
         if !sheet.comments.isEmpty {
             counters.comments += 1
             let n = counters.comments
-            var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<comments xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><authors><author>XLS42</author></authors><commentList>"
+            // Authors of the notes (the first one, XLS42, for notes without one).
+            var authorList = ["XLS42"]
+            for name in Set(sheet.commentAuthors.values).sorted() where !authorList.contains(name) { authorList.append(name) }
+            var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<comments xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><authors>"
+                + authorList.map { "<author>\(xmlEscape($0))</author>" }.joined() + "</authors><commentList>"
             var vml = """
             <xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">\
             <o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="\(n)"/></o:shapelayout>\
@@ -381,7 +393,8 @@ extension XLSX {
             <v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>
             """
             for (k, (ref, text)) in sheet.comments.sorted(by: { $0.key < $1.key }).enumerated() {
-                xml += "<comment ref=\"\(ref.a1)\" authorId=\"0\"><text><r><t xml:space=\"preserve\">\(xmlEscape(text))</t></r></text></comment>"
+                let authorId = sheet.commentAuthors[ref].flatMap { authorList.firstIndex(of: $0) } ?? 0
+                xml += "<comment ref=\"\(ref.a1)\" authorId=\"\(authorId)\"><text><r><t xml:space=\"preserve\">\(xmlEscape(text))</t></r></text></comment>"
                 vml += """
                 <v:shape id="_x0000_s\(n * 1024 + k + 1)" type="#_x0000_t202" style="position:absolute;margin-left:80pt;margin-top:2pt;width:120pt;height:60pt;z-index:\(k + 1);visibility:hidden" \
                 fillcolor="#ffffe1" o:insetmode="auto"><v:fill color2="#ffffe1"/><v:shadow on="t" color="black" obscured="t"/><v:path o:connecttype="none"/>\

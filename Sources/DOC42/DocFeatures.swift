@@ -79,57 +79,6 @@ extension DocWindowController {
         return points.isFinite ? points : nil
     }
 
-    @objc func documentSetupAction(_ sender: Any?) {
-        let s = currentSetup
-        let paper = NSPopUpButton(frame: .zero, pullsDown: false)
-        paper.addItems(withTitles: Self.papers.map(\.0))
-        let portraitSize = NSSize(width: min(s.size.width, s.size.height), height: max(s.size.width, s.size.height))
-        let standard = Self.papers.firstIndex { abs($0.1.width - portraitSize.width) < 2 && abs($0.1.height - portraitSize.height) < 2 }
-        if let standard { paper.selectItem(at: standard) }
-        else { paper.addItem(withTitle: L("Custom")); paper.selectItem(at: Self.papers.count) }
-        let orientation = NSPopUpButton(frame: .zero, pullsDown: false)
-        orientation.addItems(withTitles: [L("Portrait"), L("Landscape")])
-        orientation.selectItem(at: s.size.width > s.size.height ? 1 : 0)
-        func cm(_ v: CGFloat) -> NSTextField { NSTextField(string: Self.pageMeasurementText(v)) }
-        let top = cm(s.margins.top), bottom = cm(s.margins.bottom), left = cm(s.margins.left), right = cm(s.margins.right)
-        let columns = NSPopUpButton(frame: .zero, pullsDown: false)
-        columns.addItems(withTitles: (1...max(3, min(64, s.columns))).map(String.init))
-        columns.selectItem(at: max(0, min(columns.numberOfItems - 1, s.columns - 1)))
-        let spacing = cm(s.columnSpacing)
-        let scope = NSPopUpButton(frame: .zero, pullsDown: false)
-        scope.addItems(withTitles: [L("This section"), L("Whole document")])
-        var rows: [(String, NSView)] = [(L("Paper:"), paper), (L("Orientation:"), orientation), (L("Top:"), top), (L("Bottom:"), bottom),
-                                        (L("Left:"), left), (L("Right:"), right), (L("Columns:"), columns), (L("Column spacing:"), spacing)]
-        if !paged.sections.isEmpty { rows.append((L("Apply to:"), scope)) }
-        let alert = NSAlert.form(L("Document Setup"), info: L("Margins in centimetres."), ok: L("Apply"), rows: rows)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        func pt(_ f: NSTextField, _ original: CGFloat) -> CGFloat? {
-            Self.pageMeasurement(f.stringValue, original: original)
-        }
-        guard let mt = pt(top, s.margins.top), let mb = pt(bottom, s.margins.bottom), let ml = pt(left, s.margins.left),
-              let mr = pt(right, s.margins.right), let gap = pt(spacing, s.columnSpacing) else {
-            showInvalidPageSetup(); return
-        }
-        var size = paper.indexOfSelectedItem < Self.papers.count ? Self.papers[max(0, paper.indexOfSelectedItem)].1 : portraitSize
-        if orientation.indexOfSelectedItem == 1 { size = NSSize(width: size.height, height: size.width) }
-        let margins = NSEdgeInsets(top: mt, left: ml, bottom: mb, right: mr)
-        let n = max(1, columns.indexOfSelectedItem + 1)
-        let applied = changeSetup(L("Document Setup"), wholeDocument: !paged.sections.isEmpty && scope.indexOfSelectedItem == 1) {
-            $0.size = size
-            $0.margins = margins
-            $0.columns = n
-            $0.columnSpacing = gap
-        }
-        if !applied { showInvalidPageSetup() }
-    }
-
-    private func showInvalidPageSetup() {
-        let alert = NSAlert()
-        alert.messageText = L("Invalid page setup")
-        alert.informativeText = L("Use non-negative finite measurements and leave at least 36 points of height and width for each text column.")
-        alert.runModal()
-    }
-
     // MARK: - Margins & orientation
 
     /// Presets as in Word and Writer, plus the Russian GOST layout (top, left, bottom, right in cm).

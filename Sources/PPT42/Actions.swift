@@ -266,7 +266,6 @@ extension DeckWindowController {
     }
 
     @objc func showStampsAction(_ sender: Any?) {
-        let popover = NSPopover()
         let vc = StampLibraryViewController { [weak self] cg in
             let rep = NSBitmapImageRep(cgImage: cg)
             // Its physical size (written into the PNG), whatever resolution it was drawn at.
@@ -275,10 +274,8 @@ extension DeckWindowController {
             rep.size = NSSize(width: width, height: width / aspect)
             if let png = rep.representation(using: .png, properties: [:]) { self?.insertImages([png], at: nil) }
         }
-        vc.popover = popover
-        popover.contentViewController = vc
-        popover.behavior = .transient
-        popover.show(relativeTo: canvas.slideRect.insetBy(dx: canvas.slideRect.width / 2 - 10, dy: 0), of: canvas, preferredEdge: .minY)
+        vc.popover = NSPopover.present(vc, from: sender, toolbarItems: [toolbarController.item(id: "insert")],
+                                       fallback: (canvas.slideRect.insetBy(dx: canvas.slideRect.width / 2 - 10, dy: 0), canvas))
     }
 
     @objc func insertSlideNumberAction(_ sender: Any?) { insertField(TextRun(text: "\(Renderer.number(of: current, deck: deck))", props: RunProps(), field: "slidenum")) }
@@ -490,7 +487,8 @@ extension DeckWindowController {
 
     @objc func duplicateAction(_ sender: Any?) {
         commitEditing()
-        if mode == .sorter || window?.firstResponder === thumbnails.table { duplicateSlideAction(sender); return }
+        // ⌘D duplicates the slide from the slide list, the sorter, or when nothing on the slide is selected.
+        if mode == .sorter || window?.firstResponder === thumbnails.table || (mode == .normal && selection.isEmpty) { duplicateSlideAction(sender); return }
         let objs = selectedObjects.map { o -> SlideObject in var c = o; c.offset(by: CGSize(width: 18, height: 18)); return c }
         insert(objs, name: L("Duplicate"))
     }
@@ -969,15 +967,37 @@ extension DeckWindowController {
     @objc func toggleFormatBarAction(_ sender: Any?) { formatBar.strip.isShown.toggle() }
     @objc func toggleGuidesAction(_ sender: Any?) { snapToGuides.toggle() }
 
-    @objc func zoomInAction(_ sender: Any?) { canvas.zoom = min(8, (canvas.zoom ?? canvas.fitScale) * 1.25) }
-    @objc func zoomOutAction(_ sender: Any?) { canvas.zoom = max(0.1, (canvas.zoom ?? canvas.fitScale) / 1.25) }
-    @objc func zoomFitAction(_ sender: Any?) { canvas.zoom = nil }
-    @objc func actualSizeAction(_ sender: Any?) { canvas.zoom = 1 }
+    /// ⌘+ / ⌘− / ⌘0 zoom the slide, or the thumbnails in the sorter.
+    @objc func zoomInAction(_ sender: Any?) {
+        if mode == .sorter { setSorterWidth(sorter.cellWidth * 1.25); return }
+        canvas.zoom = min(8, (canvas.zoom ?? canvas.fitScale) * 1.25)
+    }
+    @objc func zoomOutAction(_ sender: Any?) {
+        if mode == .sorter { setSorterWidth(sorter.cellWidth / 1.25); return }
+        canvas.zoom = max(0.1, (canvas.zoom ?? canvas.fitScale) / 1.25)
+    }
+    @objc func zoomFitAction(_ sender: Any?) {
+        if mode == .sorter { setSorterWidth(260); return }
+        canvas.zoom = nil
+    }
+    @objc func actualSizeAction(_ sender: Any?) {
+        if mode == .sorter { setSorterWidth(260); return }
+        canvas.zoom = 1
+    }
+
+    private func setSorterWidth(_ w: CGFloat) {
+        sorter.cellWidth = min(640, max(120, w))
+        sorter.deckChanged()
+    }
 
     // MARK: - Slide show
 
     @objc func playAction(_ sender: Any?) { startShow(from: 0, presenter: false) }
-    @objc func playCurrentAction(_ sender: Any?) { startShow(from: current, presenter: false) }
+    /// The toolbar's Play: from the current slide; with ⌥ held, from the start.
+    @objc func playCurrentAction(_ sender: Any?) {
+        startShow(from: NSEvent.modifierFlags.contains(.option) ? 0 : current, presenter: false)
+    }
+    @objc func playPresenterAction(_ sender: Any?) { startShow(from: current, presenter: true) }
     @objc func rehearseAction(_ sender: Any?) { startShow(from: current, presenter: true, rehearse: true) }
 
     @objc func playInWindowAction(_ sender: Any?) { startShow(from: current, presenter: false, windowed: true) }
@@ -989,26 +1009,19 @@ extension DeckWindowController {
         show.start()
     }
 
-    @objc func showSettingsAction(_ sender: Any?) {
-        let presenter = NSButton(checkboxWithTitle: L("Presenter view on the second display"), target: nil, action: nil)
-        presenter.state = ShowSettings.presenterView ? .on : .off
-        let loop = NSButton(checkboxWithTitle: L("Loop until Esc"), target: nil, action: nil)
-        loop.state = ShowSettings.loop ? .on : .off
-        let hidden = NSButton(checkboxWithTitle: L("Show hidden slides"), target: nil, action: nil)
-        hidden.state = ShowSettings.showHidden ? .on : .off
-        let alert = NSAlert.form(L("Slide Show Settings"), ok: L("OK"), rows: [("", presenter), ("", loop), ("", hidden)])
-        guard let window else { return }
-        alert.beginSheetModal(for: window) { r in
-            guard r == .alertFirstButtonReturn else { return }
-            ShowSettings.presenterView = presenter.state == .on
-            ShowSettings.loop = loop.state == .on
-            ShowSettings.showHidden = hidden.state == .on
-        }
-    }
+    /// Slide Show › Settings: the options live in the inspector's Document tab (approved 2026-12-08: no window).
+    @objc func showSettingsAction(_ sender: Any?) { showInspector(true, tab: InspectorController.documentTab) }
 
     // MARK: - Find
 
     @objc func findAction(_ sender: Any?) { finder.show() }
+    /// Toolbar search: each Return (or a changed query) goes to the next match on the slides or in the notes.
+    @objc func searchChanged(_ sender: NSSearchField) {
+        let q = sender.stringValue
+        guard !q.isEmpty else { return }
+        finder.findFieldValue = q
+        finder.find(forward: !NSEvent.modifierFlags.contains(.shift))
+    }
     @objc func findNextAction(_ sender: Any?) { finder.find(forward: true) }
     @objc func findPreviousAction(_ sender: Any?) { finder.find(forward: false) }
 

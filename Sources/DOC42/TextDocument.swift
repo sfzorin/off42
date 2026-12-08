@@ -47,7 +47,7 @@ final class TextDocument: NSDocument {
         let controller = DocWindowController(storage: storage)
         addWindowController(controller)
         if let root = controller.window?.contentView { signatureState.install(in: root) }
-        if sourceLanguage != nil { controller.setMarkupSource(shown: true) }   // text and source files open as text
+        controller.applyFormatViews(initial: true)   // text and source files open as text, Markdown/HTML continuous
     }
 
     // MARK: Digital signatures (Office/OpenDocument XMLDSig, Shared)
@@ -61,13 +61,56 @@ final class TextDocument: NSDocument {
 
     override func save(_ sender: Any?) {
         guard signatureState.confirmSave() else { return }
+        // A new document is saved through the same panel as Save As: every format, with its loss warning.
+        if fileURL == nil, let editor, editor.window != nil { editor.runSaveAsPanel(); return }
         super.save(sender)
+    }
+
+    /// File › Save As…: format choice, loss warning and PDF options in the panel (SaveAs.swift).
+    override func saveAs(_ sender: Any?) {
+        guard let editor, editor.window != nil else { super.saveAs(sender); return }
+        editor.runSaveAsPanel()
+    }
+
+    /// AppKit's own save panel still appears when a new document is saved from the close dialog. It gets the
+    /// same format popup and loss warning as Save As (without PDF/EPUB, which would leave the document unsaved).
+    private var closeSaveAccessory: SaveAsAccessory?
+    override var shouldRunSavePanelWithAccessoryView: Bool { editor == nil }
+
+    override func prepareSavePanel(_ savePanel: NSSavePanel) -> Bool {
+        guard super.prepareSavePanel(savePanel) else { return false }
+        guard editor != nil else { return true }
+        commitPendingEdits()
+        let accessory = SaveAsAccessory(document: self, options: PDFOptions(), copies: false)
+        savePanel.isExtensionHidden = false
+        savePanel.allowsOtherFileTypes = false
+        savePanel.delegate = accessory
+        accessory.panel = savePanel
+        accessory.formatChanged()
+        closeSaveAccessory = accessory
+        return true
+    }
+
+    override var fileTypeFromLastRunSavePanel: String? {
+        closeSaveAccessory?.format.typeName ?? super.fileTypeFromLastRunSavePanel
     }
 
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
-            if error == nil, saveOperation == .saveOperation || saveOperation == .saveAsOperation { self?.signatureState.didSave() }
+            if let accessory = self?.closeSaveAccessory, saveOperation == .saveAsOperation {
+                // Saved from the close dialog: a text-backed target is reread so the views follow the new file.
+                self?.closeSaveAccessory = nil
+                if error == nil, let self, self.savingConverts(to: accessory.format) {
+                    try? self.revert(toContentsOf: url, ofType: typeName)
+                }
+                if error == nil { self?.editor?.applyFormatViews() }
+            }
+            if error == nil, saveOperation == .saveOperation || saveOperation == .saveAsOperation {
+                self?.signatureState.didSave()
+                // An imported EPUB saved as a document is an ordinary document from now on.
+                if let self, self.epubImport { self.epubImport = false; self.editor?.applyFormatViews() }
+            }
             completionHandler(error)
         }
     }
@@ -112,7 +155,9 @@ final class TextDocument: NSDocument {
     var readingFrom: URL?
     /// An opened Markdown or HTML file, edited as its own text through the shared core (MarkupCore.swift).
     var markup: MarkupSession?
-    /// An opened plain-text or source file (CodeEditor.swift): shown as text first, pages on request.
+    /// Text of an EPUB opened as an untitled document (DocDocumentController): shown as one continuous column.
+    var epubImport = false
+    /// An opened plain-text or source file (CodeEditor.swift): shown as text only.
     var sourceLanguage: SourceLanguage?
     /// Line ending of the opened file when it uses CRLF throughout: the text holds LF, saving restores CRLF.
     var lineEnding = "\n"
@@ -138,7 +183,7 @@ final class TextDocument: NSDocument {
         if type == .openDocument || type == .officeOpenXML {
             packageSource = try OfficePackageSource(original: data, format: type.rawValue, projection: renderData(type))
         }
-        if sourceLanguage != nil, let editor, editor.window != nil { editor.setMarkupSource(shown: true) }   // Revert
+        if let editor, editor.window != nil { editor.applyFormatViews() }   // Revert or a Save As conversion
     }
 
     private func readContents(_ data: Data, ofType typeName: String) throws {
@@ -146,6 +191,7 @@ final class TextDocument: NSDocument {
             let text = try EPUBFormat.read(data)
             applyImportedSettings(DocxStyles.Extras())
             storage.setAttributedString(text)
+            epubImport = true
             return
         }
         if Self.isMarkdown(typeName) {
@@ -226,6 +272,7 @@ final class TextDocument: NSDocument {
         utf8BOM = false
         markup = nil
         sourceLanguage = nil
+        epubImport = false
         lineEnding = "\n"
         editor?.rebuildStylePopup()
     }

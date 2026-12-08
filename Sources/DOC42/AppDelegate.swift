@@ -3,11 +3,14 @@ import Shared
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var welcome = WelcomeWindowController(
-        app: .doc, tagline: L("Documents: Word, RTF, OpenDocument"),
+        app: .doc, caption: Theme42.App.doc.caption,
         actions: [
-            .init(L("New Document"), symbol: "doc.badge.plus", action: #selector(NSDocumentController.newDocument(_:))),
-            .init(L("Open Document…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
-        ])
+            .init(L("New Document"), action: #selector(NSDocumentController.newDocument(_:))),
+            .init(L("Open…"), action: #selector(NSDocumentController.openDocument(_:))),
+        ],
+        templates: .cards(title: L("Document Templates"), categories: DocTemplates.categories, DocTemplates.cards))
+
+    @objc func newFromTemplateAction(_ sender: Any?) { welcome.showTemplates() }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Autosave every 30 s to a backup location (not over the file): documents survive a crash.

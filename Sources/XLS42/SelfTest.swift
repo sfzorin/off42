@@ -75,6 +75,7 @@ enum SelfTest {
         failed += deepSheetReferences()
         failed += technicalFiles()
         failed += DocumentSignatureSelfTest.run()
+        failed += SheetTemplates.selfTest()
         print(failed == 0 ? "ALL PASSED" : "\(failed) FAILED")
         return failed == 0 ? 0 : 1
     }

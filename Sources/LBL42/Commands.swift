@@ -7,14 +7,15 @@ enum Cmd {
     typealias A = AppDelegate
 
     // File
-    static let gallery = Command(L("New from Template…"), #selector(A.showGalleryAction(_:)), symbol: "square.grid.2x2", shortcut: Shortcut("n", [.command, .shift]))
+    static let gallery = Command(L("New from Template…"), #selector(A.showGalleryAction(_:)), symbol: "square.grid.2x2")
     static let importData = Command(L("Import Data…"), #selector(W.importDataAction(_:)), symbol: "tablecells", shortcut: Shortcut("i", [.command, .shift]),
                                     toolTip: L("Labels from a spreadsheet or CSV file, one per row"), label: L("Import"))
     static let exportPDF = Command(L("Save as PDF…"), #selector(W.exportPDFAction(_:)), symbol: "doc.richtext", shortcut: Shortcut("e", [.command, .shift]),
                                    toolTip: L("Save the sheets (or the roll) as a PDF to print later at 100 %"), label: L("PDF"))
     static let exportPNG = Command(L("Save Label as Picture…"), #selector(W.exportLabelPNGAction(_:)), symbol: "photo")
     static let exportPrinterFile = Command(L("Save Printer File…"), #selector(W.exportPrinterFileAction(_:)), symbol: "printer.dotmatrix")
-    static let print = Command(L("Print…"), #selector(NSDocument.printDocument(_:)), symbol: "printer", toolTip: L("Print the sheets or the roll"), label: L("Print"))
+    static let print = Command(L("Print…"), #selector(NSDocument.printDocument(_:)), symbol: "printer", shortcut: Shortcut("p"),
+                               toolTip: L("Print the sheets or the roll"), label: L("Print"))
     static let testSheet = Command(L("Test Print and Adjustment…"), #selector(W.testSheetAction(_:)), symbol: "viewfinder",
                                    toolTip: L("Print the outlines on plain paper and adjust the position"), label: L("Test Sheet"))
     static let calibrate = testSheet
@@ -57,15 +58,18 @@ enum Cmd {
 
     // Sheet
     static let chooseSheet = Command(L("Choose Sheet…"), #selector(W.chooseSheetAction(_:)), symbol: "square.grid.3x3", shortcut: Shortcut("k"))
-    static let used = Command(L("Mark Used Stickers"), #selector(W.toggleUsedAction(_:)), symbol: "hand.tap", shortcut: Shortcut("u", [.command, .option]))
-    static let clearUsed = Command(L("Clear Used Stickers"), #selector(W.clearUsedAction(_:)))
+    static let used = Command(L("Mark Missing Labels"), #selector(W.toggleUsedAction(_:)), symbol: "hand.tap", shortcut: Shortcut("u", [.command, .option]))
+    static let clearUsed = Command(L("New Sheet — All Labels in Place"), #selector(W.clearUsedAction(_:)))
     static let previousSheet = Command(L("Previous Sheet"), #selector(W.previousPageAction(_:)), symbol: "chevron.left", shortcut: Shortcut(Shortcut.leftArrow, [.command, .option]))
     static let nextSheet = Command(L("Next Sheet"), #selector(W.nextPageAction(_:)), symbol: "chevron.right", shortcut: Shortcut(Shortcut.rightArrow, [.command, .option]))
     static let problems = Command(L("Show Problems"), #selector(W.showProblemsAction(_:)), symbol: "exclamationmark.triangle")
 
+    static let statusBar = Command(L("Hide Status Bar"), #selector(W.toggleStatusBarAction(_:)))
+
     static func menuBar() -> MenuBarSpec {
         var spec = MenuBarSpec(appName: "LBL42")
-        spec.fileExtras = [.command(gallery), .separator, .command(importData), .separator,
+        spec.newFromTemplate = true
+        spec.fileExtras = [.command(importData), .separator,
                            .command(exportPDF), .command(exportPNG), .command(exportPrinterFile), .separator, .command(testSheet)]
         spec.editExtras = [.command(paste), .command(duplicate), .command(delete)]
         spec.insert = [.command(text), .command(code), .command(picture), .command(mark), .command(icon), .separator,
@@ -77,7 +81,7 @@ enum Cmd {
             (L("Sheet"), [.command(showLabel), .command(showSheet), .separator, .command(chooseSheet), .separator, .command(used), .command(clearUsed), .separator,
                           .command(previousSheet), .command(nextSheet), .separator, .command(problems)]),
         ]
-        spec.help = [.command(gallery)]
+        spec.view = [.command(statusBar)]
         return spec
     }
 }

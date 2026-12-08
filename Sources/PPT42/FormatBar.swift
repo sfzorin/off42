@@ -2,10 +2,29 @@ import AppKit
 import Shared
 import UniformTypeIdentifiers
 
-/// Format strip under the toolbar: font, size, style, colour, paragraph, fill/line, arrange.
+/// Contextual format strip under the toolbar (approved 2026-12-08). Text (a text box being edited or selected):
+/// style, font, size, emphasis, colour, alignment, lists. Shapes, pictures and charts: fill, line, shadow, order,
+/// align and distribute. Everything else lives in the inspector; nothing here repeats it.
 final class FormatBar: NSObject {
     weak var owner: DeckWindowController?
-    private(set) lazy var fontPopup = stripPopUp(InspectorController.fonts, width: 132, toolTip: L("Font"), target: self, action: #selector(fontChanged(_:)))
+    /// Text styles: theme heading or body font, size, weight.
+    static let styles: [(name: String, font: String, size: CGFloat, bold: Bool)] = [
+        (L("Title"), "+mj-lt", 44, false), (L("Heading"), "+mj-lt", 32, true), (L("Subtitle"), "+mn-lt", 24, false),
+        (L("Body"), "+mn-lt", 18, false), (L("Caption"), "+mn-lt", 12, false),
+    ]
+    private(set) lazy var stylePopup: NSPopUpButton = {
+        let p = stripPopUp(Self.styles.map(\.name), width: 96, toolTip: L("Text style"), target: self, action: #selector(styleChanged(_:)))
+        p.identifier = NSUserInterfaceItemIdentifier("PPT42.format.style")
+        return p
+    }()
+    private lazy var shadowButton: StripButton = {
+        let b = StripButton(symbol: "shadow", toolTip: L("Shadow"))
+        b.target = self
+        b.action = #selector(shadowChanged(_:))
+        b.identifier = NSUserInterfaceItemIdentifier("PPT42.format.shadow")
+        return b
+    }()
+    private(set) lazy var fontPopup = stripPopUp([], width: 132, toolTip: L("Font"), target: self, action: #selector(fontChanged(_:)))
     private(set) lazy var sizeStepper: SizeStepper = {
         let s = SizeStepper(toolTip: L("Font size"))
         s.steps = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 96]
@@ -39,13 +58,29 @@ final class FormatBar: NSObject {
     private lazy var alignObjectsButton = StripButton(symbol: "align.horizontal.center", toolTip: L("Align objects"), menu: commandMenu(Cmd.alignObjects + Cmd.distribute))
 
     private(set) lazy var strip = ToolStrip([
-        .group([.view(fontPopup), .view(sizeStepper)]),
+        .group([.view(stylePopup), .view(fontPopup), .view(sizeStepper)]),
         .buttons([Cmd.bold, Cmd.italic, Cmd.underline, Cmd.strike]),
         .group([.view(textColor)]),
         .group([.view(alignButton), .view(listButton), .command(Cmd.outdent), .command(Cmd.indent), .view(spacingButton)]),
-        .group([.view(fillColor), .view(lineColor)]),
+        .group([.view(fillColor), .view(lineColor), .view(shadowButton)]),
         .group([.view(arrangeButton), .view(alignObjectsButton)]),
     ])
+    static let textGroups: Set<Int> = [0, 1, 2, 3]
+    static let objectGroups: Set<Int> = [4, 5]
+
+    /// Text groups while text is edited or only text boxes are selected; object groups for shapes, pictures, charts.
+    var context: Set<Int> {
+        guard let owner else { return Self.textGroups }
+        // The sorter and outline have nothing to format.
+        if owner.mode != .normal && owner.mode != .master { return [] }
+        let sel = owner.selectedObjects
+        if owner.isEditingText { return Self.textGroups }
+        if sel.isEmpty { return Self.textGroups }
+        let textOnly = sel.allSatisfy { $0.text != nil && $0.fill == .none && $0.line.color == nil && $0.kind != .picture && $0.kind != .chart }
+        if textOnly { return Self.textGroups }
+        // A shape with text gets both.
+        return sel.contains { $0.text != nil && !($0.text?.plainText.isEmpty ?? true) } ? Self.objectGroups.union([0, 1, 2]) : Self.objectGroups
+    }
 
     init(owner: DeckWindowController) {
         self.owner = owner
@@ -55,11 +90,11 @@ final class FormatBar: NSObject {
     /// Reflects the selection's formatting.
     func sync() {
         guard let owner else { return }
+        strip.showGroups(context)
         let r = owner.currentRunProps
         let deck = owner.deck
         let family = deck.theme.font(r.font) ?? deck.theme.minorFont
-        if fontPopup.item(withTitle: family) == nil { fontPopup.addItem(withTitle: family) }
-        fontPopup.selectItem(withTitle: family)
+        FontList.select(fontPopup, family: family, prefix: "ppt")
         sizeStepper.value = r.size ?? 18
         textColor.color = (r.color ?? PColor(scheme: "tx1")).resolved(deck.theme)
         strip.setState(r.bold == true, for: #selector(DeckWindowController.boldAction(_:)))
@@ -73,13 +108,36 @@ final class FormatBar: NSObject {
         if let o = owner.selectedObjects.first {
             fillColor.color = o.fill.solidColor?.resolved(deck.theme)
             lineColor.color = o.line.color?.resolved(deck.theme)
+            shadowButton.isOn = o.shadow
         } else {
             fillColor.color = nil
             lineColor.color = nil
+            shadowButton.isOn = false
+        }
+        let size = r.size ?? 18
+        if let k = Self.styles.firstIndex(where: { $0.size == size && ($0.bold == (r.bold == true)) && (r.font == nil || r.font == $0.font) }) {
+            stylePopup.selectItem(at: k)
+        } else {
+            stylePopup.select(nil)
         }
     }
 
-    @objc private func fontChanged(_ sender: NSPopUpButton) { if let f = sender.titleOfSelectedItem { owner?.setFont(f) } }
+    @objc private func styleChanged(_ sender: NSPopUpButton) {
+        let st = Self.styles[max(0, sender.indexOfSelectedItem)]
+        owner?.applyRun(L("Text Style")) { $0.font = st.font; $0.size = st.size; $0.bold = st.bold }
+    }
+
+    @objc private func shadowChanged(_ sender: Any?) {
+        guard let owner else { return }
+        let on = !(owner.selectedObjects.first?.shadow ?? false)
+        owner.changeSelected(L("Shadow")) { $0.shadow = on }
+    }
+
+    @objc private func fontChanged(_ sender: NSPopUpButton) {
+        guard let f = FontList.selection(of: sender) else { return }
+        FontList.noteUsed(f, prefix: "ppt")
+        owner?.setFont(f)
+    }
     @objc private func sizeChanged(_ sender: Any?) { owner?.setFontSize(sizeStepper.value) }
     @objc private func textColorChanged(_ sender: Any?) { if let c = textColor.color { owner?.setTextColor(PColor(c)) } }
     @objc private func fillChanged(_ sender: Any?) { owner?.setFill(fillColor.color.map { .solid(PColor($0)) } ?? .none) }

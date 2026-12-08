@@ -12,11 +12,12 @@ final class ImageDocumentController: NSDocumentController {
         completionHandler(nil, false, nil)
     }
 
-    override func newDocument(_ sender: Any?) {}
+    /// File › New Drawing (⌘N): an empty raster canvas at once (approved 2026-12-08).
+    override func newDocument(_ sender: Any?) { PaintWindowController.newDrawing() }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(openDocument(_:)) { return true }
-        if item.action == #selector(newDocument(_:)) { return false }
+        if item.action == #selector(newDocument(_:)) { return true }
         return super.validateUserInterfaceItem(item)
     }
 }
@@ -27,12 +28,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let quitReview = WindowQuitReview()
 
     private lazy var welcome = WelcomeWindowController(
-        app: .img, tagline: L("Images: view, flip through, mark up and adjust"),
+        app: .img, caption: Theme42.App.img.caption,
         actions: [
-            .init(L("Open Image…"), symbol: "photo", action: #selector(NSDocumentController.openDocument(_:))),
-            .init(L("Open Folder…"), symbol: "folder", action: #selector(AppDelegate.openFolderAction(_:))),
-        ],
-        newContent: .none)
+            .init(L("New Drawing"), action: #selector(NSDocumentController.newDocument(_:))),
+            .init(L("New Vector Image"), action: #selector(AppDelegate.newVectorAction(_:))),
+            .init(L("Open…"), action: #selector(NSDocumentController.openDocument(_:))),
+            .init(L("Open Folder…"), action: #selector(AppDelegate.openFolderAction(_:))),
+        ])
 
     override init() {
         super.init()
@@ -47,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         default: break
         }
         NSApp.mainMenu = MenuBar.build(Cmd.menuBar(openWithDelegate: self))
+        addNewItems()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -87,8 +90,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard ProcessInfo.processInfo.environment["K42_SNAPSHOT"] == nil else { return .terminateNow }
-        return quitReview.decide(reply: sender.reply(toApplicationShouldTerminate:), next: { self.windows.first(where: \.isDirty) }) { window, done in
-            window.confirmLeaving(done)
+        // Image windows first, then drawings.
+        return quitReview.decide(reply: sender.reply(toApplicationShouldTerminate:), next: { () -> NSWindowController? in
+            self.windows.first(where: \.isDirty) ?? PaintWindowController.controllers.first(where: \.isDirty)
+                ?? VectorWindowController.controllers.first(where: \.hasUnsavedChanges)
+        }) { window, done in
+            if let w = window as? ImageWindowController { w.confirmLeaving(done) }
+            else if let p = window as? PaintWindowController { p.confirmLeaving(done) }
+            else if let v = window as? VectorWindowController { v.confirmLeaving(done) }
+            else { done(true) }
         }
     }
 
@@ -107,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.allowsMultipleSelection = !foldersOnly
         panel.canChooseDirectories = true
         panel.canChooseFiles = !foldersOnly
-        if !foldersOnly { panel.allowedContentTypes = ImageFormats.readableTypes + [.folder] }
+        if !foldersOnly { panel.allowedContentTypes = ImageFormats.readableTypes + ImageFormats.vectorSourceTypes + [.folder] }
         panel.message = foldersOnly ? L("Choose a folder with images") : L("Choose images or a folder")
         guard panel.runModal() == .OK else { return }
         open(panel.urls)
@@ -115,8 +125,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func openFolderAction(_ sender: Any?) { runOpenPanel(foldersOnly: true) }
 
+    /// File › New Vector Image (⌥⌘N): an empty artboard in the vector editor (approved 2026-12-08).
+    @objc func newVectorAction(_ sender: Any?) {
+        VectorWindowController.newVector()
+        welcome.close()
+    }
+
+    /// File › New becomes New Drawing (⌘N), followed by New Vector Image (⌥⌘N).
+    private func addNewItems() {
+        guard let file = NSApp.mainMenu?.items.first(where: { $0.submenu?.items.contains { $0.action == #selector(NSDocumentController.newDocument(_:)) } == true })?.submenu,
+              let index = file.items.firstIndex(where: { $0.action == #selector(NSDocumentController.newDocument(_:)) }) else { return }
+        file.items[index].title = L("New Drawing")
+        let vector = NSMenuItem(title: L("New Vector Image"), action: #selector(newVectorAction(_:)), keyEquivalent: "n")
+        vector.keyEquivalentModifierMask = [.command, .option]
+        vector.target = self
+        vector.identifier = NSUserInterfaceItemIdentifier("IMG42.newVector")
+        file.insertItem(vector, at: index + 1)
+    }
+
     /// One file → its whole folder; one folder → its images; several items → exactly those (folders expanded).
     func open(_ items: [URL]) {
+        // Illustrator and EPS files go straight to the vector editor (the viewer cannot show them).
+        let vectorOnly = items.filter(ImageFormats.isVectorSource)
+        vectorOnly.forEach { VectorWindowController.open(url: $0) }
+        if !vectorOnly.isEmpty { welcome.close() }
+        let items = items.filter { !ImageFormats.isVectorSource($0) }
         guard !items.isEmpty else { return }
         var set: [URL] = []
         var start: URL?

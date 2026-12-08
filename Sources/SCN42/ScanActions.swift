@@ -31,6 +31,16 @@ extension ScanWindowController {
         startScan(scanner, areas: scanAreas(s), s)
     }
 
+    /// ⇧⌘R: only the area marked on the overview. Without a mark, the overview is taken first so one can be drawn.
+    @objc func scanAreaAction(_ sender: Any?) {
+        if settings.source == .flatbed, areas.isEmpty {
+            overviewAction(sender)
+            banner.show(.info, L("Drag on the overview to mark the part to scan, then press ⇧⌘R again."))
+            return
+        }
+        scanAction(sender)
+    }
+
     private func explainCannotScan() {
         if hasPendingWork { banner.show(.info, L("Wait for the current operation to finish.")); return }
         guard let scanner else {
@@ -62,6 +72,7 @@ extension ScanWindowController {
         isScanning = true
         scannedThisRun = []
         blanksThisRun = 0
+        removedBlanks = []
         scanHadError = false
         banner.hide()
         if showingGlass && list.count <= 1 { showingGlass = false }
@@ -113,7 +124,7 @@ extension ScanWindowController {
                 guard !self.windowIsClosed, self.acquisitionGeneration == token else { return }
                 switch result {
                 case .success(let page):
-                    if removeBlank && page.report.blank { self.blanksThisRun += 1 }
+                    if removeBlank && page.report.blank { self.blanksThisRun += 1; self.removedBlanks.append(page) }
                     else { self.add(page) }
                 case .failure(let error):
                     self.scanHadError = true; self.copierCopies = nil
@@ -172,9 +183,19 @@ extension ScanWindowController {
             if blanksThisRun > 0 { text += " " + L("Blank pages removed: %d.", blanksThisRun) }
             let crops = scannedThisRun.filter { $0.report.cropMethod != nil }.count
             if crops > 0 { text += " " + L("Cropped and straightened: %d.", crops) }
-            banner.show(.success, text)
+            if removedBlanks.isEmpty {
+                banner.show(.success, text)
+            } else {
+                let blanks = removedBlanks
+                banner.show(.success, text, action: L("Restore")) { [weak self] in
+                    guard let self else { return }
+                    self.doc.insert(blanks, at: self.pages.count, name: L("Restore Blank Pages"))
+                    self.removedBlanks = []
+                }
+            }
             let token = scanGeneration
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            // A Restore offer stays longer than a plain report.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (removedBlanks.isEmpty ? 6 : 20)) { [weak self] in
                 if self?.isScanning == false && self?.scanGeneration == token { self?.banner.hide() }
             }
         }
@@ -686,7 +707,8 @@ extension ScanWindowController {
         }
     }
 
-    @IBAction func saveDocumentAs(_ sender: Any?) { exportAction(sender) }
+    /// Save As is the save sheet: format, size, name from the recognised text, splitting at blank pages. No Export.
+    @IBAction func saveDocumentAs(_ sender: Any?) { presentSaveSheet() }
 
     /// Writes the document with `options` into its folder (OCR first when wanted), notes it in the history, opens it.
     func save(_ options: SaveOptions, completion: ((URL?) -> Void)? = nil) {
@@ -703,13 +725,22 @@ extension ScanWindowController {
     private func writeFiles(_ options: SaveOptions, targets: [ScanPage], _ completion: ((URL?) -> Void)?) {
         let contents = doc.captureSavedContents(targets)
         let exportPages: [ExportPage] = targets.map(\.exportPage)
-        let base = Exporter.expand(options.nameTemplate, counter: options.counter, title: exportPages.first?.title)
+        // Split at blank pages: each run is its own document, named from its own first text line ({title}).
+        let runs: [[ExportPage]] = options.splitAtBlankPages == true
+            ? splitAtBlankPages(Array(zip(targets, exportPages)), isBlank: { $0.0.report.blank }).map { $0.map(\.1) }
+            : [exportPages]
+        let parts = (runs.isEmpty ? [exportPages] : runs).enumerated().map { i, run in
+            (run, Exporter.expand(options.nameTemplate, counter: options.counter == Int.max ? Int.max : options.counter + i, title: run.first?.title)
+                + (runs.count > 1 && !options.nameTemplate.contains("{n}") && !options.nameTemplate.contains("{title}") ? " " + String(format: "%02d", i + 1) : ""))
+        }
         busyText = L("Saving…")
         updateStatus()
         DispatchQueue.global(qos: .userInitiated).async {
             var urls: [URL] = []
             var failure: Error?
-            do { urls = try Exporter.write(exportPages, folder: options.folderURL, baseName: base, options: options) } catch { failure = error }
+            do {
+                for (run, base) in parts { urls += try Exporter.write(run, folder: options.folderURL, baseName: base, options: options) }
+            } catch { failure = error }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.busyText = nil
@@ -720,7 +751,7 @@ extension ScanWindowController {
                     return
                 }
                 var next = options
-                next.counter = options.counter == Int.max ? Int.max : options.counter + 1
+                next.counter = options.counter >= Int.max - parts.count ? Int.max : options.counter + parts.count
                 Store.saveOptions = next
                 self.didSave(urls, options, contents: contents, snapshot: exportPages)
                 completion?(urls.first)
@@ -904,14 +935,17 @@ extension ScanWindowController {
 
     @objc func togglePagesAction(_ sender: Any?) { sidebarItem.animator().isCollapsed.toggle() }
 
-    @objc func showSettingsAction(_ sender: Any?) { toggleInspector(history: false) }
-    @objc func showHistoryAction(_ sender: Any?) { toggleInspector(history: true) }
+    @objc func showSettingsAction(_ sender: Any?) { toggleInspector(.scan) }
+    @objc func showPagePanelAction(_ sender: Any?) { toggleInspector(.page) }
+    @objc func showHistoryAction(_ sender: Any?) { toggleInspector(.document) }
 
-    func toggleInspector(history: Bool) {
-        if !inspectorItem.isCollapsed && inspector.showsHistory == history {
+    func toggleInspector(history: Bool) { toggleInspector(history ? .document : .scan) }
+
+    func toggleInspector(_ tab: InspectorController.Tab) {
+        if !inspectorItem.isCollapsed && inspector.tab == tab {
             inspectorItem.animator().isCollapsed = true
         } else {
-            inspector.show(history: history)
+            inspector.show(tab)
             inspectorItem.animator().isCollapsed = false
         }
     }

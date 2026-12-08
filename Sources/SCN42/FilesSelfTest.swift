@@ -186,6 +186,14 @@ enum ScannerFileAudit {
             options.format = .png
             check(Exporter.estimate([first, second], options) > Exporter.estimate([first], options), "single-page-format estimate includes all pages")
         } catch { check(false, "file fixture failed: \(error)") }
+        // Save As › Split into documents at blank pages (approved 2026-12-08).
+        let marks = ["a", "-", "b", "c", "-", "-", "d", "-"]
+        check(splitAtBlankPages(marks, isBlank: { $0 == "-" }) == [["a"], ["b", "c"], ["d"]], "split at blank pages drops blanks and empty runs")
+        check(splitAtBlankPages(["-", "-"], isBlank: { $0 == "-" }).isEmpty && splitAtBlankPages(["a", "b"], isBlank: { $0 == "-" }) == [["a", "b"]],
+              "split at blank pages: only blanks give nothing, no blanks give one document")
+        if let old = try? JSONDecoder().decode(SaveOptions.self, from: Data(#"{"format":0,"compression":1,"quality":0.85,"ocr":true,"nameTemplate":"x","openAfter":0,"counter":1}"#.utf8)) {
+            check(old.splitAtBlankPages == nil, "save options saved before splitting still load")
+        } else { check(false, "save options saved before splitting still load") }
         print("SCN42 file/output regressions: \(count - failures)/\(count) passed")
         return failures
     }

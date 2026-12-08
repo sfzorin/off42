@@ -4,11 +4,14 @@ import Shared
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var welcome = WelcomeWindowController(
-        app: .xls, tagline: L("Spreadsheets with formulas"),
+        app: .xls, caption: Theme42.App.xls.caption,
         actions: [
-            .init(L("New Spreadsheet"), symbol: "tablecells.badge.ellipsis", action: #selector(NSDocumentController.newDocument(_:))),
-            .init(L("Open Spreadsheet…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
-        ])
+            .init(L("New Spreadsheet"), action: #selector(NSDocumentController.newDocument(_:))),
+            .init(L("Open…"), action: #selector(NSDocumentController.openDocument(_:))),
+        ],
+        templates: .cards(title: L("Spreadsheet Templates"), categories: SheetTemplates.categories, SheetTemplates.cards))
+
+    @objc func newFromTemplateAction(_ sender: Any?) { welcome.showTemplates() }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Autosave every 30 s to a backup location (not over the file): documents survive a crash.

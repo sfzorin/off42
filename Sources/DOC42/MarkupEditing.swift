@@ -212,10 +212,78 @@ extension DocWindowController {
         return true
     }
 
-    // MARK: Markup view
+    // MARK: Views: Pages, Continuous, Text
 
+    /// The views a format has (Pages, Continuous, Text order): Word/ODT/RTF documents are laid out as pages or one
+    /// continuous column, Markdown/HTML as a continuous column or their own text, an imported EPUB as a continuous
+    /// column only, and plain-text/source files as text only.
+    var availableViews: [DocView] {
+        guard let doc else { return [.pages] }
+        if doc.markup != nil { return [.continuous, .text] }
+        if doc.sourceLanguage != nil { return [.text] }
+        if doc.epubImport { return [.continuous] }
+        return [.pages, .continuous]
+    }
+
+    var currentView: DocView { markupSource != nil ? .text : paged.viewMode == .web ? .continuous : .pages }
+
+    /// The last chosen view is remembered per kind: paged documents, and Markdown/HTML.
+    var viewPreferenceKey: String? {
+        switch availableViews {
+        case [.pages, .continuous]: return "doc.view.document"
+        case [.continuous, .text]: return "doc.view.markup"
+        default: return nil
+        }
+    }
+
+    /// The remembered view of this kind, else the format's first view.
+    var defaultView: DocView {
+        let views = availableViews
+        if let key = viewPreferenceKey, let raw = UserDefaults.standard.object(forKey: key) as? Int,
+           let view = DocView(rawValue: raw), views.contains(view) { return view }
+        return views[0]
+    }
+
+    /// Switching only changes what is shown: the file is never converted or rewritten.
+    func showView(_ view: DocView, remember: Bool = false) {
+        let views = availableViews
+        guard views.contains(view) else { NSSound.beep(); syncMarkupControls(); return }
+        if remember, let key = viewPreferenceKey { UserDefaults.standard.set(view.rawValue, forKey: key) }
+        switch view {
+        case .text:
+            // Formatted Markdown/HTML is never paginated, also beneath the text view.
+            if !views.contains(.pages), paged.viewMode != .web { setViewMode(.web) }
+            setMarkupSource(shown: true)
+        case .continuous:
+            setMarkupSource(shown: false)
+            if paged.viewMode != .web { setViewMode(.web) }
+        case .pages:
+            setMarkupSource(shown: false)
+            if paged.viewMode == .web { setViewMode(extras.pagedMode) }
+        }
+        syncMarkupControls()
+    }
+
+    /// After opening, rereading or a format change: show a view the format has.
+    func applyFormatViews(initial: Bool = false) {
+        languageKey = -1
+        if initial || !availableViews.contains(currentView) {
+            showView(defaultView)
+        } else if !availableViews.contains(.pages), paged.viewMode != .web {
+            setViewMode(.web)
+        }
+        syncMarkupControls()
+        updateStatusBar()
+    }
+
+    @objc func showPagesViewAction(_ sender: Any?) { showView(.pages, remember: true) }
+    @objc func showContinuousViewAction(_ sender: Any?) { showView(.continuous, remember: true) }
+    @objc func showTextViewAction(_ sender: Any?) { showView(.text, remember: true) }
+
+    /// ⌥⌘U: the file's text and back to its formatted view.
     @objc func toggleMarkupSourceAction(_ sender: Any?) {
-        setMarkupSource(shown: markupSource == nil)
+        guard availableViews.contains(.text), availableViews.count > 1 else { NSSound.beep(); return }
+        showView(markupSource == nil ? .text : availableViews.first { $0 != .text } ?? .continuous, remember: true)
     }
 
     func setMarkupSource(shown: Bool) {
@@ -241,8 +309,11 @@ extension DocWindowController {
         extras.markupPanels = (formatStripShown, sidebar.isHidden ? nil : sidebar.page)
         formatStripShown = false
         setSidebar(nil)
+        extras.navigatorBefore = !navigatorSide.isHidden
+        setNavigator(shown: false)
         embedMarkupPane(pane.scroll)
         extras.markup = pane
+        syncRulerVisibility()
         window?.makeFirstResponder(pane.textView)
         syncMarkupControls()
         updateStatusBar()
@@ -254,9 +325,11 @@ extension DocWindowController {
         if apply { applyMarkupSource() }
         extras.markup = nil
         pane.scroll.removeFromSuperview()
+        syncRulerVisibility()
         if let before = extras.markupPanels {
             formatStripShown = before.strip
             setSidebar(before.sidebar)
+            setNavigator(shown: extras.navigatorBefore ?? false)
             extras.markupPanels = nil
         }
         window?.makeFirstResponder(textView)
@@ -300,40 +373,59 @@ extension DocWindowController {
     func markupKindDidChange() {
         if let doc, doc.markup == nil, doc.sourceLanguage != nil {
             // A text/source file saved as a formatted document becomes an ordinary document.
-            if let type = doc.fileType, TextDocument.documentType(for: type) != .plain || TextDocument.isMarkdown(type) {
+            if let type = doc.fileType, TextDocument.documentType(for: type) != .plain || TextDocument.isMarkdown(type)
+                || TextDocument.isEPUB(type) {
                 closeMarkupSource(apply: true)
                 doc.sourceLanguage = nil
                 doc.lineEnding = "\n"
             }
-            syncMarkupControls()
+            formatViewsDidChange()
             return
         }
-        guard let doc, let session = doc.markup else { syncMarkupControls(); return }
+        guard let doc, let session = doc.markup else { formatViewsDidChange(); return }
         if doc.fileType.flatMap(TextDocument.markupKind) != session.kind {
             closeMarkupSource(apply: true)
             doc.markup = nil   // the text stays; from now on it is an ordinary document
             textView.allowsUndo = true
             doc.undoManager?.removeAllActions(withTarget: self)
         }
-        syncMarkupControls()
+        formatViewsDidChange()
+    }
+
+    private func formatViewsDidChange() {
+        if isWindowLoaded, window != nil { applyFormatViews() } else { syncMarkupControls() }
     }
 
     func syncMarkupControls() {
         let available = markupSession != nil
-        statusBar.markup.isHidden = !hasTextView
-        statusBar.markup.selectedSegment = markupSource == nil ? 0 : 1
-        statusBar.layout.isEnabled = markupSource == nil
-        statusBar.showTextLabels(source: sourceLanguage)
+        let view = currentView
+        statusBar.views.show(availableViews, current: view)
+        statusBar.layout.isHidden = view != .pages
+        statusBar.layout.selectedSegment = view == .pages ? paged.viewMode.rawValue : -1
+        // Text icon: code brackets for markup and source, lines for plain text.
+        statusBar.views.button(.text).image = Theme42.symbol(sourceLanguage?.isCode == false ? "text.alignleft" : DocView.text.symbol, size: 11)
         // Undo of a Markdown/HTML document restores source text (registered here), not text view operations.
         if textView.allowsUndo == available { textView.allowsUndo = !available }
     }
 
     /// Commands for Markdown/HTML documents: what the source can express. nil: decided by the usual rules.
     func validateInMarkup(_ item: NSMenuItem) -> Bool? {
+        let views = availableViews
+        let viewActions: [Selector: DocView] = [#selector(showPagesViewAction(_:)): .pages,
+                                                #selector(showContinuousViewAction(_:)): .continuous,
+                                                #selector(showTextViewAction(_:)): .text]
+        if let action = item.action, let view = viewActions[action] {
+            item.isHidden = !views.contains(view)
+            item.state = currentView == view ? .on : .off
+            return views.contains(view)
+        }
         if item.action == #selector(toggleMarkupSourceAction(_:)) {
             item.state = markupSource == nil ? .off : .on
-            item.title = sourceLanguage == nil ? L("Markup View") : sourceLanguage?.isCode == true ? L("Code View") : L("Text View")
-            return hasTextView
+            return views.contains(.text) && views.count > 1
+        }
+        if item.action == #selector(viewModeAction(_:)) {
+            item.state = currentView == .pages && paged.viewMode.rawValue == item.tag ? .on : .off
+            return views.contains(.pages)
         }
         let textCommands: Set<Selector> = [#selector(goToLineAction(_:)), #selector(toggleLineCommentAction(_:)), #selector(toggleWrapLinesAction(_:))]
         if let action = item.action, textCommands.contains(action) {
@@ -350,7 +442,6 @@ extension DocWindowController {
                 #selector(findAction(_:)), #selector(findNextAction(_:)), #selector(findPreviousAction(_:)),
                 #selector(useSelectionForFindAction(_:)), #selector(showReplaceBarAction(_:)), #selector(findReplaceAction(_:)),
                 #selector(toggleStatusBarAction(_:)), #selector(searchChanged(_:)), #selector(statisticsAction(_:)),
-                #selector(exportPDFAction(_:)), #selector(exportAsAction(_:)),
             ]
             return viewing.contains(action) ? nil : false
         }
@@ -359,13 +450,12 @@ extension DocWindowController {
             #selector(findAction(_:)), #selector(findNextAction(_:)), #selector(findPreviousAction(_:)),
             #selector(useSelectionForFindAction(_:)), #selector(showReplaceBarAction(_:)), #selector(findReplaceAction(_:)),
             #selector(toggleStatusBarAction(_:)), #selector(searchChanged(_:)), #selector(statisticsAction(_:)),
-            #selector(exportPDFAction(_:)), #selector(exportAsAction(_:)),
         ]
         if markupSource != nil { return viewing.contains(action) ? nil : false }
         var allowed = viewing.union([
             #selector(toggleBold(_:)), #selector(toggleItalic(_:)), #selector(toggleStrike(_:)),
             #selector(applyStyleAction(_:)), #selector(bulletListAction(_:)), #selector(numberedListAction(_:)),
-            #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(actualSizeAction(_:)), #selector(viewModeAction(_:)),
+            #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(actualSizeAction(_:)),
             #selector(toggleRulerAction(_:)), #selector(toggleFormatBarAction(_:)), #selector(toggleStylesAction(_:)),
             #selector(toggleNavigatorAction(_:)), #selector(toggleAllPanelsAction(_:)), #selector(characterViewerAction(_:)),
             #selector(specialCharacterAction(_:)),
@@ -427,14 +517,22 @@ extension DocWindowController {
         let answer = alert.runModal()
         if answer == .alertThirdButtonReturn { markupRemoveLink(); return }
         guard answer == .alertFirstButtonReturn else { return }
-        var address = url.stringValue.trimmingCharacters(in: .whitespaces)
+        let address = Self.linkAddress(url.stringValue)
         guard !address.isEmpty else { return }
-        if !address.hasPrefix("#"), !address.contains(":"), !address.contains("/"), !address.contains("."),
-           address.contains("@") { address = "mailto:" + address }
-        else if !address.hasPrefix("#"), !address.contains(":"), address.hasPrefix("www.") { address = "https://" + address }
         var command: [String: Any] = ["op": "link", "from": range.location, "to": NSMaxRange(range), "href": address]
         if existing == nil, !shown.stringValue.isEmpty { command["text"] = shown.stringValue }
         markupApply(command, actionName: existing == nil ? L("Insert Link") : L("Edit Link"))
+    }
+
+    /// The address as typed, completed: `name@example.com` → `mailto:…`, `www.…` → `https://…`.
+    static func linkAddress(_ typed: String) -> String {
+        let address = typed.trimmingCharacters(in: .whitespaces)
+        guard !address.isEmpty, !address.hasPrefix("#"), !address.contains(":") else { return address }
+        if !address.contains("/"), !address.contains(" "), let at = address.firstIndex(of: "@"), at != address.startIndex,
+           address.index(after: at) != address.endIndex {
+            return "mailto:" + address
+        }
+        return address.hasPrefix("www.") ? "https://" + address : address
     }
 
     func markupRemoveLink() {

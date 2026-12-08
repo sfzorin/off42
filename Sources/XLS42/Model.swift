@@ -212,6 +212,8 @@ struct Sheet {
     var filterHidden: Set<Int> = []
     var filterValues: [Int: Set<String>] = [:]
     var comments: [CellRef: String] = [:]
+    /// Authors of the notes (.xlsx comment authors), shown on the note card.
+    var commentAuthors: [CellRef: String] = [:]
     var conditionalFormats: [ConditionalFormat] = []
     var images: [SheetImage] = []
     var charts: [SheetChart] = []
@@ -242,6 +244,9 @@ struct Sheet {
     var solver: SolverModel?
     /// View › Split Window position and the first cells of the panes (saved in the file's view settings).
     var split: SheetSplit?
+    /// Where the sheet was left: active cell, selection and first visible cell (saved in the file's sheet view,
+    /// restored when the sheet is shown again).
+    var view = SheetViewState()
 
     init(name: String) { self.name = name }
 
@@ -275,6 +280,13 @@ struct Sheet {
     var isProtected: Bool { protection != nil }
     var maxRowLevel: Int { rowLevels.values.max() ?? 0 }
     var maxColLevel: Int { colLevels.values.max() ?? 0 }
+}
+
+/// Cursor and scroll position of a sheet (Excel sheetView selection/topLeftCell, LibreOffice CursorPosition/Position).
+struct SheetViewState: Equatable {
+    var active = CellRef(row: 0, col: 0)
+    var selection = CellRange(CellRef(row: 0, col: 0), CellRef(row: 0, col: 0))
+    var topLeft = CellRef(row: 0, col: 0)
 }
 
 /// Split window: pane sizes in grid pixels at 100 % (Excel pixels, 0 = no split on that axis)
@@ -442,6 +454,8 @@ struct Workbook {
     var structureProtected = false
     /// Named cell styles defined in the file (besides Normal/Default): name → the style's formatting.
     var cellStyles: [String: CellStyle] = [:]
+    /// Sheet shown when the file was saved (Excel activeTab, LibreOffice ActiveTable).
+    var activeSheet = 0
 
     func sheetIndex(named name: String) -> Int? {
         sheets.firstIndex { $0.name.caseInsensitiveCompare(name) == .orderedSame }

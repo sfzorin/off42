@@ -39,7 +39,7 @@ extension UITest {
                 else { NSApp.abortModal() }
             }
             RunLoop.main.add(timer, forMode: .modalPanel)
-            w.formatCellsAction(nil)
+            w.formatCellsDialog(nil)
             timer.invalidate()
             check("native Format Cells controls: " + tab, operated)
         }

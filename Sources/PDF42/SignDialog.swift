@@ -24,163 +24,24 @@ enum SignDialog {
         }
     }
 
+    /// Certificates offered for signing: Keychain identities valid today for document signatures (the last used
+    /// first), the Secure Enclave and CryptoPro.
     static func choices() -> [Choice] {
         let gost = CryptoPro.isInstalled ? ((try? CryptoPro.certificates()) ?? []) : []
-        return CertificateStore.identities().map(Choice.keychain) + KeyVault.enclaveIdentities().map(Choice.secureEnclave)
+        return CertificateStore.signingIdentities().map(Choice.keychain) + KeyVault.enclaveIdentities().map(Choice.secureEnclave)
             + gost.map(Choice.gost)
     }
 
+    /// Modal form (scripted checks and the Sign Multiple Files flow).
     static func run(stampSelected: Bool) -> (options: PDFSigner.Options, visible: Bool, attachments: [EmbeddedFile])? {
-        var choices = Self.choices()
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        var signButton: NSButton?
-        let pin = NSSecureTextField()
-        pin.placeholderString = L("Container PIN (if it has one)")
-        func selected() -> Choice? {
-            let i = popup.indexOfSelectedItem
-            return i >= 0 && i < choices.count ? choices[i] : nil
-        }
-        func updatePIN() {
-            if case .gost? = selected() { pin.isEnabled = true } else { pin.isEnabled = false }
-        }
-        func fill(select title: String? = nil) {
-            popup.removeAllItems()
-            popup.addItems(withTitles: choices.map(\.title))
-            if choices.isEmpty { popup.addItem(withTitle: L("No certificates")) }
-            if let title, let i = choices.firstIndex(where: { $0.title == title }) { popup.selectItem(at: i) }
-            else if let last = UserDefaults.standard.string(forKey: "sign.certificate"), let i = choices.firstIndex(where: { $0.title == last }) { popup.selectItem(at: i) }
-            popup.isEnabled = !choices.isEmpty
-            signButton?.isEnabled = !choices.isEmpty
-            updatePIN()
-        }
-        fill()
-        let popupTarget = ClosureTarget { updatePIN() }
-        defer { withExtendedLifetime(popupTarget) {} }
-        popup.target = popupTarget
-        popup.action = #selector(ClosureTarget.fire)
-
-        let reason = NSTextField(string: UserDefaults.standard.string(forKey: "sign.reason") ?? L("I agree with the content of this document"))
-        let location = NSTextField(string: UserDefaults.standard.string(forKey: "sign.location") ?? "")
-        location.placeholderString = L("City (optional)")
-
-        let actions = ButtonRow()
-        actions.add(L("Import .p12…")) {
-            if let id = importCertificate() { choices = Self.choices(); fill(select: Choice.keychain(id).title) }
-        }
-        actions.add(L("Create…")) {
-            if let id = createCertificate() { choices = Self.choices(); fill(select: Choice.keychain(id).title) }
-        }
-        actions.add(L("Get a Certificate…")) {
-            // Closes this dialog: the wizard is a normal window and the certificate takes days to arrive.
-            NSApp.stopModal()
-            DispatchQueue.main.async { CertificateWizard.show() }
-        }
-        actions.add(L("Remote (CSC)…")) {
-            if let signer = connectRemote() { choices.append(.remote(signer)); fill(select: Choice.remote(signer).title) }
-        }
-        actions.add(L("Smart Card…")) {
-            // e-imza and other PKCS#11 cards; the qualified (non-repudiation) certificate first.
-            let cards = DocumentSigningUI.readSmartCards().sorted { $0.1.keyUsage.nonRepudiation && !$1.1.keyUsage.nonRepudiation }
-            guard !cards.isEmpty else { return }
-            choices.removeAll { if case .card = $0 { return true } else { return false } }
-            choices += cards.map { Choice.card($0.0, $0.1) }
-            fill(select: Choice.card(cards[0].0, cards[0].1).title)
-        }
-        actions.add(L("CryptoPro (GOST)…")) {
-            if showCryptoPro() { choices = Self.choices(); fill() }
-        }
-
-        // Power of attorney (МЧД) embedded before signing, with its own .sig when it lies next to it.
-        var attachments: [EmbeddedFile] = []
-        let poaLabel = NSTextField(labelWithString: L("None"))
-        poaLabel.lineBreakMode = .byTruncatingMiddle
-        let poaRow = ButtonRow()
-        poaRow.add(L("Choose МЧД…")) {
-            guard let files = choosePowerOfAttorney() else { return }
-            attachments = files
-            poaLabel.stringValue = files.map(\.name).joined(separator: ", ")
-        }
-        poaRow.add(L("Remove")) { attachments = []; poaLabel.stringValue = L("None") }
-        poaRow.addArrangedSubview(poaLabel)
-
-        let d = UserDefaults.standard
-        let visible = NSButton(checkboxWithTitle: stampSelected ? L("Visible signature (in place of the selected image)") : L("Visible signature (bottom right of the current page)"),
-                               target: nil, action: nil)
-        visible.state = stampSelected || d.bool(forKey: "sign.visible") ? .on : .off
-        // Handwritten signature from the library for the visible signature (a new impression per document).
-        let (handwriting, handwritingChoices) = HandwrittenSignature.popup(selecting: HandwrittenSignature.selected)
-        handwriting.isEnabled = !stampSelected
-        let timestamp = NSButton(checkboxWithTitle: L("Add a trusted timestamp (needs internet)"), target: nil, action: nil)
-        timestamp.state = d.object(forKey: "sign.tsa") == nil || d.bool(forKey: "sign.tsa") ? .on : .off
-        let tsa = NSTextField(string: d.string(forKey: "sign.tsaURL") ?? "http://timestamp.digicert.com")
-        let format = NSPopUpButton(frame: .zero, pullsDown: false)
-        format.addItems(withTitles: PAdESLevel.allCases.map(\.title))
-        format.selectItem(at: d.object(forKey: "sign.level") == nil ? PAdESLevel.baselineLTA.rawValue : d.integer(forKey: "sign.level"))
-        let alert = NSAlert.form(L("Sign Document"),
-                                 info: L("The signature is added to a copy of the document. Certificates come from the macOS Keychain, the Secure Enclave (Get a Certificate…), a smart card (PKCS#11, e.g. e-imza), a remote signing service (CSC) or, for GOST signatures, CryptoPro CSP. Long-term levels (B-T and above) need the timestamp server."),
-                                 ok: L("Sign…"),
-                                 rows: [(L("Certificate:"), popup), ("", actions), (L("PIN:"), pin), (L("Reason:"), reason), (L("Location:"), location),
-                                        (L("Power of attorney:"), poaRow), ("", visible), (L("Handwritten:"), handwriting), (L("Format:"), format), ("", timestamp), (L("TSA server:"), tsa)])
+        let form = SignForm(stampSelected: stampSelected)
+        let alert = NSAlert.form(L("Sign Document"), info: SignForm.help, ok: L("Sign…"), rows: form.allRows)
         alert.icon = Theme42.symbol("checkmark.seal.fill", size: 40)
-        signButton = alert.buttons.first
-        signButton?.isEnabled = !choices.isEmpty
+        form.signButton = alert.buttons.first
+        form.fill()
         while true {
             guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-            guard let choice = selected() else {
-                NSSound.beep()
-                continue
-            }
-            let timestampURL: URL?
-            if timestamp.state == .on {
-                let value = tsa.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-                      url.host?.isEmpty == false else {
-                    let error = NSAlert(); error.messageText = L("Enter a valid HTTP or HTTPS timestamp URL.")
-                    error.runModal(); continue
-                }
-                timestampURL = url
-            } else { timestampURL = nil }
-            d.set(reason.stringValue, forKey: "sign.reason")
-            d.set(location.stringValue, forKey: "sign.location")
-            d.set(visible.state == .on, forKey: "sign.visible")
-            d.set(timestamp.state == .on, forKey: "sign.tsa")
-            d.set(tsa.stringValue, forKey: "sign.tsaURL")
-            d.set(choice.title, forKey: "sign.certificate")
-            d.set(format.indexOfSelectedItem, forKey: "sign.level")
-            if !stampSelected {
-                let i = handwriting.indexOfSelectedItem - 1
-                HandwrittenSignature.selected = i >= 0 && i < handwritingChoices.count ? handwritingChoices[i].url : nil
-            }
-            let signer: PDFSigner.Signer
-            switch choice {
-            case .keychain(let id): signer = .keychain(id)
-            case .secureEnclave(let key): signer = .secureEnclave(key)
-            case .gost(let c):
-                signer = .cryptoPro(c, CryptoPro.SignOptions(thumbprint: c.thumbprint, pin: pin.stringValue.isEmpty ? nil : pin.stringValue))
-            case .remote(let r): signer = .remote(r)
-            case .card(let token, let cert):
-                guard let cardPIN = DocumentSigningUI.askPIN(token: token, certificate: cert) else { continue }
-                do {
-                    signer = .smartCard(try PKCS11CMSSigner(token: token, certificate: cert, pin: cardPIN))
-                } catch {
-                    NSApp.presentError(error)
-                    continue
-                }
-            }
-            var o = PDFSigner.Options(signer: signer, reason: reason.stringValue, location: location.stringValue)
-            // GOST signatures keep CryptoPro's format; the PAdES level applies to Keychain and CSC signers.
-            o.level = signer.isGOST ? .legacy : PAdESLevel(rawValue: format.indexOfSelectedItem) ?? .baselineB
-            o.timestampURL = timestampURL
-            if !signer.isGOST, o.level >= .baselineT, o.timestampURL == nil {
-                let ask = NSAlert()
-                ask.messageText = L("%@ needs a trusted timestamp", o.level.title)
-                ask.informativeText = L("Turn on the timestamp, or the document is signed as PAdES B-B.")
-                ask.addButton(withTitle: L("Sign as B-B"))
-                ask.addButton(withTitle: L("Cancel"))
-                guard ask.runModal() == .alertFirstButtonReturn else { continue }
-                o.level = .baselineB
-            }
-            return (o, visible.state == .on, attachments)
+            if let result = form.resolve() { return result }
         }
     }
 
@@ -357,7 +218,7 @@ enum SignDialog {
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
-    private static func card(_ s: SignatureInfo, index: Int) -> NSView {
+    static func card(_ s: SignatureInfo, index: Int) -> NSView {
         let poaError = s.powerOfAttorney.contains { $0.level == .error }
         let style: BannerView.Style = poaError ? .error : s.status == .valid ? (s.coversWholeFile ? .success : .info)
             : s.status == .untrusted || s.status == .notChecked ? .warning : .error
@@ -414,4 +275,265 @@ final class ButtonRow: NSStackView {
     }
 
     @objc private func tap(_ sender: NSButton) { handlers[sender.tag]() }
+}
+
+/// The digital signature form, shared by the popover at Sign ▾ (certificate, reason, location; the rest under
+/// More) and the modal form. The certificate list holds only certificates that can sign documents now, the last used
+/// selected; with none, the form says where to get one.
+final class SignForm: NSObject {
+    static let help = L("The signature is added to a copy of the document. Certificates come from the macOS Keychain, the Secure Enclave (Get a Certificate…), a smart card (PKCS#11, e.g. e-imza), a remote signing service (CSC) or, for GOST signatures, CryptoPro CSP. Long-term levels (B-T and above) need the timestamp server.")
+
+    let stampSelected: Bool
+    var choices = SignDialog.choices()
+    let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let pin = NSSecureTextField()
+    let reason: NSTextField
+    let location: NSTextField
+    let actions = ButtonRow()
+    let poaLabel = NSTextField(labelWithString: L("None"))
+    let poaRow = ButtonRow()
+    let visible: NSButton
+    let handwriting: NSPopUpButton
+    let handwritingChoices: [HandwrittenSignature.Choice]
+    let timestamp = NSButton(checkboxWithTitle: L("Add a trusted timestamp (needs internet)"), target: nil, action: nil)
+    let tsa: NSTextField
+    let format = NSPopUpButton(frame: .zero, pullsDown: false)
+    let empty = NSTextField(wrappingLabelWithString: L("No certificate for signing documents. Import a .p12 file, insert a smart card or get a certificate from a certification authority."))
+    var attachments: [EmbeddedFile] = []
+    weak var signButton: NSButton?
+    /// Called when the dialog should close to run another window (Get a Certificate…).
+    var dismiss: (() -> Void)?
+
+    init(stampSelected: Bool) {
+        self.stampSelected = stampSelected
+        let d = UserDefaults.standard
+        reason = NSTextField(string: d.string(forKey: "sign.reason") ?? L("I agree with the content of this document"))
+        location = NSTextField(string: d.string(forKey: "sign.location") ?? "")
+        location.placeholderString = L("City (optional)")
+        visible = NSButton(checkboxWithTitle: stampSelected ? L("Visible signature (in place of the selected image)") : L("Visible signature (bottom right of the current page)"),
+                           target: nil, action: nil)
+        visible.state = stampSelected || d.bool(forKey: "sign.visible") ? .on : .off
+        (handwriting, handwritingChoices) = HandwrittenSignature.popup(selecting: HandwrittenSignature.selected)
+        handwriting.isEnabled = !stampSelected
+        timestamp.state = d.object(forKey: "sign.tsa") == nil || d.bool(forKey: "sign.tsa") ? .on : .off
+        tsa = NSTextField(string: d.string(forKey: "sign.tsaURL") ?? "http://timestamp.digicert.com")
+        format.addItems(withTitles: PAdESLevel.allCases.map(\.title))
+        format.selectItem(at: d.object(forKey: "sign.level") == nil ? PAdESLevel.baselineLTA.rawValue : d.integer(forKey: "sign.level"))
+        super.init()
+        pin.placeholderString = L("Container PIN (if it has one)")
+        popup.target = self
+        popup.action = #selector(popupChanged)
+        popup.identifier = NSUserInterfaceItemIdentifier("PDF42.sign.certificate")
+        reason.identifier = NSUserInterfaceItemIdentifier("PDF42.sign.reason")
+        location.identifier = NSUserInterfaceItemIdentifier("PDF42.sign.location")
+        empty.textColor = .secondaryLabelColor
+        empty.preferredMaxLayoutWidth = 300
+        poaLabel.lineBreakMode = .byTruncatingMiddle
+        actions.add(L("Import .p12…")) { [weak self] in
+            if let id = SignDialog.importCertificate() { self?.reload(select: SignDialog.Choice.keychain(id).title) }
+        }
+        actions.add(L("Create…")) { [weak self] in
+            if let id = SignDialog.createCertificate() { self?.reload(select: SignDialog.Choice.keychain(id).title) }
+        }
+        actions.add(L("Get a Certificate…")) { [weak self] in
+            // Closes this form: the wizard is a normal window and the certificate takes days to arrive.
+            if let dismiss = self?.dismiss { dismiss() } else { NSApp.stopModal() }
+            DispatchQueue.main.async { CertificateWizard.show() }
+        }
+        actions.add(L("Remote (CSC)…")) { [weak self] in
+            guard let self, let signer = SignDialog.connectRemote() else { return }
+            self.choices.append(.remote(signer))
+            self.fill(select: SignDialog.Choice.remote(signer).title)
+        }
+        actions.add(L("Smart Card…")) { [weak self] in
+            // e-imza and other PKCS#11 cards; the qualified (non-repudiation) certificate first.
+            guard let self else { return }
+            let cards = DocumentSigningUI.readSmartCards().sorted { $0.1.keyUsage.nonRepudiation && !$1.1.keyUsage.nonRepudiation }
+            guard !cards.isEmpty else { return }
+            self.choices.removeAll { if case .card = $0 { return true } else { return false } }
+            self.choices += cards.map { SignDialog.Choice.card($0.0, $0.1) }
+            self.fill(select: SignDialog.Choice.card(cards[0].0, cards[0].1).title)
+        }
+        actions.add(L("CryptoPro (GOST)…")) { [weak self] in
+            if SignDialog.showCryptoPro() { self?.reload() }
+        }
+        poaRow.add(L("Choose МЧД…")) { [weak self] in
+            guard let self, let files = SignDialog.choosePowerOfAttorney() else { return }
+            self.attachments = files
+            self.poaLabel.stringValue = files.map(\.name).joined(separator: ", ")
+        }
+        poaRow.add(L("Remove")) { [weak self] in self?.attachments = []; self?.poaLabel.stringValue = L("None") }
+        poaRow.addArrangedSubview(poaLabel)
+        fill()
+    }
+
+    /// The three fields of the popover.
+    var basicRows: [(String, NSView)] { [(L("Certificate:"), popup), (L("Reason:"), reason), (L("Location:"), location)] }
+    /// Under More: timestamp, appearance and PAdES level, the other certificate sources, PIN and power of attorney.
+    var moreRows: [(String, NSView)] {
+        [("", timestamp), (L("TSA server:"), tsa), ("", visible), (L("Handwritten:"), handwriting), (L("Format:"), format),
+         (L("PIN:"), pin), (L("Power of attorney:"), poaRow), ("", actions)]
+    }
+    var allRows: [(String, NSView)] { [(L("Certificate:"), popup), ("", actions), (L("PIN:"), pin), (L("Reason:"), reason), (L("Location:"), location),
+                                       (L("Power of attorney:"), poaRow), ("", visible), (L("Handwritten:"), handwriting), (L("Format:"), format),
+                                       ("", timestamp), (L("TSA server:"), tsa)] }
+
+    var selected: SignDialog.Choice? {
+        let i = popup.indexOfSelectedItem
+        return i >= 0 && i < choices.count ? choices[i] : nil
+    }
+
+    func reload(select title: String? = nil) {
+        choices = SignDialog.choices()
+        fill(select: title)
+    }
+
+    func fill(select title: String? = nil) {
+        popup.removeAllItems()
+        popup.addItems(withTitles: choices.map(\.title))
+        if choices.isEmpty { popup.addItem(withTitle: L("No certificates")) }
+        if let title, let i = choices.firstIndex(where: { $0.title == title }) { popup.selectItem(at: i) }
+        else if let last = UserDefaults.standard.string(forKey: "sign.certificate"), let i = choices.firstIndex(where: { $0.title == last }) { popup.selectItem(at: i) }
+        popup.isEnabled = !choices.isEmpty
+        empty.isHidden = !choices.isEmpty
+        signButton?.isEnabled = !choices.isEmpty
+        popupChanged()
+    }
+
+    @objc func popupChanged() {
+        if case .gost? = selected { pin.isEnabled = true } else { pin.isEnabled = false }
+    }
+
+    /// Reads the form; nil after telling the user what is missing (or when they cancel a follow-up question).
+    func resolve() -> (options: PDFSigner.Options, visible: Bool, attachments: [EmbeddedFile])? {
+        guard let choice = selected else { NSSound.beep(); return nil }
+        let d = UserDefaults.standard
+        let timestampURL: URL?
+        if timestamp.state == .on {
+            let value = tsa.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  url.host?.isEmpty == false else {
+                let error = NSAlert(); error.messageText = L("Enter a valid HTTP or HTTPS timestamp URL.")
+                error.runModal(); return nil
+            }
+            timestampURL = url
+        } else { timestampURL = nil }
+        d.set(reason.stringValue, forKey: "sign.reason")
+        d.set(location.stringValue, forKey: "sign.location")
+        d.set(visible.state == .on, forKey: "sign.visible")
+        d.set(timestamp.state == .on, forKey: "sign.tsa")
+        d.set(tsa.stringValue, forKey: "sign.tsaURL")
+        d.set(choice.title, forKey: "sign.certificate")
+        d.set(format.indexOfSelectedItem, forKey: "sign.level")
+        if !stampSelected {
+            let i = handwriting.indexOfSelectedItem - 1
+            HandwrittenSignature.selected = i >= 0 && i < handwritingChoices.count ? handwritingChoices[i].url : nil
+        }
+        let signer: PDFSigner.Signer
+        switch choice {
+        case .keychain(let id): signer = .keychain(id)
+        case .secureEnclave(let key): signer = .secureEnclave(key)
+        case .gost(let c):
+            signer = .cryptoPro(c, CryptoPro.SignOptions(thumbprint: c.thumbprint, pin: pin.stringValue.isEmpty ? nil : pin.stringValue))
+        case .remote(let r): signer = .remote(r)
+        case .card(let token, let cert):
+            guard let cardPIN = DocumentSigningUI.askPIN(token: token, certificate: cert) else { return nil }
+            do {
+                signer = .smartCard(try PKCS11CMSSigner(token: token, certificate: cert, pin: cardPIN))
+            } catch {
+                NSApp.presentError(error)
+                return nil
+            }
+        }
+        var o = PDFSigner.Options(signer: signer, reason: reason.stringValue, location: location.stringValue)
+        // GOST signatures keep CryptoPro's format; the PAdES level applies to Keychain and CSC signers.
+        o.level = signer.isGOST ? .legacy : PAdESLevel(rawValue: format.indexOfSelectedItem) ?? .baselineB
+        o.timestampURL = timestampURL
+        if !signer.isGOST, o.level >= .baselineT, o.timestampURL == nil {
+            let ask = NSAlert()
+            ask.messageText = L("%@ needs a trusted timestamp", o.level.title)
+            ask.informativeText = L("Turn on the timestamp, or the document is signed as PAdES B-B.")
+            ask.addButton(withTitle: L("Sign as B-B"))
+            ask.addButton(withTitle: L("Cancel"))
+            guard ask.runModal() == .alertFirstButtonReturn else { return nil }
+            o.level = .baselineB
+        }
+        return (o, visible.state == .on, attachments)
+    }
+}
+
+/// Sign ▾ › Sign Digitally: a popover at the button with three fields (certificate, reason, location), the rest
+/// under More, and Sign. Esc or a click outside closes it; there is no Cancel.
+final class SignPopoverController: NSViewController {
+    let form: SignForm
+    var onSign: (((options: PDFSigner.Options, visible: Bool, attachments: [EmbeddedFile])) -> Void)?
+    weak var popover: NSPopover?
+    private var moreGrid: NSGridView!
+    private let moreButton = NSButton()
+
+    init(stampSelected: Bool) {
+        form = SignForm(stampSelected: stampSelected)
+        super.init(nibName: nil, bundle: nil)
+        form.dismiss = { [weak self] in self?.popover?.close() }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    override func loadView() {
+        func grid(_ rows: [(String, NSView)]) -> NSGridView {
+            let g = NSGridView(views: rows.map { [$0.0.isEmpty ? NSGridCell.emptyContentView : NSTextField(labelWithString: $0.0), $0.1] })
+            g.rowSpacing = 8
+            g.columnSpacing = 8
+            g.column(at: 0).xPlacement = .trailing
+            g.rowAlignment = .firstBaseline
+            return g
+        }
+        for f in [form.reason, form.location, form.tsa] { f.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true }
+        let basic = grid(form.basicRows)
+        moreGrid = grid(form.moreRows)
+        moreGrid.isHidden = true
+        moreButton.title = L("More")
+        moreButton.bezelStyle = .disclosure
+        moreButton.setButtonType(.pushOnPushOff)
+        moreButton.target = self
+        moreButton.action = #selector(toggleMore)
+        moreButton.identifier = NSUserInterfaceItemIdentifier("PDF42.sign.more")
+        let moreLabel = NSTextField(labelWithString: L("More"))
+        let moreRow = NSStackView(views: [moreButton, moreLabel])
+        moreRow.spacing = 4
+        let sign = NSButton(title: L("Sign…"), target: self, action: #selector(signClicked))
+        sign.keyEquivalent = "\r"
+        sign.bezelStyle = .push
+        sign.identifier = NSUserInterfaceItemIdentifier("PDF42.sign.button")
+        form.signButton = sign
+        let bottom = NSStackView(views: [moreRow, NSView(), sign])
+        let title = NSTextField(labelWithString: L("Sign Digitally"))
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        let stack = NSStackView(views: [title, basic, form.empty, moreGrid, bottom])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 18, bottom: 16, right: 18)
+        stack.setHuggingPriority(.required, for: .vertical)
+        bottom.widthAnchor.constraint(equalTo: basic.widthAnchor).isActive = true
+        view = stack
+        form.fill()
+        resize()
+    }
+
+    private func resize() {
+        view.layoutSubtreeIfNeeded()
+        preferredContentSize = view.fittingSize
+    }
+
+    @objc private func toggleMore() {
+        moreGrid.isHidden = moreButton.state != .on
+        resize()
+    }
+
+    @objc private func signClicked() {
+        guard let result = form.resolve() else { return }
+        popover?.close()
+        onSign?(result)
+    }
 }

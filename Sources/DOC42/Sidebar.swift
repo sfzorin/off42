@@ -1,42 +1,40 @@
 import AppKit
 import Shared
 
-/// Side panel on the right of the pages, like Writer's sidebar: Styles (⌘T), Navigator (F5) and Format (⌥⌘I).
+/// The inspector on the right of the pages: Text (paragraph and character styles), Paragraph (alignment, spacing,
+/// indents) and Document (page, margins, headers and footers, proofing language, track changes). Changes apply at once
+/// and undo with ⌘Z. The navigator is on the left (DocNavigatorSidebar).
 final class DocSidebar: NSView {
-    enum Page: Int { case styles, navigator, format }
-    static let width: CGFloat = 260
+    enum Page: Int { case styles, format, document }
+    static let width: CGFloat = Theme42.inspectorWidth
 
-    let switcher = NSSegmentedControl(labels: [L("Styles"), L("Navigator"), L("Format")], trackingMode: .selectOne, target: nil, action: nil)
+    let switcher = InspectorTabs([L("Text"), L("Paragraph"), L("Document")])
     let styles: StylesPanel
-    let navigator: NavigatorPanel
     let format: FormatPanel
+    let document: FormatPanel
     private(set) var page: Page = .styles
 
     init(editor: DocWindowController) {
         styles = StylesPanel(editor: editor)
-        navigator = NavigatorPanel(editor: editor)
-        format = FormatPanel(editor: editor)
+        format = FormatPanel(editor: editor, part: .paragraph)
+        document = FormatPanel(editor: editor, part: .document)
         super.init(frame: .zero)
-        switcher.target = self
-        switcher.action = #selector(switched(_:))
-        switcher.selectedSegment = 0
-        switcher.segmentStyle = .automatic
-        switcher.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(switcher)
-        for v in [styles, navigator, format] as [NSView] {
+        identifier = NSUserInterfaceItemIdentifier("DOC42.inspector")
+        switcher.onChange = { [weak self] i in
+            self?.show(Page(rawValue: i) ?? .styles)
+            UserDefaults.standard.set(i, forKey: "doc.sidebar")
+        }
+        let below = switcher.pin(in: self, below: topAnchor)
+        for v in [styles, format, document] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
             NSLayoutConstraint.activate([
-                v.topAnchor.constraint(equalTo: switcher.bottomAnchor, constant: 8),
+                v.topAnchor.constraint(equalTo: below, constant: 8),
                 v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
                 v.trailingAnchor.constraint(equalTo: trailingAnchor),
                 v.bottomAnchor.constraint(equalTo: bottomAnchor),
             ])
         }
-        NSLayoutConstraint.activate([
-            switcher.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            switcher.centerXAnchor.constraint(equalTo: centerXAnchor),
-        ])
         show(.styles)
     }
 
@@ -53,16 +51,20 @@ final class DocSidebar: NSView {
         page = p
         switcher.selectedSegment = p.rawValue
         styles.isHidden = p != .styles
-        navigator.isHidden = p != .navigator
         format.isHidden = p != .format
+        document.isHidden = p != .document
         switch p {
-        case .navigator: navigator.reload()
         case .format: format.sync()
+        case .document: document.sync()
         case .styles: styles.reload()
         }
     }
 
-    @objc private func switched(_ sender: NSSegmentedControl) { show(Page(rawValue: sender.selectedSegment) ?? .styles) }
+    /// Refreshes the visible tab after selection, setup or text changes.
+    func sync() {
+        format.sync()
+        document.sync()
+    }
 }
 
 // MARK: - Styles panel
@@ -465,7 +467,7 @@ extension DocWindowController {
         textView.undoManager?.setActionName(L("Move Chapter"))
         let newStart = to <= chapter.location ? to : to - chapter.length
         textView.setSelectedRange(NSRange(location: newStart, length: 0))
-        sidebar.navigator.reload()
+        navigatorSide.outline.reload()
         return true
     }
 }

@@ -90,7 +90,7 @@ extension DocWindowController {
         check(!editor.sidebar.isHidden && editor.sidebar.page == .format && !panel.isHidden, "Format command opens the Format page")
         check(validated(#selector(DocWindowController.toggleFormatPanelAction(_:))) == .on, "View › Format Panel is checked while shown")
         check(editor.sidebar.switcher.selectedSegment == DocSidebar.Page.format.rawValue, "side panel switcher shows Format")
-        let clipped = [panel.alignment, panel.orientation, panel.columns, panel.lineSpacing, panel.margins].filter {
+        let clipped = [panel.alignment, panel.lineSpacing].filter {
             $0.bounds.width + 1 < $0.fittingSize.width || $0.bounds.width < 10
         }
         check(clipped.isEmpty, "panel controls are laid out at their natural width")
@@ -160,24 +160,53 @@ extension DocWindowController {
         check(panel.alignment.selectedSegment == 2 && panel.before.stringValue == LocalizedDecimal.string(18, fractionDigits: 0),
               "panel shows the newly selected paragraph")
 
-        // Page: orientation, margins preset, columns — all undoable page-setup changes.
+        // Page: orientation, margins preset, columns — all undoable page-setup changes in the Document tab.
         reset()
-        panel.orientation.selectedSegment = 1
-        send(panel.orientation)
-        check(editor.currentSetup.isLandscape && panel.orientation.selectedSegment == 1, "Landscape segment turns the page")
+        let page = editor.sidebar.document
+        editor.showInspector(.document)
+        page.sync()
+        settle()
+        check(!editor.sidebar.isHidden && editor.sidebar.page == .document && !page.isHidden && panel.isHidden,
+              "Document tab replaces the Paragraph tab")
+        let clippedPage = [page.orientation, page.columns, page.margins].filter {
+            $0.bounds.width + 1 < $0.fittingSize.width || $0.bounds.width < 10
+        }
+        check(clippedPage.isEmpty, "Document tab controls are laid out at their natural width")
+        for c in clippedPage { print("  clipped: \(Swift.type(of: c)) bounds=\(c.bounds.size) fitting=\(c.fittingSize)") }
+        page.orientation.selectedSegment = 1
+        send(page.orientation)
+        check(editor.currentSetup.isLandscape && page.orientation.selectedSegment == 1, "Landscape segment turns the page")
         undo.undo(); settle()
-        check(!editor.currentSetup.isLandscape && panel.orientation.selectedSegment == 0, "Undo restores portrait and the segment")
+        check(!editor.currentSetup.isLandscape && page.orientation.selectedSegment == 0, "Undo restores portrait and the segment")
         let narrow = DocWindowController.marginPresets.firstIndex { $0.cm.0 == 1.27 } ?? 2
-        panel.margins.selectItem(at: narrow)
-        send(panel.margins)
-        check(editor.currentMarginPreset() == narrow && panel.margins.indexOfSelectedItem == narrow, "Margins popup applies a preset")
-        panel.columns.selectedSegment = 1
-        send(panel.columns)
+        page.margins.selectItem(at: narrow)
+        send(page.margins)
+        check(editor.currentMarginPreset() == narrow && page.margins.indexOfSelectedItem == narrow, "Margins popup applies a preset")
+        page.columns.selectedSegment = 1
+        send(page.columns)
         check(editor.currentSetup.columns == 2, "Columns segment sets two columns")
         undo.undo(); settle()
-        check(editor.currentSetup.columns == 1 && panel.columns.selectedSegment == 0, "Undo restores one column")
+        check(editor.currentSetup.columns == 1 && page.columns.selectedSegment == 0, "Undo restores one column")
+        // Margin and column-spacing fields: a typed value applies once and Undo restores the field.
+        let topBefore = editor.currentSetup.margins.top
+        type("3", into: page.top)
+        check(near(editor.currentSetup.margins.top, 3 * cm) && undo.canUndo, "Top margin field sets the margin")
+        undo.undo(); settle()
+        check(near(editor.currentSetup.margins.top, topBefore)
+              && abs((Double(page.top.stringValue.replacingOccurrences(of: ",", with: ".")) ?? -1) - Double(topBefore / cm)) < 0.01,
+              "Undo restores the top margin and its field")
+        type("1", into: page.gap)
+        check(near(editor.currentSetup.columnSpacing, cm), "Column spacing field sets the spacing")
+        undo.undo(); settle()
+        // A double click on the ruler margin opens this tab with that field focused.
+        editor.setSidebar(nil); settle()
+        editor.showInspector(.document); editor.sidebar.document.focusMargin(.minY); settle()
+        check(editor.sidebar.page == .document && (window.firstResponder as? NSTextView)?.delegate === page.top,
+              "Focusing a margin edits its Document tab field")
 
-        // Closing with the same command; preferences restored by the defer above.
+        // Closing with the same command from its own tab; preferences restored by the defer above.
+        editor.showInspector(.format)
+        settle()
         editor.toggleFormatPanelAction(nil)
         settle()
         check(editor.sidebar.isHidden, "Format command closes the panel again")

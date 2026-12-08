@@ -3,18 +3,22 @@ import Shared
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var welcome = WelcomeWindowController(
-        app: .ppt, tagline: L("Presentations: PowerPoint and OpenDocument"),
+        app: .ppt, caption: Theme42.App.ppt.caption,
         actions: [
-            .init(L("New Presentation"), symbol: "rectangle.badge.plus", action: #selector(NSDocumentController.newDocument(_:))),
-            .init(L("Open Presentation…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
+            .init(L("New Presentation"), action: #selector(NSDocumentController.newDocument(_:))),
+            .init(L("Open…"), action: #selector(NSDocumentController.openDocument(_:))),
         ],
-        newContent: .cards {
+        templates: .cards(title: L("Presentation Templates"), categories: [],
+                          more: .init(L("Open Template File…"), action: #selector(AppDelegate.openTemplateFileAction(_:)))) {
             Themes.all.indices.map { i in
                 WelcomeCard(title: L(Themes.all[i].theme.name), subtitle: L("Theme"), load: { done in
                     DispatchQueue.main.async { done(TemplateGallery.preview(i)) }
                 }) { TemplateGallery.newDocument(Deck.makeDefault(theme: i)) }
             }
         })
+
+    @objc func newFromTemplateAction(_ sender: Any?) { welcome.showTemplates() }
+    @objc func openTemplateFileAction(_ sender: Any?) { TemplateGallery.openTemplateFile() }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Autosave every 30 s to a backup location (not over the file): documents survive a crash.
@@ -92,18 +96,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 enum LayoutIcons {
     static func icon(_ layout: Layout, deck: Deck, width: CGFloat) -> NSImage {
         let h = width * deck.size.height / deck.size.width
+        // In the theme's colours (approved 2026-12-08): background, title in text colour, body lighter, accent bar.
+        let theme = deck.theme
+        let background = PColor(scheme: "bg1").resolved(theme)
+        let text = PColor(scheme: "tx1").resolved(theme)
+        let accent = PColor(scheme: "accent1").resolved(theme)
         let img = NSImage(size: NSSize(width: width, height: h), flipped: true) { r in
-            NSColor.white.setFill()
+            background.setFill()
             r.fill()
             NSColor(white: 0.55, alpha: 1).setStroke()
             NSBezierPath(rect: r.insetBy(dx: 0.5, dy: 0.5)).stroke()
             let s = width / deck.size.width
             for ph in layout.placeholders where ph.placeholder?.isFooter != true {
                 let f = CGRect(x: ph.frame.minX * s, y: ph.frame.minY * s, width: ph.frame.width * s, height: ph.frame.height * s).insetBy(dx: 0.5, dy: 0.5)
-                (ph.placeholder?.isTitle == true ? NSColor(white: 0.45, alpha: 1) : NSColor(white: 0.75, alpha: 1)).setFill()
+                (ph.placeholder?.isTitle == true ? text.withAlphaComponent(0.85) : text.withAlphaComponent(0.35)).setFill()
                 if ph.placeholder?.isTitle == true {
                     NSBezierPath(rect: CGRect(x: f.minX + f.width * 0.1, y: f.midY - max(1, f.height * 0.15), width: f.width * 0.8, height: max(1.5, f.height * 0.3))).fill()
+                    accent.setFill()
+                    NSBezierPath(rect: CGRect(x: f.minX + f.width * 0.1, y: f.midY + max(1.5, f.height * 0.25), width: f.width * 0.25, height: max(1, width / 80))).fill()
                 } else if ph.placeholder?.type == "pic" {
+                    accent.withAlphaComponent(0.35).setFill()
                     NSBezierPath(rect: f).fill()
                 } else {
                     let lines = max(1, Int(f.height / max(2.5, width / 20)))

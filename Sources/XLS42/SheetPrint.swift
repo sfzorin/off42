@@ -44,6 +44,8 @@ final class SheetPrintView: NSView {
     let selection: CellRange?
     let options: SheetExport.Options
     private var pages: [Page] = []
+    /// First row and column of each page block per sheet, with the printed range (the Page Layout view draws them).
+    private(set) var pageStarts: [Int: (rows: [Int], cols: [Int], range: CellRange)] = [:]
     private var slot = NSSize(width: 500, height: 700)
     private let footerHeight: CGFloat = 18
 
@@ -91,6 +93,7 @@ final class SheetPrintView: NSView {
                       height: info.paperSize.height - info.topMargin - info.bottomMargin)
         let body = slot.height - (options.pageNumbers ? footerHeight : 0)
         pages = []
+        pageStarts = [:]
         for (i, range) in ranges() {
             let sheet = workbook.sheets[i]
             var grid = makeGrid(sheet, index: i, range: range, zoom: 0.75)
@@ -105,19 +108,23 @@ final class SheetPrintView: NSView {
             let titleHeight = titleRows > 0 ? grid.y(titleRows) : 0
             let firstBodyRow = titleRows > 0 ? max(range.start.row, titleRows) : range.start.row
 
-            func breaks(_ start: Int, _ end: Int, _ offset: (Int) -> CGFloat, _ limit: CGFloat) -> [(CGFloat, CGFloat)] {
-                var out: [(CGFloat, CGFloat)] = []
+            // Pages as blocks of whole rows/columns; manual page breaks (Page Layout view, Subtotals) start a new page.
+            func breaks(_ start: Int, _ end: Int, _ offset: (Int) -> CGFloat, _ limit: CGFloat, manual: Set<Int> = []) -> [(Int, Int)] {
+                var out: [(Int, Int)] = []
                 var from = start
                 while from <= end {
                     var to = from
-                    while to + 1 <= end, offset(to + 2) - offset(from) <= limit { to += 1 }
-                    out.append((offset(from), offset(to + 1)))
+                    while to + 1 <= end, offset(to + 2) - offset(from) <= limit, !manual.contains(to + 1) { to += 1 }
+                    out.append((from, to))
                     from = to + 1
                 }
                 return out
             }
-            let cols = options.fitWidth ? [(grid.x(range.start.col), grid.x(range.end.col + 1))] : breaks(range.start.col, range.end.col, grid.x, slot.width)
-            let rows = firstBodyRow <= range.end.row ? breaks(firstBodyRow, range.end.row, grid.y, body - titleHeight) : [(grid.y(firstBodyRow), grid.y(firstBodyRow))]
+            let colBlocks = options.fitWidth ? [(range.start.col, range.end.col)] : breaks(range.start.col, range.end.col, grid.x, slot.width)
+            let rowBlocks = firstBodyRow <= range.end.row ? breaks(firstBodyRow, range.end.row, grid.y, body - titleHeight, manual: sheet.rowBreaks) : []
+            pageStarts[i] = (rowBlocks.map(\.0), colBlocks.map(\.0), range)
+            let cols = colBlocks.map { (grid.x($0.0), grid.x($0.1 + 1)) }
+            let rows = rowBlocks.isEmpty ? [(grid.y(firstBodyRow), grid.y(firstBodyRow))] : rowBlocks.map { (grid.y($0.0), grid.y($0.1 + 1)) }
             for c in cols {
                 for r in rows {
                     pages.append(Page(grid: grid, sheetName: sheet.name, cols: c, rows: r, titleHeight: titleHeight))

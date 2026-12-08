@@ -62,6 +62,12 @@ extension EditorWindowController {
         guard let line = run.selectionsByLine().first(where: { $0.pages.first === page }) ?? run.selectionsByLine().first else { return }
         let original = (line.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let probe = EditedTextOverlay.make(replacing: line, on: page, with: original)
+        // The document's font is used when installed; otherwise the nearest one, and the status bar says so.
+        let attrs = line.attributedString.flatMap { $0.length > 0 ? $0.attributes(at: 0, effectiveRange: nil) : nil } ?? [:]
+        if let source = attrs[.font] as? NSFont, EditedTextOverlay.cleanFontName(source.fontName) != probe.textFont.fontName {
+            banner.show(.info, L("%@ is not installed; the text is set in %@. Return applies, Esc cancels.",
+                                 EditedTextOverlay.cleanFontName(source.fontName), probe.textFont.displayName ?? probe.textFont.fontName))
+        }
         beginInlineEdit(over: line.bounds(for: page), text: original, font: probe.textFont, color: probe.color, on: page) { [weak self] text in
             guard let self, let text, text != original else { return }
             let overlay = EditedTextOverlay.make(replacing: line, on: page, with: text)

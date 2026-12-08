@@ -111,46 +111,8 @@ extension TextDocument {
 }
 
 extension DocWindowController {
+    /// PDF options last used in File › Save As… (PDF).
     static var lastPDFOptions = PDFOptions()
-
-    /// File › Export as PDF…: options first, then where to save.
-    @objc func exportPDFAction(_ sender: Any?) {
-        guard let doc, let window else { return }
-        var o = Self.lastPDFOptions
-        let range = NSPopUpButton(frame: .zero, pullsDown: false)
-        range.addItems(withTitles: [L("All pages"), L("Pages:")])
-        let pages = NSTextField(string: o.pages)
-        pages.placeholderString = L("For example: 1-3, 5")
-        range.selectItem(at: o.pages.isEmpty ? 0 : 1)
-        let quality = NSPopUpButton(frame: .zero, pullsDown: false)
-        let qualities: [CGFloat] = [1, 0.9, 0.75, 0.5, 0.3]
-        quality.addItems(withTitles: [L("Original pictures"), "90%", "75%", "50%", "30%"])
-        quality.selectItem(at: qualities.firstIndex(of: o.quality) ?? 0)
-        let bookmarks = NSButton(checkboxWithTitle: L("Export headings as bookmarks"), target: nil, action: nil)
-        bookmarks.state = o.bookmarks ? .on : .off
-        let comments = NSButton(checkboxWithTitle: L("Export comments as notes"), target: nil, action: nil)
-        comments.state = o.comments ? .on : .off
-        let alert = NSAlert.form(L("PDF Options"), info: L("Links and the table of contents stay clickable; title and author go into the PDF's properties."),
-                                 ok: L("Export…"), rows: [(L("Range:"), range), ("", pages), (L("Image quality:"), quality), ("", bookmarks), ("", comments)])
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        o.pages = range.indexOfSelectedItem == 1 ? pages.stringValue : ""
-        o.quality = qualities[max(0, quality.indexOfSelectedItem)]
-        o.bookmarks = bookmarks.state == .on
-        o.comments = comments.state == .on
-        do {
-            let view = doc.offscreenPages(accepted: true)
-            defer { view.detach() }
-            _ = try o.pageSet(count: view.cards.count)
-        } catch { NSApp.presentError(error); return }
-        Self.lastPDFOptions = o
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = (doc.fileURL?.deletingPathExtension().lastPathComponent ?? doc.displayName ?? L("Document")) + ".pdf"
-        panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let url = panel.url else { return }
-            do { try doc.pdfData(o).write(to: url, options: .atomic) } catch { NSApp.presentError(error) }
-        }
-    }
 
     // MARK: - Document properties, bookmarks, cross-references
 
@@ -192,7 +154,7 @@ extension DocWindowController {
         storage.addAttribute(.docBookmark, value: name, range: p)
         textView.didChangeText()
         textView.undoManager?.setActionName(L("Insert Bookmark"))
-        sidebar.navigator.scheduleReload()
+        navigatorSide.scheduleReload()
     }
 
     /// A link to a heading or bookmark, showing its text (or its page number).

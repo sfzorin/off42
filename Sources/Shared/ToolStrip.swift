@@ -84,6 +84,19 @@ public final class ToolStrip: NSTitlebarAccessoryViewController {
         for case let b as StripButton in allButtons where b.action == action && b.tag == tag { b.isOn = on }
     }
 
+    /// Groups hidden for the current context (text vs. object selection); they do not go to the overflow menu.
+    private var contextHidden = Set<Int>()
+
+    /// Shows only the groups at `indices` (contextual strips).
+    public func showGroups(_ indices: Set<Int>) {
+        for (i, g) in groups.enumerated() {
+            let hide = !indices.contains(i)
+            if hide { contextHidden.insert(i) } else { contextHidden.remove(i) }
+            if g.isHidden != hide { g.isHidden = hide }
+        }
+        updateOverflow()
+    }
+
     private var allButtons: [NSView] {
         groups.flatMap(\.items)
     }
@@ -94,7 +107,7 @@ public final class ToolStrip: NSTitlebarAccessoryViewController {
         guard !updatingOverflow else { return }
         updatingOverflow = true
         defer { updatingOverflow = false }
-        let hidden = groups.filter { stack.detachedViews.contains($0) }
+        let hidden = groups.enumerated().filter { !contextHidden.contains($0.offset) && stack.detachedViews.contains($0.element) }.map(\.element)
         let more = overflow.superview?.superview as? StripGroup
         if more?.isHidden != hidden.isEmpty { more?.isHidden = hidden.isEmpty }
         guard !hidden.isEmpty else { return }

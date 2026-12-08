@@ -59,10 +59,11 @@ final class Inspector: NSView {
             } else {
                 customSheet()
             }
-            form.title(L("Used Stickers"))
-            form.note(L("Mark stickers already used on a started sheet; they are skipped"))
-            let used = form.button(owner.markingUsed ? L("Done") : L("Mark Used Stickers"), symbol: "hand.tap") { [weak self] in self?.owner.toggleUsedAction(nil) }
-            let clear = form.button(L("Clear Used Stickers")) { [weak self] in self?.owner.clearUsedAction(nil) }
+            // A started sheet: places whose label was peeled off are marked "no label" and printing goes round them.
+            form.title(L("Missing Labels"))
+            form.note(L("On a started sheet, click the places where the label is gone; printing skips them"))
+            let used = form.button(owner.markingUsed ? L("Done") : L("Mark Missing Labels"), symbol: "hand.tap") { [weak self] in self?.owner.toggleUsedAction(nil) }
+            let clear = form.button(L("New Sheet — All Labels in Place")) { [weak self] in self?.owner.clearUsedAction(nil) }
             clear.isEnabled = !m.output.used.isEmpty
             form.add(used)
             form.add(clear)
@@ -76,8 +77,8 @@ final class Inspector: NSView {
                       : r.pages == 1 ? L("%d labels on 1 sheet", r.labels) : L("%d labels on %d sheets", r.labels, r.pages))
         }
         problemsNote()
-        form.line(form.button(L("Print…"), symbol: "printer") { [weak self] in self?.owner.file.printDocument(nil) },
-                  form.button(L("Save as PDF…"), symbol: "doc.richtext") { [weak self] in self?.owner.exportPDFAction(nil) })
+        // Print is the toolbar button and ⌘P only (approved 2026-12-08).
+        form.add(form.button(L("Save as PDF…"), symbol: "doc.richtext") { [weak self] in self?.owner.exportPDFAction(nil) })
     }
 
     private func customSheet() {

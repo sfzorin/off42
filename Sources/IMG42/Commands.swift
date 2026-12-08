@@ -27,10 +27,15 @@ enum Cmd {
     // Panels
     static let info = Command(L("Info Panel"), #selector(W.toggleInfoAction(_:)), symbol: "info.circle", shortcut: Shortcut("i"),
                               toolTip: L("Inspector"), label: L("Info"))
+    static let statusBar = Command(L("Hide Status Bar"), #selector(W.toggleStatusBarAction(_:)))
     static let filmstrip = Command(L("Filmstrip"), #selector(W.toggleFilmstripAction(_:)), symbol: "film", shortcut: Shortcut("f", [.command, .option]),
                                    toolTip: L("Filmstrip"), label: L("Filmstrip"))
     static let markupBar = Command(L("Markup Toolbar"), #selector(W.toggleMarkupAction(_:)), symbol: "pencil.tip.crop.circle",
                                    shortcut: Shortcut("a", [.command, .shift]), toolTip: L("Markup"), label: L("Markup"))
+    /// Viewer → editing (approved 2026-12-08): the window opens as a viewer; Edit (E) shows the editing strip and
+    /// turns into Done.
+    static let edit = Command(L("Edit Image"), #selector(W.toggleEditAction(_:)), symbol: "pencil",
+                              toolTip: L("Edit the image (E)"), label: L("Edit Image"))
     static let adjust = Command(L("Adjust Colour"), #selector(W.toggleAdjustAction(_:)), symbol: "slider.horizontal.3",
                                 shortcut: Shortcut("c", [.command, .option]), toolTip: L("Adjust Colour"), label: L("Adjust"))
 
@@ -39,6 +44,7 @@ enum Cmd {
     static let rotateRight = Command(L("Rotate Right"), #selector(W.rotateRightAction(_:)), symbol: "rotate.right", shortcut: Shortcut("r"))
     static let flipHorizontal = Command(L("Flip Horizontal"), #selector(W.flipHorizontalAction(_:)), symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right")
     static let flipVertical = Command(L("Flip Vertical"), #selector(W.flipVerticalAction(_:)), symbol: "arrow.up.and.down.righttriangle.up.righttriangle.down")
+    static let revertToOriginal = Command(L("Revert to Original"), #selector(W.revertDocumentToSaved(_:)))
     static let resize = Command(L("Adjust Size…"), #selector(W.resizeAction(_:)), symbol: "arrow.up.left.and.arrow.down.right",
                                 shortcut: Shortcut("r", [.command, .option]), toolTip: L("Adjust Size"), label: L("Size"))
     static let removeBackground = Command(L("Remove Background"), #selector(W.removeBackgroundAction(_:)), symbol: "person.and.background.dotted",
@@ -86,20 +92,21 @@ enum Cmd {
 
     static func menuBar(openWithDelegate: NSMenuDelegate) -> MenuBarSpec {
         var spec = MenuBarSpec(appName: "IMG42")
-        spec.fileExtras = [.command(export), .separator, .command(showInFinder), .item(openWithItem(delegate: openWithDelegate)),
+        spec.fileExtras = [.command(showInFinder), .item(openWithItem(delegate: openWithDelegate)),
                            .separator, .command(trash)]
         spec.editExtras = [.command(copyText), .separator, .command(cropToSelection), .command(deleteSelection), .command(invertSelection), .command(deselect)]
         spec.view = [.command(zoomIn), .command(zoomOut), .command(actualSize), .command(zoomToFit), .separator,
-                     .command(markupBar), .command(filmstrip), .command(info), .command(adjust), .separator,
+                     .command(edit), .command(markupBar), .command(filmstrip), .command(info), .command(adjust), .command(statusBar), .separator,
                      .submenu(L("Sort By"), sortOrders.menuElements), .submenu(L("Background"), backgrounds.menuElements), .command(wrap),
                      .separator, .command(slideshow)]
         spec.custom = [
             (L("Go"), [.command(previous), .command(next), .command(first), .command(last), .separator, .command(previousPage), .command(nextPage)]),
             (L("Image"), [.command(rotateLeft), .command(rotateRight), .command(flipHorizontal), .command(flipVertical), .separator,
                           .command(autoEnhance), .submenu(L("Look"), looks.menuElements), .separator,
-                          .command(resize), .command(removeBackground), .separator, .command(imageDescription)]),
+                          .command(resize), .command(removeBackground), .separator, .command(imageDescription),
+                          .separator, .command(revertToOriginal)]),
             (L("Markup"), [MarkTool.select].map { .command(tool($0)) } + [.separator]
-                + (MarkTool.selectionTools + [.instantAlpha]).map { .command(tool($0)) } + [.separator]
+                + (MarkTool.selectionTools + [.instantAlpha, .object]).map { .command(tool($0)) } + [.separator]
                 + [MarkTool.sketch, .draw, .highlighter].map { .command(tool($0)) } + [.separator]
                 + [.submenu(L("Shapes"), MarkTool.shapeTools.map { .command(tool($0)) }), .command(tool(.text)), .command(stamps)]),
         ]

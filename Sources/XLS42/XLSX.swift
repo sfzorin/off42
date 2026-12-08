@@ -52,6 +52,9 @@ enum XLSX {
             sheetPaths.append(path)
         }
         guard !wb.sheets.isEmpty else { throw ZipError.corrupt }
+        if let tab = workbookXML.child("bookViews")?.child("workbookView")?.attr("activeTab").flatMap(Int.init),
+           wb.sheets.indices.contains(tab), !wb.sheets[tab].hidden { wb.activeSheet = tab }
+        else { wb.activeSheet = wb.sheets.firstIndex { !$0.hidden } ?? 0 }
         var solverNames: [Int: [String: String]] = [:]
         for d in workbookXML.child("definedNames")?.children("definedName") ?? [] {
             guard let name = d.attr("name"), let text = d.stringValue, !text.isEmpty else { continue }
@@ -97,6 +100,18 @@ enum XLSX {
         }
         if let view = root.child("sheetViews")?.child("sheetView") {
             sheet.showGridlines = view.attr("showGridLines") != "0"
+            // Where the sheet was left: the selection of the active pane and the first visible cell.
+            let pane = view.child("pane")
+            let selections = view.children("selection")
+            let selection = selections.first { $0.attr("pane") == (pane?.attr("activePane") ?? "topLeft") } ?? selections.last
+            if let selection, let active = selection.attr("activeCell").flatMap(CellRef.init) {
+                sheet.view.active = active
+                let first = (selection.attr("sqref") ?? "").split(separator: " ").first.map(String.init)
+                sheet.view.selection = first.flatMap(CellRange.init).flatMap { $0.contains(active) ? $0 : nil } ?? CellRange(active, active)
+            }
+            if pane?.attr("state") == "frozen" || pane?.attr("state") == "frozenSplit" {
+                if let top = pane?.attr("topLeftCell").flatMap(CellRef.init) { sheet.view.topLeft = top }
+            } else if let top = view.attr("topLeftCell").flatMap(CellRef.init) { sheet.view.topLeft = top }
             if let pane = view.child("pane"), pane.attr("state") == "frozen" || pane.attr("state") == "frozenSplit" {
                 sheet.frozenCols = boundedCount(pane.attr("xSplit"), maximum: 16_384)
                 sheet.frozenRows = boundedCount(pane.attr("ySplit"), maximum: 1_048_576)
@@ -414,12 +429,13 @@ enum XLSX {
         """
         var pivotCaches: [String] = [], pivotRels = ""
         let firstVisible = wb.sheets.firstIndex { !$0.hidden } ?? 0
+        let activeTab = wb.sheets.indices.contains(wb.activeSheet) && !wb.sheets[wb.activeSheet].hidden ? wb.activeSheet : firstVisible
         for (i, sheet) in wb.sheets.enumerated() {
             workbook += "<sheet name=\"\(xmlEscape(sheet.name))\" sheetId=\"\(i + 1)\"\(sheet.hidden ? " state=\"hidden\"" : "") r:id=\"rId\(i + 1)\"/>"
             wbRels += "<Relationship Id=\"rId\(i + 1)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet\(i + 1).xml\"/>"
             let extras = writeExtras(sheet, sheetNumber: i + 1, zip: &zip, counters: &counters, dxfs: &dxfs)
             ct += extras.types
-            zip["xl/worksheets/sheet\(i + 1).xml"] = Data(sheetXML(sheet, styleIndex: styleIndex, selected: i == firstVisible, extras: extras).utf8)
+            zip["xl/worksheets/sheet\(i + 1).xml"] = Data(sheetXML(sheet, styleIndex: styleIndex, selected: i == activeTab, extras: extras).utf8)
             if let spec = sheet.pivot,
                let part = PivotFiles.writeXLSX(spec, workbook: wb, sheetNumber: i + 1, n: pivotCaches.count + 1, zip: &zip) {
                 ct += part.types
@@ -436,7 +452,10 @@ enum XLSX {
         ct += "</Types>"
         zip["[Content_Types].xml"] = Data(ct.utf8)
         workbook += "</sheets>"
-        if firstVisible > 0 { workbook = workbook.replacingOccurrences(of: "<bookViews><workbookView/>", with: "<bookViews><workbookView activeTab=\"\(firstVisible)\" firstSheet=\"\(firstVisible)\"/>") }
+        if firstVisible > 0 || activeTab > 0 {
+            let first = firstVisible > 0 ? " firstSheet=\"\(firstVisible)\"" : ""
+            workbook = workbook.replacingOccurrences(of: "<bookViews><workbookView/>", with: "<bookViews><workbookView activeTab=\"\(activeTab)\"\(first)/>")
+        }
         var defined: [String] = wb.names.sorted { $0.key < $1.key }.map { "<definedName name=\"\(xmlEscape($0.key))\">\(xmlEscape($0.value))</definedName>" }
         for (i, sheet) in wb.sheets.enumerated() {
             func absolute(_ r: CellRange) -> String {
@@ -481,15 +500,26 @@ enum XLSX {
         if let tab = sheet.tabColor { x += "<sheetPr><tabColor rgb=\"\(argb(tab))\"/></sheetPr>" }
         if let used = sheet.usedRange { x += "<dimension ref=\"A1:\(used.end.a1)\"/>" }
         let split = sheet.frozenRows == 0 && sheet.frozenCols == 0 ? sheet.split.flatMap { $0.x > 0 || $0.y > 0 ? $0 : nil } : nil
-        let viewTopLeft = split.map { $0.topLeft != CellRef(row: 0, col: 0) ? " topLeftCell=\"\($0.topLeft.a1)\"" : "" } ?? ""
+        let frozen = sheet.frozenRows > 0 || sheet.frozenCols > 0
+        let origin = CellRef(row: 0, col: 0)
+        let viewTopLeft = split.map { $0.topLeft != origin ? " topLeftCell=\"\($0.topLeft.a1)\"" : "" }
+            ?? (!frozen && sheet.view.topLeft != origin ? " topLeftCell=\"\(sheet.view.topLeft.a1)\"" : "")
+        // Cursor of the sheet: Excel and LibreOffice reopen it where it was left.
+        let v = sheet.view
+        let cursor = v.active == origin && v.selection == CellRange(origin, origin) ? ""
+            : " activeCell=\"\(v.active.a1)\" sqref=\"\(v.selection.count > 1 ? v.selection.a1 : v.active.a1)\""
         x += "<sheetViews><sheetView workbookViewId=\"0\"\(sheet.showGridlines ? "" : " showGridLines=\"0\"")\(selected ? " tabSelected=\"1\"" : "")\(viewTopLeft)>"
         if let s = split {
             let t = s.twips
             x += "<pane\(t.x > 0 ? " xSplit=\"\(t.x)\"" : "")\(t.y > 0 ? " ySplit=\"\(t.y)\"" : "") topLeftCell=\"\(s.paneTopLeft.a1)\" activePane=\"\(s.normalizedPane)\" state=\"split\"/>"
-            x += "<selection pane=\"\(s.normalizedPane)\"/>"
+            x += "<selection pane=\"\(s.normalizedPane)\"\(cursor)/>"
         } else if sheet.frozenRows > 0 || sheet.frozenCols > 0 {
-            let top = CellRef(row: sheet.frozenRows, col: sheet.frozenCols).a1
-            x += "<pane\(sheet.frozenCols > 0 ? " xSplit=\"\(sheet.frozenCols)\"" : "")\(sheet.frozenRows > 0 ? " ySplit=\"\(sheet.frozenRows)\"" : "") topLeftCell=\"\(top)\" activePane=\"bottomRight\" state=\"frozen\"/>"
+            let top = CellRef(row: max(sheet.frozenRows, v.topLeft.row), col: max(sheet.frozenCols, v.topLeft.col)).a1
+            let pane = sheet.frozenRows > 0 && sheet.frozenCols > 0 ? "bottomRight" : sheet.frozenRows > 0 ? "bottomLeft" : "topRight"
+            x += "<pane\(sheet.frozenCols > 0 ? " xSplit=\"\(sheet.frozenCols)\"" : "")\(sheet.frozenRows > 0 ? " ySplit=\"\(sheet.frozenRows)\"" : "") topLeftCell=\"\(top)\" activePane=\"\(pane)\" state=\"frozen\"/>"
+            if !cursor.isEmpty { x += "<selection pane=\"\(pane)\"\(cursor)/>" }
+        } else if !cursor.isEmpty {
+            x += "<selection\(cursor)/>"
         }
         x += "</sheetView></sheetViews>"
         x += "<sheetFormatPr defaultRowHeight=\"\(fmt(sheet.defaultRowHeight))\" defaultColWidth=\"\(columnChars(sheet.defaultColumnWidth))\""

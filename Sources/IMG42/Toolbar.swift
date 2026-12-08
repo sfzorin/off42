@@ -22,7 +22,7 @@ final class ImageToolbar: NSObject, NSSharingServicePickerDelegate {
 
         highlight.segmentCount = 2
         highlight.trackingMode = .momentary
-        highlight.setImage(NSImage(systemSymbolName: "highlighter", accessibilityDescription: L("Highlight")), forSegment: 0)
+        highlight.setImage(NSImage.suite("highlighter", L("Highlight")), forSegment: 0)
         highlight.setImage(Theme42.symbol("chevron.down", size: 9, weight: .semibold), forSegment: 1)
         highlight.setWidth(34, forSegment: 0)
         highlight.setWidth(22, forSegment: 1)
@@ -32,28 +32,29 @@ final class ImageToolbar: NSObject, NSSharingServicePickerDelegate {
         highlight.action = #selector(highlightClicked(_:))
 
         share.bezelStyle = .toolbar
-        share.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: L("Share"))
+        share.image = NSImage.suite("square.and.arrow.up", L("Share"))
         share.imagePosition = .imageOnly
         share.toolTip = L("Share")
         share.target = self
         share.action = #selector(shareClicked(_:))
         share.sendAction(on: .leftMouseDown)
 
-        controller = ToolbarController(identifier: "IMG42.toolbar", elements: [
+        // Toolbar contract (DESIGN.md): left — navigation and the main action with a label (Edit / Done);
+        // right — zoom, search, Share, inspector.
+        controller = ToolbarController(identifier: "IMG42.toolbar.viewer", elements: [
             .group(id: "navigate", label: L("Previous / Next"), [Cmd.previous, Cmd.next]),
-            .flexibleSpace,
-            .group(id: "zoom", label: L("Zoom"), [Cmd.zoomOut, Cmd.actualSize, Cmd.zoomIn]),
-            .view(id: "highlight", label: L("Highlight"), highlight),
+            .labeled(Cmd.edit),
             .group(id: "rotate", label: L("Rotate"), [Cmd.rotateLeft, Cmd.rotateRight]),
-            .command(Cmd.markupBar),
-            .command(Cmd.adjust),
-            .command(Cmd.info),
-            .view(id: "share", label: L("Share"), share),
+            .flexibleSpace,
             .search(id: "search", placeholder: L("Search Text"), action: #selector(ImageWindowController.searchChanged(_:))),
+            .share,
+            .command(Cmd.info),
         ], optional: [
             // Remove Background is in the Image menu; the default toolbar keeps frequent actions only.
-            .command(Cmd.removeBackground),
+            .command(Cmd.markupBar), .command(Cmd.adjust), .command(Cmd.removeBackground), .view(id: "highlight", label: L("Highlight"), highlight),
+            .group(id: "zoom", label: L("Zoom"), [Cmd.zoomOut, Cmd.actualSize, Cmd.zoomIn]),
         ])
+        controller.shareItems = { [weak owner] in owner?.shareItems() ?? [] }
     }
 
     @objc private func highlightClicked(_ sender: NSSegmentedControl) {

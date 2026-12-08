@@ -38,9 +38,10 @@ enum Cmd {
     static let zoomFit = Command(L("Zoom to Fit"), #selector(W.zoomFitAction(_:)), symbol: "arrow.up.left.and.down.right.magnifyingglass", shortcut: Shortcut("0", [.command, .option]))
     static let actualSize = Command(L("Actual Size"), #selector(W.actualSizeAction(_:)), shortcut: Shortcut("0"))
     static let guides = Command(L("Snap to Guides"), #selector(W.toggleGuidesAction(_:)))
+    static let statusBar = Command(L("Hide Status Bar"), #selector(W.toggleStatusBarAction(_:)))
 
     // Insert
-    static let newSlide = Command(L("New Slide"), #selector(W.newSlideAction(_:)), symbol: "plus.rectangle.on.rectangle", shortcut: Shortcut("n", [.command, .shift]),
+    static let newSlide = Command(L("New Slide"), #selector(W.newSlideAction(_:)), symbol: "plus.rectangle.on.rectangle", shortcut: Shortcut("n", [.command, .option, .shift]),
                                   toolTip: L("Add a slide (choose a layout)"), label: L("New Slide"))
     static let duplicateSlide = Command(L("Duplicate Slide"), #selector(W.duplicateSlideAction(_:)), symbol: "plus.square.on.square", shortcut: Shortcut("d", [.command, .shift]))
     static let deleteSlide = Command(L("Delete Slide"), #selector(W.deleteSlideAction(_:)), symbol: "trash")
@@ -65,6 +66,8 @@ enum Cmd {
                                toolTip: L("Insert a chart"), label: L("Chart"))
     static let media = Command(L("Video or Audio…"), #selector(W.insertMediaAction(_:)), symbol: "film", toolTip: L("Insert a video or audio file"), label: L("Media"))
     static let comment = Command(L("Comment"), #selector(W.insertCommentAction(_:)), symbol: "text.bubble", shortcut: Shortcut("m", [.command, .option]))
+    static let commentButton = Command(L("Comment"), #selector(W.insertCommentAction(_:)), symbol: "text.bubble",
+                                       toolTip: L("Add a comment to the slide"), label: L("Comment"))
     static let stamps = Command(L("Signature or Stamp…"), #selector(W.showStampsAction(_:)), symbol: "signature", shortcut: Shortcut("k", [.command, .shift]))
     static let slideNumber = Command(L("Slide Number"), #selector(W.insertSlideNumberAction(_:)), symbol: "number")
     static let date = Command(L("Date"), #selector(W.insertDateAction(_:)), symbol: "calendar")
@@ -148,19 +151,22 @@ enum Cmd {
     }
 
     // Slide Show
-    static let play = Command(L("Play from Start"), #selector(W.playAction(_:)), symbol: "play.fill", shortcut: Shortcut("p", [.command, .option]),
+    static let play = Command(L("Play from Start"), #selector(W.playAction(_:)), symbol: "play.fill", shortcut: Shortcut("\r", [.command, .shift]),
                               toolTip: L("Play the slide show from the first slide"), label: L("Play"))
-    static let playCurrent = Command(L("Play from Current Slide"), #selector(W.playCurrentAction(_:)), symbol: "play", shortcut: Shortcut("p", [.command, .shift]))
+    static let playPresenter = Command(L("Presenter View"), #selector(W.playPresenterAction(_:)), symbol: "person.crop.rectangle",
+                                       toolTip: L("Play with the presenter view on this display and the slides on the other"))
+    static let playCurrent = Command(L("Play from Current Slide"), #selector(W.playCurrentAction(_:)), symbol: "play.fill", shortcut: Shortcut("p", [.command, .option]))
     static let playInWindow = Command(L("Present in Window"), #selector(W.playInWindowAction(_:)), symbol: "macwindow")
     static let rehearse = Command(L("Rehearse with Presenter View"), #selector(W.rehearseAction(_:)), symbol: "person.wave.2", shortcut: Shortcut("r", [.command, .option]))
     static let showSettings = Command(L("Slide Show Settings…"), #selector(W.showSettingsAction(_:)), symbol: "gearshape")
 
-    static let newFromTemplate = Command(L("New from Template…"), #selector(A.newFromTemplateAction(_:)), symbol: "square.grid.2x2", shortcut: Shortcut("n", [.command, .option, .shift]))
     static let welcome = Command(L("Welcome Window"), #selector(A.showWelcomeAction(_:)), shortcut: Shortcut("0", [.command, .shift]))
 
     static func menuBar(layoutsMenu: NSMenuDelegate) -> MenuBarSpec {
         var spec = MenuBarSpec(appName: "PPT42")
-        spec.fileExtras = [.command(newFromTemplate), .separator, .command(exportPDF), .command(exportNotesPDF), .command(exportImages), .command(exportMovie), .command(exportOutline)]
+        spec.newFromTemplate = true
+        // No Export items (approved 2026-12-08): PDF, notes pages, images, movie and outline are formats in Save As.
+        spec.fileExtras = []
         spec.editExtras = [.command(duplicate), .command(delete)]
         spec.find = [.command(find), .separator, .command(findNext), .command(findPrevious)]
         let layoutItem = NSMenuItem(title: L("Layout"), action: nil, keyEquivalent: "")
@@ -171,7 +177,7 @@ enum Cmd {
         newSlideItem.submenu = NSMenu(title: L("New Slide with Layout"))
         newSlideItem.submenu?.delegate = layoutsMenu
         newSlideItem.submenu?.identifier = NSUserInterfaceItemIdentifier("newSlideLayouts")
-        spec.view = viewModes.menuElements + [.separator, .command(notesPane), .command(inspector), .command(formatBar), .separator,
+        spec.view = viewModes.menuElements + [.separator, .command(notesPane), .command(inspector), .command(formatBar), .command(statusBar), .separator,
                                               .command(zoomIn), .command(zoomOut), .command(zoomFit), .command(actualSize), .separator, .command(guides)]
         spec.insert = [.command(newSlide), .item(newSlideItem), .command(duplicateSlide), .command(deleteSlide), .separator,
                        .command(textBox), .submenu(L("Shape"), shapeMenu), .command(image), .command(table), .command(chart), .command(media), .command(stamps), .separator,
@@ -195,7 +201,7 @@ enum Cmd {
                           .submenu(L("Theme"), themes.menuElements), .submenu(L("Slide Size"), slideSizes.menuElements), .separator,
                           .submenu(L("Master Layouts"), [.command(newLayout), .command(duplicateLayout), .command(renameLayout), .command(deleteLayout), .separator,
                                                          .submenu(L("Insert Placeholder"), placeholders.menuElements)])]),
-            (L("Slide Show"), [.command(play), .command(playCurrent), .command(playInWindow), .command(rehearse), .separator, .command(showSettings)]),
+            (L("Slide Show"), [.command(playCurrent), .command(play), .command(playPresenter), .command(playInWindow), .command(rehearse), .separator, .command(showSettings)]),
         ]
         spec.help = [.command(welcome)]
         return spec
@@ -213,6 +219,7 @@ enum Transitions {
         case .dissolve: return L("Dissolve")
         case .split: return L("Split")
         case .zoom: return L("Zoom")
+        case .magicMove: return L("Magic Move")
         }
     }
 }

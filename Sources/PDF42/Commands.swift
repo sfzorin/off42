@@ -158,7 +158,7 @@ enum Cmd {
         var spec = MenuBarSpec(appName: "PDF42")
         spec.fileExtras = [.command(properties), .separator,
                            .command(importPrinterFile), .command(exportPrinterFile), .separator,
-                           .command(exportAs), .command(exportPDFA), .command(exportImages), .command(exportProtected), .command(scannedCopy), .command(reduceSize), .separator,
+                           .command(scannedCopy), .command(reduceSize), .separator,
                            .command(createFromImages), .command(mergeFiles), .command(split), .separator,
                            .command(compare), .command(clearCompare), .separator,
                            .command(recognizeText), .separator, .command(printSelected)]
@@ -167,7 +167,7 @@ enum Cmd {
         spec.view = [.command(thumbnails), .command(outline), .command(attachments), .command(linkBorders), .separator,
                      .command(zoomIn), .command(zoomOut), .command(actualSize), .command(zoomToFit), .command(fitWidth), .separator]
             + displayModes.menuElements
-            + [.separator, .command(nextPage), .command(previousPage), .command(goToPage), .separator, .command(markupBar)]
+            + [.separator, .command(nextPage), .command(previousPage), .command(goToPage), .separator, .command(markupBar), .command(inspector), .command(statusBar)]
         spec.insert = [.command(stamps), .command(insertImage), .command(technicalElement), .command(editTechnicalElement), .separator,
                        .command(tool(.text)), .command(tool(.note)), .command(tool(.link)), .command(createLinks), .separator,
                        .command(addBookmark),
@@ -177,7 +177,7 @@ enum Cmd {
                        .command(addAttachment), .separator,
                        .command(insertBlank), .command(insertFromFile)]
         spec.custom = [
-            (L("Markup"), markupTools.menuElements + [.separator, .command(applyRedactions)]),
+            (L("Markup"), markupTools.menuElements + [.separator, .command(findAndRedact), .command(applyRedactions)]),
             (L("Form"), formTools.menuElements),
             (L("Page"), [.command(rotateLeft), .command(rotateRight), .separator,
                           .command(deletePages), .command(movePageUp), .command(movePageDown), .separator,
@@ -197,15 +197,26 @@ enum Cmd {
     }
 
     // Print lives in File (⌘P) as in the other apps; it stays available in Customize Toolbar.
-    static let toolbarOptional: [ToolbarElement] = [.command(print), .command(stamps), .command(sign), .command(technicalElement)]
+    static let statusBar = Command(L("Hide Status Bar"), #selector(W.toggleStatusBarAction(_:)))
+    static let comment = Command(L("Add Note"), #selector(W.selectToolAction(_:)), symbol: "text.bubble",
+                                 tag: Tool.note.rawValue, toolTip: L("Add a note to the page"), label: L("Comment"))
+    static let inspector = Command(L("Show Inspector"), #selector(W.toggleInspectorAction(_:)), symbol: "sidebar.right",
+                                   shortcut: Shortcut("i", [.command, .option, .control]), toolTip: L("Find and Redact"), label: L("Inspector"))
+    static let findAndRedact = Command(L("Find and Redact…"), #selector(W.findAndRedactAction(_:)), symbol: "eye.slash")
+    static let toolbarOptional: [ToolbarElement] = [.group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]), .command(print), .command(stamps), .command(sign),
+                                                    .command(technicalElement), .labeled(markupBar),
+                                                    .group(id: "rotate", label: L("Rotate"), [rotateLeft, rotateRight])]
     static let toolbar: [ToolbarElement] = [
+        // Toolbar (approved 2026-12-08): Insert ▾, Sign ▾, comment; on the right search, Share, inspector.
+        // The markup tools live in the strip under the toolbar (View › Hide Markup Toolbar).
         .toggleSidebar, .sidebarSeparator,
+        .labeledMenu(id: "insert", label: L("Insert"), symbol: "plus", toolTip: L("Insert"), [insertFromFile, insertImage, tool(.text)]),
+        // One Sign button: a visual signature/initials (placed with the pointer) and a certificate signature.
+        .labeledMenu(id: "sign", label: L("Sign"), symbol: "signature", toolTip: L("Sign"), [stamps, sign, nil, verify]),
+        .command(comment),
         .flexibleSpace,
-        .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
-        .group(id: "rotate", label: L("Rotate"), [rotateLeft, rotateRight]),
-        .command(markupBar),
-        // One Sign button: a visual signature/stamp and a certificate signature are two ways of signing, not two tools.
-        .menu(id: "sign", label: L("Sign"), symbol: "signature", toolTip: L("Sign"), [stamps, sign, nil, verify]),
         .search(id: "search", placeholder: L("Search"), action: #selector(W.searchChanged(_:))),
+        .share,
+        .command(inspector),
     ]
 }

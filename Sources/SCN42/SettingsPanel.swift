@@ -148,6 +148,7 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         summary.font = .systemFont(ofSize: 11)
         summary.textColor = .secondaryLabelColor
         summary.lineBreakMode = .byTruncatingTail
+        summary.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         let main = grid([
             (L("Preset"), preset), ("", summary), (L("Source"), source), (L("Source"), sourceName), ("", duplex),
             (L("Colour"), color), (L("Resolution"), resolution),
@@ -194,7 +195,7 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         // Bottom: Overview + the big Scan button, and a one-line hint.
         scanButton.bezelStyle = .push
         scanButton.controlSize = .large
-        scanButton.keyEquivalent = "\r"
+        // Return stays with the text fields; ⌘R scans (approved 2026-12-08).
         scanButton.font = .systemFont(ofSize: 15, weight: .semibold)
         scanButton.image = Theme42.symbol("scanner", size: 15, weight: .semibold)
         scanButton.imagePosition = .imageLeading
@@ -216,6 +217,9 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         footer.alignment = .firstBaseline
         footer.spacing = 8
         hint.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // Wraps inside the 272 pt inspector instead of asking for one long line.
+        hint.preferredMaxLayoutWidth = Theme42.inspectorWidth - 32 - 70
+        hint.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         let bottom = NSStackView(views: [buttons, footer])
         bottom.orientation = .vertical
         bottom.spacing = 8
@@ -236,7 +240,7 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
             buttons.widthAnchor.constraint(equalTo: bottom.widthAnchor, constant: -32),
             footer.widthAnchor.constraint(equalTo: bottom.widthAnchor, constant: -32),
             scanButton.widthAnchor.constraint(equalTo: buttons.widthAnchor),
-            root.widthAnchor.constraint(greaterThanOrEqualToConstant: 280),
+            root.widthAnchor.constraint(greaterThanOrEqualToConstant: Theme42.inspectorWidth),
         ])
         view = root
         update(scanner: nil)
@@ -244,12 +248,8 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         advanced.isHidden = true
     }
 
-    /// Section title in sentence case and bold, as in Pages and Keynote inspectors.
-    private func header(_ s: String) -> NSTextField {
-        let t = NSTextField(labelWithString: s)
-        t.font = .systemFont(ofSize: 13, weight: .bold)
-        return t
-    }
+    /// Section title: the suite inspector heading (11 pt bold uppercase, secondary).
+    private func header(_ s: String) -> NSTextField { Inspector42.header(s) }
 
     private func separator() -> NSBox {
         let b = NSBox()
@@ -257,24 +257,32 @@ final class SettingsPanelController: NSViewController, NSTextFieldDelegate {
         return b
     }
 
+    /// One grid row per setting (rows are hidden by index): a small caption above a control that spans the
+    /// 272 pt inspector (DESIGN.md, inspector pattern), so segmented choices and long titles keep their room.
     private func grid(_ rows: [(String, NSView)]) -> NSGridView {
         let g = NSGridView(views: rows.map { r -> [NSView] in
+            guard !r.0.isEmpty else { return [r.1] }
             let l = NSTextField(labelWithString: r.0)
             l.textColor = .secondaryLabelColor
-            l.alignment = .right
-            return [l, r.1]
+            l.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            let cell = NSStackView(views: [l, r.1])
+            cell.orientation = .vertical
+            cell.alignment = .leading
+            cell.spacing = 3
+            r.1.translatesAutoresizingMaskIntoConstraints = false
+            r.1.widthAnchor.constraint(equalTo: cell.widthAnchor).isActive = true
+            return [cell]
         })
-        g.rowSpacing = 8
-        g.columnSpacing = 8
-        g.column(at: 0).xPlacement = .trailing
-        g.rowAlignment = .firstBaseline
-        // Labels take what they need; controls fill the rest of the panel (long translations still fit).
-        g.column(at: 1).xPlacement = .fill
-        for (_, v) in rows where v is NSPopUpButton || v is NSSegmentedControl || v is NSSlider {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            v.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        g.rowSpacing = 10
+        g.column(at: 0).xPlacement = .fill
+        for (_, v) in rows {
+            if let segmented = v as? NSSegmentedControl { segmented.segmentDistribution = .fillEqually }
+            if let p = v as? NSPopUpButton {
+                (p.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
+                // A long title truncates instead of widening the inspector past its 272 pt.
+                p.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+            }
             v.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            if let p = v as? NSPopUpButton { (p.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail }
         }
         return g
     }

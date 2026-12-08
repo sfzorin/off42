@@ -57,6 +57,29 @@ enum PPTFilesAudit {
                 check(ext + " conversion excludes source-specific foreign entries", converted["Metadata/extension.bin"] == nil)
             } catch { check(ext + " media deletion and conversion: " + error.localizedDescription, false) }
         }
+        // Magic Move is written as PowerPoint Morph (with a fade fallback) and read back; ODP keeps a fade.
+        do {
+            var source = deck
+            source.slides[1].transition = Transition(kind: .magicMove, duration: 1.2)
+            let pptx = try DeckIO.write(source, ext: "pptx")
+            let opened = try DeckIO.read(pptx, ext: "pptx")
+            check("pptx Magic Move round trips as Morph", opened.slides[1].transition.kind == .magicMove)
+            let xml = String(data: try ZipArchive(data: pptx)["ppt/slides/slide2.xml"] ?? Data(), encoding: .utf8) ?? ""
+            check("pptx Magic Move has a fade fallback", xml.contains("p159:morph") && xml.contains("<mc:Fallback><p:transition") && xml.contains("<p:fade/>"))
+            let odp = try DeckIO.read(DeckIO.write(source, ext: "odp"), ext: "odp")
+            check("odp Magic Move is written as a fade", odp.slides[1].transition.kind == .fade)
+        } catch { check("Magic Move round trip: " + error.localizedDescription, false) }
+        // Magic Move pairs objects by name, then by text; unmatched objects fade.
+        do {
+            var a = SlideObject(id: 1, kind: .shape, frame: CGRect(x: 0, y: 0, width: 10, height: 10)); a.name = "Logo"
+            var b = SlideObject(id: 2, kind: .textBox, frame: CGRect(x: 0, y: 20, width: 50, height: 10)); b.text = TextBody(paragraphs: [Paragraph("Revenue")])
+            let c = SlideObject(id: 3, kind: .shape, frame: CGRect(x: 50, y: 50, width: 10, height: 10))
+            var a2 = a; a2.id = 7; a2.frame = CGRect(x: 100, y: 100, width: 40, height: 40)
+            var b2 = b; b2.id = 8; b2.frame.origin.y = 200
+            let d = SlideObject(id: 9, kind: .shape, frame: CGRect(x: 5, y: 5, width: 10, height: 10))
+            let pairs = SlideShowController.magicMovePairs([a, b, c], [d, b2, a2])
+            check("Magic Move matches objects by name and text", pairs.count == 2 && pairs.contains { $0.0.id == 1 && $0.1.id == 7 } && pairs.contains { $0.0.id == 2 && $0.1.id == 8 })
+        }
         for ext in ["pptx", "odp", "potx", "otp"] {
             do {
                 let bytes = try DeckIO.write(deck, ext: ext)

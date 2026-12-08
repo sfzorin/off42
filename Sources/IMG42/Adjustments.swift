@@ -289,14 +289,12 @@ final class AdjustPanelController: NSViewController, NSTextFieldDelegate {
     let histogram = HistogramView()
 
     static let groups: [(title: String, keys: [Adjustments.Key])] = [
-        (L("Tone"), [.exposure, .brightness, .contrast, .highlights, .shadows]),
+        (L("Lighting"), [.exposure, .brightness, .contrast, .highlights, .shadows]),
         (L("Colour"), [.saturation, .vibrance, .temperature, .tint]),
         (L("Detail"), [.sharpness, .vignette]),
     ]
 
     override func loadView() {
-        let title = NSTextField(labelWithString: L("Adjust"))
-        title.font = .systemFont(ofSize: 15, weight: .bold)
 
         autoButton.setButtonType(.pushOnPushOff)
         autoButton.bezelStyle = .push
@@ -305,7 +303,8 @@ final class AdjustPanelController: NSViewController, NSTextFieldDelegate {
         autoButton.target = self
         autoButton.action = #selector(autoChanged)
         autoButton.toolTip = L("Let the computer balance exposure, colour and contrast")
-        let header = NSStackView(views: [title, NSView(), autoButton])
+        // The inspector tab already says Adjust: the row carries only Auto, on the right.
+        let header = NSStackView(views: [NSView(), autoButton])
 
         histogram.setAccessibilityElement(true)
         histogram.setAccessibilityRole(.image)
@@ -330,9 +329,9 @@ final class AdjustPanelController: NSViewController, NSTextFieldDelegate {
 
         let reset = NSButton(title: L("Reset All"), target: self, action: #selector(resetAll))
         reset.bezelStyle = .push
-        let original = HoldButton(title: L("Show Original"), target: nil, action: nil)
+        let original = HoldButton(title: L("Before / After"), target: nil, action: nil)
         original.bezelStyle = .push
-        original.toolTip = L("Hold to compare with the original")
+        original.toolTip = L("Hold to see the original; holding M does the same")
         original.onChange = { [weak self] on in self?.onShowOriginal?(on) }
         let buttons = NSStackView(views: [original, reset])
         buttons.distribution = .fillEqually
@@ -372,8 +371,7 @@ final class AdjustPanelController: NSViewController, NSTextFieldDelegate {
     }
 
     private func groupHeader(_ title: String, keys: [Adjustments.Key]) -> NSView {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13, weight: .bold)
+        let label = Inspector42.header(title)
         let reset = ActionButton(symbol: "arrow.counterclockwise", toolTip: L("Reset these adjustments")) { [weak self] in
             guard let self, keys.contains(where: { self.adjustments[$0] != 0 }) else { return }
             self.onBeginChange?()
@@ -517,7 +515,7 @@ final class ActionButton: NSButton {
     init(symbol: String, toolTip: String, handler: @escaping () -> Void) {
         self.handler = handler
         super.init(frame: .zero)
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)
+        image = NSImage.suite(symbol, toolTip)
         imagePosition = .imageOnly
         isBordered = false
         contentTintColor = .secondaryLabelColor

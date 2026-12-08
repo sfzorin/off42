@@ -3,7 +3,7 @@ import Shared
 
 /// Crop / selection aspect presets.
 enum CropAspect: Int, CaseIterable {
-    case free, square, fourThree, threeTwo, sixteenNine, original
+    case free, square, fourThree, threeTwo, sixteenNine, original, nineSixteen
     var title: String {
         switch self {
         case .free: return L("Free")
@@ -11,6 +11,7 @@ enum CropAspect: Int, CaseIterable {
         case .fourThree: return "4:3"
         case .threeTwo: return "3:2"
         case .sixteenNine: return "16:9"
+        case .nineSixteen: return "9:16"
         case .original: return L("Original Ratio")
         }
     }
@@ -21,6 +22,7 @@ enum CropAspect: Int, CaseIterable {
         case .fourThree: return 4.0 / 3
         case .threeTwo: return 3.0 / 2
         case .sixteenNine: return 16.0 / 9
+        case .nineSixteen: return 9.0 / 16
         case .original: return original.width / max(1, original.height)
         }
     }
@@ -62,6 +64,10 @@ final class MarkupView: NSView, NSTextFieldDelegate {
     var onKey: ((NSEvent) -> Bool)?
     var onDoubleClick: (() -> Void)?
     var onCropRequest: (() -> Void)?
+    /// Object tool click (image coordinates, y down).
+    var onObjectClick: ((CGPoint) -> Void)?
+    /// Darkens everything outside the pixel selection (object tool).
+    var dimsOutsideSelection = false { didSet { needsDisplay = true } }
     /// Any click on the canvas (outside Live Text): clears a text selection.
     var onMouseDown: (() -> Void)?
     var onTextEditingChange: (() -> Void)?
@@ -103,11 +109,48 @@ final class MarkupView: NSView, NSTextFieldDelegate {
         }
         drawSearch()
         if let m = selected, markupActive, !hideMarks { drawSelection(m) }
-        if let sel = pixelSelection { drawPixelSelection(sel) }
+        if let sel = pixelSelection {
+            if dimsOutsideSelection, let ctx = NSGraphicsContext.current?.cgContext, let outside = sel.inverted()?.mask {
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: bounds.height)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.clip(to: bounds, mask: outside)
+                ctx.setFillColor(NSColor.black.withAlphaComponent(0.45).cgColor)
+                ctx.fill(bounds)
+                ctx.restoreGState()
+            }
+            drawPixelSelection(sel)
+            if sel.isRectangle, markupActive { drawCropGuides(sel.bounds) }
+        }
         if case .select(_, let pts, _) = drag {
             if tool == .smartLasso { drawSmartBand(pts) } else if let path = selectionPath(pts) { drawOutline(path) }
         }
         if let pts = pendingSmartStroke { drawSmartBand(pts) }
+    }
+
+    /// Crop frame (approved 2026-12-08): rule-of-thirds grid inside, the size in pixels above it.
+    private func drawCropGuides(_ r: CGRect) {
+        guard r.width * scale > 40, r.height * scale > 40 else { return }
+        let grid = NSBezierPath()
+        for i in 1...2 {
+            let x = r.minX + r.width * CGFloat(i) / 3, y = r.minY + r.height * CGFloat(i) / 3
+            grid.move(to: NSPoint(x: x, y: r.minY)); grid.line(to: NSPoint(x: x, y: r.maxY))
+            grid.move(to: NSPoint(x: r.minX, y: y)); grid.line(to: NSPoint(x: r.maxX, y: y))
+        }
+        grid.lineWidth = 1 / scale
+        NSColor.white.withAlphaComponent(0.55).setStroke()
+        grid.stroke()
+        let text = "\(Int(r.width.rounded())) × \(Int(r.height.rounded())) px" as NSString
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11 / scale, weight: .medium),
+                                                    .foregroundColor: NSColor.white]
+        let size = text.size(withAttributes: attrs)
+        let pad = 5 / scale
+        var label = CGRect(x: r.midX - size.width / 2 - pad, y: r.maxY + 6 / scale, width: size.width + pad * 2, height: size.height + pad)
+        if isFlipped { label.origin.y = r.minY - 6 / scale - label.height }
+        if !bounds.contains(label) { label.origin.y = isFlipped ? r.minY + 6 / scale : r.maxY - 6 / scale - label.height }
+        NSColor.black.withAlphaComponent(0.6).setFill()
+        NSBezierPath(roundedRect: label, xRadius: label.height / 2, yRadius: label.height / 2).fill()
+        text.draw(at: NSPoint(x: label.minX + pad, y: label.minY + pad / 2), withAttributes: attrs)
     }
 
     private func drawSearch() {
@@ -305,6 +348,9 @@ final class MarkupView: NSView, NSTextFieldDelegate {
                 invalidateSelectionWork()
                 drag = .select(start: p, points: [p], original: previous)
             }
+        case .object:
+            invalidateSelectionWork()
+            onObjectClick?(p)
         case .instantAlpha:
             invalidateSelectionWork()
             drag = .alpha(seed: p, start: event.locationInWindow, original: pixelSelection)

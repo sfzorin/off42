@@ -4,12 +4,14 @@ import Shared
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var shared: AppDelegate?
     private lazy var welcome = WelcomeWindowController(
-        app: .lbl, tagline: L("Labels on A4 sheets and on label printers"),
+        app: .lbl, caption: Theme42.App.lbl.caption,
         actions: [
-            .init(L("New Label"), symbol: "plus", action: #selector(NSDocumentController.newDocument(_:))),
-            .init(L("Open…"), symbol: "folder", action: #selector(NSDocumentController.openDocument(_:))),
+            .init(L("New Label"), action: #selector(NSDocumentController.newDocument(_:))),
+            .init(L("Open…"), action: #selector(NSDocumentController.openDocument(_:))),
         ],
-        newContent: .custom { close in LabelChooser(close: close) })
+        templates: .custom(title: L("Label Templates")) { close in LabelChooser(close: close) })
+
+    @objc func newFromTemplateAction(_ sender: Any?) { welcome.showTemplates() }
 
     override init() {
         super.init()
@@ -27,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for path in paths {
             NSDocumentController.shared.openDocument(withContentsOf: URL(fileURLWithPath: path), display: true) { _, _, _ in }
         }
+        // K42_NEW=1 opens a new label document instead of the start window (snapshots and UI checks).
+        if ProcessInfo.processInfo.environment["K42_NEW"] != nil { try? NSDocumentController.shared.openUntitledDocumentAndDisplay(true) }
         // Documents restored by the system or opened from Finder arrive after launch: show the start window only if none did.
         DispatchQueue.main.async { [weak self] in
             if NSDocumentController.shared.documents.isEmpty { self?.showGallery() }
@@ -48,8 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The start window; `templates` opens it on the New tab (File › New from Template…).
     func showGallery(templates: Bool = false) {
+        if templates { welcome.showTemplates(); return }
         welcome.showWindow(nil)
-        if templates { welcome.select(tab: 0) }
         welcome.window?.makeKeyAndOrderFront(nil)
     }
 

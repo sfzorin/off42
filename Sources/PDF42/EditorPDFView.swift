@@ -154,7 +154,63 @@ final class EditorPDFView: PDFView {
         return (page, convert(viewPoint, to: page))
     }
 
+    // MARK: Placing a signature (Sign ▾): the picture follows the pointer, a click puts it down, Esc cancels.
+
+    private var placingImage: CGImage?
+    private var placingGhost: ImageStampAnnotation?
+    var isPlacing: Bool { placingImage != nil }
+
+    func beginPlacing(_ image: CGImage) {
+        endPlacing()
+        placingImage = image
+        window?.makeFirstResponder(self)
+        NSCursor.crosshair.set()
+        if let w = window, let point = Optional(w.mouseLocationOutsideOfEventStream),
+           let page = page(for: convert(point, from: nil), nearest: true) {
+            moveGhost(to: convert(convert(point, from: nil), to: page), on: page)
+        }
+    }
+
+    func endPlacing() {
+        if let ghost = placingGhost, let page = ghost.page { page.removeAnnotation(ghost); annotationsChanged(on: page) }
+        placingGhost = nil
+        placingImage = nil
+    }
+
+    private func placementRect(_ image: CGImage, at point: CGPoint, on page: PDFPage) -> CGRect {
+        let aspect = CGFloat(image.width) / max(1, CGFloat(image.height))
+        let width = EditorWindowController.markWidth(aspect: aspect, on: page)
+        let size = CGSize(width: width, height: width / aspect)
+        let box = page.bounds(for: .cropBox)
+        var origin = CGPoint(x: point.x - size.width / 2, y: point.y - size.height / 2)
+        origin.x = min(max(origin.x, box.minX), box.maxX - size.width)
+        origin.y = min(max(origin.y, box.minY), box.maxY - size.height)
+        return CGRect(origin: origin, size: size)
+    }
+
+    private func moveGhost(to point: CGPoint, on page: PDFPage) {
+        guard let image = placingImage else { return }
+        let rect = placementRect(image, at: point, on: page)
+        if let ghost = placingGhost, ghost.page === page {
+            let old = ghost.bounds
+            ghost.bounds = rect
+            setNeedsDisplay(convert(old.union(rect).insetBy(dx: -4, dy: -4), from: page))
+            return
+        }
+        if let ghost = placingGhost, let old = ghost.page { old.removeAnnotation(ghost); annotationsChanged(on: old) }
+        let ghost = ImageStampAnnotation(image: image, bounds: rect)
+        ghost.rotation = page.rotation
+        placingGhost = ghost
+        page.addAnnotation(ghost)
+        annotationsChanged(on: page)
+    }
+
     override func mouseMoved(with event: NSEvent) {
+        if isPlacing, let (page, point) = locate(event) {
+            NSCursor.crosshair.set()
+            moveGhost(to: point, on: page)
+            return
+        }
         switch tool {
         case .select:
             if let (page, point) = locate(event), hitsHandle(point, on: page) {
@@ -172,6 +228,12 @@ final class EditorPDFView: PDFView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if let image = placingImage, let (page, point) = locate(event) {
+            let rect = placementRect(image, at: point, on: page)
+            endPlacing()
+            editor?.placeImage(image, on: page, in: rect)
+            return
+        }
         cancelInteraction()
         window?.makeFirstResponder(self)
         mouseHandled = true
@@ -204,6 +266,11 @@ final class EditorPDFView: PDFView {
                 return
             }
             selectAnnotation(nil)
+            // A double click on a line of page text opens it for editing (approved 2026-12-08).
+            if event.clickCount == 2, let run = textRun(on: page, at: point, word: event.modifierFlags.contains(.option)) {
+                editor?.editPageText(run, on: page)
+                return
+            }
             mouseHandled = false
             super.mouseDown(with: event)
 
@@ -410,6 +477,10 @@ final class EditorPDFView: PDFView {
         if let scalar = event.charactersIgnoringModifiers?.unicodeScalars.first {
             if selectedAnnotation != nil, scalar.value == 127 || Int(scalar.value) == NSDeleteFunctionKey {
                 editor?.deleteSelectedAnnotation(nil)
+                return
+            }
+            if scalar.value == 27, isPlacing {
+                endPlacing()
                 return
             }
             if scalar.value == 27 {

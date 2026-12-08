@@ -10,7 +10,7 @@ final class SorterView: NSView {
     private var dropIndex: Int?
     private var dragStart: CGPoint?
     private var dragging = false
-    var cellWidth: CGFloat = 210
+    var cellWidth: CGFloat = 260
     private let gap: CGFloat = 28, labelH: CGFloat = 20
 
     init(owner: DeckWindowController) {
@@ -53,7 +53,7 @@ final class SorterView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.underPageBackgroundColor.setFill()
+        Theme42.desk.setFill()
         dirtyRect.fill()
         guard let owner else { return }
         let scale = window?.backingScaleFactor ?? 2
@@ -78,7 +78,17 @@ final class SorterView: NSView {
             cache.image(s, index: i, deck: deck, width: Int(cellWidth * scale)).draw(in: r, from: .zero, operation: .sourceOver, fraction: s.hidden ? 0.45 : 1,
                                                                                    respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
             var label = "\(Renderer.number(of: i, deck: deck))"
-            if s.hidden { label += " · " + L("Hidden") }
+            if s.hidden {
+                label += " · " + L("Hidden")
+                // Hidden slides: faded, with the hidden icon in the corner.
+                if let eye = NSImage.suite("eye.slash", L("Hidden"), pointSize: 12) {
+                    let badge = CGRect(x: r.maxX - eye.size.width - 14, y: r.minY + 6, width: eye.size.width + 8, height: eye.size.height + 6)
+                    NSColor.black.withAlphaComponent(0.55).setFill()
+                    NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
+                    let tinted = NSImage(size: eye.size, flipped: false) { b in eye.draw(in: b); NSColor.white.set(); b.fill(using: .sourceAtop); return true }
+                    tinted.draw(in: CGRect(x: badge.minX + 4, y: badge.minY + 3, width: eye.size.width, height: eye.size.height))
+                }
+            }
             if s.transition.kind != .none { label += " · " + Transitions.name(s.transition.kind) }
             let text = NSAttributedString(string: label, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: i == owner.current ? .semibold : .regular),
                                                                       .foregroundColor: NSColor.secondaryLabelColor])
@@ -444,7 +454,7 @@ final class NotesPageView: NSView, NSTextViewDelegate {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.underPageBackgroundColor.setFill()
+        Theme42.desk.setFill()
         dirtyRect.fill()
         guard let owner, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let p = pageRect

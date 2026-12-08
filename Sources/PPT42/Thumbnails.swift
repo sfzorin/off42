@@ -62,11 +62,11 @@ final class ThumbnailCell: NSView {
         let num = NSAttributedString(string: label ?? "\(number)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: isCurrent ? .semibold : .regular),
                                                                        .foregroundColor: isCurrent ? NSColor.labelColor : NSColor.secondaryLabelColor])
         num.draw(at: CGPoint(x: r.minX - 8 - num.size().width, y: r.minY))
-        if slideHidden, let eye = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 9, weight: .regular)) {
+        if slideHidden, let eye = NSImage.suite("eye.slash", nil, pointSize: 9) {
             let tinted = NSImage(size: eye.size, flipped: false) { b in eye.draw(in: b); NSColor.secondaryLabelColor.set(); b.fill(using: .sourceAtop); return true }
             tinted.draw(in: CGRect(x: r.minX - 8 - eye.size.width, y: r.minY + 16, width: eye.size.width, height: eye.size.height))
         }
-        if hasTransition, let t = NSImage(systemSymbolName: "rectangle.righthalf.inset.filled.arrow.right", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 9, weight: .regular)) {
+        if hasTransition, let t = NSImage.suite("rectangle.righthalf.inset.filled.arrow.right", nil, pointSize: 9) {
             let tinted = NSImage(size: t.size, flipped: false) { b in t.draw(in: b); NSColor.tertiaryLabelColor.set(); b.fill(using: .sourceAtop); return true }
             tinted.draw(in: CGRect(x: r.minX - 8 - t.size.width, y: r.maxY - t.size.height, width: t.size.width, height: t.size.height))
         }

@@ -5,9 +5,6 @@ enum Cmd {
     typealias W = DocWindowController
     typealias A = AppDelegate
 
-    static let exportPDF = Command(L("Export as PDF…"), #selector(W.exportPDFAction(_:)), symbol: "doc.richtext", shortcut: Shortcut("e", [.command, .option]))
-
-    static let exportAs = Command(L("Export As…"), #selector(W.exportAsAction(_:)), shortcut: Shortcut("e", [.command, .option, .shift]))
     static let find = Command(L("Find…"), #selector(W.findAction(_:)), shortcut: Shortcut("f"))
     static let findReplace = Command(L("Find and Replace…"), #selector(W.findReplaceAction(_:)), symbol: "text.magnifyingglass",
                                      shortcut: Shortcut("f", [.command, .option]))
@@ -21,14 +18,14 @@ enum Cmd {
     static let actualSize = Command(L("Actual Size"), #selector(W.actualSizeAction(_:)), shortcut: Shortcut("0"))
     static let formatBar = Command(L("Hide Format Bar"), #selector(W.toggleFormatBarAction(_:)), symbol: "textformat",
                                    shortcut: Shortcut("a", [.command, .shift]), toolTip: L("Format bar"), label: L("Format Bar"))
-    static let ruler = Command(L("Hide Ruler"), #selector(W.toggleRulerAction(_:)), shortcut: Shortcut("r", [.command, .option]))
+    static let ruler = Command(L("Hide Ruler"), #selector(W.toggleRulerAction(_:)), shortcut: Shortcut("r"))
 
     static let insertImage = Command(L("Image…"), #selector(W.insertImageAction(_:)), symbol: "photo", shortcut: Shortcut("i", [.command, .shift]))
     static let technicalElement = Command(L("Symbol or Code…"), #selector(W.insertTechnicalElementAction(_:)), symbol: "qrcode")
     static let editTechnicalElement = Command(L("Edit Symbol or Code…"), #selector(W.editTechnicalElementAction(_:)))
-    static let insertTable = Command(L("Table…"), #selector(W.insertTableAction(_:)), symbol: "tablecells", shortcut: Shortcut("t", [.command, .option]))
+    static let insertTable = Command(L("Table…"), #selector(W.insertTableAction(_:)), symbol: "tablecells")
     static let stamps = Command(L("Signature or Stamp…"), #selector(W.showStampsAction(_:)), symbol: "signature",
-                                shortcut: Shortcut("k", [.command, .shift]), toolTip: L("Insert a signature or stamp"), label: L("Stamp"))
+                                toolTip: L("Insert a signature or stamp"), label: L("Stamp"))
     static let pageBreak = Command(L("Page Break"), #selector(W.insertPageBreakAction(_:)), shortcut: Shortcut("\r", [.command, .shift]))
     static let date = Command(L("Date"), #selector(W.insertDateAction(_:)))
     static let sectionBreak = Command(L("Section Break (Next Page)"), #selector(W.insertSectionBreakAction(_:)))
@@ -42,12 +39,16 @@ enum Cmd {
                                  shortcut: Shortcut("m", [.command, .option]), toolTip: L("Comment on the selection"), label: L("Comment"))
     static let resolveComment = Command(L("Resolve Comment"), #selector(W.resolveCommentAction(_:)))
     static let deleteComment = Command(L("Delete Comment"), #selector(W.deleteCommentAction(_:)))
-    static let toggleComments = Command(L("Hide Comments"), #selector(W.toggleCommentsAction(_:)))
+    static let toggleComments = Command(L("Comments in Margin"), #selector(W.toggleCommentsAction(_:)), shortcut: Shortcut("k", [.command, .shift]))
+    /// Toolbar Comments button: the review popover (new comment, margin, markup, track changes, accept/reject all).
+    static let review = Command(L("Comments"), #selector(W.showReviewAction(_:)), symbol: "text.bubble",
+                                toolTip: L("Comments and changes"), label: L("Comments"))
+    static let nextReviewItem = Command(L("Next Change or Comment"), #selector(W.nextReviewItemAction(_:)))
     // Review (track changes)
     static let trackChanges = Command(L("Track Changes"), #selector(W.toggleTrackChangesAction(_:)), symbol: "pencil.line",
                                       shortcut: Shortcut("e", [.command, .shift]), toolTip: L("Record insertions and deletions"), label: L("Track"))
     static let trackChangesItem = Command(L("Track Changes"), #selector(W.toggleTrackChangesAction(_:)), symbol: "pencil.line")
-    static let showMarkup = Command(L("Show Markup"), #selector(W.toggleMarkupAction(_:)))
+    static let showMarkup = Command(L("Changes in Text"), #selector(W.toggleMarkupAction(_:)))
     static let nextChange = Command(L("Next Change"), #selector(W.nextChangeAction(_:)), symbol: "chevron.down")
     static let previousChange = Command(L("Previous Change"), #selector(W.previousChangeAction(_:)), symbol: "chevron.up")
     static let acceptChange = Command(L("Accept Change"), #selector(W.acceptChangeAction(_:)), symbol: "checkmark")
@@ -115,20 +116,37 @@ enum Cmd {
 
     // Writer-like commands: styles, navigator, fields, numbering, tables, pictures, page look, view.
     static func fkey(_ code: Int) -> String { String(Character(UnicodeScalar(UInt32(code))!)) }
-    static let stylesPanel = Command(L("Styles"), #selector(W.toggleStylesAction(_:)), symbol: "paintpalette", shortcut: Shortcut("t"),
+    static let stylesPanel = Command(L("Styles"), #selector(W.toggleStylesAction(_:)), symbol: "paintpalette", shortcut: Shortcut("t", [.command, .option]),
                                      toolTip: L("Styles panel"), label: L("Styles"))
-    static let navigator = Command(L("Navigator"), #selector(W.toggleNavigatorAction(_:)), symbol: "list.bullet.rectangle",
-                                   shortcut: Shortcut(fkey(NSF5FunctionKey), []), toolTip: L("Headings, tables, images, bookmarks, comments…"), label: L("Navigator"))
-    static let formatPanel = Command(L("Format Panel"), #selector(W.toggleFormatPanelAction(_:)), symbol: "slider.horizontal.3",
-                                     shortcut: Shortcut("i", [.command, .option]), toolTip: L("Paragraph and page format"), label: L("Format"))
+    static let navigator = Command(L("Navigator"), #selector(W.toggleNavigatorAction(_:)), symbol: "sidebar.left",
+                                   shortcut: Shortcut(fkey(NSF5FunctionKey), []), toolTip: L("Outline, pages and bookmarks"), label: L("Navigator"))
+    /// One inspector button (⌥⌘I) for Text, Paragraph and Document.
+    static let inspector = Command(L("Inspector"), #selector(W.toggleInspectorAction(_:)), symbol: "sidebar.right",
+                                  shortcut: Shortcut("i", [.command, .option]), toolTip: L("Text, paragraph and document"), label: L("Inspector"))
+    static let formatPanel = Command(L("Paragraph"), #selector(W.toggleFormatPanelAction(_:)), symbol: "paragraphsign")
     static let statusBar = Command(L("Hide Status Bar"), #selector(W.toggleStatusBarAction(_:)))
-    static let markupSource = Command(L("Markup View"), #selector(W.toggleMarkupSourceAction(_:)), symbol: "chevron.left.forwardslash.chevron.right",
-                                      shortcut: Shortcut("u", [.command, .option]), toolTip: L("Markdown or HTML text of the file"), label: L("Markup"))
+    /// Views (status bar buttons and View menu): ⌘1 Pages, ⌘2 Continuous, ⌘3 Text; only the format's own views show.
+    static let viewPages = Command(L("Pages"), #selector(W.showPagesViewAction(_:)), symbol: DocView.pages.symbol, shortcut: Shortcut("1"),
+                                   toolTip: L("Pages as printed"))
+    static let viewContinuous = Command(L("Continuous"), #selector(W.showContinuousViewAction(_:)), symbol: DocView.continuous.symbol,
+                                        shortcut: Shortcut("2"), toolTip: L("One continuous column, without page breaks"))
+    static let viewText = Command(L("Text"), #selector(W.showTextViewAction(_:)), symbol: DocView.text.symbol, shortcut: Shortcut("3"),
+                                  toolTip: L("Text of the file"))
+    /// ⌥⌘U switches between the file's text and its formatted view (hidden item, optional toolbar button).
+    static let markupSource = Command(L("Text"), #selector(W.toggleMarkupSourceAction(_:)), symbol: "chevron.left.forwardslash.chevron.right",
+                                      shortcut: Shortcut("u", [.command, .option]), toolTip: L("Text of the file"), label: L("Text"))
+    static var markupSourceHidden: MenuElement {
+        let item = markupSource.menuItem()
+        item.isHidden = true
+        item.allowsKeyEquivalentWhenHidden = true
+        return .item(item)
+    }
     static let wrapLines = Command(L("Wrap Lines"), #selector(W.toggleWrapLinesAction(_:)))
     static let goToLine = Command(L("Go to Line…"), #selector(W.goToLineAction(_:)), shortcut: Shortcut("l"))
     static let lineComment = Command(L("Toggle Comment"), #selector(W.toggleLineCommentAction(_:)), shortcut: Shortcut("/"))
-    static let viewModes: [Command] = [L("Single Page"), L("Book View (Two Pages)"), L("Multiple Pages"), L("Web Layout")].enumerated().map {
-        Command($0.element, #selector(W.viewModeAction(_:)), symbol: ["doc", "book", "square.grid.2x2", "globe"][$0.offset], tag: $0.offset)
+    /// Page arrangement of the Pages view (the Continuous view replaced Web Layout).
+    static let viewModes: [Command] = [L("Single Page"), L("Book View (Two Pages)"), L("Multiple Pages")].enumerated().map {
+        Command($0.element, #selector(W.viewModeAction(_:)), symbol: ["doc", "book", "square.grid.2x2"][$0.offset], tag: $0.offset)
     }
     static let fields: [Command] = [L("Page Number"), L("Page Count"), L("Date"), L("Time"), L("Title"), L("Author"), L("File Name"), L("Chapter")]
         .enumerated().map { Command($0.element, #selector(W.insertFieldAction(_:)), tag: $0.offset) }
@@ -166,7 +184,6 @@ enum Cmd {
     static let textToTable = Command(L("Convert Text to Table…"), #selector(W.textToTableAction(_:)))
     static let tableToText = Command(L("Convert Table to Text"), #selector(W.tableToTextAction(_:)))
     static let properties = Command(L("Properties…"), #selector(W.documentPropertiesAction(_:)))
-    static let exportPDFOptions = Command(L("Export as PDF…"), #selector(W.exportPDFAction(_:)))
 
     /// F11 also opens the Styles panel (as in Writer), from a hidden item.
     static var stylesF11: MenuElement {
@@ -183,14 +200,20 @@ enum Cmd {
 
     static var menuBar: MenuBarSpec {
         var spec = MenuBarSpec(appName: "DOC42")
-        spec.fileExtras = [.command(exportPDF), .command(exportAs), .separator, .command(signDocument), .command(signatures), .separator, .command(properties)]
-        spec.editExtras = [.command(trackChanges), .separator, .command(goToLine), .command(lineComment)]
+        spec.newFromTemplate = true
+        // Other formats and PDF are written by File › Save As… (SaveAs.swift); there is no separate Export.
+        spec.fileExtras = [.command(signDocument), .command(signatures), .separator, .command(properties)]
+        spec.editExtras = [.command(trackChanges), .command(acceptAllChanges), .command(rejectAllChanges), .separator,
+                           .command(goToLine), .command(lineComment)]
         spec.find = [.command(find), .command(findReplace), .separator, .command(findNext), .command(findPrevious),
                      .command(useSelectionForFind), .separator, .command(replaceBar)]
-        spec.view = [.command(zoomIn), .command(zoomOut), .command(actualSize), .separator] + viewModes.menuElements + [.separator,
-                     .command(markupSource), .command(wrapLines), .separator,
-                     .command(formatBar), .command(ruler), .command(statusBar), .command(toggleComments), .separator,
-                     .command(formatPanel), .command(navigator), .command(stylesPanel), stylesF11]
+        spec.view = [.command(viewPages), .command(viewContinuous), .command(viewText), markupSourceHidden, .separator]
+                     + viewModes.menuElements + [.separator,
+                     .command(zoomIn), .command(zoomOut), .command(actualSize), .separator,
+                     .command(wrapLines), .separator,
+                     .command(formatBar), .command(ruler), .command(statusBar), .separator,
+                     .command(toggleComments), .command(showMarkup), .separator,
+                     .command(navigator), .command(inspector), .command(stylesPanel), .command(formatPanel), stylesF11]
         spec.insert = [.command(insertImage), .command(insertTable), .command(stamps), .command(technicalElement), .command(editTechnicalElement), .separator,
                        .command(link), .command(removeLink), .command(bookmark), .command(crossReference), .separator,
                        .command(footnote), .command(editFootnote), .command(deleteFootnote), .separator,
@@ -218,6 +241,7 @@ enum Cmd {
         spec.custom = [(L("Review"), [.command(trackChangesItem), .command(showMarkup), .separator,
                                        .command(nextChange), .command(previousChange), .separator,
                                        .command(acceptChange), .command(rejectChange), .command(acceptAllChanges), .command(rejectAllChanges), .separator,
+                                       .command(nextReviewItem), .separator,
                                        .command(comment), .command(resolveComment), .command(deleteComment), .command(toggleComments)]),
                        (L("Table"), [.command(insertTable), .separator] + tableRows.menuElements + [.separator] + tableColumns.menuElements
                         + [.separator, .command(mergeCells), .command(splitCells), .separator, .command(tableProperties),
@@ -233,19 +257,25 @@ enum Cmd {
     }
 
     /// Default toolbar: insert actions, panels and search. Zoom lives in the status bar slider;
-    /// print/export are in the File menu. The rest stays available in Customize Toolbar.
+    /// print and Save As are in the File menu. The rest stays available in Customize Toolbar.
     static var toolbar: [ToolbarElement] {
+        // Toolbar contract (DESIGN.md): left — panel, Insert ▾, comment; right — search, Share, inspector.
         [
-            .command(insertImage), .command(insertTable), .command(stamps), .command(link), .command(comment),
+            .command(navigator),
+            .labeledMenu(id: "insert", label: L("Insert"), symbol: "plus", toolTip: L("Insert"),
+                         [insertImage, insertTable, link, nil, footnote, pageBreak, insertTOC, nil, technicalElement, stamps]),
+            .command(review),
             .flexibleSpace,
-            .command(formatPanel), .command(stylesPanel), .command(navigator),
             .search(id: "search", placeholder: L("Search"), action: #selector(W.searchChanged(_:))),
+            .share,
+            .command(inspector),
         ]
     }
 
     static var toolbarOptional: [ToolbarElement] {
         // The format bar is shown by default and toggled in View (⇧⌘A); the toolbar's Format button opens the Format panel.
-        [.command(formatBar), .command(footnote), .command(trackChanges), .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
-         .command(print), .command(exportPDF), .command(technicalElement), .command(markupSource)]
+        [.command(comment), .command(insertImage), .command(insertTable), .command(link), .command(stamps), .command(stylesPanel),
+         .command(formatBar), .command(footnote), .command(trackChanges), .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
+         .command(print), .command(technicalElement), .command(markupSource)]
     }
 }

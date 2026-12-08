@@ -16,6 +16,8 @@ public indirect enum MenuElement {
 public struct MenuBarSpec {
     public var appName: String
     public var preferences: Command?
+    /// File › New from Template… (⇧⌘N) after New: the app delegate opens the templates window (`TemplateOpening`).
+    public var newFromTemplate = false
     /// File menu: after L("Revert to Saved"), before printing (export, protect, ...).
     public var fileExtras: [MenuElement] = []
     /// Edit menu: after L("Select All").
@@ -42,7 +44,13 @@ public enum MenuBar {
             .item(item(L("About %@", app), #selector(NSApplication.orderFrontStandardAboutPanel(_:)))),
             .separator,
         ]
-        if let prefs = spec.preferences { appItems += [.command(prefs), .separator] }
+        if let prefs = spec.preferences {
+            appItems += [.command(prefs), .separator]
+        } else {
+            let settings = item(L("Settings…"), #selector(SettingsWindowController.showSettingsAction(_:)), ",")
+            settings.target = SettingsWindowController.shared
+            appItems += [.item(settings), .separator]
+        }
         #if APP_STORE
         AppStoreEdition.start()
         appItems += [.item(AppStoreEdition.importMenuItem()), .separator]
@@ -65,6 +73,11 @@ public enum MenuBar {
 
         var file: [MenuElement] = [
             .item(item(L("New"), #selector(NSDocumentController.newDocument(_:)), "n")),
+        ]
+        if spec.newFromTemplate {
+            file.append(.item(item(L("New from Template…"), #selector(TemplateOpening.newFromTemplateAction(_:)), "n", [.command, .shift])))
+        }
+        file += [
             .item(item(L("Open…"), #selector(NSDocumentController.openDocument(_:)), "o")),
             .item(recent),
             .separator,

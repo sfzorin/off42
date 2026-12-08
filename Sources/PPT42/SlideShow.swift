@@ -83,6 +83,8 @@ final class SlideShowController: NSObject {
     private var pixelWidth = 1920
     let media = ShowMedia()
     private var mediaSlide: Int?
+    /// Slide on screen before the current one (Magic Move pairs their objects).
+    private var renderedSlide: Int?
 
     /// Present in a window instead of full screen.
     let windowed: Bool
@@ -203,8 +205,15 @@ final class SlideShowController: NSObject {
         } else {
             let new = image(slide: slideIndex, revealed: step)
             view.blank = nil
-            if animated, let old, let new, let t = transition, t.kind != .none { animateTransition(t, old: old, new: new) } else { view.image = new }
+            if animated, let old, let new, let t = transition, t.kind != .none {
+                if t.kind == .magicMove, let from = renderedSlide, from != slideIndex, view.layer != nil {
+                    animateMagicMove(t, from: from, old: old, new: new)
+                } else {
+                    animateTransition(t, old: old, new: new)
+                }
+            } else { view.image = new }
         }
+        renderedSlide = slideIndex
         presenter?.update()
         scheduleAuto()
         overlay.strokes = ink[slideIndex] ?? []
@@ -274,6 +283,119 @@ final class SlideShowController: NSObject {
             l.contents = new
         }
         CATransaction.commit()
+    }
+
+    /// Magic Move: objects found on both slides move and resize from their old frames to the new ones, the old
+    /// slide's other objects fade out and the new slide's fade in, over the new slide's background.
+    private func animateMagicMove(_ t: Transition, from: Int, old: CGImage, new: CGImage) {
+        let a = deck.slides[from].animated(after: Int.max, size: deck.size)
+        let b = slide.animated(after: step, size: deck.size)
+        let pairs = Self.magicMovePairs(a.objects, b.objects)
+        let newIDs = Set(b.objects.map(\.id))
+        var o = RenderOptions()
+        o.hidden = newIDs
+        o.number = Renderer.number(of: slideIndex, deck: deck)
+        guard let background = Renderer.image(b, deck: deck, pixelWidth: pixelWidth, options: o) else {
+            animateTransition(Transition(kind: .fade, duration: t.duration), old: old, new: new); return
+        }
+        let base = overlay(background)
+        view.image = new
+        let flipped = base.contentsAreFlipped() == false
+        let scale = base.bounds.width / deck.size.width
+        func picture(_ s: Slide, _ obj: SlideObject, number: Int) -> CGImage? {
+            var one = s
+            one.objects = [obj]
+            var opts = RenderOptions()
+            opts.objectsOnly = true
+            opts.number = number
+            return Renderer.image(one, deck: deck, pixelWidth: pixelWidth, options: opts, opaque: false)
+        }
+        func layer(_ img: CGImage, centre: CGPoint) -> CALayer {
+            let l = CALayer()
+            l.contents = img
+            l.contentsGravity = .resize
+            l.anchorPoint = CGPoint(x: centre.x / deck.size.width, y: flipped ? centre.y / deck.size.height : 1 - centre.y / deck.size.height)
+            l.frame = base.bounds
+            base.addSublayer(l)
+            return l
+        }
+        let dur = max(0.3, min(t.duration, 3))
+        let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+        let oldNumber = Renderer.number(of: from, deck: deck), newNumber = Renderer.number(of: slideIndex, deck: deck)
+        let matchedOld = Set(pairs.map(\.0.id)), matchedNew = Set(pairs.map(\.1.id))
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self, weak base] in
+            base?.removeFromSuperlayer()
+            if self?.transitionLayer === base { self?.transitionLayer = nil }
+        }
+        func fade(_ l: CALayer, from: Float, to: Float, delay: Double = 0, length: Double) {
+            l.opacity = to
+            let f = CABasicAnimation(keyPath: "opacity")
+            f.fromValue = from; f.toValue = to
+            f.beginTime = CACurrentMediaTime() + delay
+            f.duration = length
+            f.fillMode = .backwards
+            f.timingFunction = timing
+            l.add(f, forKey: "fade")
+        }
+        for obj in a.objects where !matchedOld.contains(obj.id) {
+            guard let img = picture(a, obj, number: oldNumber) else { continue }
+            fade(layer(img, centre: CGPoint(x: obj.frame.midX, y: obj.frame.midY)), from: 1, to: 0, length: dur * 0.5)
+        }
+        for (x, y) in pairs {
+            // The old picture fades into the new one while both travel from the old frame to the new.
+            let sx = x.frame.width / max(y.frame.width, 1), sy = x.frame.height / max(y.frame.height, 1)
+            let dx = (x.frame.midX - y.frame.midX) * scale
+            let dyv = (x.frame.midY - y.frame.midY) * scale * (flipped ? 1 : -1)
+            let start = CATransform3DConcat(CATransform3DMakeScale(sx, sy, 1), CATransform3DMakeTranslation(dx, dyv, 0))
+            let rotate = (y.rotation - x.rotation) * .pi / 180 * (flipped ? 1 : -1)
+            let startRotated = CATransform3DConcat(CATransform3DMakeRotation(-rotate, 0, 0, 1), start)
+            func move(_ l: CALayer, from: CATransform3D, to: CATransform3D) {
+                l.transform = to
+                let m = CABasicAnimation(keyPath: "transform")
+                m.fromValue = NSValue(caTransform3D: from); m.toValue = NSValue(caTransform3D: to)
+                m.duration = dur
+                m.timingFunction = timing
+                l.add(m, forKey: "move")
+            }
+            if let img = picture(b, y, number: newNumber) {
+                let l = layer(img, centre: CGPoint(x: y.frame.midX, y: y.frame.midY))
+                move(l, from: startRotated, to: CATransform3DIdentity)
+                if x.text?.plainText != y.text?.plainText || x.fill != y.fill { fade(l, from: 0, to: 1, length: dur) }
+            }
+            if x.text?.plainText != y.text?.plainText || x.fill != y.fill, let img = picture(a, x, number: oldNumber) {
+                let l = layer(img, centre: CGPoint(x: x.frame.midX, y: x.frame.midY))
+                let inverse = CATransform3DConcat(CATransform3DMakeScale(1 / max(sx, 0.01), 1 / max(sy, 0.01), 1), CATransform3DMakeTranslation(-dx, -dyv, 0))
+                move(l, from: CATransform3DIdentity, to: CATransform3DConcat(CATransform3DMakeRotation(rotate, 0, 0, 1), inverse))
+                fade(l, from: 1, to: 0, length: dur)
+            }
+        }
+        for obj in b.objects where !matchedNew.contains(obj.id) {
+            guard let img = picture(b, obj, number: newNumber) else { continue }
+            fade(layer(img, centre: CGPoint(x: obj.frame.midX, y: obj.frame.midY)), from: 0, to: 1, delay: dur * 0.4, length: dur * 0.6)
+        }
+        CATransaction.commit()
+    }
+
+    /// Objects Magic Move treats as the same: equal names first, then equal text, then the same picture or media.
+    static func magicMovePairs(_ a: [SlideObject], _ b: [SlideObject]) -> [(SlideObject, SlideObject)] {
+        var used = Set<Int>()
+        var pairs: [(SlideObject, SlideObject)] = []
+        let keys: [(SlideObject) -> String?] = [
+            { $0.name.isEmpty || $0.placeholder != nil ? nil : "n:" + $0.name },
+            { o in o.text.map(\.plainText).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "t:" + $0 } },
+            { $0.media.map { "m:" + $0 } },
+            { $0.placeholder.map { "p:\($0.type):\($0.idx ?? -1)" } },
+        ]
+        var taken = Set<Int>()
+        for key in keys {
+            for x in a where !used.contains(x.id) {
+                guard let k = key(x), let y = b.first(where: { !taken.contains($0.id) && key($0) == k && $0.kind == x.kind }) else { continue }
+                used.insert(x.id); taken.insert(y.id)
+                pairs.append((x, y))
+            }
+        }
+        return pairs
     }
 
     /// Plays animation group `k` (step k → k + 1) with Core Animation over the slide without the animated objects.
@@ -542,7 +664,11 @@ final class PresenterWindowController: NSWindowController, NSWindowDelegate {
     private let currentView = ShowView()
     private let nextView = ShowView()
     private let notes = NSTextView()
-    private let timerLabel = NSTextField(labelWithString: "00:00")
+    /// Elapsed time; a click pauses and resumes it.
+    private let timerLabel = NSButton(title: "00:00", target: nil, action: nil)
+    private var pausedAt: Date?
+    private var pausedTotal: TimeInterval = 0
+    private weak var pointer: NSButton?
     private let clockLabel = NSTextField(labelWithString: "")
     private let positionLabel = NSTextField(labelWithString: "")
     private let nextLabel = NSTextField(labelWithString: L("Next"))
@@ -580,10 +706,15 @@ final class PresenterWindowController: NSWindowController, NSWindowDelegate {
         currentView.show = show
         nextView.show = show
         for v in [currentView, nextView] { v.aspect = show.map { $0.deck.size.width / $0.deck.size.height } ?? 16 / 9 }
-        for l in [timerLabel, clockLabel] {
-            l.font = .monospacedDigitSystemFont(ofSize: 30, weight: .medium)
-            l.textColor = .white
-        }
+        clockLabel.font = .monospacedDigitSystemFont(ofSize: 30, weight: .medium)
+        clockLabel.textColor = .white
+        timerLabel.isBordered = false
+        timerLabel.font = .monospacedDigitSystemFont(ofSize: 30, weight: .medium)
+        timerLabel.contentTintColor = .white
+        timerLabel.target = self
+        timerLabel.action = #selector(togglePause)
+        timerLabel.toolTip = L("Click to pause or resume the timer")
+        timerLabel.identifier = NSUserInterfaceItemIdentifier("PPT42.presenter.timer")
         positionLabel.font = .systemFont(ofSize: 16, weight: .medium)
         positionLabel.textColor = NSColor(white: 0.75, alpha: 1)
         nextLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -600,13 +731,22 @@ final class PresenterWindowController: NSWindowController, NSWindowDelegate {
         notes.isVerticallyResizable = true
         notes.textContainer?.widthTracksTextView = true
         func button(_ title: String, _ symbol: String, _ action: Selector) -> NSButton {
-            let b = NSButton(title: title, image: NSImage(systemSymbolName: symbol, accessibilityDescription: title) ?? NSImage(), target: self, action: action)
+            let b = NSButton(title: title, image: NSImage.suite(symbol, title) ?? NSImage(), target: self, action: action)
             b.bezelStyle = .rounded
             b.imagePosition = .imageLeading
             return b
         }
+        let pointer = button(L("Pointer"), "hand.tap", #selector(togglePointer))
+        pointer.setButtonType(.pushOnPushOff)
+        pointer.identifier = NSUserInterfaceItemIdentifier("PPT42.presenter.pointer")
+        let all = button(L("All Slides"), "square.grid.2x2", #selector(allSlides))
+        all.identifier = NSUserInterfaceItemIdentifier("PPT42.presenter.allSlides")
+        let end = button(L("End Show"), "xmark", #selector(endShow))
+        end.identifier = NSUserInterfaceItemIdentifier("PPT42.presenter.end")
         let buttons = NSStackView(views: [button(L("Previous"), "chevron.left", #selector(prev)), button(L("Next"), "chevron.right", #selector(nextSlide)),
-                                          button(L("Black Screen"), "moon", #selector(black)), button(L("End Show"), "xmark", #selector(endShow))])
+                                          all, pointer, button(L("Black Screen"), "moon", #selector(black)), end])
+        self.pointer = pointer
+        currentView.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         buttons.spacing = 8
         let top = NSStackView(views: [timerLabel, positionLabel, NSView(), clockLabel])
         top.spacing = 18
@@ -658,8 +798,9 @@ final class PresenterWindowController: NSWindowController, NSWindowDelegate {
 
     private func tick() {
         guard let show else { return }
-        let t = Int(Date().timeIntervalSince(show.startedAt))
-        timerLabel.stringValue = String(format: t >= 3600 ? "%d:%02d:%02d" : "%02d:%02d", t >= 3600 ? t / 3600 : t / 60 % 60, t >= 3600 ? t / 60 % 60 : t % 60, t % 60)
+        let t = Int(Date().timeIntervalSince(show.startedAt) - pausedTotal - (pausedAt.map { Date().timeIntervalSince($0) } ?? 0))
+        timerLabel.contentTintColor = pausedAt == nil ? .white : .systemOrange
+        timerLabel.title = String(format: t >= 3600 ? "%d:%02d:%02d" : "%02d:%02d", t >= 3600 ? t / 3600 : t / 60 % 60, t >= 3600 ? t / 60 % 60 : t % 60, t % 60)
         let f = DateFormatter()
         f.timeStyle = .short
         clockLabel.stringValue = f.string(from: Date())
@@ -678,5 +819,32 @@ final class PresenterWindowController: NSWindowController, NSWindowDelegate {
     @objc private func prev() { show?.previous() }
     @objc private func nextSlide() { show?.next() }
     @objc private func black() { show?.toggleBlank(.black) }
+    @objc private func allSlides() { show?.openOverview() }
+
+    @objc private func togglePause() {
+        if let p = pausedAt { pausedTotal += Date().timeIntervalSince(p); pausedAt = nil } else { pausedAt = Date() }
+        tick()
+    }
+
+    /// Pointer: the laser dot on the audience screen follows the mouse over the current slide here.
+    @objc private func togglePointer() {
+        guard let show else { return }
+        show.overlay.tool = show.overlay.tool == .laser ? .none : .laser
+        pointer?.state = show.overlay.tool == .laser ? .on : .off
+        NSCursor.unhide()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard let show, show.overlay.tool == .laser else { return }
+        let p = currentView.convert(event.locationInWindow, from: nil)
+        let r = currentView.slideRect
+        show.overlay.laser = r.contains(p) ? CGPoint(x: (p.x - r.minX) / r.width, y: (p.y - r.minY) / r.height) : nil
+        show.overlay.needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        show?.overlay.laser = nil
+        show?.overlay.needsDisplay = true
+    }
     @objc private func endShow() { show?.end() }
 }

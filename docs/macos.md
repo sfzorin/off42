@@ -558,10 +558,11 @@ The capabilities below describe the current source. The regression scenarios bel
   file's folder is referenced by its relative path); Insert › Table… adds a pipe table (always with a header row) or a
   `<table>` there. Empty table cells take typing, and Enter inside a cell adds an empty row after its row (after the
   delimiter row when pressed in a Markdown header). Commands the source cannot express (fonts, colours, alignment,
-  comments, fields, track changes, picture sizing and table structure commands) are disabled for these files. The status bar's Formatted | Markup switch and View › Markup View (⌥⌘U) show the file text in a
+  comments, fields, track changes, picture sizing and table structure commands) are disabled for these files. The status bar's view buttons (Continuous | Text, right of the zoom
+  slider; View › Continuous ⌘2 / Text ⌘3, ⌥⌘U toggles) show the file text in a
   highlighted, editable view (find and toolbar search work there); its edits become one undo step ("Edit Markup")
-  when the formatted view returns and are applied before saving. Undo in the formatted view restores source text;
-  characters typed in a row are one step. Save As another format turns the file into an ordinary document. DOC42
+  when the Continuous view returns and are applied before saving. Undo in the Continuous view restores source text;
+  characters typed in a row are one step. File › Save As… picks the format in the panel (a loss line shows what the target cannot hold); another editable format becomes the open file, PDF and EPUB are written beside it. There is no separate Export. DOC42
   built without the core (plain `swift build` before `scripts/build-mac.sh` has built `libdoc42_core.a`) converts
   Markdown/HTML on opening instead. SwiftPM caches the manifest, so a library built after the first `swift build` is
   picked up by `scripts/build-mac.sh` (which passes it explicitly) or after `Package.swift` changes.
@@ -596,7 +597,7 @@ The capabilities below describe the current source. The regression scenarios bel
 - Comments (⌥⌘M): highlighted text with cards in the margin (author, date, edit, resolve, delete); .docx comments.xml
   with resolved state (commentsExtended.xml), .odt office:annotation (resolved state as LibreOffice writes it) and
   RTF Word annotations, read and written; Markdown export as `<!-- comment: … -->`, HTML as `<mark title="…">`.
-- Track changes (Edit › Track Changes, ⇧⌘E; Export As… is ⌥⇧⌘E): typed text becomes an insertion (underlined, in the
+- Track changes (Edit › Track Changes, ⇧⌘E): typed text becomes an insertion (underlined, in the
   author's colour), deleted text stays struck through until accepted. Review menu: Show Markup (off = final view),
   Next/Previous Change, Accept/Reject Change, Accept/Reject All; changes appear as cards next to the comments, with
   accept and reject buttons. Undoable. Saved to .docx as w:ins / w:del (w:delText, paragraph marks) with

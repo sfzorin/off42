@@ -578,6 +578,8 @@ struct SlideObject: Equatable {
 
 enum TransitionKind: String, CaseIterable {
     case none, fade, push, wipe, cover, dissolve, split, zoom
+    /// Objects that appear on both slides (same name, text or picture) move and resize into place; the rest fade.
+    case magicMove
 }
 
 struct Transition: Equatable {

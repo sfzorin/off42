@@ -9,12 +9,21 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     let canvas = ImageCanvas()
     let filmstrip = Filmstrip()
     let banner = BannerView()
+    let straightenRuler = StraightenRuler()
+    /// Suite status bar (owns the file state): position in the folder, pixel size, page/frames, edited; zoom.
+    let statusBar = StatusBar42()
+    let positionValue = StatusValue("")
+    let sizeValue = StatusValue("", toolTip: L("Dimensions"))
+    let stateValue = StatusValue("")
     let messageLabel = NSTextField(wrappingLabelWithString: "")
     let messageIcon = NSImageView()
     let splitController = NSSplitViewController()
     let infoPanel = InfoPanelController()
     let adjustPanel = AdjustPanelController()
     let inspectorContainer = NSViewController()
+    /// Info | Adjust across the top of the inspector (suite inspector pattern).
+    let inspectorTabs = InspectorTabs([L("Info"), L("Adjust")])
+    private let inspectorHost = NSView()
     var inspectorItem: NSSplitViewItem!
     lazy var toolbarImpl = ImageToolbar(owner: self)
     let undo = UndoManager()
@@ -66,6 +75,10 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
     var confirmedOverwrite = false
     var showingOriginal = false
+    /// Edits since the image was opened or saved (status bar "Edited · n edits"); restored by Undo/Redo.
+    var editCount = 0
+    /// Holding M shows the original (Before / After).
+    var holdingM = false
     var renderWork: DispatchWorkItem?
 
     // Markup strip (see Markup bar in Editing.swift)
@@ -101,7 +114,8 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
         setSet(urls, current: start ?? urls.first)
         let saved = Self.savedPanels
-        DispatchQueue.main.async { [weak self] in self?.setPanels(saved, remember: false) }
+        // Images open in the viewer: the editing strip waits for Edit (E).
+        DispatchQueue.main.async { [weak self] in self?.setPanels(saved.subtracting(.markup), remember: false) }
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -127,6 +141,7 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         markup.onTextEditingChange = { [weak self] in self?.updateSubtitle() }
         markup.onPixelSelectionChange = { [weak self] in
             guard let self else { return }
+            if self.canvas.markup.pixelSelection == nil || self.canvas.markup.tool != .object { self.canvas.markup.dimsOutsideSelection = false }
             if self.canvas.markup.pixelSelection != nil, self.canvas.liveText.overlay.hasActiveTextSelection { self.canvas.liveText.overlay.resetSelection() }
             self.window?.toolbar?.validateVisibleItems()
         }
@@ -137,6 +152,7 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             self.canvas.toggleFitActual(at: p)
         }
         markup.onCropRequest = { [weak self] in self?.cropToSelectionAction(nil) }
+        markup.onObjectClick = { [weak self] p in self?.objectClicked(at: p) }
         markup.onMouseDown = { [weak self] in
             self?.editGeneration = UUID()
             self?.stopAnimation()
@@ -158,11 +174,24 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         message.isHidden = true
         message.identifier = NSUserInterfaceItemIdentifier("message")
 
-        let stack = NSStackView(views: [banner, canvas, filmstrip])
+        for v in [positionValue, sizeValue, stateValue] { statusBar.leading.addArrangedSubview(v) }
+        statusBar.zoom.setRange(0.05, 16)
+        statusBar.zoom.onChange = { [weak self] z in
+            guard let self else { return }
+            self.canvas.magnification = min(self.canvas.maxMagnification, max(self.canvas.minMagnification, z))
+            self.updateSubtitle()
+        }
+        statusBar.zoom.onFit = { [weak self] in self?.zoomToFitAction(nil) }
+        statusBar.isHidden = UserDefaults.standard.object(forKey: "img.statusBar") as? Bool == false
+        straightenRuler.isHidden = true
+        straightenRuler.onCommit = { [weak self] a in self?.straighten(by: a) }
+        let stack = NSStackView(views: [banner, canvas, straightenRuler, filmstrip, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.distribution = .fill
-        for v in [banner, canvas, filmstrip] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        straightenRuler.heightAnchor.constraint(equalToConstant: StraightenRuler.height).isActive = true
+        for v in [banner, canvas, straightenRuler, filmstrip, statusBar] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        statusBar.heightAnchor.constraint(equalToConstant: StatusBar42.height).isActive = true
         banner.heightAnchor.constraint(equalToConstant: Theme42.bannerHeight).isActive = true
         canvas.setContentHuggingPriority(.defaultLow, for: .vertical)
         canvas.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -184,11 +213,25 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         adjustPanel.onChange = { [weak self] a, final in self?.adjustmentsChanged(a, final: final) }
         adjustPanel.onShowOriginal = { [weak self] on in self?.showOriginal(on) }
 
-        inspectorContainer.view = NSView()
+        let inspectorRoot = NSView()
+        inspectorTabs.onChange = { [weak self] i in
+            guard let self else { return }
+            self.toggleInspector(i == 1 ? self.adjustPanel : self.infoPanel, forceShow: true)
+        }
+        let below = inspectorTabs.pin(in: inspectorRoot)
+        inspectorHost.translatesAutoresizingMaskIntoConstraints = false
+        inspectorRoot.addSubview(inspectorHost)
+        NSLayoutConstraint.activate([
+            inspectorHost.topAnchor.constraint(equalTo: below, constant: 4),
+            inspectorHost.leadingAnchor.constraint(equalTo: inspectorRoot.leadingAnchor),
+            inspectorHost.trailingAnchor.constraint(equalTo: inspectorRoot.trailingAnchor),
+            inspectorHost.bottomAnchor.constraint(equalTo: inspectorRoot.bottomAnchor),
+        ])
+        inspectorContainer.view = inspectorRoot
         let mainItem = NSSplitViewItem(viewController: main)
         mainItem.minimumThickness = 360
         inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorContainer)
-        inspectorItem.minimumThickness = 260
+        inspectorItem.minimumThickness = Theme42.inspectorWidth
         inspectorItem.maximumThickness = 420
         inspectorItem.canCollapse = true
         inspectorItem.isCollapsed = true
@@ -434,19 +477,42 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
     func freezeDisplayedAnimationFrame() { stopAnimation() }
 
-    // MARK: - Subtitle
+    // MARK: - Status bar
 
+    @objc func toggleStatusBarAction(_ sender: Any?) {
+        statusBar.isHidden.toggle()
+        UserDefaults.standard.set(!statusBar.isHidden, forKey: "img.statusBar")
+    }
+
+    /// File state lives in the status bar (approved IMG42 design); the subtitle is kept for transient work only.
     func updateSubtitle() {
         guard let url, let l = loaded else { return }
-        var parts: [String] = []
-        if urls.count > 1 { parts.append("\(index + 1) / \(urls.count)") }
-        if let image = base ?? l.image { parts.append("\(image.width) × \(image.height)") }
-        if l.pageCount > 1 { parts.append(L("Page %d of %d", page + 1, l.pageCount)) }
-        if l.isAnimated { parts.append(L("%d frames", l.pages.count)) }
-        if l.error == nil { parts.append("\(Int((canvas.magnification * 100).rounded())) %") }
-        if isDirty { parts.append(L("Edited")) }
-        if slideshowTimer != nil { parts.append(slideshowPaused ? L("Slideshow paused") : L("Slideshow")) }
-        window?.subtitle = parts.joined(separator: " · ")
+        var position: [String] = []
+        if urls.count > 1 {
+            position.append(L("%d of %d · %@", index + 1, urls.count, url.deletingLastPathComponent().lastPathComponent))
+        }
+        if l.pageCount > 1 { position.append(L("Page %d of %d", page + 1, l.pageCount)) }
+        if l.isAnimated { position.append(L("%d frames", l.pages.count)) }
+        positionValue.stringValue = position.joined(separator: " · ")
+        positionValue.isHidden = position.isEmpty
+        // Viewer: pixel size, format and file size; the edited state replaces them while there are edits.
+        var size: [String] = []
+        if let image = base ?? l.image { size.append("\(image.width) × \(image.height) px") }
+        if !isDirty {
+            size.append(ImageFormats.formatName(url, typeIdentifier: l.typeIdentifier))
+            if let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                size.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+            }
+        }
+        sizeValue.stringValue = size.joined(separator: " · ")
+        var state: [String] = []
+        if isDirty { state.append(editCount > 0 ? L("Edited · edits: %d", editCount) : L("Edited")) }
+        if slideshowTimer != nil { state.append(slideshowPaused ? L("Slideshow paused") : L("Slideshow")) }
+        stateValue.stringValue = state.joined(separator: " · ")
+        stateValue.isHidden = state.isEmpty
+        statusBar.zoom.isHidden = l.error != nil
+        statusBar.zoom.setZoom(canvas.magnification)
+        window?.subtitle = ""
         window?.isDocumentEdited = isDirty
         _ = url
     }
@@ -470,6 +536,12 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         case 51 where canvas.markup.pixelSelection != nil:         // ⌫ deletes the selected pixels
             deleteSelectionAction(nil)
             return true
+        case 14 where mods.isEmpty && !typingText:                 // E: Edit / Done
+            toggleEditAction(nil)
+            return true
+        case 46 where mods.isEmpty && !typingText && base != nil:  // M (held): show the original
+            if !event.isARepeat, !holdingM { holdingM = true; showOriginal(true); watchForMRelease() }
+            return true
         case 3 where mods.isEmpty:                                  // F: full screen
             window?.toggleFullScreen(nil)
             return true
@@ -482,6 +554,22 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             return false
         default:
             return false
+        }
+    }
+
+    private var typingText: Bool { canvas.markup.isEditingText || window?.firstResponder is NSText }
+
+    /// Before / After: the original shows while M is held.
+    private func watchForMRelease() {
+        var monitor: Any?
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyUp, .flagsChanged]) { [weak self] event in
+            if event.type == .keyUp, event.keyCode == 46 {
+                self?.holdingM = false
+                self?.showOriginal(false)
+                if let m = monitor { NSEvent.removeMonitor(m) }
+                monitor = nil
+            }
+            return event
         }
     }
 
@@ -529,14 +617,15 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             inspectorContainer.children.forEach { $0.view.removeFromSuperview(); $0.removeFromParent() }
             inspectorContainer.addChild(panel)
             panel.view.translatesAutoresizingMaskIntoConstraints = false
-            inspectorContainer.view.addSubview(panel.view)
+            inspectorHost.addSubview(panel.view)
             NSLayoutConstraint.activate([
-                panel.view.leadingAnchor.constraint(equalTo: inspectorContainer.view.leadingAnchor),
-                panel.view.trailingAnchor.constraint(equalTo: inspectorContainer.view.trailingAnchor),
-                panel.view.topAnchor.constraint(equalTo: inspectorContainer.view.topAnchor),
-                panel.view.bottomAnchor.constraint(equalTo: inspectorContainer.view.bottomAnchor),
+                panel.view.leadingAnchor.constraint(equalTo: inspectorHost.leadingAnchor),
+                panel.view.trailingAnchor.constraint(equalTo: inspectorHost.trailingAnchor),
+                panel.view.topAnchor.constraint(equalTo: inspectorHost.topAnchor),
+                panel.view.bottomAnchor.constraint(equalTo: inspectorHost.bottomAnchor),
             ])
         }
+        inspectorTabs.selectedSegment = panel === adjustPanel ? 1 : 0
         if panel === infoPanel { infoPanel.show(url: url, loaded: loaded) }
         if panel === adjustPanel { adjustPanel.set(adjustments); adjustPanel.histogram.show(displayed) }
         if inspectorItem.isCollapsed { inspectorItem.isCollapsed = false }
@@ -688,7 +777,7 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
 
     func setPanels(_ p: Panels, remember: Bool = true) {
-        if markupBar.strip.isShown != p.contains(.markup) { markupBar.show(p.contains(.markup)) }
+        if markupBar.strip.isShown != p.contains(.markup) { markupBar.show(p.contains(.markup)); updateEditButton() }
         filmstrip.isHidden = !p.contains(.filmstrip)
         if p.contains(.info) { toggleInspector(infoPanel, forceShow: true, remember: false) }
         else if p.contains(.adjust) { toggleInspector(adjustPanel, forceShow: true, remember: false) }
@@ -717,7 +806,9 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         switch menuItem.action {
         case #selector(toggleInfoAction(_:)): menuItem.state = inspectorShows === infoPanel ? .on : .off
         case #selector(toggleFilmstripAction(_:)): menuItem.state = filmstrip.isHidden ? .off : .on
+        case #selector(toggleStatusBarAction(_:)): menuItem.title = statusBar.isHidden ? L("Show Status Bar") : L("Hide Status Bar")
         case #selector(toggleMarkupAction(_:)): menuItem.state = markupBar.strip.isShown ? .on : .off
+        case #selector(toggleEditAction(_:)): menuItem.title = isEditingImage ? L("Done Editing") : L("Edit Image")
         case #selector(toggleAllPanelsAction(_:)): menuItem.state = visiblePanels.isEmpty ? .on : .off
         case #selector(toggleAdjustAction(_:)):
             menuItem.state = inspectorShows === adjustPanel ? .on : .off
@@ -759,7 +850,7 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
              #selector(toggleAdjustAction(_:)), #selector(resizeAction(_:)), #selector(autoEnhanceAction(_:)), #selector(lookAction(_:)),
              #selector(exportAction(_:)), #selector(printDocument(_:)), #selector(runPageLayout(_:)), #selector(removeBackgroundAction(_:)),
              #selector(imageDescriptionAction(_:)), #selector(copyTextAction(_:)), #selector(selectToolAction(_:)),
-             #selector(showStampsAction(_:)), #selector(toggleMarkupAction(_:)), #selector(highlightAction(_:)), #selector(saveDocumentAs(_:)):
+             #selector(showStampsAction(_:)), #selector(toggleMarkupAction(_:)), #selector(toggleEditAction(_:)), #selector(highlightAction(_:)), #selector(saveDocumentAs(_:)):
             return hasImage
         case #selector(copy(_:)): return hasImage && !editingText
         case #selector(selectAll(_:)): return hasImage && !editingText

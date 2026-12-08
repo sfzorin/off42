@@ -63,20 +63,37 @@ extension UITest {
                 let recovery = await save(doc, backup, xlsx, .autosaveElsewhereOperation)
                 check(recovery == nil && hasBoth(backup) && doc.fileURL == source && doc.isDocumentEdited,
                       "\(ext) autosaved recovery contains both sheets without adopting the backup")
-                editor.exportCSVAction(nil)
+                // Save As offers CSV/TSV; with two sheets it writes the current sheet beside the workbook.
+                editor.runSaveAsPanel()
                 guard await wait({ panel() != nil }), let export = panel() else {
-                    check(false, "\(ext) explicit sheet export opens"); continue
+                    check(false, "\(ext) Save As opens"); continue
                 }
-                check(export.nameFieldStringValue.contains(editor.sheet.name) && export.nameFieldStringValue.hasSuffix("." + ext),
-                      "\(ext) explicit export offers the selected sheet and matching extension")
+                func find<T: NSView>(_ id: String, in view: NSView?) -> T? {
+                    guard let view else { return nil }
+                    if view.identifier?.rawValue == id, let v = view as? T { return v }
+                    for sub in view.subviews { if let v: T = find(id, in: sub) { return v } }
+                    return nil
+                }
+                let formatPopup: NSPopUpButton? = find("XLS42.saveFormat", in: export.accessoryView)
+                let warningLabel: NSTextField? = find("XLS42.saveWarning", in: export.accessoryView)
+                if let formatPopup, let i = SheetSaveFormat.all.firstIndex(where: { $0.ext == ext }) {
+                    formatPopup.selectItem(at: i)
+                    _ = formatPopup.sendAction(formatPopup.action, to: formatPopup.target)
+                }
+                check(formatPopup != nil && export.nameFieldStringValue.hasSuffix("." + ext) && warningLabel?.isHidden == false
+                      && warningLabel?.stringValue.contains(doc.fileURL?.lastPathComponent ?? "?") == true,
+                      "\(ext) Save As offers the format with a note that the current sheet is saved alongside")
                 export.cancel(nil)
                 _ = await wait { panel() == nil }
                 let exportURL = folder.appendingPathComponent("selected." + ext)
-                try SheetExport.writeCSV(editor.sheet, to: exportURL, delimiter: tab ? "\t" : ",", date1904: doc.workbook.date1904)
-                let exported = try String(contentsOf: exportURL, encoding: .utf8)
-                check(exported.contains("SECOND") && !exported.contains("bolts") && doc.isDocumentEdited
-                      && (try? Data(contentsOf: source)) == original,
-                      "\(ext) sheet export writer saves only the active sheet without changing the source or edited state")
+                let format = SheetSaveFormat.all.first { $0.ext == ext }!
+                let copyError: Error? = await withCheckedContinuation { done in
+                    editor.saveAs(to: exportURL, format: format, delimiter: tab ? "\t" : ",") { done.resume(returning: $0) }
+                }
+                let exported = (try? String(contentsOf: exportURL, encoding: .utf8)) ?? ""
+                check(copyError == nil && exported.contains("SECOND") && !exported.contains("bolts") && doc.isDocumentEdited
+                      && doc.fileURL == source && (try? Data(contentsOf: source)) == original,
+                      "\(ext) Save As writes only the active sheet beside the workbook without changing the source or edited state")
                 let output = folder.appendingPathComponent("saved." + (tab ? "ods" : "xlsx"))
                 let error = await save(doc, output, tab ? ods : xlsx, .saveAsOperation)
                 check(error == nil && hasBoth(output) && !doc.isDocumentEdited && doc.fileURL == output && (try? Data(contentsOf: source)) == original,

@@ -6,9 +6,6 @@ enum Cmd {
     typealias A = AppDelegate
 
     // File
-    static let exportPDF = Command(L("Export as PDF…"), #selector(W.exportPDFAction(_:)), symbol: "doc.richtext",
-                                   shortcut: Shortcut("e", [.command, .option]), toolTip: L("Export as PDF"), label: L("Export as PDF"))
-    static let exportCSV = Command(L("Export Sheet as CSV…"), #selector(W.exportCSVAction(_:)))
     static let importCSV = Command(L("Import CSV as Sheet…"), #selector(W.importCSVAction(_:)))
     static let createLabels = Command(L("Create Labels…"), #selector(W.createLabelsAction(_:)), symbol: "tag")
 
@@ -24,8 +21,13 @@ enum Cmd {
     static let setPrintArea = Command(L("Set Print Area"), #selector(W.setPrintAreaAction(_:)), symbol: "printer")
     static let clearPrintArea = Command(L("Clear Print Area"), #selector(W.clearPrintAreaAction(_:)))
     static let defineName = Command(L("Define Name…"), #selector(W.defineNameAction(_:)), symbol: "tag", shortcut: Shortcut("n", [.command, .control]))
-    static let comment = Command(L("Comment…"), #selector(W.editCommentAction(_:)), symbol: "text.bubble", shortcut: Shortcut("m", [.command, .option]))
-    static let deleteComment = Command(L("Delete Comment"), #selector(W.deleteCommentAction(_:)))
+    static let comment = Command(L("Note…"), #selector(W.editCommentAction(_:)), symbol: "text.bubble", shortcut: Shortcut("m", [.command, .option]))
+    static let deleteComment = Command(L("Delete Note"), #selector(W.deleteCommentAction(_:)))
+    /// Toolbar comment button and View › Show All Notes: every note card stays open.
+    static let showNotes = Command(L("Show All Notes"), #selector(W.toggleNotesAction(_:)), symbol: "text.bubble",
+                                   toolTip: L("Show all notes"), label: L("Notes"))
+    static let inspector = Command(L("Inspector"), #selector(W.toggleInspectorAction(_:)), symbol: "sidebar.right",
+                                   shortcut: Shortcut("i", [.command, .option]), toolTip: L("Cell, text and sheet settings"), label: L("Inspector"))
     static let conditionalRules: [Command] = [L("Greater Than…"), L("Less Than…"), L("Between…"), L("Equal To…"), L("Text Contains…"), L("Duplicate Values")]
         .enumerated().map { Command($0.element, #selector(W.conditionalRuleAction(_:)), tag: $0.offset) }
     static let colorScale = Command(L("Colour Scale"), #selector(W.colorScaleAction(_:)), symbol: "paintpalette")
@@ -38,6 +40,9 @@ enum Cmd {
     static let charts: [Command] = [(L("Column Chart"), "chart.bar"), (L("Bar Chart"), "chart.bar.xaxis"), (L("Line Chart"), "chart.xyaxis.line"),
                                     (L("Area Chart"), "chart.line.uptrend.xyaxis"), (L("Pie Chart"), "chart.pie"), (L("Scatter Chart"), "chart.dots.scatter")]
         .enumerated().map { Command($0.element.0, #selector(W.insertChartAction(_:)), symbol: $0.element.1, tag: $0.offset) }
+    static let pageLayout = Command(L("Page Layout"), #selector(W.togglePageLayoutAction(_:)), symbol: "doc.plaintext",
+                                    toolTip: L("Show where the printed pages end; drag a page break to move it"))
+    static let insertTable = Command(L("Table"), #selector(W.insertTableAction(_:)), symbol: "tablecells", toolTip: L("Turn the cells into a table with a header row, filters, banded rows and totals"))
     static let insertFunction = Command(L("Function…"), #selector(W.insertFunctionAction(_:)), symbol: "function",
                                         shortcut: Shortcut("f", [.command, .shift]), toolTip: L("Insert Function"), label: L("Function"))
     static let validation = Command(L("Validation…"), #selector(W.validationAction(_:)), symbol: "checkmark.shield",
@@ -141,7 +146,7 @@ enum Cmd {
                                     shortcut: Shortcut("+", [.command, .shift]))
     static let insertColumns = Command(L("Columns Left"), #selector(W.insertColumnsAction(_:)), symbol: "plus.rectangle",
                                        shortcut: Shortcut("+", [.command, .option]))
-    static let insertSheet = Command(L("Sheet"), #selector(W.addSheet(_:)), shortcut: Shortcut("n", [.command, .shift]))
+    static let insertSheet = Command(L("Sheet"), #selector(W.addSheet(_:)), shortcut: Shortcut("n", [.command, .option, .shift]))
     static let autoSum = Command(L("AutoSum"), #selector(W.autoSumAction(_:)), symbol: "sum", shortcut: Shortcut("t", [.command, .shift]),
                                  toolTip: L("AutoSum"), label: L("Sum"))
 
@@ -183,15 +188,16 @@ enum Cmd {
 
     static var menuBar: MenuBarSpec {
         var spec = MenuBarSpec(appName: "XLS42")
-        spec.fileExtras = [.command(exportPDF), .command(exportCSV), .command(createLabels), .separator, .command(importCSV), .separator,
+        spec.newFromTemplate = true
+        spec.fileExtras = [.command(createLabels), .separator, .command(importCSV), .separator,
                            .command(setPrintArea), .command(clearPrintArea), .separator, .command(signDocument), .command(signatures)]
         spec.editExtras = [.command(pasteSpecial), .separator, .command(clear), .command(clearFormats), .separator, .command(arrayFormula), .separator,
                            .submenu(L("Fill"), [.command(fillDown), .command(fillRight), .command(fillUp), .command(fillLeft), .separator, .command(fillSeries)])]
         spec.find = [.command(find), .command(findNext), .command(replace), .command(goToCell)]
         spec.view = [.command(zoomIn), .command(zoomOut), .command(actualSize), .separator,
-                     .command(formatBar), .command(formulaBar), .command(gridlines), .separator,
-                     .command(freeze), .command(freezeTopRow), .command(freezeFirstColumn), .command(split), .separator, .command(statusBar)]
-        spec.insert = [.command(insertRows), .command(insertColumns), .command(insertSheet), .separator, .command(autoSum), .command(insertFunction),
+                     .command(formatBar), .command(formulaBar), .command(inspector), .command(gridlines), .command(showNotes), .separator,
+                     .command(freeze), .command(freezeTopRow), .command(freezeFirstColumn), .command(split), .separator, .command(pageLayout), .command(statusBar)]
+        spec.insert = [.command(insertRows), .command(insertColumns), .command(insertSheet), .separator, .command(insertTable), .command(autoSum), .command(insertFunction),
                        .command(defineName), .separator, .command(insertPicture), .command(stamps), .command(technicalElement), .command(editTechnicalElement), .submenu(L("Chart"), charts.menuElements),
                        .separator, .command(hyperlink), .command(removeHyperlink), .separator, .command(comment), .command(deleteComment)]
         spec.format = [.command(formatCells), .submenu(L("Cell Styles"), W.cellStyleCommands.menuElements), .separator,
@@ -226,19 +232,27 @@ enum Cmd {
     }
 
     static var toolbar: [ToolbarElement] {
+        // Approved 2026-12-08 (DESIGN.md): left — Insert ▾, AutoSum, Filter, Freeze, Notes; right — search, Share, inspector.
+        // The one f(x) button is in the formula bar.
         [
-            .command(autoSum), .command(insertFunction),
-            .menu(id: "sort", label: L("Sort"), symbol: "arrow.up.arrow.down", toolTip: L("Sort"),
-                  [sortAscending, sortDescending, nil, sortDialog]),
-            .command(filter), .command(freeze),
+            .labeledMenu(id: "insert", label: L("Insert"), symbol: "plus", toolTip: L("Insert"),
+                         [insertTable, insertFunction, insertPicture, hyperlink, comment, nil, insertRows, insertColumns, insertSheet, nil,
+                          technicalElement, stamps]),
+            .command(autoSum),
+            .command(filter),
+            .command(freeze),
+            .command(showNotes),
             .flexibleSpace,
             .search(id: "search", placeholder: L("Search"), action: #selector(W.searchChanged(_:))),
+            .share,
+            .command(inspector),
         ]
     }
 
     /// In Customize Toolbar only: the format bar is toggled in View, data tools live in the Data menu, zoom in the status bar slider, print/export in File.
     static var toolbarOptional: [ToolbarElement] {
-        [.command(formatBar), .command(sortAscending), .command(validation), .command(pivot), .command(group), .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
-         .command(print), .command(exportPDF), .command(technicalElement), .command(createLabels)]
+        [.menu(id: "sort", label: L("Sort"), symbol: "arrow.up.arrow.down", toolTip: L("Sort"), [sortAscending, sortDescending, nil, sortDialog]),
+         .command(formatBar), .command(validation), .command(pivot), .command(group), .group(id: "zoom", label: L("Zoom"), [zoomOut, zoomIn]),
+         .command(print), .command(technicalElement), .command(createLabels)]
     }
 }

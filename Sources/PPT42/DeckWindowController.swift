@@ -6,6 +6,13 @@ enum ViewMode: Int {
 }
 
 final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, NSToolbarItemValidation, NSSplitViewDelegate {
+    /// The toolbar's Play starts at the selected slide (⌥⌘P in the menu still plays from the start).
+    static let playHere: Command = {
+        var command = Cmd.playCurrent
+        command.label = L("Play")
+        command.toolTip = L("Play the slide show from the current slide")
+        return command
+    }()
     var doc: PresentationDocument? { document as? PresentationDocument }
     var deck: Deck { doc?.deck ?? Deck.makeDefault() }
 
@@ -33,6 +40,14 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private(set) lazy var notesPage = NotesPageView(owner: self)
     private let notesPageScroll = NSScrollView()
     let banner = BannerView()
+    /// Suite status bar: the slide's layout on the left, zoom on the right (% fits the slide).
+    let statusBar = StatusBar42()
+    let layoutValue = StatusValue("", toolTip: L("Layout"))
+    /// Status bar (approved 2026-12-08): "Slide 3 of 8", theme, Notes (click shows/hides them); right — Normal | Sorter.
+    let slideValue = StatusValue("", toolTip: L("Current slide"))
+    let themeValue = StatusValue("", toolTip: L("Theme"))
+    let notesValue = StatusValue(L("Notes"), toolTip: L("Show or hide the speaker notes"))
+    let viewSwitch = NSSegmentedControl()
     /// Master view: nil = the slide master, else the layout being edited.
     var masterSelection: Int?
     /// The open chart data sheet.
@@ -42,23 +57,28 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var notesCollapsedBeforeHide = false
     lazy var finder = FindController(owner: self)
     lazy var formatBar = FormatBar(owner: self)
-    private let toolbarController: ToolbarController
+    let toolbarController: ToolbarController
 
     init() {
         let shapeButton = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 48, height: 28), pullsDown: true)
         let newSlideButton = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 48, height: 28), pullsDown: true)
         toolbarController = ToolbarController(identifier: "PPT42.toolbar", elements: [
+            // Toolbar (approved 2026-12-08): left — Slide ▾ (layout picker), Insert ▾, comment; right — the blue
+            // ▶ Play ▾ (from the current slide; the menu: from the start, presenter view, rehearse), search, Share, inspector.
             .toggleSidebar, .sidebarSeparator,
             .view(id: "newSlide", label: L("Slide"), newSlideButton),
-            .command(Cmd.textBox),
-            .view(id: "shape", label: L("Shape"), shapeButton),
-            .command(Cmd.image), .command(Cmd.table),
+            .labeledMenu(id: "insert", label: L("Insert"), symbol: "plus", toolTip: L("Insert"),
+                         [Cmd.textBox, Cmd.image, Cmd.table, Cmd.chart, Cmd.media, nil, Cmd.slideNumber, Cmd.date, nil, Cmd.stamps]),
+            .command(Cmd.commentButton),
             .flexibleSpace,
-            .command(Cmd.play),
+            .primaryMenu(Self.playHere, [Cmd.play, Cmd.playPresenter, Cmd.rehearse, nil, Cmd.playInWindow]),
+            .search(id: "search", placeholder: L("Search"), action: #selector(searchChanged(_:))),
+            .share,
             .command(Cmd.inspector),
         ], optional: [
             // Toggled in View; one right-hand panel button keeps "Format" from meaning two different panels.
-            .command(Cmd.formatBar),
+            .view(id: "shape", label: L("Shape"), shapeButton),
+            .command(Cmd.formatBar), .command(Cmd.textBox), .command(Cmd.image), .command(Cmd.table), .command(Cmd.play),
         ])
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -105,7 +125,7 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             (b.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
             b.toolTip = tip
             let first = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            first.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+            first.image = NSImage.suite(symbol, tip)
             b.menu?.addItem(first)
             b.translatesAutoresizingMaskIntoConstraints = false
             b.widthAnchor.constraint(equalToConstant: 48).isActive = true
@@ -125,7 +145,7 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         canvasScroll.hasHorizontalScroller = true
         canvasScroll.autohidesScrollers = true
         canvasScroll.drawsBackground = true
-        canvasScroll.backgroundColor = .underPageBackgroundColor
+        canvasScroll.backgroundColor = Theme42.desk
         canvasScroll.contentView.postsBoundsChangedNotifications = true
         notesView.owner = self
         notesScroll.documentView = notesView
@@ -151,13 +171,38 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             scroll.hasVerticalScroller = true
             scroll.autohidesScrollers = true
             scroll.drawsBackground = true
-            scroll.backgroundColor = .underPageBackgroundColor
+            scroll.backgroundColor = Theme42.desk
         }
         outlineScroll.backgroundColor = .textBackgroundColor
         outline.configure(in: outlineScroll)
 
         banner.isHidden = true
-        let stack = NSStackView(views: [banner, contentBox])
+        for v in [slideValue, themeValue, layoutValue, notesValue] { statusBar.leading.addArrangedSubview(v) }
+        themeValue.onClick = { [weak self] _ in self?.showInspector(true, tab: InspectorController.documentTab) }
+        layoutValue.onClick = { [weak self] _ in self?.showInspector(true, tab: 0) }
+        notesValue.onClick = { [weak self] _ in self?.toggleNotesAction(nil) }
+        slideValue.identifier = NSUserInterfaceItemIdentifier("PPT42.status.slide")
+        notesValue.identifier = NSUserInterfaceItemIdentifier("PPT42.status.notes")
+        viewSwitch.segmentCount = 2
+        for (i, (symbol, tip)) in [("rectangle.on.rectangle", L("Normal")), ("square.grid.3x2", L("Slide Sorter"))].enumerated() {
+            viewSwitch.setImage(Theme42.symbol(symbol, size: 11), forSegment: i)
+            viewSwitch.setToolTip(tip, forSegment: i)
+            viewSwitch.setWidth(26, forSegment: i)
+        }
+        viewSwitch.trackingMode = .selectOne
+        viewSwitch.controlSize = .mini
+        viewSwitch.segmentStyle = .texturedRounded
+        viewSwitch.selectedSegment = 0
+        viewSwitch.identifier = NSUserInterfaceItemIdentifier("PPT42.viewSwitch")
+        viewSwitch.setAccessibilityLabel(L("View"))
+        viewSwitch.target = self
+        viewSwitch.action = #selector(viewSwitchChanged(_:))
+        statusBar.accessories.addArrangedSubview(viewSwitch)
+        statusBar.zoom.setRange(0.1, 8)
+        statusBar.zoom.onChange = { [weak self] z in self?.canvas.zoom = z }
+        statusBar.zoom.onFit = { [weak self] in self?.zoomFitAction(nil) }
+        statusBar.isHidden = UserDefaults.standard.object(forKey: "ppt.statusBar") as? Bool == false
+        let stack = NSStackView(views: [banner, contentBox, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.setHuggingPriority(.defaultHigh, for: .vertical)
@@ -168,6 +213,8 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         banner.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         contentBox.translatesAutoresizingMaskIntoConstraints = false
         contentBox.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        statusBar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        statusBar.heightAnchor.constraint(equalToConstant: StatusBar42.height).isActive = true
         stack.widthAnchor.constraint(greaterThanOrEqualToConstant: 420).isActive = true
         install(contentSplit)
 
@@ -178,7 +225,7 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let main = NSSplitViewItem(viewController: content)
         main.minimumThickness = 420
         inspectorItem = NSSplitViewItem(inspectorWithViewController: inspector)
-        inspectorItem.minimumThickness = 290
+        inspectorItem.minimumThickness = Theme42.inspectorWidth
         inspectorItem.maximumThickness = 380
         inspectorItem.canCollapse = true
         inspectorItem.isCollapsed = true
@@ -284,6 +331,7 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func selectionChanged() {
         canvas.needsDisplay = true
+        inspector.followSelection(empty: selection.isEmpty)
         inspector.reload()
         formatBar.sync()
     }
@@ -333,6 +381,27 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case .normal: if currentSlide?.hidden == true { sub += " · " + L("Hidden") }
         }
         window?.subtitle = sub
+        syncStatusBar()
+    }
+
+    /// Status bar values: the current slide's layout and the canvas zoom.
+    func syncStatusBar() {
+        guard !statusBar.isHidden else { return }
+        layoutValue.stringValue = currentSlide.map { MasterView.label(deck: deck, layout: $0.layout) } ?? ""
+        slideValue.stringValue = deck.slides.isEmpty ? "" : L("Slide %d of %d", current + 1, deck.slides.count)
+        themeValue.stringValue = L(deck.theme.name)
+        notesValue.textColor = notesShown ? .controlAccentColor : .secondaryLabelColor
+        viewSwitch.selectedSegment = mode == .sorter ? 1 : mode == .normal ? 0 : -1
+        statusBar.zoom.setZoom(canvas.scale)
+        statusBar.zoom.isHidden = mode != .normal
+    }
+
+    @objc private func viewSwitchChanged(_ sender: NSSegmentedControl) { setMode(sender.selectedSegment == 1 ? .sorter : .normal) }
+
+    @objc func toggleStatusBarAction(_ sender: Any?) {
+        statusBar.isHidden.toggle()
+        UserDefaults.standard.set(!statusBar.isHidden, forKey: "ppt.statusBar")
+        syncStatusBar()
     }
 
     private func updateBanner() {
@@ -353,6 +422,7 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let wasMaster = mode == .master
         mode = m
         selection = []
+        formatBar.sync()
         if (m == .master) != wasMaster {
             if m == .master { masterSelection = nil }
             thumbnails.reload()
@@ -390,6 +460,7 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         contentSplit.adjustSubviews()
         canvas.updateFrame()
+        syncStatusBar()
     }
 
     var inspectorShown: Bool { !inspectorItem.isCollapsed }
@@ -448,6 +519,7 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             item.title = Panels.allHidden(in: window) ? L("Show All Panels") : L("Hide All Panels")
         case #selector(viewModeAction(_:)): item.state = item.tag == mode.rawValue ? .on : .off
         case #selector(toggleNotesAction(_:)): item.state = notesShown ? .on : .off
+        case #selector(toggleStatusBarAction(_:)): item.title = statusBar.isHidden ? L("Show Status Bar") : L("Hide Status Bar")
         case #selector(toggleInspectorAction(_:)): item.state = inspectorShown ? .on : .off
         case #selector(toggleFormatBarAction(_:)): item.state = formatBar.strip.isShown ? .on : .off
         case #selector(toggleGuidesAction(_:)): item.state = snapToGuides ? .on : .off
@@ -512,7 +584,7 @@ final class DeckWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(playAction(_:)), #selector(playCurrentAction(_:)), #selector(rehearseAction(_:)), #selector(playInWindowAction(_:)):
             return deck.slides.contains { !$0.hidden } && SlideShowController.current == nil
         case #selector(findNextAction(_:)), #selector(findPreviousAction(_:)): return !finder.query.isEmpty
-        case #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(zoomFitAction(_:)), #selector(actualSizeAction(_:)): return editable
+        case #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(zoomFitAction(_:)), #selector(actualSizeAction(_:)): return editable || mode == .sorter
         case #selector(toggleNotesAction(_:)): return normal
         default: return true
         }
@@ -530,7 +602,7 @@ extension DeckWindowController: NSMenuDelegate {
             let item = NSMenuItem(title: Themes.displayName(layout), action: #selector(newSlideWithLayoutAction(_:)), keyEquivalent: "")
             item.tag = i
             item.target = self
-            item.image = LayoutIcons.icon(layout, deck: deck, width: 40)
+            item.image = LayoutIcons.icon(layout, deck: deck, width: 64)
             menu.addItem(item)
         }
     }

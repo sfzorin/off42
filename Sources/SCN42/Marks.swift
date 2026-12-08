@@ -177,23 +177,16 @@ extension ScanWindowController {
     /// Tools › Signature or Stamp…: pick a signature or stamp (each insertion is a new impression), then place it.
     @objc func showStampsAction(_ sender: Any?) {
         guard shownPage != nil, busyText == nil else { NSSound.beep(); return }
-        let popover = NSPopover()
         let vc = StampLibraryViewController { [weak self] image in self?.beginMarkPlacement(image) }
         // Drawn at the scan's resolution, at the width placement starts with (2 in for a signature, 1.6 in for a seal).
         vc.placement = { [weak self] aspect in
             let dpi = self?.shownPage.map { CGFloat($0.dpi) }
             return MarkPlacement(widthPoints: (aspect > 1.5 ? 2.0 : 1.6) * 72, scanDPI: dpi.flatMap { $0 > 0 ? $0 : nil })
         }
-        vc.popover = popover
-        popover.contentViewController = vc
-        popover.behavior = .transient
-        Self.stampPopover = popover
-        if let view = sender as? NSView, view.window != nil {
-            popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
-        } else {
-            let v = preview.view
-            popover.show(relativeTo: NSRect(x: v.bounds.midX, y: v.bounds.maxY - 20, width: 1, height: 1), of: v, preferredEdge: .minY)
-        }
+        let v = preview.view
+        vc.popover = NSPopover.present(vc, from: sender, toolbarItems: [toolbarImpl.controller.item(for: Cmd.stamps)],
+                                       fallback: (NSRect(x: v.bounds.midX, y: v.bounds.maxY - 20, width: 1, height: 1), v))
+        Self.stampPopover = vc.popover
     }
 
     func beginMarkPlacement(_ mark: CGImage) {

@@ -16,6 +16,8 @@ final class SaveSheetController: NSWindowController, NSTextFieldDelegate {
     let quality = NSSlider(value: 0.85, minValue: 0.3, maxValue: 1, target: nil, action: nil)
     let estimate = NSTextField(labelWithString: "")
     let ocr = NSButton(checkboxWithTitle: L("Searchable text (OCR)"), target: nil, action: nil)
+    /// One document per run of pages between blank sheets (separator sheets in a feeder batch).
+    let split = NSButton(checkboxWithTitle: L("Split into documents at blank pages"), target: nil, action: nil)
     let name = NSTextField()
     let tokens = NSPopUpButton(frame: .zero, pullsDown: true)
     let preview = NSTextField(labelWithString: "")
@@ -57,6 +59,10 @@ final class SaveSheetController: NSWindowController, NSTextFieldDelegate {
         quality.isContinuous = false
         ocr.target = self
         ocr.action = #selector(changed)
+        split.target = self
+        split.action = #selector(changed)
+        split.identifier = NSUserInterfaceItemIdentifier("SCN42.save.split")
+        split.toolTip = L("Put a blank sheet between documents when scanning a stack; each part is saved as its own file")
         estimate.textColor = .secondaryLabelColor
         estimate.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         name.delegate = self
@@ -97,6 +103,7 @@ final class SaveSheetController: NSWindowController, NSTextFieldDelegate {
             [label(L("File size:")), sizeRow],
             [label(L("Quality:")), quality],
             [NSGridCell.emptyContentView, ocr],
+            [NSGridCell.emptyContentView, split],
             [label(L("Name:")), nameRow],
             [NSGridCell.emptyContentView, preview],
             [label(L("Folder:")), folderRow],
@@ -152,6 +159,7 @@ final class SaveSheetController: NSWindowController, NSTextFieldDelegate {
         size.selectItem(at: options.compression.rawValue)
         quality.doubleValue = options.quality
         ocr.state = options.ocr ? .on : .off
+        split.state = options.splitAtBlankPages == true ? .on : .off
         name.stringValue = options.nameTemplate
         folder.url = options.folderURL
         openAfter.selectItem(at: options.openAfter.rawValue)
@@ -163,6 +171,7 @@ final class SaveSheetController: NSWindowController, NSTextFieldDelegate {
         options.compression = Compression(rawValue: size.indexOfSelectedItem) ?? .balanced
         options.quality = quality.doubleValue
         options.ocr = ocr.state == .on
+        options.splitAtBlankPages = split.state == .on
         let visibleName = (name.currentEditor() as? NSTextView)?.string ?? name.stringValue
         options.nameTemplate = visibleName.isEmpty ? SaveOptions.defaultTemplate : visibleName
         options.openAfter = OpenAfter(rawValue: openAfter.indexOfSelectedItem) ?? .none

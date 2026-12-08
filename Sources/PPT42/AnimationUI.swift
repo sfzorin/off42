@@ -102,7 +102,7 @@ final class AnimationPane: NSStackView, NSTableViewDataSource, NSTableViewDelega
 
         addButton.bezelStyle = .rounded
         addButton.addItem(withTitle: L("Add"))
-        addButton.menu?.items.first?.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        addButton.menu?.items.first?.image = NSImage.suite("plus", nil)
         for cls in AnimClass.allCases {
             let header = NSMenuItem(title: [L("Entrance"), L("Exit"), L("Emphasis"), L("Motion Path")][AnimClass.allCases.firstIndex(of: cls)!], action: nil, keyEquivalent: "")
             header.isEnabled = false
@@ -116,7 +116,7 @@ final class AnimationPane: NSStackView, NSTableViewDataSource, NSTableViewDelega
         }
         for (b, sym, tip, sel) in [(removeButton, "minus", L("Remove"), #selector(remove)), (upButton, "chevron.up", L("Move Up"), #selector(up)),
                                    (downButton, "chevron.down", L("Move Down"), #selector(down))] {
-            b.image = NSImage(systemSymbolName: sym, accessibilityDescription: tip)
+            b.image = NSImage.suite(sym, tip)
             b.toolTip = tip
             b.bezelStyle = .rounded
             b.target = self

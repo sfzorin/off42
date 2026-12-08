@@ -22,13 +22,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let quitReview = WindowQuitReview()
 
     private lazy var welcome = WelcomeWindowController(
-        app: .scn, tagline: L("Scan documents, photos and receipts"),
+        app: .scn, caption: Theme42.App.scn.caption,
         actions: [
-            .init(L("New Scan"), symbol: "scanner", action: #selector(AppDelegate.newScanAction(_:))),
-            .init(L("Scan with iPhone…"), symbol: "iphone", action: #selector(AppDelegate.phoneScanAction(_:))),
-            .init(L("Import Images or PDF…"), symbol: "square.and.arrow.down", action: #selector(NSDocumentController.openDocument(_:))),
-        ],
-        newContent: .none)
+            .init(L("New Scan"), action: #selector(AppDelegate.newScanAction(_:))),
+            .init(L("Scan with iPhone…"), action: #selector(AppDelegate.phoneScanAction(_:))),
+            .init(L("Open…"), action: #selector(NSDocumentController.openDocument(_:))),
+        ])
 
     override init() {
         super.init()

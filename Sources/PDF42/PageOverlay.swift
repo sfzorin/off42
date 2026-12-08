@@ -231,6 +231,12 @@ final class EditedTextOverlay: PageOverlay {
     }
 
     /// Font of the page text: the embedded font's family when it is installed, else Helvetica (bold/italic kept).
+    /// A PDF font name without its subset prefix ("ABCDEF+Garamond" → "Garamond").
+    static func cleanFontName(_ name: String) -> String {
+        if let plus = name.firstIndex(of: "+"), name.distance(from: name.startIndex, to: plus) == 6 { return String(name[name.index(after: plus)...]) }
+        return name
+    }
+
     static func matchingFont(_ source: NSFont?, size: CGFloat) -> NSFont {
         guard let source else { return NSFont(name: "Helvetica", size: size)! }
         var name = source.fontName

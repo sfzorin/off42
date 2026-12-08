@@ -1,15 +1,28 @@
 import AppKit
 import Shared
 
-/// Right panel: Slide / Shape / Text tabs.
+/// Right panel (approved 2026-12-08): Slide | Object | Text | Animation | Document. With nothing selected the
+/// Document tab (theme, slide size, show options — there is no Slide Show Settings window) is shown; selecting an
+/// object goes back to Object. The toolbar comment button shows the slide's comments in the same panel.
 final class InspectorController: NSViewController {
     weak var owner: DeckWindowController?
     /// Five icon tabs with tooltips: text labels for all five do not fit the 290 pt inspector in Russian/Turkish,
     /// and mixing text and icon tabs looked inconsistent.
-    private let tabs = NSSegmentedControl(labels: ["", "", "", "", ""], trackingMode: .selectOne, target: nil, action: nil)
+    private let tabs = InspectorTabs(symbols: [("rectangle.on.rectangle", L("Slide")), ("square.on.circle", L("Object")), ("textformat", L("Text")),
+                                               ("sparkles", L("Animation")), ("doc.text", L("Document"))])
+    /// Shown page: 0…4 the tabs, 5 the comments (from the toolbar comment button; no tab is highlighted).
+    private(set) var page = 0
+    static let commentsPage = 5
+    static let documentTab = 4
+    private let documentPane = NSStackView()
+    private let themePopup = NSPopUpButton()
+    private let sizePopup = NSPopUpButton()
+    private let presenterBox = NSButton(checkboxWithTitle: L("Presenter view on the second display"), target: nil, action: nil)
+    private let loopBox = NSButton(checkboxWithTitle: L("Loop until Esc"), target: nil, action: nil)
+    private let hiddenBox = NSButton(checkboxWithTitle: L("Show hidden slides"), target: nil, action: nil)
     private let slidePane = NSStackView(), shapePane = NSStackView(), textPane = NSStackView()
     private(set) lazy var animationPane = AnimationPane(owner: owner!)
-    var selectedTab: Int { tabs.selectedSegment }
+    var selectedTab: Int { page }
     private(set) lazy var commentsPane = CommentsPane(owner: owner!)
     private let scroll = NSScrollView()
     private var updating = false
@@ -71,20 +84,9 @@ final class InspectorController: NSViewController {
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    static let fonts = ["Helvetica Neue", "Avenir Next", "Gill Sans", "Futura", "Optima", "Georgia", "Palatino", "Times New Roman", "Baskerville",
-                        "Arial", "Verdana", "Trebuchet MS", "Menlo", "Courier New"]
 
     override func loadView() {
-        tabs.target = self
-        tabs.action = #selector(tabChanged)
-        tabs.selectedSegment = 0
-        tabs.segmentDistribution = .fillEqually
-        let tabSymbols = [("rectangle.on.rectangle", L("Slide")), ("square.on.circle", L("Shape")), ("textformat", L("Text")),
-                          ("sparkles", L("Animation")), ("text.bubble", L("Comments"))]
-        for (i, (sym, tip)) in tabSymbols.enumerated() {
-            tabs.setImage(NSImage(systemSymbolName: sym, accessibilityDescription: tip), forSegment: i)
-            tabs.setToolTip(tip, forSegment: i)
-        }
+        tabs.onChange = { [weak self] _ in self?.tabChanged() }
         for (pane, _) in [(slidePane, 0), (shapePane, 1), (textPane, 2)] {
             pane.orientation = .vertical
             pane.alignment = .leading
@@ -95,11 +97,12 @@ final class InspectorController: NSViewController {
         buildTextPane()
 
         buildAnimationPane()
-        let content = NSStackView(views: [tabs, slidePane, shapePane, textPane, animationPane, commentsPane])
+        buildDocumentPane()
+        let content = NSStackView(views: [tabs, slidePane, shapePane, textPane, animationPane, documentPane, commentsPane])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 14
-        content.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 20, right: 16)
+        content.edgeInsets = NSEdgeInsets(top: Inspector42.top, left: Inspector42.inset, bottom: 20, right: Inspector42.inset)
         tabs.translatesAutoresizingMaskIntoConstraints = false
         let flipped = FlippedView()
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -107,11 +110,11 @@ final class InspectorController: NSViewController {
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: flipped.leadingAnchor), content.trailingAnchor.constraint(equalTo: flipped.trailingAnchor),
             content.topAnchor.constraint(equalTo: flipped.topAnchor), content.bottomAnchor.constraint(equalTo: flipped.bottomAnchor),
-            tabs.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16), tabs.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            tabs.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Inspector42.inset), tabs.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Inspector42.inset),
         ])
-        for pane in [slidePane, shapePane, textPane, animationPane, commentsPane] as [NSStackView] {
+        for pane in [slidePane, shapePane, textPane, animationPane, documentPane, commentsPane] as [NSStackView] {
             pane.translatesAutoresizingMaskIntoConstraints = false
-            pane.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
+            pane.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -2 * Inspector42.inset).isActive = true
         }
         scroll.documentView = flipped
         scroll.hasVerticalScroller = true
@@ -275,12 +278,12 @@ final class InspectorController: NSViewController {
     }
 
     private func buildTextPane() {
-        popup(fontPopup, Self.fonts, #selector(fontChanged), width: 160)
+        popup(fontPopup, [], #selector(fontChanged), width: 160)
         sizeStepper.target = self
         sizeStepper.action = #selector(sizeStepped)
         styleButtons.segmentCount = 4
         for (i, s) in ["bold", "italic", "underline", "strikethrough"].enumerated() {
-            styleButtons.setImage(NSImage(systemSymbolName: s, accessibilityDescription: s), forSegment: i)
+            styleButtons.setImage(NSImage.suite(s, s), forSegment: i)
             styleButtons.setWidth(32, forSegment: i)
         }
         styleButtons.trackingMode = .selectAny
@@ -290,7 +293,7 @@ final class InspectorController: NSViewController {
         textColor.action = #selector(textColorChanged)
         alignSeg.segmentCount = 4
         for (i, s) in ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify"].enumerated() {
-            alignSeg.setImage(NSImage(systemSymbolName: s, accessibilityDescription: s), forSegment: i)
+            alignSeg.setImage(NSImage.suite(s, s), forSegment: i)
             alignSeg.setWidth(32, forSegment: i)
         }
         alignSeg.trackingMode = .selectOne
@@ -298,7 +301,7 @@ final class InspectorController: NSViewController {
         alignSeg.action = #selector(alignChanged)
         anchorSeg.segmentCount = 3
         for (i, s) in ["arrow.up.to.line", "arrow.up.and.down", "arrow.down.to.line"].enumerated() {
-            anchorSeg.setImage(NSImage(systemSymbolName: s, accessibilityDescription: s), forSegment: i)
+            anchorSeg.setImage(NSImage.suite(s, s), forSegment: i)
             anchorSeg.setWidth(32, forSegment: i)
         }
         anchorSeg.trackingMode = .selectOne
@@ -328,18 +331,83 @@ final class InspectorController: NSViewController {
 
     func select(tab: Int) {
         _ = view
-        tabs.selectedSegment = tab
-        tabChanged()
+        page = tab
+        tabs.selectedSegment = tab < Self.commentsPage ? tab : -1
+        showPage()
     }
 
     @objc private func tabChanged() {
-        slidePane.isHidden = tabs.selectedSegment != 0
-        shapePane.isHidden = tabs.selectedSegment != 1
-        textPane.isHidden = tabs.selectedSegment != 2
-        animationPane.isHidden = tabs.selectedSegment != 3
-        commentsPane.isHidden = tabs.selectedSegment != 4
+        page = max(0, tabs.selectedSegment)
+        showPage()
+    }
+
+    private func showPage() {
+        slidePane.isHidden = page != 0
+        shapePane.isHidden = page != 1
+        textPane.isHidden = page != 2
+        animationPane.isHidden = page != 3
+        documentPane.isHidden = page != Self.documentTab
+        commentsPane.isHidden = page != Self.commentsPage
         reload()
         owner?.canvas.needsDisplay = true
+    }
+
+    /// Nothing selected → Document; an object selected while Document is shown → Object.
+    func followSelection(empty: Bool) {
+        guard isViewLoaded else { return }
+        if empty, (1...3).contains(page) { select(tab: Self.documentTab) }
+        else if !empty, page == Self.documentTab { select(tab: 1) }
+    }
+
+    // MARK: - Document
+
+    private func buildDocumentPane() {
+        documentPane.orientation = .vertical
+        documentPane.alignment = .leading
+        documentPane.spacing = 10
+        themePopup.addItems(withTitles: Themes.all.map { L($0.theme.name) })
+        themePopup.target = self
+        themePopup.action = #selector(documentThemeChanged)
+        themePopup.identifier = NSUserInterfaceItemIdentifier("PPT42.document.theme")
+        sizePopup.addItems(withTitles: [L("Widescreen 16:9"), L("Standard 4:3")])
+        sizePopup.target = self
+        sizePopup.action = #selector(documentSizeChanged)
+        sizePopup.identifier = NSUserInterfaceItemIdentifier("PPT42.document.size")
+        for box in [presenterBox, loopBox, hiddenBox] {
+            box.target = self
+            box.action = #selector(showOptionsChanged)
+        }
+        documentPane.setViews([
+            header(L("Theme")), themePopup,
+            header(L("Slide Size")), sizePopup,
+            header(L("Slide Show")), presenterBox, loopBox, hiddenBox,
+        ], in: .top)
+    }
+
+    private func reloadDocument() {
+        guard let owner else { return }
+        let deck = owner.deck
+        if let i = Themes.all.firstIndex(where: { $0.theme.name == deck.theme.name }) { themePopup.selectItem(at: i) } else { themePopup.select(nil) }
+        sizePopup.selectItem(at: abs(deck.size.width / deck.size.height - 16.0 / 9.0) < 0.05 ? 0 : 1)
+        presenterBox.state = ShowSettings.presenterView ? .on : .off
+        loopBox.state = ShowSettings.loop ? .on : .off
+        hiddenBox.state = ShowSettings.showHidden ? .on : .off
+    }
+
+    @objc private func documentThemeChanged() {
+        guard !updating, themePopup.indexOfSelectedItem >= 0 else { return }
+        owner?.themeAction(NSMenuItem.tagged(themePopup.indexOfSelectedItem))
+    }
+
+    @objc private func documentSizeChanged() {
+        guard !updating else { return }
+        owner?.slideSizeAction(NSMenuItem.tagged(sizePopup.indexOfSelectedItem))
+    }
+
+    @objc private func showOptionsChanged() {
+        ShowSettings.presenterView = presenterBox.state == .on
+        ShowSettings.loop = loopBox.state == .on
+        ShowSettings.showHidden = hiddenBox.state == .on
     }
 
     // MARK: - Reading the selection
@@ -369,6 +437,7 @@ final class InspectorController: NSViewController {
         let master = owner.mode == .master
         commentsPane.reload()
         reloadAnimations()
+        reloadDocument()
         // Slide
         layoutPopup.removeAllItems()
         layoutPopup.addItems(withTitles: deck.layouts.map(Themes.displayName))
@@ -470,8 +539,7 @@ final class InspectorController: NSViewController {
             let r = owner.currentRunProps
             let l = owner.currentLevelStyle
             let family = deck.theme.font(r.font) ?? deck.theme.minorFont
-            if fontPopup.item(withTitle: family) == nil { fontPopup.addItem(withTitle: family) }
-            fontPopup.selectItem(withTitle: family)
+            FontList.select(fontPopup, family: family, prefix: "ppt")
             sizeStepper.value = r.size ?? 18
             textColor.color = (r.color ?? PColor(scheme: "tx1")).resolved(deck.theme)
             for (i, on) in [r.bold, r.italic, r.underline, r.strike].enumerated() { styleButtons.setSelected(on == true, forSegment: i) }
@@ -687,7 +755,11 @@ final class InspectorController: NSViewController {
 
     // MARK: - Text actions
 
-    @objc private func fontChanged() { if !updating, let f = fontPopup.titleOfSelectedItem { owner?.setFont(f) } }
+    @objc private func fontChanged() {
+        guard !updating, let f = FontList.selection(of: fontPopup) else { return }
+        FontList.noteUsed(f, prefix: "ppt")
+        owner?.setFont(f)
+    }
     @objc private func sizeStepped() { if !updating { owner?.setFontSize(sizeStepper.value) } }
     @objc private func textColorChanged() { if !updating, let c = textColor.color { owner?.setTextColor(PColor(c)) } }
 

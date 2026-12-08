@@ -351,6 +351,7 @@ private struct ODPWriterImpl {
         case .dissolve: return " smil:type=\"dissolve\" smil:subtype=\"defaultDissolve\""
         case .split: return " smil:type=\"barnDoorWipe\" smil:subtype=\"horizontal\""
         case .zoom: return " smil:type=\"irisWipe\" smil:subtype=\"rectangle\""
+        case .magicMove: return " smil:type=\"fade\" smil:subtype=\"crossfade\""
         }
     }
 

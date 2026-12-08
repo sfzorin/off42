@@ -2,11 +2,20 @@ import AppKit
 
 /// Shared look of Suite42 apps. Each app has its own accent colour; everything else is common.
 public enum Theme42 {
-    public static let stripHeight: CGFloat = 42
+    public static let stripHeight: CGFloat = 36
     public static let bannerHeight: CGFloat = 36
     public static let spacing: CGFloat = 8
     public static let cornerRadius: CGFloat = 8
     public static let sidebarWidth: CGFloat = 180
+    /// Right-hand inspector width in every editor (approved frame, 2026-12-08).
+    public static let inspectorWidth: CGFloat = 272
+    /// The desk around pages, slides, sheets and labels (approved frame, 2026-12-08): light grey in light mode,
+    /// near-black in dark mode; pages stay white in both.
+    public static let desk = NSColor(name: "Theme42.desk") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0x1A / 255.0, green: 0x1A / 255.0, blue: 0x1C / 255.0, alpha: 1)
+            : NSColor(srgbRed: 0xF2 / 255.0, green: 0xF2 / 255.0, blue: 0xF5 / 255.0, alpha: 1)
+    }
 
     public enum App {
         case pdf, doc, xls, img, ppt, scn, lbl
@@ -20,6 +29,19 @@ public enum Theme42 {
             case .ppt: return "PPT42"
             case .scn: return "SCN42"
             case .lbl: return "LBL42"
+            }
+        }
+
+        /// The caption under the code in the start window and the Dock name pairing ("DOC42 · Documents").
+        public var caption: String {
+            switch self {
+            case .pdf: return "PDF"
+            case .doc: return L("Documents")
+            case .xls: return L("Spreadsheets")
+            case .img: return L("Images")
+            case .ppt: return L("Presentations")
+            case .scn: return L("Scanner")
+            case .lbl: return L("Labels")
             }
         }
 
@@ -44,8 +66,7 @@ public enum Theme42 {
     }
 
     public static func symbol(_ name: String, size: CGFloat = 13, weight: NSFont.Weight = .regular) -> NSImage? {
-        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: size, weight: weight))
+        NSImage.suite(name, nil, pointSize: size)
     }
 }
 
@@ -67,5 +88,16 @@ public extension NSAlert {
         grid.frame.size = grid.fittingSize
         alert.accessoryView = grid
         return alert
+    }
+}
+
+public extension NSSplitViewController {
+    /// Gives the trailing inspector item its standard width (`Theme42.inspectorWidth`) once the split view is laid out;
+    /// NSSplitView would otherwise share the window width out proportionally.
+    func fitInspector(_ item: NSSplitViewItem) {
+        guard let index = splitViewItems.firstIndex(of: item), index > 0, !item.isCollapsed else { return }
+        splitView.layoutSubtreeIfNeeded()
+        let width = splitView.bounds.width - Theme42.inspectorWidth - splitView.dividerThickness
+        splitView.setPosition(width, ofDividerAt: index - 1)
     }
 }

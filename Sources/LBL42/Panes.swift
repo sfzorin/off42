@@ -41,6 +41,11 @@ final class DataPane: NSView {
             }
         }
         table.onRename = { [weak self] column, name in self?.owner.renameColumn(column, to: name) }
+        table.onToggleRows = { [weak self] checked in
+            guard let self else { return }
+            let text = PrintRows.format(checked, count: self.model.data?.rows.count ?? 0)
+            self.owner.edit(L("Rows to Print")) { $0.batch.rows = text }
+        }
         table.onSelectRow = { [weak self] row in self?.owner.selectLabel(forRow: row) }
     }
 
@@ -54,7 +59,7 @@ final class DataPane: NSView {
         body.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let hasTable = model.batch.mode == "list" && !(model.data?.headers.isEmpty ?? true)
         if hasTable {
-            table.reload(model.data, used: usedColumns)
+            table.reload(model.data, used: usedColumns, rows: model.batch.rows)
             body.addArrangedSubview(table)
             let line = NSBox()
             line.boxType = .separator
@@ -109,7 +114,7 @@ final class DataPane: NSView {
     }
 
     /// Updates the table cells in place (typing elsewhere must not lose its caret).
-    func refreshTable() { table.reload(model.data, used: usedColumns) }
+    func refreshTable() { table.reload(model.data, used: usedColumns, rows: model.batch.rows) }
 
     // MARK: All the same
 
@@ -242,9 +247,59 @@ final class DataPane: NSView {
 }
 
 /// The table of the "each its own" mode: editable cells, renamable columns, source row numbers on the left.
+/// Rows to print (approved 2026-12-08): a check box per table row. The checked rows are stored as the batch's row
+/// list ("1-5, 8"; empty = every row), which the core already applies, so files stay compatible.
+enum PrintRows {
+    /// 0-based indices of the rows a list selects ("" = all).
+    static func parse(_ text: String, count: Int) -> Set<Int> {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return Set(0..<count) }
+        var set = Set<Int>()
+        for part in trimmed.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == " " }) where !part.isEmpty {
+            let ends = part.split(separator: "-", omittingEmptySubsequences: false).map { Int($0.trimmingCharacters(in: .whitespaces)) }
+            if ends.count == 1, let a = ends[0], a >= 1, a <= count { set.insert(a - 1) }
+            else if ends.count == 2, let a = ends[0], let b = ends[1], a >= 1, b >= a { for i in a...min(b, count) { set.insert(i - 1) } }
+        }
+        return set
+    }
+
+    /// The shortest list for a set of checked rows; "" when every row is checked.
+    static func format(_ checked: Set<Int>, count: Int) -> String {
+        if checked.count == count { return "" }
+        let sorted = checked.filter { $0 >= 0 && $0 < count }.sorted()
+        guard !sorted.isEmpty else { return "0" }   // nothing checked: no row matches
+        var parts: [String] = []
+        var start = sorted[0], prev = sorted[0]
+        for i in sorted.dropFirst() + [Int.max] {
+            if i == prev + 1 { prev = i; continue }
+            parts.append(start == prev ? "\(start + 1)" : "\(start + 1)-\(prev + 1)")
+            start = i; prev = i
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// Header of a column bound to the label: a blue chip "⟶ Name".
+final class BoundHeaderCell: NSTableHeaderCell {
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        let text = stringValue as NSString
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.white]
+        let size = text.size(withAttributes: attrs)
+        let chip = NSRect(x: cellFrame.minX + 4, y: cellFrame.midY - 8, width: min(cellFrame.width - 8, size.width + 14), height: 16)
+        NSColor.systemBlue.setFill()
+        NSBezierPath(roundedRect: chip, xRadius: 8, yRadius: 8).fill()
+        text.draw(with: chip.insetBy(dx: 7, dy: 1.5), options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin], attributes: attrs)
+    }
+}
+
 final class DataGrid: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     private let tableView = NSTableView()
     private var data: DataTable?
+    /// Rows that go on the sheet (0-based); toggled with the first column's check boxes.
+    private var checked: Set<Int> = []
+    var onToggleRows: ((Set<Int>) -> Void)?
+    /// Column index of the first data column (after the check box and number columns).
+    private static let firstData = 2
     var onEdit: ((Int, Int, String) -> Void)?
     var onRename: ((Int, String) -> Void)?
     var onSelectRow: ((Int) -> Void)?
@@ -274,12 +329,23 @@ final class DataGrid: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
 
     private var used: Set<String> = []
 
-    func reload(_ data: DataTable?, used: Set<String> = []) {
-        let columnsChanged = data?.headers != self.data?.headers || used != self.used
+    func reload(_ data: DataTable?, used: Set<String> = [], rows: String = "") {
+        let columnsChanged = data?.headers != self.data?.headers || used != self.used || tableView.tableColumns.isEmpty
         self.data = data
         self.used = used
+        checked = PrintRows.parse(rows, count: data?.rows.count ?? 0)
         if columnsChanged {
             tableView.tableColumns.forEach(tableView.removeTableColumn)
+            let print = NSTableColumn(identifier: .init("print"))
+            print.title = ""
+            print.width = 24
+            print.headerToolTip = L("Print: unchecked rows stay in the table but are not printed")
+            let box = NSButtonCell()
+            box.setButtonType(.switch)
+            box.title = ""
+            box.controlSize = .small
+            print.dataCell = box
+            tableView.addTableColumn(print)
             let number = NSTableColumn(identifier: .init("#"))
             number.title = "#"
             number.width = 34
@@ -287,7 +353,12 @@ final class DataGrid: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
             tableView.addTableColumn(number)
             for (i, h) in (data?.headers ?? []).enumerated() {
                 let c = NSTableColumn(identifier: .init("\(i)"))
-                c.title = used.contains(h) ? h + " ●" : h
+                c.title = used.contains(h) ? "⟶ " + h : h
+                if used.contains(h) {
+                    let cell = BoundHeaderCell(textCell: c.title)
+                    c.headerCell = cell
+                    c.headerToolTip = L("This column fills the label. Double-click to rename it.")
+                }
                 c.width = 110
                 c.headerToolTip = L("Double-click to rename the column")
                 tableView.addTableColumn(c)
@@ -301,11 +372,19 @@ final class DataGrid: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, objectValueFor column: NSTableColumn?, row: Int) -> Any? {
         guard let data, let id = column?.identifier.rawValue else { return nil }
         if id == "#" { return data.rowNumbers.indices.contains(row) ? data.rowNumbers[row] : row + 1 }
+        if id == "print" { return checked.contains(row) ? NSControl.StateValue.on.rawValue : NSControl.StateValue.off.rawValue }
         guard let c = Int(id), data.rows.indices.contains(row), data.rows[row].indices.contains(c) else { return "" }
         return data.rows[row][c]
     }
 
     func tableView(_ tableView: NSTableView, setObjectValue object: Any?, for column: NSTableColumn?, row: Int) {
+        if column?.identifier.rawValue == "print" {
+            // Several selected rows change together when the clicked one is among them.
+            let targets = tableView.selectedRowIndexes.contains(row) ? Set(tableView.selectedRowIndexes) : [row]
+            if (object as? Int ?? 0) == NSControl.StateValue.on.rawValue { checked.formUnion(targets) } else { checked.subtract(targets) }
+            onToggleRows?(checked)
+            return
+        }
         guard let id = column?.identifier.rawValue, let c = Int(id) else { return }
         onEdit?(row, c, object as? String ?? "")
     }
@@ -317,11 +396,11 @@ final class DataGrid: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, didClick column: NSTableColumn) {}
 
     @objc private func doubleClick(_ sender: Any?) {
-        guard tableView.clickedRow < 0, tableView.clickedColumn > 0, let data else {
-            if tableView.clickedRow >= 0, tableView.clickedColumn > 0 { tableView.editColumn(tableView.clickedColumn, row: tableView.clickedRow, with: nil, select: true) }
+        guard tableView.clickedRow < 0, tableView.clickedColumn >= Self.firstData, let data else {
+            if tableView.clickedRow >= 0, tableView.clickedColumn >= Self.firstData { tableView.editColumn(tableView.clickedColumn, row: tableView.clickedRow, with: nil, select: true) }
             return
         }
-        let index = tableView.clickedColumn - 1
+        let index = tableView.clickedColumn - Self.firstData
         let alert = NSAlert()
         alert.messageText = L("Rename Column")
         let field = NSTextField(string: data.headers[index])
