@@ -64,6 +64,11 @@ function setupKeys() {
       app?.editorHost.querySelector<HTMLButtonElement>('.find-command')?.click();
       return;
     }
+    // The editor's ⌥⌘ / Ctrl+Alt shortcuts (DOC42: + 1, 2, 3 choose the view; browsers keep ⌘/Ctrl+digit for tabs).
+    if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && app && open?.editor?.shortcut?.(e)) {
+      e.preventDefault();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && app) {
       const key = e.key.toLowerCase();
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable;
@@ -73,7 +78,19 @@ function setupKeys() {
         e.preventDefault();
         return;
       }
-      if (e.shiftKey) return;
+      if (e.shiftKey) {
+        // ⇧⌘S / Ctrl+Shift+S: Save As… in the editors that have it (DOC42).
+        if (key === 's' && open?.editor?.saveAs) {
+          attempt(open.saveAs);
+          e.preventDefault();
+        }
+        return;
+      }
+      // The editor's own ⌘/Ctrl shortcuts.
+      if (open?.editor?.shortcut?.(e)) {
+        e.preventDefault();
+        return;
+      }
       if (key === 'o') app.input.click();
       else if (key === 's' && open?.editor) attempt(open.download);
       else if (key === 'p' && open?.editor?.printable) open.ctx.print();
@@ -139,9 +156,9 @@ async function start() {
   await loadLanguage(chooseLanguage());
   translatePage();
   const apps: Pick<FileApp, 'id' | 'logo' | 'extensions' | 'formats' | 'view' | 'blank' | 'accepts'>[] = [
-    { id: 'documents', logo: 'doc', extensions: ['docx', 'odt', 'rtf', ...MARKUP_EXTENSIONS, ...TEXT_EXTENSIONS, ...SOURCE_EXTENSIONS],
+    { id: 'documents', logo: 'doc', extensions: ['docx', 'doc', 'odt', 'rtf', 'epub', ...MARKUP_EXTENSIONS, ...TEXT_EXTENSIONS, ...SOURCE_EXTENSIONS],
       // Also files known by name alone: Makefile, Dockerfile, .gitignore, .env…
-      accepts: isSourceFileName, formats: 'DOCX, ODT, RTF, Markdown, HTML, TXT, JSON, PY…', view: viewDocument,
+      accepts: isSourceFileName, formats: 'DOCX, DOC, ODT, RTF, EPUB, Markdown, HTML, TXT, JSON, PY…', view: viewDocument,
       blank: { menu: () => t('menu.newDocument'), untitled: () => t('documents.untitled'), ext: 'docx' } },
     { id: 'spreadsheets', logo: 'xls', extensions: ['xlsx', 'ods', 'xls', 'csv'], formats: 'XLSX, ODS, XLS, CSV', view: viewSpreadsheet,
       blank: { menu: () => t('menu.newSpreadsheet'), untitled: () => t('spreadsheets.untitled'), ext: 'xlsx' } },

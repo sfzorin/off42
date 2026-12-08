@@ -1,14 +1,16 @@
 // Documents: the editable A4 page over the edit42 document session.
 import { el } from '../dom';
 import { call, json } from '../engine';
-import { FONT_CATEGORIES, type FontPreview, type FontUse, type LibraryFont, cssFontFamily, ensureLibraryFonts, fontLibrary, fontPreviews } from '../fonts';
+import { FONT_CATEGORIES, type FontPreview, type FontUse, type LibraryFont, type PrintFontNeeds, cssFontFamily, ensureLibraryFonts, ensurePrintFonts,
+  fontLibrary, fontPreviews } from '../fonts';
 import { language, t } from '../i18n';
 import { icon } from '../icons';
-import { type Context, EditSession, type Editor, editorAssistant, fullScreenItem, historyControls, isMod, toggleTool, zoomControl } from '../shell/app';
+import { type Context, EditSession, type Editor, type SaveAs, type SaveFormat, editorAssistant, fullScreenItem, historyControls, isMod, toggleTool, zoomControl } from '../shell/app';
 import { chooseMark } from '../shared/marks';
 import { colorButton, colorWell, numberField, pair, row, section, segmented } from '../shell/kit';
 import { type MenuItem, SEP, ask, attempt, dropdown, notify, openMenus, showMenu, showStats, tool } from '../shell/ui';
 import { MAC, bytesText, message, number, shortcut } from '../shell/util';
+import { type DocView, rememberedView, statusBar, viewSwitch } from './doc-views';
 import { viewMarkup, viewTextFile } from './text-documents';
 import { textKindOf } from './text-model';
 
@@ -28,10 +30,56 @@ a{color:#2457c5;pointer-events:none}
 @media (max-width:600px){body{padding:28px 22px 40px}}
 </style>`;
 
+/** The formats DOC42 writes on the web. PDF is written as a copy: DOC42 cannot edit it. Word 97 (.doc) files open
+ *  but are not written: they are saved as .docx. */
 export const DOC_FORMATS: [string, () => string][] = [
-  ['docx', () => 'Microsoft Word'], ['odt', () => t('format.odt')], ['rtf', () => t('format.rtf')],
-  ['md', () => 'Markdown'], ['html', () => t('format.html')], ['txt', () => t('format.txt')],
+  ['docx', () => 'Microsoft Word'], ['odt', () => t('format.odt')], ['rtf', () => t('format.rtf')], ['epub', () => 'EPUB'],
+  ['md', () => 'Markdown'], ['html', () => t('format.html')], ['txt', () => t('format.txt')], ['pdf', () => 'PDF'],
 ];
+
+/** How much formatting a format holds: plain text < Markdown < HTML and EPUB < Word, OpenDocument and RTF. */
+const richness = (kind: string) => ['docx', 'doc', 'odt', 'rtf'].includes(kind) ? 3 : kind === 'html' || kind === 'epub' ? 2 : kind === 'md' ? 1 : 0;
+/** The loss line Save As shows for `to` when a `from` file has formatting it cannot hold. */
+function lossLine(from: string, to: string): string | undefined {
+  const rich = richness(from);
+  if (to === 'md' && rich > 1) return t('doc.lossMarkdown');
+  if (to === 'txt' && rich > 0) return t('doc.lossText');
+  if (to === 'html' && rich > 2) return t('doc.lossHtml');
+  return undefined;
+}
+
+/** Save As formats for a file of `from` (docx, doc, odt, rtf, epub, md, html or txt); PDF is a copy (the shell names
+ *  the file). */
+export const saveFormats = (from: string): SaveFormat[] =>
+  DOC_FORMATS.map(([ext, label]) => ({ ext, label: label(), loss: lossLine(from, ext), copy: ext === 'pdf' || undefined }));
+
+/** Save As for a document of `kind`: a Word 97 file is saved as Word (.docx), with the line saying so. */
+export const documentSaveAs = (kind: string, write: SaveAs['write']): SaveAs => kind === 'doc'
+  ? { current: 'docx', formats: saveFormats(kind), write, note: t('doc.word97SavedAsDocx') }
+  : { current: kind, formats: saveFormats(kind), write };
+
+/** Local date and time for the PDF's DATE/TIME fields (the engine cannot read the clock). */
+function pdfOptions(title: string): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return JSON.stringify({ title, fileName: title, date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+    time: `${pad(now.getHours())}:${pad(now.getMinutes())}`, utcOffset: -now.getTimezoneOffset() });
+}
+
+/**
+ * A PDF made by the engine (`make`, given the options JSON) after it has the fonts the document needs (`needs`, the
+ * JSON of `documentFontNeeds`/`editFontNeeds`): missing ones are fetched from the app's own font folders, with a notice
+ * while they download. Text whose font cannot be had prints in a fallback font, and a warning names it.
+ */
+export async function printPdf(needs: () => Promise<string>, make: (options: string) => Promise<Uint8Array>, title: string): Promise<Uint8Array> {
+  const list = (names: string[]) => new Intl.ListFormat(language, { type: 'conjunction' }).format(names);
+  const report = await ensurePrintFonts(JSON.parse(await needs()) as PrintFontNeeds, language,
+    (names) => notify(t('doc.fontsDownloading', { scripts: list(names) })));
+  const pdf = await make(pdfOptions(title));
+  // After the shell's "saved" message, which would otherwise replace the warning.
+  if (report.fallback.length) setTimeout(() => notify(t('doc.fontsFallback', { scripts: list(report.fallback) }), 'warn'), 0);
+  return pdf;
+}
 
 /** The document as printable content: its HTML in a shadow root (scripts and handlers removed). */
 export function printableDocument(html: string): Node {
@@ -193,32 +241,24 @@ export async function previewDocument(ctx: Context, session: EditSession, reason
   const page = el('div', { className: 'page-wrap' }, frame);
   const canvas = el('div', { className: 'canvas doc-canvas' }, page);
   const zoom = zoomControl([50, 75, 90, 100, 125, 150, 200], 100, (z) => (page.style.zoom = String(z / 100)));
-  const convert = async (to: string) => {
-    let output: Uint8Array;
-    try {
-      output = await session.save(to, false);
-    } catch (error) {
-      const text = message(error);
-      if (!/package parts/.test(text)) throw error;
-      if (!(await ask(t('doc.convertAnyway', { error: text, format: to.toUpperCase() }), t('common.convertAnyway')))) return;
-      output = await session.save(to, true);
-    }
-    ctx.save(output, to);
-  };
+  const views = pagedViews(canvas, kind);
+  const write = (to: string) => convertSession(session, to, ctx.stem());
   const stats = () => showStats([
     [t('stats.words'), number(info.words)], [t('stats.characters'), number(info.characters)],
     [t('stats.paragraphs'), number(info.paragraphs)], [t('stats.format'), kind.toUpperCase()],
     [t('pdf.fileSize'), bytesText(file.bytes.length)],
   ]);
   return {
-    body: canvas,
+    body: el('div', { className: 'doc-view' }, canvas, statusBar([], [views.switcher.element, zoom.button])),
     assistantActions: () => [zoom.action()],
-    assistantState: () => ({reason,words:info.words,paragraphs:info.paragraphs}),
-    toolbar: [tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, 'sep',
+    assistantState: () => ({reason,words:info.words,paragraphs:info.paragraphs,view:views.current()}),
+    toolbar: [tool('print', t('menu.print'), ctx.print), 'sep',
       tool('stats', t('stats.title'), stats, t('doc.words', { words: number(info.words) }))],
-    exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => convert(ext) })),
+    exports: [],
+    saveAs: documentSaveAs(kind, write),
+    shortcut: (e) => views.switcher.key(e),
     fileItems: [{ label: t('stats.title'), icon: 'stats', run: stats }],
-    menus: [{ label: t('menu.view'), items: () => [...zoom.items(), SEP, ...fullScreenItem()] }],
+    menus: [{ label: t('menu.view'), items: () => [...views.switcher.items(), SEP, ...zoom.items(), SEP, ...fullScreenItem()] }],
     badge: { text: t('edit.viewOnly'), title: reason },
     printable: () => printableDocument(html),
     dispose: () => {
@@ -226,6 +266,40 @@ export async function previewDocument(ctx: Context, session: EditSession, reason
       session.close();
     },
   };
+}
+
+/** Pages and Continuous for Word, OpenDocument and RTF files (EPUB: Continuous only): Continuous drops the paper (the text follows the
+ *  window's width, no page height); the last choice is remembered. */
+function pagedViews(canvas: HTMLElement, kind: string) {
+  // An EPUB book has no pages of its own: it is read and edited as one flowing text (Continuous only).
+  const views: DocView[] = kind === 'epub' ? ['continuous'] : ['pages', 'continuous'];
+  let view: DocView = kind === 'epub' ? 'continuous' : rememberedView('paged', views, 'pages');
+  const show = (next: DocView) => {
+    view = next;
+    canvas.classList.toggle('continuous', next === 'continuous');
+    switcher.set(next);
+  };
+  const switcher = viewSwitch(views, view, kind === 'epub' ? null : 'paged', show);
+  show(view);
+  return { switcher, current: () => view };
+}
+
+/**
+ * The session's document in another format; asks before leaving out Word package parts (null when declined). PDF is
+ * the edited state laid out as printed, titled `title`; the session is not marked saved.
+ */
+async function convertSession(session: EditSession, to: string, title = ''): Promise<Uint8Array | null> {
+  if (to === 'pdf') {
+    return printPdf(() => call<string>('editFontNeeds', session.id), (options) => call<Uint8Array>('editPdfWith', session.id, options), title);
+  }
+  try {
+    return await session.save(to, false);
+  } catch (error) {
+    const text = message(error);
+    if (!/package parts/.test(text)) throw error;
+    if (!(await ask(t('doc.convertAnyway', { error: text, format: to.toUpperCase() }), t('common.convertAnyway')))) return null;
+    return session.save(to, true);
+  }
 }
 
 type CellPlace = { table: number; row: number; col: number };
@@ -1408,15 +1482,8 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
   };
   const now = () => blocks.get(current().start.id);
   const save = async (to: string) => {
-    let output: Uint8Array;
-    try {
-      output = await session.save(to, false);
-    } catch (error) {
-      const text = message(error);
-      if (!/package parts/.test(text)) throw error;
-      if (!(await ask(t('doc.convertAnyway', { error: text, format: to.toUpperCase() }), t('common.convertAnyway')))) return;
-      output = await session.save(to, true);
-    }
+    const output = await convertSession(session, to);
+    if (!output) return;
     ctx.save(output, to);
     if (session.edited) {
       await session.markSaved();
@@ -1435,7 +1502,8 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     const { start, end } = current();
     return { selection: { start, end } };
   }, async () => { draw(await session.snapshot<DocSnapshot>()); });
-  const view = el('div', { className: 'doc-view' }, findBar, canvas, pictureInput);
+  const views = pagedViews(canvas, kind);
+  const view = el('div', { className: 'doc-view' }, findBar, canvas, statusBar([], [views.switcher.element, zoom.button]), pictureInput);
   draw(snap);
   if (snap.selection) select(snap.selection);
   else updateTools();
@@ -1453,10 +1521,12 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
         }
         surface.focus(); select({anchor:start,focus:end});
       }}],
-    toolbar: [...history.buttons, tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, 'sep', styleButton, fontButton, sizeButton, 'sep',
+    toolbar: [...history.buttons, tool('print', t('menu.print'), ctx.print), 'sep', styleButton, fontButton, sizeButton, 'sep',
       boldButton, italicButton, underlineButton, strikeButton, colorTool, highlightTool, 'sep', ...alignButtons, 'sep', bulletButton, numberedButton,
       'sep', tableButton, pictureButton, signButton, 'sep', findButton, 'sep', statsButton],
-    exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => session.run(() => save(ext)) })),
+    exports: [],
+    saveAs: documentSaveAs(kind, (to) => session.run(() => convertSession(session, to, ctx.stem()))),
+    shortcut: (e) => views.switcher.key(e),
     fileItems: [{ label: t('doc.pageSetup'), icon: 'file', run: openPageSetup }, { label: t('stats.title'), icon: 'stats', run: stats }],
     menus: [
       { label: t('menu.edit'), items: () => [...history.items(), SEP,
@@ -1466,7 +1536,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
         { label: t('edit.selectAll'), shortcut: shortcut('A'), run: () => { surface.focus(); document.getSelection()?.selectAllChildren(surface); } }, SEP,
         { label: t('xls.findReplace'), icon: 'search', shortcut: shortcut('F'), run: openFind },
         { label: t('doc.trackedChanges'), submenu: reviewItems }] },
-      { label: t('menu.view'), items: () => [...zoom.items(), SEP, ...fullScreenItem()] },
+      { label: t('menu.view'), items: () => [...views.switcher.items(), SEP, ...zoom.items(), SEP, ...fullScreenItem()] },
       { label: t('menu.insert'), items: () => [
         { label: t('doc.tableMenu'), icon: 'borderAll', submenu: tableItems },
         { label: t('doc.insertPicture'), icon: 'picture', run: choosePicture, disabled: !snap.editable },

@@ -11,8 +11,13 @@ let worker: Worker;
 let nextId = 1;
 const pending = new Map<number, Pending>();
 let started: Promise<string>;
+let generation = 0;
+
+/** Counts engine starts: fonts registered with an engine that was replaced must be registered again. */
+export const engineGeneration = () => generation;
 
 function spawn(onProgress: (progress: Progress) => void): Promise<string> {
+  generation++;
   worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' });
   return new Promise((resolve, reject) => {
     worker.addEventListener('message', (event) => {

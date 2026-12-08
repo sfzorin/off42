@@ -225,7 +225,7 @@ const prepare = (text, kind, embedded) => {
   return out;
 };
 
-await check('Download as another format: pictures the page cannot read become their alt text, inserted ones are embedded', () => {
+await check('Save As another format: pictures the page cannot read become their alt text, inserted ones are embedded', () => {
   // A picture next to the file cannot be read by a web page and the engine refuses it as is.
   assert.throws(() => off42.documentConvert(encode(MD), 'md', 'docx', false));
   const plain = prepare(MD, 'md');
@@ -248,7 +248,7 @@ await check('Download as another format: pictures the page cannot read become th
   assert.equal(pictureAlt('<img alt="Hi" src=x>'), 'Hi');
 });
 
-await check('Download as another format from HTML: a picture inside a line falls back to a copy without pictures', () => {
+await check('Save As another format from HTML: a picture inside a line falls back to a copy without pictures', () => {
   const page = '<html><body><h1>T</h1><p>Before <img src="a.png" alt="Logo"> after</p></body></html>';
   const prepared = prepare(page, 'html');
   assert.doesNotMatch(prepared, /<img/);

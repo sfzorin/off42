@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { serveApp } from './serve.mjs';
 import { chromium, webkit } from 'playwright';
 import { checkDocumentSaveQueue } from './document-save.mjs';
-import { documentComposition, fullSheetPrint, printWorkbookLayout, pickBeforeEngine } from './editor-regressions.mjs';
+import { documentComposition, fullSheetPrint, pdfText, printWorkbookLayout, pickBeforeEngine } from './editor-regressions.mjs';
 import { checkChatButton, checkDocumentChat } from './assistant-chat.mjs';
 import { checkUtilityChats } from './assistant-utilities.mjs';
 import { checkScanAssistant } from './scan-assistant.mjs';
@@ -129,17 +129,24 @@ function driver(page) {
     }
   };
   const downloadAs = (section, label) => downloadBytes(() => menu(section, ['File', 'Download as', label]));
+  /** DOC42's File ▸ Save As…: chooses the format by extension and saves (the download). */
+  const saveAs = (section, ext) => downloadBytes(async () => {
+    await menu(section, ['File', 'Save As…']);
+    await page.waitForSelector('dialog.save-as-dialog[open]');
+    await page.selectOption('dialog.save-as-dialog select', ext);
+    await page.click('dialog.save-as-dialog button[type="submit"]');
+  });
   const go = async (id) => {
     // Exercise the actual tool link without closing the current file. The separate drawer test checks its visible UI.
     await page.locator('#drawer .drawer-app[data-app="'+id+'"]').evaluate(link => link.click());
     await page.waitForSelector(`#${id}:not([hidden])`);
   };
-  return { open, opened, downloadBytes, menu, downloadAs, go };
+  return { open, opened, downloadBytes, menu, downloadAs, saveAs, go };
 }
 
 try {
   const page = await newPage();
-  const { open, opened, downloadBytes, menu, downloadAs, go } = driver(page);
+  const { open, opened, downloadBytes, menu, downloadAs, saveAs, go } = driver(page);
 
   await step('loading screen with progress, then the engine runs in a worker under /app/ with the site headers', async () => {
     const wasm = page.waitForResponse((r) => r.url().endsWith('.wasm'));
@@ -369,13 +376,16 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement.classList.contains('language-button')), true, 'focus returns to the button');
   });
 
-  await step('Documents: Markdown on a page; Download keeps the original; Download as ▸ DOCX/ODT/RTF/Markdown/HTML', async () => {
+  await step('Documents: Markdown in Continuous; Download keeps the original; Save As ▸ DOCX/ODT/RTF/Markdown/HTML', async () => {
     await open('documents', 'sample.md');
     await opened('documents', 'sample.md');
-    // The document is drawn by the engine on an editable page.
+    // The document is drawn by the engine on an editable surface: Markdown's Continuous view follows the window.
     await page.waitForFunction(() => document.querySelector('#documents .doc-page[contenteditable="true"]')?.textContent
       .includes('Quarterly notes'));
-    assert.ok((await page.locator('#documents .doc-page').boundingBox()).height >= 1000, 'A4 page height');
+    assert.ok((await page.locator('#documents .doc-page').boundingBox()).width > 1000, 'Continuous: the window\'s width, not A4');
+    assert.deepEqual(await page.$$eval('#documents .doc-status .doc-view-switch button', (bs) => bs.map((b) => b.getAttribute('aria-label'))),
+      ['Continuous', 'Text']);
+    await clearOf(page, '#documents .assistant-launcher', '#documents .doc-status');
     // Links in the document cannot navigate away from the page.
     assert.equal(await page.evaluate(() => {
       const link = document.querySelector('#documents .doc-page a');
@@ -386,31 +396,43 @@ try {
     const original = await downloadBytes(() => page.click('#documents .download-pill'));
     assert.equal(original.name, 'sample.md');
     assert.deepEqual(original.bytes, readFileSync(join(fixtures, 'sample.md')), 'Download gives back the file as opened');
+    // No Download as ▸ or Export: Save As… offers every format DOC42 writes here, the current one chosen.
     await page.click('#documents .menubar-item:text-is("File")');
-    await page.hover('.menu .menu-item:has-text("Download as")');
-    await page.waitForSelector('.menu >> nth=1');
-    assert.deepEqual(await page.locator('.menu').nth(1).locator('.menu-hint').allTextContents(),
-      ['.docx', '.odt', '.rtf', '.md', '.html', '.txt']);
+    const fileItems = await page.locator('.menu .menu-item .menu-label').allTextContents();
+    assert.ok(fileItems.includes('Save As…') && !fileItems.some((l) => /Download as|Export/.test(l)), fileItems.join(', '));
     await shoot(page, '05-file-menu');
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
-    const docx = await downloadAs('documents', 'Microsoft Word');
+    await page.locator('.menu .menu-item:has(.menu-label:text-is("Save As…"))').click();
+    await page.waitForSelector('dialog.save-as-dialog[open]');
+    assert.deepEqual(await page.$$eval('dialog.save-as-dialog option', (os) => os.map((o) => o.value)), ['docx', 'odt', 'rtf', 'epub', 'md', 'html', 'txt', 'pdf']);
+    assert.equal(await page.inputValue('dialog.save-as-dialog select'), 'md');
+    await page.click('dialog.save-as-dialog button:text-is("Cancel")');
+    // Each conversion becomes the open file; the Markdown file is opened again for the next one.
+    const again = async () => { await open('documents', 'sample.md'); await opened('documents', 'sample.md'); };
+    const docx = await saveAs('documents', 'docx');
     assert.equal(docx.name, 'sample.docx');
     assert.equal(docx.bytes.subarray(0, 2).toString(), 'PK');
     await page.waitForSelector('#snackbar:has-text("Saved sample.docx")');
-    const odt = await downloadAs('documents', 'OpenDocument text');
+    await opened('documents', 'sample.docx');
+    await again();
+    const odt = await saveAs('documents', 'odt');
     assert.equal(odt.name, 'sample.odt');
     assert.equal(odt.bytes.subarray(0, 2).toString(), 'PK');
     assert.match(odt.bytes.toString('latin1'), /application\/vnd\.oasis\.opendocument\.text/);
-    const rtf = await downloadAs('documents', 'Rich Text');
+    await opened('documents', 'sample.odt');
+    await again();
+    const rtf = await saveAs('documents', 'rtf');
     assert.equal(rtf.name, 'sample.rtf');
     assert.match(rtf.bytes.toString(), /^\{\\rtf/);
-    const md = await downloadAs('documents', 'Markdown');
+    await opened('documents', 'sample.rtf');
+    await again();
+    const md = await saveAs('documents', 'md');
     assert.equal(md.name, 'sample.md');
     assert.match(md.bytes.toString(), /Quarterly notes/);
-    const html = await downloadAs('documents', 'Web page');
+    const html = await saveAs('documents', 'html');
     assert.equal(html.name, 'sample.html');
     assert.match(html.bytes.toString(), /<h1[^>]*>(<[^>]+>)*Quarterly notes</);
+    await opened('documents', 'sample.html');
+    await again();
   });
 
   await step('one snackbar at the bottom start: the next message replaces the previous one', async () => {
@@ -468,7 +490,10 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement.className), 'file-name');
     await page.keyboard.type('Quarterly notes');
     await page.keyboard.press('Enter');
-    assert.equal((await downloadAs('documents', 'Microsoft Word')).name, 'Quarterly notes.docx');
+    assert.equal((await saveAs('documents', 'docx')).name, 'Quarterly notes.docx');
+    await opened('documents', 'Quarterly notes.docx');
+    await open('documents', 'sample.md');
+    await opened('documents', 'sample.md');
 
     // Print: the page's own content goes to #print-root; print CSS hides the app.
     await page.evaluate(() => {
@@ -487,12 +512,14 @@ try {
     await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
     assert.equal(await page.locator('#print-root > *').count(), 0);
 
-    // Zoom from the toolbar menu scales the page.
-    const before = (await page.locator('#documents .doc-page').boundingBox()).width;
-    await page.click('#documents .zoom-button');
+    // Zoom from the status bar scales the text (Continuous keeps the window's width, so the heading is measured).
+    const heading = '#documents .doc-page h1';
+    const before = (await page.locator(heading).boundingBox()).height;
+    await page.click('#documents .doc-status .zoom-button');
     await page.click('.menu .menu-item:has-text("150%")');
-    const after = (await page.locator('#documents .doc-page').boundingBox()).width;
-    assert.ok(Math.abs(after / before - 1.5) < 0.02, `zoom ${before} → ${after}`);
+    const after = (await page.locator(heading).boundingBox()).height;
+    assert.ok(Math.abs(after / before - 1.5) < 0.05, `zoom ${before} → ${after}`);
+    assert.ok((await page.locator('#documents .doc-page').boundingBox()).width <= 1440, 'Continuous still fits the window');
     await menu('documents', ['View', 'Actual size']);
 
     // Keyboard: ArrowDown opens File with its first item, ArrowRight moves to Edit, Escape returns to the bar.
@@ -502,13 +529,10 @@ try {
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Open…');
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Download (.md)');
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Save');
     await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowRight'); // into the Download as submenu
-    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Microsoft Word');
-    await page.keyboard.press('ArrowLeft');
-    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Download as');
-    assert.equal(await page.locator('.menu').count(), 1, 'the submenu closed');
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Save As…');
+    assert.equal(await page.locator('.menu').count(), 1);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.menu').count(), 0);
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'File', 'focus back on the menu bar');
@@ -521,13 +545,16 @@ try {
   });
 
   await step('DOCX → ODT asks before dropping package parts; recent files reopen from memory and from the list', async () => {
-    await open('documents', 'sample.docx', (await downloadAs('documents', 'Microsoft Word')).bytes);
+    await open('documents', 'sample.docx', (await saveAs('documents', 'docx')).bytes);
     await opened('documents', 'sample.docx');
-    await menu('documents', ['File', 'Download as', 'OpenDocument text']);
+    await menu('documents', ['File', 'Save As…']);
+    await page.selectOption('dialog.save-as-dialog select', 'odt');
+    await page.click('dialog.save-as-dialog button[type="submit"]');
     await page.waitForSelector('#confirm[open]');
     assert.match(await page.textContent('#confirm-text'), /package parts/);
     const [odt] = await Promise.all([page.waitForEvent('download'), page.click('#confirm-ok')]);
     assert.equal(readFileSync(await odt.path()).subarray(0, 2).toString(), 'PK');
+    await opened('documents', 'sample.odt');
     // Home (app logo), recent list with both files, search, reopening from memory.
     await page.click('#documents .logo-button');
     await page.waitForSelector('#documents .home:not([hidden])');
@@ -594,6 +621,12 @@ try {
     assert.match(ods.bytes.toString('latin1'), /application\/vnd\.oasis\.opendocument\.spreadsheet/);
     const csv = await downloadAs('spreadsheets', 'CSV');
     assert.match(csv.bytes.toString(), /Tea/);
+    // PDF: the sheet laid out by the engine as XLS42 prints it, with calculated values; a copy (the file stays open).
+    const sheetPdf = await downloadAs('spreadsheets', 'PDF');
+    assert.equal(sheetPdf.name, 'sample.pdf');
+    const sheetText = (await pdfText(sheetPdf.bytes)).join('\n');
+    assert.ok(/Tea/.test(sheetText) && /\b12\b/.test(sheetText), sheetText);
+    assert.equal(await page.textContent('#spreadsheets .format-badge'), '.csv');
     await open('spreadsheets', 'sample.xlsx', xlsx.bytes);
     await opened('spreadsheets', 'sample.xlsx');
     await page.waitForSelector('#spreadsheets .grid td:text-is("12")');
@@ -622,6 +655,11 @@ try {
     const values = await downloadAs('spreadsheets', 'Sheet values as CSV');
     assert.equal(values.name, 'sheets - October.csv');
     assert.match(values.bytes.toString(), /North,120/);
+    // PDF prints the sheet on screen; "PDF — All sheets" prints the workbook.
+    const shownPdf = (await pdfText((await downloadAs('spreadsheets', 'PDF')).bytes)).join('\n');
+    const allPdf = (await pdfText((await downloadAs('spreadsheets', 'PDF — All sheets')).bytes)).join('\n');
+    assert.ok(/North/.test(shownPdf) && !/\b1000\b/.test(shownPdf), `shown sheet only: ${shownPdf}`);
+    assert.ok(/North/.test(allPdf) && /\b1000\b/.test(allPdf), `every sheet: ${allPdf}`);
     // The snackbar reporting the download stays above the sheet-tab bar (all-sheets button and first tab).
     await page.waitForSelector('#snackbar:not([hidden])');
     await clearOf(page, '#snackbar', '#spreadsheets .sheet-bar');
@@ -718,12 +756,20 @@ try {
     assert.deepEqual(await page.locator('#documents .doc-page ul > li').allTextContents(), ['Hire people', 'Ship the web app!']);
     // A Word file keeps Word package parts that only DOCX can hold: HTML asks before leaving them out.
     const [download] = await Promise.all([page.waitForEvent('download'), (async () => {
-      await menu('documents', ['File', 'Download as', 'Web page']);
+      await menu('documents', ['File', 'Save As…']);
+      await page.selectOption('dialog.save-as-dialog select', 'html');
+      assert.equal(await page.textContent('dialog.save-as-dialog .save-as-loss'), 'HTML does not keep page setup, headers or footers.');
+      await page.click('dialog.save-as-dialog button[type="submit"]');
       await page.waitForSelector('#confirm[open]');
       assert.match(await page.textContent('#confirm-text'), /package parts/);
       await page.click('#confirm-ok');
     })()]);
     assert.match(readFileSync(await download.path()).toString(), /<h1[^>]*>(<[^>]+>)*Quarterly plan/);
+    // Saved as HTML, the window now holds plan.html; the Word file is opened again for the next checks.
+    await opened('documents', 'plan.html');
+    await open('documents', 'plan.docx', saved.bytes);
+    await opened('documents', 'plan.docx');
+    await page.waitForSelector('#documents .doc-page h1:has(span:text-is("Quarterly plan"))');
     // Changes that were not downloaded: closing asks first; Undo back to the downloaded state needs no question.
     await page.click('#documents .doc-page [data-para] >> nth=1');
     await page.keyboard.press('End');
@@ -1266,26 +1312,15 @@ try {
     await page.keyboard.press('Escape');
     await slideHeading(page, 'Последний слайд');
 
-    const pdf = await downloadAs('presentations', 'PDF (slide images)');
+    // PDF: laid out by the engine (a copy; the deck stays open): one page per slide, the edited slide's text selectable.
+    const pdf = await downloadAs('presentations', 'PDF');
+    assert.equal(pdf.name, `${await page.inputValue('#presentations .file-name')}.pdf`);
     assert.equal(pdf.bytes.subarray(0, 5).toString(), '%PDF-');
-    assert.match(pdf.bytes.toString('latin1'), new RegExp(`/Count ${slides + 1}\\b`));
-    // The first page is the edited slide drawn as a picture: its text and artwork are in the pixels.
-    const raw = pdf.bytes.toString('latin1');
-    const start = raw.indexOf('stream\n', raw.indexOf('/DCTDecode')) + 7;
-    const jpeg = pdf.bytes.subarray(start, raw.indexOf('\nendstream', start));
-    const page1 = await page.evaluate(async (b64) => {
-      const img = new Image();
-      img.src = `data:image/jpeg;base64,${b64}`;
-      await img.decode();
-      const canvas = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height });
-      const g = canvas.getContext('2d');
-      g.drawImage(img, 0, 0);
-      const d = g.getImageData(0, 0, img.width, img.height).data;
-      let dark = 0;
-      for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 200) dark++;
-      return { width: img.width, dark: dark / (d.length / 4) };
-    }, jpeg.toString('base64'));
-    assert.ok(page1.width >= 1440 && page1.dark > 0.002, `the PDF page shows the slide ${JSON.stringify(page1)}`);
+    const pdfPages = await pdfText(pdf.bytes);
+    assert.equal(pdfPages.length, slides + 1);
+    assert.ok(pdfPages.some((p) => p.replace(/\s/g, '').includes('Последнийслайд')), pdfPages.join(' | '));
+    assert.ok(pdfPages.some((p) => p.replace(/\s/g, '').includes('Снимокнаслайде!')), pdfPages.join(' | '));
+    assert.ok(await page.locator('#presentations .thumb').count() === slides + 1, 'the deck stays open');
 
     const pptx = await downloadAs('presentations', 'Microsoft PowerPoint');
     await open('presentations', 'edited-artwork.pptx', pptx.bytes);
@@ -2339,6 +2374,7 @@ try {
     assert.ok(toolbar.y + toolbar.height >= 843 && toolbar.height >= 56, `toolbar at the bottom ${JSON.stringify(toolbar)}`);
     const chatButton = await checkChatButton(phone, 'documents');
     await clearOf(phone, '#documents .assistant-launcher', '#documents .toolbar');
+    await clearOf(phone, '#documents .assistant-launcher', '#documents .doc-status');
     await chatButton.tap();
     await phone.getByRole('dialog', {name:'File assistant'}).waitFor();
     const panel = await phone.locator('#documents .assistant-dialog').boundingBox();
@@ -2351,14 +2387,13 @@ try {
     const item = await phone.locator('.menu .menu-item >> nth=0').boundingBox();
     assert.ok(item.height >= 44);
     await shoot(phone, '19-phone-menu');
-    // Hovering opens the submenu; with no room beside the item it opens below it and the item stays tappable.
-    await phone.hover('.menu .menu-item:has-text("Download as")');
-    await phone.click('.menu .menu-item:has-text("Download as")');
-    const parent = await phone.locator('.menu .menu-item:has-text("Download as")').boundingBox();
-    const submenu = await phone.locator('.menu').nth(1).boundingBox();
-    assert.ok(submenu.y >= parent.y + parent.height - 1 || submenu.x >= parent.x + parent.width - 4,
-      `the submenu does not cover its item ${JSON.stringify({ parent, submenu })}`);
-    const [download] = await Promise.all([phone.waitForEvent('download'), phone.click('.menu .menu-item:has-text("Rich Text")')]);
+    // Save As… from the overflow menu: the dialog fits the phone.
+    await phone.click('.menu .menu-item:has(.menu-label:text-is("Save As…"))');
+    await phone.waitForSelector('dialog.save-as-dialog[open]');
+    const saveDialog = await phone.locator('dialog.save-as-dialog').boundingBox();
+    assert.ok(saveDialog.x >= 0 && saveDialog.x + saveDialog.width <= 391, `Save As dialog ${JSON.stringify(saveDialog)}`);
+    await phone.selectOption('dialog.save-as-dialog select', 'rtf');
+    const [download] = await Promise.all([phone.waitForEvent('download'), phone.click('dialog.save-as-dialog button[type="submit"]')]);
     assert.equal(download.suggestedFilename(), 'sample.rtf');
     assert.match(readFileSync(await download.path()).toString(), /^\{\\rtf/);
     const snack = await phone.locator('#snackbar').boundingBox();
@@ -2371,8 +2406,13 @@ try {
     await d.open('spreadsheets', 'sheets.xlsx');
     await d.opened('spreadsheets', 'sheets.xlsx');
     await phone.click('#spreadsheets .overflow-button');
+    // Hovering opens the submenu; with no room beside the item it opens below it and the item stays tappable.
     await phone.hover('.menu .menu-item:has-text("Download as")');
     await phone.click('.menu .menu-item:has-text("Download as")');
+    const parent = await phone.locator('.menu .menu-item:has-text("Download as")').boundingBox();
+    const submenu = await phone.locator('.menu').nth(1).boundingBox();
+    assert.ok(submenu.y >= parent.y + parent.height - 1 || submenu.x >= parent.x + parent.width - 4,
+      `the submenu does not cover its item ${JSON.stringify({ parent, submenu })}`);
     await Promise.all([phone.waitForEvent('download'), phone.locator('.menu .menu-item:has(.menu-label:text-is("Sheet values as CSV"))').last().click()]);
     await phone.waitForSelector('#snackbar:not([hidden])');
     await clearOf(phone, '#snackbar', '#spreadsheets .sheet-bar');

@@ -4,7 +4,8 @@
 Usage: python3 -E script-fonts.py [--lock] [--cache DIR] [--out DIR]
 
 The label fonts cover Latin, Greek and Cyrillic. For Chinese/Japanese, Korean, Arabic, Hebrew, Thai, Indic and other
-scripts the label42 core (rust/crates/label42/src/scripts.rs) names one Noto file per script (`web`); the page fetches
+scripts the label42 core (rust/crates/label42/src/scripts.rs) and DOC42's PDF fonts
+(rust/crates/doc42-core/src/rich/pdf/fonts.rs, which adds Noto Emoji) name one Noto file per script (`web`); the page fetches
 that file only when a label's text needs it (`neededScripts`) and hands it to the engine. This script downloads the
 Noto variable fonts from google/fonts at a pinned commit, checks them against script-fonts.lock.json (--lock rewrites
 it), cuts each to its static Regular instance (wght 400, wdth 100; Noto declares no Reserved Font Name, so a modified
@@ -54,8 +55,9 @@ SOURCES = {
     "NotoSansArmenian-Regular.ttf": ("notosansarmenian", "NotoSansArmenian[wdth,wght].ttf"),
     "NotoSansEthiopic-Regular.ttf": ("notosansethiopic", "NotoSansEthiopic[wdth,wght].ttf"),
     "NotoSansSymbols2-Regular.ttf": ("notosanssymbols2", "NotoSansSymbols2-Regular.ttf"),
+    "NotoEmoji-Regular.ttf": ("notoemoji", "NotoEmoji[wght].ttf"),
 }
-LICENCE = ("notosansthai", "OFL.txt")
+LICENCES = {"OFL.txt": ("notosansthai", "OFL.txt"), "NotoEmoji-OFL.txt": ("notoemoji", "OFL.txt")}
 
 
 def fetch(url, cache):
@@ -72,9 +74,13 @@ def fetch(url, cache):
 
 
 def web_names():
-    """The `web` file of every script in scripts.rs, so this list cannot drift from the core."""
+    """The `web` file of every script in label42's scripts.rs and doc42-core's PDF fonts, so this list cannot drift
+    from the cores."""
     with open(os.path.join(RUST, "crates/label42/src/scripts.rs"), encoding="utf-8") as f:
-        return sorted(set(re.findall(r'(?:true|false), "(Noto[^"]+)"', f.read())))
+        names = set(re.findall(r'(?:true|false), "(Noto[^"]+)"', f.read()))
+    with open(os.path.join(RUST, "crates/doc42-core/src/rich/pdf/fonts.rs"), encoding="utf-8") as f:
+        names |= set(re.findall(r'script!\("[^"]+",\s*"[^"]+",\s*\'.\',\s*&\[[^\]]*\],\s*"([^"]+)"', f.read()))
+    return sorted(names)
 
 
 def main():
@@ -90,7 +96,7 @@ def main():
     os.makedirs(args.cache, exist_ok=True)
     lock = {} if args.lock else json.load(open(LOCK, encoding="utf-8"))
     os.makedirs(args.out, exist_ok=True)
-    for name, (directory, file) in [*SOURCES.items(), ("OFL.txt", LICENCE)]:
+    for name, (directory, file) in [*SOURCES.items(), *LICENCES.items()]:
         url = BASE + directory + "/" + urllib.request.quote(file)
         data = fetch(url, args.cache)
         digest = hashlib.sha256(data).hexdigest()
@@ -99,7 +105,7 @@ def main():
         elif lock.get(name, {}).get("sha256") != digest:
             sys.exit(f"{url} does not match script-fonts.lock.json (run with --lock after checking the new file)")
         target = os.path.join(args.out, name)
-        if name == "OFL.txt":
+        if name in LICENCES:
             with open(target, "wb") as f:
                 f.write(data)
             continue

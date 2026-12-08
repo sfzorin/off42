@@ -2,7 +2,7 @@
 // the browser's Cache Storage (so it also works offline afterwards) and handed over once. LBL42 hands its fonts to the
 // engine (`ensureLabelFonts`); the document editor registers the suite's font library with the page
 // (`ensureLibraryFonts`), whose files, manifest and previews are built by rust/crates/fonts42/scripts/build-fonts.py.
-import { call } from './engine';
+import { call, engineGeneration } from './engine';
 
 const CACHE = 'off42-fonts-v1';
 const loading = new Map<string, Promise<void>>();
@@ -65,7 +65,9 @@ type NeededScript = { id: string; name: string; file: string };
 // ---- The suite font library (fonts/suite/, rust/crates/fonts42) ----
 
 type WebFile = { file: string; bytes: number; sha256: string; range: string; unicodeRange?: string };
-type LibraryFace = { weight: number; italic: boolean; family: string; web: WebFile[] };
+type LibraryFace = { weight: number; italic: boolean; family: string; web: WebFile[];
+  /** The TrueType file the engine draws PDFs with (fonts/suite/pack). */
+  pack?: { file: string; bytes: number; sha256: string } };
 export type LibraryFont = { id: string; name: string; category: string; metric: string[]; similar: string[];
   faces: Partial<Record<FaceKey, LibraryFace>>; scripts: string[] };
 type FaceKey = 'regular' | 'bold' | 'italic' | 'boldItalic';
@@ -199,4 +201,102 @@ export async function ensureLibraryFonts(uses: FontUse[]): Promise<Map<string, L
   }
   await Promise.all(loads);
   return resolved;
+}
+
+// ---- Fonts for the engine's PDF output (DOC42 Save As PDF) ----
+
+/** What a document needs to print as written (`documentFontNeeds` / `editFontNeeds`). */
+export type PrintFontNeeds = {
+  families: { name: string; substitute: string | null; substituteName: string | null; bold: boolean; italic: boolean; available: boolean }[];
+  scripts: { id: string; name: string; web: string; available: boolean }[];
+};
+/** The outcome of `ensurePrintFonts`: names of the writing systems (and fonts) printed with a fallback font. */
+export type PrintFontReport = { downloaded: string[]; fallback: string[] };
+
+/** Font files handed to the engine, by engine start and path: a restarted engine gets them again (from the cache). */
+const registered = new Map<string, Promise<void>>();
+
+/** Whether a font file is in the Cache Storage already (no download needed). */
+async function fontCached(path: string): Promise<boolean> {
+  try {
+    const cache = await caches.open(CACHE);
+    return !!(await cache.match(new URL(`${import.meta.env.BASE_URL}fonts/${path}`, location.origin).toString()));
+  } catch {
+    return false;
+  }
+}
+
+function registerFile(path: string): Promise<void> {
+  const key = `${engineGeneration()}:${path}`;
+  let pending = registered.get(key);
+  if (!pending) {
+    pending = fontFile(path).then(async (bytes) => { await call<string[]>('registerFont', bytes); }).catch((error) => {
+      registered.delete(key);
+      throw error;
+    });
+    registered.set(key, pending);
+  }
+  return pending;
+}
+
+/** ISO 15924 codes of the engine's script ids, for script names in the interface language. */
+const SCRIPT_CODES: Record<string, string> = { emoji: 'Zsye', cjk: 'Hani', korean: 'Hang', arabic: 'Arab', hebrew: 'Hebr',
+  thai: 'Thai', lao: 'Laoo', khmer: 'Khmr', myanmar: 'Mymr', devanagari: 'Deva', bengali: 'Beng', gurmukhi: 'Guru',
+  gujarati: 'Gujr', oriya: 'Orya', tamil: 'Taml', telugu: 'Telu', kannada: 'Knda', malayalam: 'Mlym', sinhala: 'Sinh',
+  tibetan: 'Tibt', georgian: 'Geor', armenian: 'Armn', ethiopic: 'Ethi', symbols: 'Zsym' };
+
+/** A writing system's name in `language`, else the engine's English name. */
+export function scriptName(script: { id: string; name: string }, language: string): string {
+  const code = SCRIPT_CODES[script.id];
+  try {
+    const name = code ? new Intl.DisplayNames([language], { type: 'script' }).of(code) : undefined;
+    if (name && name !== code) return name;
+  } catch {
+    // No Intl.DisplayNames for this language.
+  }
+  return script.name;
+}
+
+/**
+ * Gives the engine the fonts a document needs for its PDF: the library substitutes of its fonts (fonts/suite/pack)
+ * and one Noto file per writing system no registered font covers (fonts/scripts). Files come from the app's own
+ * folders only, through the font cache (so a second time works offline). `onDownload` is told the names of what
+ * has to be downloaded before it starts. A file that cannot be had leaves that text in a fallback font; its name is
+ * reported rather than failing the PDF.
+ */
+export async function ensurePrintFonts(needs: PrintFontNeeds, language: string,
+  onDownload?: (names: string[]) => void): Promise<PrintFontReport> {
+  const jobs: { path: string; name: string }[] = [];
+  const fallback = new Set<string>();
+  const families = needs.families.filter((f) => !f.available && f.substitute);
+  if (families.length) {
+    try {
+      const library = await fontLibrary();
+      for (const family of families) {
+        const font = library.fonts.find((f) => f.id === family.substitute);
+        if (!font) continue;
+        const keys: FaceKey[] = ['regular', ...(family.bold ? ['bold' as const] : []), ...(family.italic ? ['italic' as const] : []),
+          ...(family.bold && family.italic ? ['boldItalic' as const] : [])];
+        for (const key of keys) {
+          const pack = font.faces[key]?.pack;
+          if (pack) jobs.push({ path: `suite/${pack.file}?h=${pack.sha256.slice(0, 12)}`, name: font.name });
+        }
+      }
+    } catch {
+      // No library catalogue (offline before it was ever loaded): the document's fonts print in the bundled face.
+    }
+  }
+  for (const script of needs.scripts) {
+    if (script.available) continue;
+    if (script.web) jobs.push({ path: `scripts/${script.web}`, name: scriptName(script, language) });
+    else fallback.add(scriptName(script, language));
+  }
+  const unique = [...new Map(jobs.map((j) => [j.path, j])).values()];
+  const fresh = unique.filter((j) => !registered.has(`${engineGeneration()}:${j.path}`));
+  const cached = await Promise.all(fresh.map((j) => fontCached(j.path)));
+  const downloads = fresh.filter((_, i) => !cached[i]);
+  if (downloads.length) onDownload?.([...new Set(downloads.map((j) => j.name))]);
+  const results = await Promise.allSettled(unique.map((j) => registerFile(j.path)));
+  results.forEach((r, i) => { if (r.status === 'rejected') fallback.add(unique[i].name); });
+  return { downloaded: [...new Set(downloads.map((j) => j.name))], fallback: [...fallback] };
 }

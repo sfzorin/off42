@@ -8,8 +8,7 @@ import { call, json } from '../engine';
 import { LANGUAGES, language, switchLanguage, t } from '../i18n';
 import { appLogo, icon } from '../icons';
 import products from '../products.json';
-import { type MenuItem, type MenuSpec, SEP, ask, attempt, busy, button, closeMenus, dropdown, menubar, notify, setupDialog, showAbout, tool } from './ui';
-import { $, MAC, MIME, bytesText, download, extension, message, percent, rtl, shortcut, stem } from './util';
+import { type MenuItem, type MenuSpec, SEP, ask, attempt, busy, button, closeMenus, dropdown, menubar, notify, setupDialog, showAbout, tool } from './ui';import { $, MAC, MIME, bytesText, download, extension, message, percent, rtl, shortcut, stem } from './util';
 
 // MARK: - Apps, drawer and routing
 
@@ -221,8 +220,12 @@ export type Editor = {
   assistantActions?: () => EditorAction[];
   assistantState?: () => unknown;
   toolbar: (HTMLElement | 'sep')[];
-  /** Download as ▸ entries. */
+  /** Download as ▸ entries (editors without `saveAs`). */
   exports: { label: string; ext: string; run: () => Promise<void> }[];
+  /** File ▸ Save As… in place of Download as ▸ (DOC42): saving in another format converts the open file. */
+  saveAs?: SaveAs;
+  /** ⌘/Ctrl shortcuts of the editor beyond the shell's own (DOC42: ⌘1 Pages, ⌘2 Text); true when handled. */
+  shortcut?: (e: KeyboardEvent) => boolean;
   extraExports?: { label: string; run: () => Promise<void> }[];
   fileItems?: MenuItem[];
   menus?: MenuSpec[];
@@ -246,6 +249,23 @@ export type Editor = {
   /** Right panel: the inspector for the selection (kit `section`/`row`). The shell adds its show/hide toggle. */
   inspector?: HTMLElement;
 };
+/**
+ * A format Save As offers; `loss` is the line shown before saving when the file has formatting the format drops.
+ * A `copy` format (PDF) cannot be edited: it is downloaded alongside and the editor stays on the open file, unsaved
+ * changes included; its line names that file.
+ */
+export type SaveFormat = { ext: string; label: string; loss?: string; copy?: boolean };
+export type SaveAs = {
+  /** The formats the editor writes; `current` (the open file's format) is the default choice. */
+  formats: SaveFormat[];
+  current: string;
+  /** The file's content in another format (not downloaded yet), or null when the person cancelled a question. */
+  write: (ext: string) => Promise<Uint8Array | null>;
+  /** Set when the open file's own format cannot be written (Word 97 .doc): Download opens Save As in `current`
+   *  instead, and the dialog shows this line. */
+  note?: string;
+};
+
 export type FileApp = {
   id: AppId; logo: string; extensions: string[]; formats: string;
   view: (ctx: Context) => Promise<Editor>;
@@ -255,7 +275,7 @@ export type FileApp = {
   showHome: () => void;
   /** The start screen's New tab (the blank card); apps with templates (LBL42) fill it with their chooser. */
   newPane?: HTMLElement;
-  editor?: { editor: Editor | null; ctx: Context; download: () => unknown; loadWhenReady?: () => Promise<void> };
+  editor?: { editor: Editor | null; ctx: Context; download: () => unknown; saveAs: () => unknown; loadWhenReady?: () => Promise<void> };
   /** File ▸ New and the Blank tile (documents and spreadsheets). */
   /** `menu` names File ▸ New, the start screen's New button and its blank card; `bytes` makes the new file (PDF). */
   blank?: { menu: () => string; untitled: () => string; ext: string; bytes?: () => Uint8Array };
@@ -324,7 +344,8 @@ function homeAction(label: string, iconName: string, className: string, run: () 
 export function buildFileApp(app: FileApp) {
   const info = appInfo(app.id);
   app.input = el('input', { type: 'file', id: `file-input-${app.id}`, className: 'visually-hidden', tabIndex: -1,
-    accept: app.extensions.map((e) => `.${e}`).join(',') });
+    // Apps that also open files by name (DOC42: Makefile, .gitignore) cannot filter the picker by extension.
+    accept: app.accepts ? '' : app.extensions.map((e) => `.${e}`).join(',') });
   app.input.addEventListener('change', () => openPicked(app.input, app));
   const pick = () => app.input.click();
   const blank = app.blank;
@@ -552,8 +573,31 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   };
   const downloadOriginal = () => ctx.save(file.bytes, kind);
   // Download in the file's own format: the edited content once the editor edits, otherwise the file as opened.
-  const downloadCurrent = () => (state.editor?.download ?? downloadOriginal)();
-  const state: NonNullable<FileApp['editor']> = { editor: null, ctx, download: downloadCurrent };
+  const downloadCurrent = (): unknown => (state.editor?.saveAs?.note ? saveAs() : (state.editor?.download ?? downloadOriginal)());
+  // Save As… (DOC42): the format list with the loss line; the own format is Download under the chosen name, another
+  // format is downloaded converted and then becomes the open file (name, format badge and tools follow it).
+  const saveAs = async (): Promise<unknown> => {
+    const spec = state.editor?.saveAs;
+    if (!spec || app.editor !== state) return;
+    await state.editor?.settle?.();
+    const choice = await saveAsDialog(spec, ctx.stem(), kind ? `${ctx.stem()}.${kind}` : ctx.stem());
+    if (!choice || app.editor !== state) return;
+    if (spec.formats.find((f) => f.ext === choice.ext)?.copy) {
+      // PDF: written as a copy under the chosen name; the open file keeps its name, format and unsaved state.
+      const bytes = await spec.write(choice.ext);
+      if (bytes && app.editor === state) download(bytes, `${choice.stem}.${choice.ext}`, MIME[choice.ext] ?? 'application/octet-stream');
+      return;
+    }
+    nameInput.value = choice.stem;
+    fitName();
+    if (choice.ext === spec.current && !spec.note) return downloadCurrent();
+    const bytes = await spec.write(choice.ext);
+    if (!bytes || app.editor !== state) return;
+    const name = choice.ext ? `${choice.stem}.${choice.ext}` : choice.stem;
+    ctx.save(bytes, choice.ext);
+    if (fileAppFor(name) === app) await openEditor(app, { name, bytes });
+  };
+  const state: NonNullable<FileApp['editor']> = { editor: null, ctx, download: downloadCurrent, saveAs };
   app.editor = state;
   const pick = () => app.input.click();
   const close = () => closeEditor(app);
@@ -564,7 +608,7 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   const back = el('button', { type: 'button', className: 'icon-button back-button', title: t('bar.back', { app: info.name() }),
     aria: { label: t('bar.back', { app: info.name() }) } }, icon(rtl() ? 'next' : 'back'));
   back.addEventListener('click', () => attempt(close));
-  const downloadPill = el('button', { type: 'button', className: 'download-pill', title: t('menu.download', { format: formatName }) },
+  const downloadPill = el('button', { type: 'button', className: 'download-pill', title: `${t('menu.download')} (${formatName})` },
     icon('download'), el('span', { textContent: t('editor.download') }));
   downloadPill.addEventListener('click', () => busy(downloadPill, downloadCurrent));
   const more = el('button', { type: 'button', className: 'icon-button overflow-button', title: t('bar.more'), aria: { label: t('bar.more') } }, icon('more'));
@@ -592,8 +636,10 @@ export async function openEditor(app: FileApp, file: OpenFile) {
       ...(app.blank ? [{ label: app.blank.menu(), gesture: true, icon: 'newFile', run: () => createBlank(app) }] : []),
       { label: t('menu.open'), gesture: true, icon: 'folder', shortcut: shortcut('O'), run: pick },
       SEP,
-      { label: t('menu.download', { format: formatName }), icon: 'download', actionId:'download', shortcut: shortcut('S'), run: downloadCurrent, disabled: !editor },
-      { label: t('menu.downloadAs'), submenu: () => downloadAs, disabled: !downloadAs.length },
+      { label: t('menu.download'), hint: formatName, icon: 'download', actionId:'download', shortcut: shortcut('S'), run: downloadCurrent, disabled: !editor },
+      editor?.saveAs
+        ? { label: t('menu.saveAs'), icon: 'download', actionId: 'save_as', shortcut: MAC ? '⇧⌘S' : 'Ctrl+Shift+S', run: saveAs }
+        : { label: t('menu.downloadAs'), submenu: () => downloadAs, disabled: !downloadAs.length },
       { label: t('menu.rename'), icon: 'rename', run: () => { nameInput.focus(); nameInput.select(); }, disabled: !editor },
       ...(editor?.fileItems?.length || editor?.printable ? [SEP] : []),
       ...(editor?.fileItems ?? []),
@@ -720,7 +766,12 @@ export async function openEditor(app: FileApp, file: OpenFile) {
           editor.assistant = panel.element;
         }
       }
-      if (editor.assistant) body.append(editor.assistant);
+      if (editor.assistant) {
+        body.append(editor.assistant);
+        const unlift = liftAssistant(body, editor.assistant);
+        const dispose = editor.dispose;
+        editor.dispose = () => { unlift(); dispose?.(); };
+      }
       render();
     } catch (error) {
       if (app.editor !== state) return;
@@ -732,6 +783,71 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   };
   if (document.body.dataset.ready) await load();
   else state.loadWhenReady = load;
+}
+
+/**
+ * The Save As dialog: the file name, the format list (the current format chosen) and, for a format that drops some of
+ * the file's formatting, one line saying what is lost (for PDF: that the window stays with `fileName`). The name's extension follows the format. Resolves with the
+ * choice, or null when cancelled.
+ */
+function saveAsDialog(spec: SaveAs, name: string, fileName: string): Promise<{ stem: string; ext: string } | null> {
+  return new Promise((resolve) => {
+    const title = t('menu.saveAs').replace(/…$/, '');
+    const nameInput = el('input', { type: 'text', value: name, spellcheck: false, className: 'save-as-name', aria: { label: t('editor.fileName') } });
+    const ext = el('span', { className: 'save-as-ext', dir: 'ltr' });
+    const select = el('select', { className: 'save-as-format', aria: { label: t('stats.format') } },
+      ...spec.formats.map((f) => el('option', { value: f.ext, textContent: f.ext ? `${f.label} (.${f.ext})` : f.label })));
+    select.value = spec.current;
+    const note = spec.note ? el('p', { className: 'save-as-note', textContent: spec.note }) : null;
+    const loss = el('p', { className: 'save-as-loss', role: 'status' });
+    const show = () => {
+      const format = spec.formats.find((f) => f.ext === select.value);
+      ext.textContent = select.value ? `.${select.value}` : '';
+      const line = format?.copy ? t('doc.lossPdf', { file: fileName }) : format?.loss;
+      loss.textContent = line ?? '';
+      loss.hidden = !line;
+    };
+    select.addEventListener('change', show);
+    show();
+    const ok = el('button', { type: 'submit', className: 'pill-button', textContent: t('saveAs.save') });
+    const cancel = el('button', { type: 'button', className: 'tool with-text', textContent: t('common.cancel') });
+    const form = el('form', { className: 'slide-dialog-form' }, el('h2', { textContent: title }),
+      el('label', { className: 'text-dialog-row' }, el('span', { textContent: t('editor.fileName') }),
+        el('span', { className: 'save-as-file' }, nameInput, ext)),
+      el('label', { className: 'text-dialog-row' }, el('span', { textContent: t('stats.format') }), select),
+      note, loss, el('div', { className: 'dialog-actions' }, cancel, ok));
+    const dialog = el('dialog', { className: 'slide-dialog text-dialog save-as-dialog', aria: { label: title } }, form);
+    let result: { stem: string; ext: string } | null = null;
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(result);
+    });
+    cancel.onclick = () => dialog.close();
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      result = { stem: nameInput.value.trim() || name, ext: select.value };
+      dialog.close();
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+    select.focus();
+  });
+}
+
+/** Keeps the assistant's launcher above the editor's status bar (the view buttons and zoom stay uncovered). */
+function liftAssistant(body: HTMLElement, chat: HTMLElement) {
+  const bars = [...body.querySelectorAll<HTMLElement>('.status-bar')];
+  if (!bars.length) return () => {};
+  const place = () => {
+    const bottom = body.getBoundingClientRect().bottom;
+    const lift = Math.max(0, ...bars.filter((b) => b.offsetParent).map((b) => bottom - b.getBoundingClientRect().top));
+    chat.style.bottom = lift ? `${Math.ceil(lift)}px` : '';
+  };
+  const observer = new ResizeObserver(place);
+  bars.forEach((b) => observer.observe(b));
+  observer.observe(body);
+  place();
+  return () => observer.disconnect();
 }
 
 // MARK: - Printing: the editor puts printable content in #print-root, print CSS hides everything else.

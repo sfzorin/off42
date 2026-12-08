@@ -40,8 +40,9 @@ export async function checkDocumentSaveQueue(existingPage) {
 
     const docx = await download(async () => {
       await page.locator('#documents .menubar-item').getByText('File', { exact: true }).click();
-      await page.locator('.menu .menu-item').getByText('Download as', { exact: true }).hover();
-      await page.locator('.menu .menu-item').getByText('Microsoft Word', { exact: true }).click();
+      await page.locator('.menu .menu-item').getByText('Save As…', { exact: true }).click();
+      await page.locator('dialog.save-as-dialog select').selectOption('docx');
+      await page.locator('dialog.save-as-dialog button[type="submit"]').click();
     });
     await open('queue.docx', docx);
     await append('SECOND-MARKER');

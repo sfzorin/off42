@@ -1040,6 +1040,8 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     const advance = tool(rtl() ? 'prev' : 'next', t('menu.nextSlide'), () => go(at + 1));
     const controls = el('div', { className: 'show-controls' }, previous, advance,
       tool('close', t('files.close'), () => close()));
+    // A mouse click must not leave focus on a control, or Space/Enter would repeat it instead of advancing.
+    controls.addEventListener('mousedown', (e) => e.preventDefault());
     const overlay = el('div', { className: `slideshow${presenter ? ' presenter' : ''}`, tabIndex: -1, role: 'dialog',
       aria: { label: t(presenter ? 'slides.presenter' : 'slides.play') } },
       presenter ? el('div', { className: 'show-presenter' },
@@ -1145,9 +1147,21 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     }
     ctx.changed();
   };
+  /** PDF: the deck as it is now, laid out by the engine (selectable text, one page per visible slide). A copy: the
+   *  deck stays open in its own format. Slide pictures drawn by the browser are the fallback when the engine fails. */
   const exportPdf = async () => {
     if (editing) await finishEdit();
     await commitNotesNow();
+    let pdf: Uint8Array;
+    try {
+      pdf = await call<Uint8Array>('deckPdf', id, '');
+    } catch (error) {
+      console.warn('Engine slide PDF:', error);
+      pdf = await slideImagesPdf();
+    }
+    ctx.save(pdf, 'pdf');
+  };
+  const slideImagesPdf = async (): Promise<Uint8Array> => {
     const visible = deck.slides.map((s, i) => (s.hidden ? -1 : i)).filter((i) => i >= 0);
     if (!visible.length) throw new Error(t('slides.noVisible'));
     const k = Math.min(3, 2400 / Math.max(deck.size.width, deck.size.height));
@@ -1161,9 +1175,8 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     const data = new Uint8Array(pages.reduce((n, p) => n + p.length, 0));
     let offset = 0;
     for (const p of pages) { data.set(p, offset); offset += p.length; }
-    const pdf = await call<Uint8Array>('deckImagesPdf', deck.size.width, deck.size.height, data,
+    return call<Uint8Array>('deckImagesPdf', deck.size.width, deck.size.height, data,
       JSON.stringify(pages.map((p) => ({ length: p.length, width, height }))));
-    ctx.save(pdf, 'pdf');
   };
 
   // Every slide drawn for printing (the strip draws lazily; printing needs them all).
@@ -1268,7 +1281,7 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     exports: [
       { ext: 'pptx', label: 'Microsoft PowerPoint', run: () => save('pptx') },
       { ext: 'odp', label: t('format.odp'), run: () => save('odp') },
-      { ext: 'pdf', label: t('slides.pdf'), run: exportPdf },
+      { ext: 'pdf', label: 'PDF', run: exportPdf },
     ],
     download: () => (edited || ctx.file.blank ? save(kind) : Promise.resolve(ctx.save(ctx.file.bytes, kind))),
     edited: () => edited || !!ctx.file.blank,

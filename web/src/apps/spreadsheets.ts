@@ -1877,6 +1877,16 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const [bytes, from] = session.edited ? [await session.save('xlsx'), 'xlsx'] : [file.bytes, kind];
     download(await call<Uint8Array>('spreadsheetValuesCsv', bytes, from, sheetIndex), `${ctx.stem()} - ${snap.sheets[sheetIndex].name}.csv`, MIME.csv);
   });
+  // PDF of the sheet on screen (as XLS42 prints by default), or of every sheet.
+  const pdfCopy = async (bytes: Uint8Array, from: string, all = false) => {
+    const options = all ? { allSheets: true, charts: true } : { sheet: sheetIndex, charts: true };
+    ctx.save(await call<Uint8Array>('spreadsheetPdf', bytes, from, JSON.stringify(options)), 'pdf');
+  };
+  const pdfAll = () => afterEdit(async () => {
+    if (snap.readOnly) return pdfCopy(file.bytes, kind, true);
+    const format = kind === 'ods' ? 'ods' : 'xlsx';
+    await pdfCopy(await session.save(format), format, true);
+  });
   const convert = async (to: string) => {
     ctx.save(await session.save(to), to);
     await markSaved();
@@ -1927,11 +1937,15 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
         cell(bounds[0].r,bounds[0].c)?.scrollIntoView({block:'nearest'});
       }}],
     toolbar: [...(editable ? history.buttons : []), tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, ...editTools],
-    exports: snap.readOnly ? [] : [
+    exports: snap.readOnly ? [{ label: 'PDF', ext: 'pdf', run: () => pdfCopy(file.bytes, kind) }] : [
       ...[['xlsx', 'Microsoft Excel'], ['ods', t('format.ods')], ['csv', 'CSV']].map(([ext, label]) => ({ label, ext, run: () => afterEdit(() => convert(ext)) })),
-      // PDF goes through the browser's print dialog (Save as PDF), with the print layout of the sheet.
-      { label: t('xls.pdfPrint'), ext: 'pdf', run: async () => ctx.print() }],
-    extraExports: [{ label: t('sheet.valuesCsv'), run: valuesCsv }],
+      // PDF: the shown sheet as it is now (unsaved edits included) laid out by the engine as XLS42 prints it, with its
+      // page setup and charts (every sheet: the extra item below). A copy: the workbook stays open in its own format, still unsaved.
+      { label: 'PDF', ext: 'pdf', run: () => afterEdit(async () => {
+        const format = kind === 'ods' ? 'ods' : 'xlsx';
+        await pdfCopy(await session.save(format), format);
+      }) }],
+    extraExports: [{ label: `PDF — ${t('menu.allSheets')}`, run: pdfAll }, { label: t('sheet.valuesCsv'), run: valuesCsv }],
     badge: snap.readOnly ? { text: t('sheet.readOnlyBadge'), title: t(kind === 'xls' ? 'sheet.readOnly' : 'sheet.signedReadOnly') } : undefined,
     menus: [
       ...(editable ? [{ label: t('menu.edit'), items: editMenu }] : []),

@@ -4,20 +4,22 @@
 // - Markdown/HTML (`viewMarkup`): the formatted view is drawn from the engine's blocks (doc42-core `markup`) on the
 //   same contenteditable page as other documents; every `beforeinput` is cancelled and sent as a markup command, and
 //   only the blocks the change names are drawn again. Undo/Redo put source snapshots back (`MarkupHistory`). The
-//   Formatted | Markup switch in the status bar shows the file's text in the text editor; those edits become one
-//   `source` command when the formatted view returns or the file is saved. Saving writes the source in the encoding
-//   it was read with, byte for byte when nothing changed.
-// - Text and source files (`viewTextFile`): the text editor, with Pages | Text (or Code) for the printed layout.
+//   formatted view is Continuous (not paginated; printing still lays out pages); Text in the status bar shows the
+//   file's text in the text editor, and those edits become one `source` command when Continuous returns or the file is
+//   saved. Saving writes the source in the encoding it was read with, byte for byte when nothing changed.
+// - Text and source files (`viewTextFile`): the text editor only (no other view).
+// Save As… (File menu) writes every format DOC42 writes here; another format becomes the open file (shell `saveAs`).
 import { el } from '../dom';
 import { call, json } from '../engine';
 import { language, t } from '../i18n';
 import { icon } from '../icons';
 import { type Context, type Editor, fullScreenItem, isMod, toggleTool, zoomControl } from '../shell/app';
-import { numberField, pair, segmented } from '../shell/kit';
+import { numberField, pair } from '../shell/kit';
 import { type MenuItem, SEP, ask, attempt, dropdown, notify, showStats, tool } from '../shell/ui';
 import { MAC, bytesText, message, number, shortcut, stem } from '../shell/util';
 import { CodeEditor } from './code-editor';
-import { DOC_FORMATS } from './documents';
+import { type DocView, rememberedView, statusBar, viewSwitch } from './doc-views';
+import { documentKind, printPdf, saveFormats } from './documents';
 import { type Leaf, type MarkupBlock, type MarkupChange, MarkupHistory, type TextMeta, blockLeaves, blockStarts, fileDetails,
   convertibleSource, findAll, lineCount, locate, sourceDiff, withoutImgTags } from './text-model';
 
@@ -35,8 +37,14 @@ const languageName = (id: string, lang?: Language) => id === 'text' ? t('doc.pla
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
 
-/** Converts the file's text to another document format through the rich-document path (Download as ▸). */
-async function convertText(bytes: Uint8Array, from: string, to: string): Promise<Uint8Array> {
+/** Converts the file's text to another document format through the rich-document path (Save As…). */
+async function convertText(bytes: Uint8Array, from: string, to: string, title = '', textOnly = bytes): Promise<Uint8Array> {
+  // PDF: the text laid out as DOC42 prints it (a copy; the editor stays on its file), with the fonts its text needs
+  // (asked of `textOnly`, the same text without pictures by relative path, which the font scan does not resolve).
+  if (to === 'pdf') {
+    return printPdf(() => call<string>('documentFontNeeds', textOnly, from),
+      (options) => call<Uint8Array>('documentPdfWith', bytes, from, options), title);
+  }
   try {
     return await call<Uint8Array>('documentConvert', bytes, from, to, false);
   } catch (error) {
@@ -195,44 +203,6 @@ function findBar(target: () => FindTarget) {
     dispose: () => clearTimeout(timer) };
 }
 
-/** The view switch at the end of the status bar (Formatted | Markup, Pages | Text, Pages | Code). */
-function viewSwitch<V extends string>(label: string, items: { value: V; label: string; help: string }[], value: V,
-  onChange: (value: V) => void) {
-  const control = segmented<V>({ value, label, items: items.map(({ value, label }) => ({ value, label })), onChange });
-  control.classList.add('doc-view-switch');
-  control.querySelectorAll('button').forEach((b, i) => {
-    b.title = items[i].help;
-    b.textContent = items[i].label;
-  });
-  return control;
-}
-
-/** The text laid out as printed pages (Pages): A4 sheets, the text broken where a page is full. */
-function textPages(text: string, mono: boolean): HTMLElement {
-  const host = el('div', { className: `text-pages${mono ? ' mono' : ''}` });
-  const lines = text.split('\n');
-  const newPage = () => {
-    const body = el('div', { className: 'text-page-body' });
-    host.append(el('div', { className: 'text-page' }, body));
-    return body;
-  };
-  let body = newPage();
-  // Lines go onto the page until it overflows; then the line moves to the next page. Measured once the pages are in
-  // the document (the caller attaches `host` first).
-  queueMicrotask(() => {
-    for (const line of lines) {
-      const node = el('div', { className: 'text-page-line', textContent: line || '​' });
-      body.append(node);
-      if (body.childElementCount > 1 && body.scrollHeight > body.clientHeight + 1) {
-        node.remove();
-        body = newPage();
-        body.append(node);
-      }
-    }
-  });
-  return host;
-}
-
 /** A printable copy of plain text (monospaced for source code). */
 function printableText(text: string, mono: boolean): Node {
   const host = el('div', { className: 'print-document' });
@@ -260,7 +230,6 @@ export async function viewTextFile(ctx: Context): Promise<Editor> {
   const code = opened.language !== 'text';
   let savedText = opened.text;
   let edited = false;
-  let mode: 'text' | 'pages' = 'text';
   let shownDirty = false;
   const dirty = () => editor.value !== savedText;
   const stateChanged = () => {
@@ -274,7 +243,7 @@ export async function viewTextFile(ctx: Context): Promise<Editor> {
   const details = el('span', { className: 'doc-status-text muted', textContent: fileDetails(languageName(opened.language, lang), meta), dir: 'ltr' });
   const updateStatus = () => {
     const p = editor.position();
-    position.textContent = mode === 'text' ? statusText(p.selected, p.line, p.column) : '';
+    position.textContent = statusText(p.selected, p.line, p.column);
   };
   const editor: CodeEditor = new CodeEditor({ text: opened.text, language: opened.language, indentUnit: opened.indentUnit,
     label: t('doc.textHelp'), onChange: () => { stateChanged(); updateStatus(); updateHistory(); find.refresh(); }, onCaret: updateStatus,
@@ -306,41 +275,15 @@ export async function viewTextFile(ctx: Context): Promise<Editor> {
       editor.replace(first, last, out + editor.value.slice(at, last));
       return matches.length;
     },
-    editable: () => mode === 'text',
+    editable: () => true,
     focus: () => editor.focus(),
     selectedText: () => { const s = editor.selection(); return editor.value.slice(s.from, s.to); },
   }));
 
-  const pagesHost = el('div', { className: 'canvas doc-canvas text-pages-canvas', hidden: true });
-  const view = el('div', { className: 'doc-view text-view' }, find.bar, editor.element, pagesHost);
-  const setMode = (next: 'text' | 'pages') => {
-    mode = next;
-    switcher.set(next);
-    editor.element.hidden = next !== 'text';
-    pagesHost.hidden = next !== 'pages';
-    if (next === 'pages') {
-      find.hide();
-      pagesHost.replaceChildren();
-      pagesHost.append(textPages(editor.value, code));
-    } else {
-      pagesHost.replaceChildren();
-      editor.focus();
-    }
-    updateStatus();
-    updateHistory();
-    ctx.changed();
-  };
-  const textLabel = code ? t('doc.code') : t('doc.textTab');
-  const switcher = viewSwitch<'text' | 'pages'>(t('menu.view'), [
-    { value: 'pages', label: t('doc.pages'), help: t('doc.pagesHelp') },
-    { value: 'text', label: textLabel, help: t('doc.textHelp') }], mode, setMode);
-  const statusBar = el('div', { className: 'doc-status' }, position, el('span', { className: 'doc-status-space' }), details, switcher);
-  view.append(statusBar);
-
-  const zoom = zoomControl([50, 75, 90, 100, 125, 150, 200, 300], 100, (z) => {
-    editor.setZoom(z);
-    pagesHost.style.zoom = String(z / 100);
-  });
+  const view = el('div', { className: 'doc-view text-view' }, find.bar, editor.element);
+  const zoom = zoomControl([50, 75, 90, 100, 125, 150, 200, 300], 100, (z) => editor.setZoom(z));
+  // One view (Text): no view buttons; the zoom ends the status bar.
+  view.append(statusBar([position], [details, zoom.button]));
   const wrapButton = toggleTool('wrap', t('doc.wrapLines'), () => setWrap(!editor.wrap));
   const setWrap = (on: boolean) => {
     editor.setWrap(on);
@@ -348,20 +291,19 @@ export async function viewTextFile(ctx: Context): Promise<Editor> {
   };
   wrapButton.setAttribute('aria-pressed', String(editor.wrap));
   const nativeCommand = (command: 'cut' | 'copy') => {
-    if (mode !== 'text') setMode('text');
     editor.focus();
     if (!document.execCommand(command)) notify(t('edit.clipboardDenied', { shortcut: shortcut(command === 'cut' ? 'X' : 'C') }), 'warn');
   };
   // The editor's own history (not the browser's), so the buttons can show whether there is a step to take.
-  const undo = () => { if (mode === 'text') void editor.undo(); };
-  const redo = () => { if (mode === 'text') void editor.redo(); };
+  const undo = () => { void editor.undo(); };
+  const redo = () => { void editor.redo(); };
   const undoButton = tool('undo', `${t('edit.undo')} (${shortcut('Z')})`, undo);
   const redoButton = tool('redo', `${t('edit.redo')} (${MAC ? '⇧⌘Z' : 'Ctrl+Y'})`, redo);
   undoButton.addEventListener('mousedown', (e) => e.preventDefault());
   redoButton.addEventListener('mousedown', (e) => e.preventDefault());
   function updateHistory() {
-    undoButton.disabled = mode !== 'text' || !editor.canUndo;
-    redoButton.disabled = mode !== 'text' || !editor.canRedo;
+    undoButton.disabled = !editor.canUndo;
+    redoButton.disabled = !editor.canRedo;
   }
   updateHistory();
   const paste = async () => {
@@ -374,53 +316,50 @@ export async function viewTextFile(ctx: Context): Promise<Editor> {
     }
   };
   const commentable = !!(lang?.lineComment || lang?.blockComment);
-  const save = async (to: string) => {
+  /** The file in its own format: the text in the encoding and line endings it was read with. */
+  const ownBytes = async () => {
     await editor.settle();
-    if (to === kind) {
-      const bytes = await call<Uint8Array>('sourceSave', editor.value, JSON.stringify(meta));
-      ctx.save(bytes, kind);
-      savedText = editor.value;
-      shownDirty = false;
-      ctx.changed();
-      return;
-    }
-    // Another format: a copy converted through the document path (the open file stays as it is).
-    const bytes = to === 'txt' ? await call<Uint8Array>('sourceSave', editor.value, JSON.stringify(meta))
-      : await convertText(utf8(editor.value), 'txt', to).catch((error) => {
-        if (!message(error)) return null;
-        throw error;
-      });
-    if (bytes) ctx.save(bytes, to);
+    return call<Uint8Array>('sourceSave', editor.value, JSON.stringify(meta));
+  };
+  /** Save As… another format: plain text keeps the file's encoding; the others convert through the document path. */
+  const write = async (to: string) => {
+    if (to === 'txt') return ownBytes();
+    await editor.settle();
+    return convertText(utf8(editor.value), 'txt', to, ctx.stem()).catch((error) => {
+      if (!message(error)) return null;
+      throw error;
+    });
   };
   const stats = () => showStats([
     [t('stats.words'), number((editor.value.match(/\S+/g) ?? []).length)], [t('stats.characters'), number(editor.value.length)],
     [t('stats.format'), lang ? languageName(lang.id, lang) : kind.toUpperCase()], [t('pdf.fileSize'), bytesText(file.bytes.length)],
   ]);
-  const editOff = () => mode !== 'text';
   return {
     body: view,
-    assistantState: () => ({ textFile: kind, language: opened.language, lines: lineCount(editor.value), view: mode }),
+    assistantState: () => ({ textFile: kind, language: opened.language, lines: lineCount(editor.value), view: 'text' }),
     toolbar: [undoButton, redoButton,
-      tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, 'sep', wrapButton,
-      tool('search', `${t('xls.findReplace')} (${shortcut('F')})`, () => { if (mode !== 'text') setMode('text'); find.open(); })],
-    exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => save(ext) })),
+      tool('print', t('menu.print'), ctx.print), 'sep', wrapButton,
+      tool('search', `${t('xls.findReplace')} (${shortcut('F')})`, () => find.open())],
+    exports: [],
+    saveAs: { current: kind, write,
+      // The file's own format first when it is not one of the document formats (source files, Makefile).
+      formats: [...(kind === 'txt' ? [] : [{ ext: kind, label: languageName(opened.language, lang) }]), ...saveFormats('txt')] },
     fileItems: [{ label: t('stats.title'), icon: 'stats', run: stats }],
     menus: [
       { label: t('menu.edit'), items: () => [
-        { label: t('edit.undo'), icon: 'undo', shortcut: shortcut('Z'), run: undo, disabled: editOff() || !editor.canUndo },
-        { label: t('edit.redo'), icon: 'redo', shortcut: MAC ? '⇧⌘Z' : 'Ctrl+Y', run: redo, disabled: editOff() || !editor.canRedo }, SEP,
-        { label: t('edit.cut'), gesture: true, icon: 'cut', shortcut: shortcut('X'), run: () => nativeCommand('cut'), disabled: editOff() },
+        { label: t('edit.undo'), icon: 'undo', shortcut: shortcut('Z'), run: undo, disabled: !editor.canUndo },
+        { label: t('edit.redo'), icon: 'redo', shortcut: MAC ? '⇧⌘Z' : 'Ctrl+Y', run: redo, disabled: !editor.canRedo }, SEP,
+        { label: t('edit.cut'), gesture: true, icon: 'cut', shortcut: shortcut('X'), run: () => nativeCommand('cut') },
         { label: t('edit.copy'), gesture: true, icon: 'copy', shortcut: shortcut('C'), run: () => nativeCommand('copy') },
-        { label: t('edit.paste'), gesture: true, icon: 'paste', shortcut: shortcut('V'), run: paste, disabled: editOff() }, SEP,
+        { label: t('edit.paste'), gesture: true, icon: 'paste', shortcut: shortcut('V'), run: paste }, SEP,
         { label: t('edit.selectAll'), shortcut: shortcut('A'), run: () => { editor.focus(); editor.select(0, editor.value.length, false); } }, SEP,
-        { label: t('xls.findReplace'), icon: 'search', shortcut: shortcut('F'), run: () => { if (mode !== 'text') setMode('text'); find.open(); } },
-        { label: t('doc.goToLine'), shortcut: shortcut('L'), run: () => { if (mode !== 'text') setMode('text'); return goToLine(editor); } }, SEP,
-        { label: t('doc.shiftRight'), shortcut: shortcut(']'), run: () => editor.run('sourceShiftRight'), disabled: editOff() },
-        { label: t('doc.shiftLeft'), shortcut: shortcut('['), run: () => editor.run('sourceShiftLeft'), disabled: editOff() },
-        { label: t('doc.toggleComment'), shortcut: shortcut('/'), run: () => editor.run('sourceComment'), disabled: editOff() || !commentable }] },
+        { label: t('xls.findReplace'), icon: 'search', shortcut: shortcut('F'), run: () => find.open() },
+        { label: t('doc.goToLine'), shortcut: shortcut('L'), run: () => goToLine(editor) }, SEP,
+        { label: t('doc.shiftRight'), shortcut: shortcut(']'), run: () => editor.run('sourceShiftRight') },
+        { label: t('doc.shiftLeft'), shortcut: shortcut('['), run: () => editor.run('sourceShiftLeft') },
+        { label: t('doc.toggleComment'), shortcut: shortcut('/'), run: () => editor.run('sourceComment'), disabled: !commentable }] },
       { label: t('menu.view'), items: () => [
-        { label: code ? t('doc.codeView') : t('doc.textView'), checked: mode === 'text', run: () => setMode(mode === 'text' ? 'pages' : 'text') },
-        { label: t('doc.wrapLines'), icon: 'wrap', checked: editor.wrap, run: () => setWrap(!editor.wrap), disabled: editOff() }, SEP,
+        { label: t('doc.wrapLines'), icon: 'wrap', checked: editor.wrap, run: () => setWrap(!editor.wrap) }, SEP,
         ...zoom.items(), SEP, ...fullScreenItem()] },
     ],
     printable: () => printableText(editor.value, code),
@@ -428,7 +367,10 @@ export async function viewTextFile(ctx: Context): Promise<Editor> {
       // Input still on its way counts: the download includes everything typed before Save.
       await editor.settle();
       if (!edited && !file.blank) return ctx.save(file.bytes, kind);
-      await save(kind);
+      ctx.save(await ownBytes(), kind);
+      savedText = editor.value;
+      shownDirty = false;
+      ctx.changed();
     },
     settle: () => editor.settle().then(() => {}),
     pendingEdits: () => editor.pending,
@@ -509,7 +451,8 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
   surface.contentEditable = 'true';
   surface.dir = 'auto';
   const pageWrap = el('div', { className: 'page-wrap' }, surface);
-  const canvas = el('div', { className: 'canvas doc-canvas' }, pageWrap);
+  // Continuous: the formatted file flows to the window's width (no pages; printing still lays out pages).
+  const canvas = el('div', { className: 'canvas doc-canvas continuous' }, pageWrap);
   const placeholder = el('p', { className: 'md-block md-empty' }, el('br'));
   let nodes: HTMLElement[] = [];
   let starts: number[] = [];
@@ -1022,7 +965,7 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
     if (next === mode) return;
     if (next === 'formatted') {
       if (!(await commitMarkup())) {
-        switcher.set('markup');
+        switcher.set('text');
         return;
       }
       mode = 'formatted';
@@ -1038,7 +981,7 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
       markup.focus();
     }
     find.hide();
-    switcher.set(mode);
+    switcher.set(viewOf(mode));
     details.hidden = mode !== 'markup';
     details.textContent = fileDetails(html ? 'HTML' : 'Markdown', info, source);
     updateTools();
@@ -1046,9 +989,10 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
     updateState();
     ctx.changed();
   });
-  const switcher = viewSwitch<Mode>(t('menu.view'), [
-    { value: 'formatted', label: t('doc.formatted'), help: t('doc.formattedHelp') },
-    { value: 'markup', label: t('doc.markup'), help: t('doc.markupHelp') }], mode, (v) => void setMode(v));
+  const viewOf = (m: Mode): DocView => m === 'formatted' ? 'continuous' : 'text';
+  const firstView = rememberedView('markup', ['continuous', 'text'], 'continuous');
+  const switcher = viewSwitch(['continuous', 'text'], 'continuous', 'markup',
+    (v) => void setMode(v === 'text' ? 'markup' : 'formatted'));
 
   // MARK: Find
   const highlights = (globalThis as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights;
@@ -1160,8 +1104,8 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
     const style = styleOf(pos.from);
     styleLabelNode.textContent = STYLES.find((s) => s.id === style)?.label() ?? t('format.normal');
   };
-  const statusBar = el('div', { className: 'doc-status' }, position, el('span', { className: 'doc-status-space' }), details, switcher);
-  const view = el('div', { className: 'doc-view text-view' }, find.bar, canvas, markup.element, statusBar, pictureInput);
+  const view = el('div', { className: 'doc-view text-view' }, find.bar, canvas, markup.element,
+    statusBar([position], [details, switcher.element, zoom.button]), pictureInput);
 
   const clipboard = (command: 'cut' | 'copy') => {
     if (mode === 'markup') markup.focus();
@@ -1198,19 +1142,13 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
     if (mode === 'markup' && !(await commitMarkup())) throw new Error(t('files.failed'));
     return call<Uint8Array>('markupSave', id);
   });
-  const save = async (to: string) => {
-    const own = to === kind || (to === convertFrom && (html ? ['html', 'htm', 'xhtml'] : ['md', 'markdown', 'mdown', 'mkd']).includes(kind));
-    const data = await bytes();
-    if (own) {
-      ctx.save(data, to);
-      if (to === kind) {
-        history.markSaved();
-        updateState();
-      }
-      return;
-    }
-    // Another format: converted through the document path; the open file stays Markdown/HTML. A web page cannot read
-    // pictures next to the file: those inserted in this tab are embedded, the others become their alternative text.
+  /** Save As… another format: converted through the document path (the shell then opens the converted file). */
+  const write = async (to: string): Promise<Uint8Array | null> => {
+    if (to === convertFrom) return bytes();
+    await run(async () => { if (mode === 'markup') await commitMarkup(); });
+    if (to === 'pdf') return pdfWithPictures();
+    // A web page cannot read pictures next to the file: those inserted in this tab are embedded, the others become
+    // their alternative text.
     const embedded = new Map<string, string>();
     for (const b of blocks) {
       for (const p of b.pieces) {
@@ -1220,21 +1158,39 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
       }
     }
     const prepared = convertibleSource(source, blocks, html, (src) => embedded.get(src) ?? null);
-    const input = prepared === source ? data : utf8(prepared);
+    // The converters read UTF-8 only: send the decoded text, never the file's own (cp1251, UTF-16, BOM) bytes.
+    const input = utf8(prepared);
     const fail = (error: unknown) => {
       if (!message(error)) return null;
       throw error;
     };
     let out: Uint8Array | null;
     try {
-      out = await convertText(input, convertFrom, to);
+      out = await convertText(input, convertFrom, to, ctx.stem());
     } catch (error) {
       // Some pictures still cannot be placed (HTML pictures inside a line of text): the copy goes without pictures.
       const plain = withoutImgTags(convertibleSource(source, blocks, html), html, false);
       if (plain === prepared || !message(error)) out = fail(error);
-      else out = await convertText(utf8(plain), convertFrom, to).catch(fail);
+      else out = await convertText(utf8(plain), convertFrom, to, ctx.stem()).catch(fail);
     }
-    if (out) ctx.save(out, to);
+    return out;
+  };
+  /** PDF: the file's own text, with the pictures inserted in this tab handed to the engine by the relative path the
+   *  text uses (the page cannot read the file's folder; other pictures print as their alternative text). */
+  const pdfWithPictures = async (): Promise<Uint8Array> => {
+    const paths = new Set(blocks.flatMap((b) => b.pieces.filter((p) => p.kind === 'atom' && p.src).map((p) => p.src!)));
+    let added = false;
+    try {
+      for (const src of paths) {
+        const picked = pickedPictures.get(src);
+        if (!picked) continue;
+        await call<void>('addPdfResource', src, new Uint8Array(await picked.file.arrayBuffer()));
+        added = true;
+      }
+      return await convertText(utf8(source), convertFrom, 'pdf', ctx.stem(), utf8(convertibleSource(source, blocks, html)));
+    } finally {
+      if (added) await call<void>('clearPdfResources').catch(() => {});
+    }
   };
   const inFormatted = () => mode !== 'formatted';
   const formatItems = (): MenuItem[] => [...styleItems(), SEP,
@@ -1247,16 +1203,19 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
     { label: t('format.numberedList'), icon: 'numberedList', run: () => toggleList(true), disabled: inFormatted() }];
 
   renderAll();
+  if (firstView === 'text') void setMode('markup');
   underlineButton.hidden = !html;
   updateTools();
   updateState();
   return {
     body: view,
-    assistantState: () => ({ markup: info.kind, view: mode, words: wordCount(), paragraphs: blocks.length }),
-    toolbar: [undoButton, redoButton, tool('print', t('menu.print'), ctx.print), 'sep', zoom.button, 'sep', styleButton, 'sep',
+    assistantState: () => ({ markup: info.kind, view: viewOf(mode), words: wordCount(), paragraphs: blocks.length }),
+    toolbar: [undoButton, redoButton, tool('print', t('menu.print'), ctx.print), 'sep', styleButton, 'sep',
       boldButton, italicButton, strikeButton, ...(html ? [underlineButton] : []), codeButton, 'sep', bulletButton, numberedButton, 'sep',
       linkButton, imageButton, tableButton, 'sep', findButton, 'sep', statsButton],
-    exports: DOC_FORMATS.map(([ext, label]) => ({ label: label(), ext, run: () => save(ext) })),
+    exports: [],
+    saveAs: { current: documentKind(kind), formats: saveFormats(convertFrom), write },
+    shortcut: (e) => switcher.key(e),
     fileItems: [{ label: t('stats.title'), icon: 'stats', run: stats }],
     menus: [
       { label: t('menu.edit'), items: () => [
@@ -1273,7 +1232,7 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
           { label: t('doc.shiftLeft'), shortcut: shortcut('['), run: () => markup.run('sourceShiftLeft') },
           { label: t('doc.toggleComment'), shortcut: shortcut('/'), run: () => markup.run('sourceComment') }] : [])] },
       { label: t('menu.view'), items: () => [
-        { label: t('doc.markupView'), checked: mode === 'markup', run: () => setMode(mode === 'markup' ? 'formatted' : 'markup') },
+        ...switcher.items(), SEP,
         { label: t('doc.wrapLines'), icon: 'wrap', checked: markup.wrap, run: () => markup.setWrap(!markup.wrap), disabled: mode !== 'markup' },
         SEP, ...zoom.items(), SEP, ...fullScreenItem()] },
       { label: t('menu.insert'), items: () => [
@@ -1300,7 +1259,9 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
       // Keystrokes queued for the engine count: the download includes everything typed before Save.
       await run(async () => { await markup.settle(); });
       if (!edited && !file.blank && !(mode === 'markup' && markup.value !== source)) return ctx.save(file.bytes, kind);
-      await save(kind);
+      ctx.save(await bytes(), kind);
+      history.markSaved();
+      updateState();
     },
     settle: () => run(async () => { await markup.settle(); }),
     pendingEdits: () => pending > 0 || markup.pending,

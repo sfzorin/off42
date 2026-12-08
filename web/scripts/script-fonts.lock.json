@@ -1,4 +1,12 @@
 {
+  "NotoEmoji-OFL.txt": {
+    "sha256": "500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b",
+    "url": "https://raw.githubusercontent.com/google/fonts/ea38d571f5afd617cab890d5e86377c75ced3e99/ofl/notoemoji/OFL.txt"
+  },
+  "NotoEmoji-Regular.ttf": {
+    "sha256": "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551",
+    "url": "https://raw.githubusercontent.com/google/fonts/ea38d571f5afd617cab890d5e86377c75ced3e99/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf"
+  },
   "NotoSansArabic-Regular.ttf": {
     "sha256": "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e",
     "url": "https://raw.githubusercontent.com/google/fonts/ea38d571f5afd617cab890d5e86377c75ced3e99/ofl/notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf"

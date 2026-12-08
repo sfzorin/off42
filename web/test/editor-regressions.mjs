@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { init } from '@embedpdf/pdfium';
 
-async function pdfText(bytes, inspectPage) {
+export async function pdfText(bytes, inspectPage) {
   const engine = await init({ wasmBinary: readFileSync(new URL(import.meta.resolve('@embedpdf/pdfium/pdfium.wasm'))) });
   engine.PDFiumExt_Init();
   const heap = engine.pdfium;

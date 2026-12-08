@@ -55,7 +55,9 @@ export const rtl = () => document.documentElement.dir === 'rtl';
 
 export const MIME: Record<string, string> = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  doc: 'application/msword',
   odt: 'application/vnd.oasis.opendocument.text',
+  epub: 'application/epub+zip',
   rtf: 'application/rtf',
   md: 'text/markdown',
   html: 'text/html',

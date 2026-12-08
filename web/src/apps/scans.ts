@@ -110,19 +110,30 @@ export function buildScans() {
       return el('li', {}, page.preview && el('img', { src: page.preview, alt: '' }), el('span', { textContent: `${i + 1}. ${page.title}` }), up, down, remove);
     }));
   }
+  // Files added (or dropped) while an import or save runs wait here and are imported after it.
+  const queued: File[] = [];
   async function withControls(action: () => Promise<void>) {
     if (pending) return;
     pending = true;
     render();
     try { await action(); } catch (error) { notify(message(error), 'warn'); }
-    finally { pending = false; render(); }
+    finally {
+      pending = false;
+      render();
+      if (queued.length) void append([]);
+    }
   }
   function append(selected: File[]) {
+    queued.push(...selected);
+    if (pending) return Promise.resolve();
     return withControls(async () => {
-      for (const file of selected) {
-        const imported = await readPages(file);
-        for (const page of imported) pages.push(page);
-        if (imported.length) { dirty = true; revision++; }
+      for (let file = queued.shift(); file; file = queued.shift()) {
+        // One unreadable file is reported; the others are still imported.
+        try {
+          const imported = await readPages(file);
+          for (const page of imported) pages.push(page);
+          if (imported.length) { dirty = true; revision++; }
+        } catch (error) { notify(`${file.name}: ${message(error)}`, 'warn'); }
       }
     });
   }
