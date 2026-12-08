@@ -1,5 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#173b30"/>
-  <path d="M23 16 10 35h19m-6-19v32" fill="none" stroke="#fff9ef" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M36 23c0-4 4-7 9-7s9 3 9 8c0 9-17 13-18 24h18" fill="none" stroke="#ffab80" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- OFF42: six lever-arch files, four and two, on a shelf (scripts/export-suite-icon.py). -->
+  <defs>
+    <linearGradient id="wall" x2="0" y2="1"><stop offset="0" stop-color="#fffcf3"/><stop offset="1" stop-color="#e9dfc9"/></linearGradient>
+    <linearGradient id="board" x2="0" y2="1"><stop offset="0" stop-color="#dcc9a4"/><stop offset="1" stop-color="#c4ab80"/></linearGradient>
+    <linearGradient id="shade" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".2"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+    <clipPath id="body"><rect width="64" height="64" rx="14"/></clipPath>
+  </defs>
+  <g clip-path="url(#body)">
+  <rect width="64" height="64" fill="url(#wall)"/>
+  <rect y="53.44" width="64" height="4" fill="url(#shade)"/>
+  <rect y="46.72" width="64" height="6.72" fill="url(#board)"/>
+  <rect y="46.72" width="64" height="1.79" fill="#e6d6b6"/>
+  <rect x="6.66" y="11.52" width="7.04" height="36.03" rx=".9" fill="#e8394b"/>
+  <rect x="14.21" y="9.28" width="7.04" height="38.27" rx=".9" fill="#f2812b"/>
+  <rect x="21.76" y="10.88" width="7.04" height="36.67" rx=".9" fill="#21a862"/>
+  <rect x="29.31" y="9.92" width="7.04" height="37.63" rx=".9" fill="#19a9bd"/>
+  <rect x="42.75" y="8.96" width="7.04" height="38.59" rx=".9" fill="#2f74e8"/>
+  <rect x="50.30" y="10.88" width="7.04" height="36.67" rx=".9" fill="#8a4cf2"/>
+  </g>
 </svg>

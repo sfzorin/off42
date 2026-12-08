@@ -19,7 +19,7 @@ The following listing drafts and privacy notes describe the older combined OFF42
 | Item | Where |
 | --- | --- |
 | Name (≤30), subtitle (≤30), promotional text (≤170), description (≤4000), keywords (≤100 UTF-8 bytes), 20 languages | [listings/](listings) `<language>.json`, written by `python3 appstore/ios/make_listings.py` from [texts.json](texts.json) and the Play listing (`android/play/listing.json`); `--check` (run in CI) checks the limits and that the files are current. `appStoreLocale` names the App Store Connect localization; Filipino has none (`null`) |
-| App icon 1024 × 1024 (no transparency) | `ios/OFF42/Assets.xcassets/AppIcon.appiconset/icon-1024.png` (the site's "42" mark, `ios/scripts/make-icon.py`) |
+| App icon 1024 × 1024 (no transparency) | `ios/OFF42/Assets.xcassets/AppIcon.appiconset/icon-1024.png` (the OFF42 group mark, `ios/scripts/make-icon.py`) |
 | Screenshots, iPhone 6.9" (1320 × 2868) and iPad 13" (2752 × 2064 landscape) | CI artifacts `ios-screenshots-iphone-6.9` and `ios-screenshots-ipad-13` show the combined preview on the iPhone and iPad simulators. Use the product-specific captures above for the seven store listings. |
 | Support URL | https://off42.cc/en/support/ |
 | Marketing URL | https://off42.cc/ |

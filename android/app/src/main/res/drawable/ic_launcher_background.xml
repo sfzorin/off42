@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ivory wall of the OFF42 group mark (scripts/make_icon.swift, `OFF42`), top light to bottom. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:startColor="#FFFFFCF3"
+        android:endColor="#FFE9DFC9" />
+</shape>

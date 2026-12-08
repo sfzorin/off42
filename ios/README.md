@@ -39,7 +39,7 @@ Style: native iOS idioms (inset grouped lists, toolbar menus, sheets, searchable
 approved redesign per section (documents `#2f6fde`, spreadsheets `#1e8e4f`, presentations `#e0891b`, PDF `#d23f31`,
 labels `#0b8a8a`), light and dark mode from the system, Dynamic Type for all UI text (slides are
 drawn at the slide's own scale), VoiceOver labels (grid cells read their address and value, slides their number and
-title, images their content). The store icons use the corresponding Mac app artwork. The combined app uses the site’s "42" mark (`scripts/make-icon.py`).
+title, images their content). The store icons use the corresponding Mac app artwork. The combined app uses the OFF42 group mark, files on a shelf (`scripts/make-icon.py`, drawn by `scripts/make_icon.swift`).
 
 ### Languages
 

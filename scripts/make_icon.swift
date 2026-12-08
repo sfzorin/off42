@@ -4,7 +4,7 @@
 //        (scripts/export-app-icons.sh copies them everywhere, so every platform shows these same icons).
 //
 // Family look: a coloured squircle (Apple icon grid: 824/1024 body, 100 px margins, soft drop shadow). Each app
-// shows its tool rather than a generic file sheet: PDF42 a signed sheet with a seal, DOC42 a fountain-pen nib,
+// shows its tool rather than a generic file sheet: PDF42 a signed sheet with a seal, DOC42 a written page with a fountain-pen nib,
 // XLS42 a table with a chart, IMG42 a photograph, PPT42 a screen on a tripod, SCN42 a page leaving a scanner,
 // LBL42 a sheet of stickers with one barcode label peeling off.
 // Glyphs are drawn in a 100×100, y-down space (the design mockups' SVG coordinates) mapped onto the body.
@@ -14,6 +14,13 @@ import AppKit
 var args = CommandLine.arguments
 let pngMode = args.count > 1 && args[1] == "--png"
 if pngMode { args.remove(at: 1) }
+/// --bleed <out.png> <APP> [px]: a full square, 1024 px by default (iOS store/home icon; the platform applies the mask). It shows the
+/// Mac icon's body without its squircle, background to the edges.
+let bleedMode = args.count > 1 && args[1] == "--bleed"
+/// --layer <out.png> <APP>: the glyph alone on transparency, 432 px, for an Android adaptive-icon foreground
+/// (108 dp canvas; the files stay inside the circular safe zone).
+let layerMode = args.count > 1 && args[1] == "--layer"
+if bleedMode || layerMode { args.remove(at: 1) }
 let outDir = URL(fileURLWithPath: args[1])
 let app = args[2]
 
@@ -31,7 +38,18 @@ let palette: [String: (top: NSColor, bottom: NSColor)] = [
     "SCN42": (rgb(0x3FD8E0), rgb(0x0B8FA6)),
     "LBL42": (rgb(0xFF9470), rgb(0xF2603A)),
 ]
-guard let colors = palette[app] else { fatalError("unknown app \(app)") }
+
+/// The OFF42 group mark: six lever-arch files, four and two, on a shelf board running off both edges, on ivory
+/// (approved 2026-12-08). `OFF42` draws it; OFF42-<VARIANT>-<FOREST|IVORY> draws the round 7 drafts kept in
+/// design/suite-logo/round7.
+let isSuite = app.hasPrefix("OFF42")
+let suiteParts = app.split(separator: "-").map(String.init)
+let suiteVariant = suiteParts.count > 1 ? suiteParts[1] : "PLANK42"
+let suiteIvory = suiteParts.count > 2 ? suiteParts[2] == "IVORY" : true
+/// App colours in spectral order: PDF, LBL, PPT, XLS, SCN, DOC, IMG.
+let suiteAccents = [0xE8394B, 0xF26A45, 0xF2812B, 0x21A862, 0x19A9BD, 0x2F74E8, 0x8A4CF2]
+let suiteColors = suiteIvory ? (top: rgb(0xFFFCF3), bottom: rgb(0xE9DFC9)) : (top: rgb(0x3F9478), bottom: rgb(0x14493A))
+guard let colors = isSuite ? suiteColors : palette[app] else { fatalError("unknown app \(app)") }
 
 /// Output pixels per 1024-unit; shadows are specified in device space, so they are scaled by hand.
 var deviceScale: CGFloat = 1
@@ -152,12 +170,35 @@ func star(_ cx: CGFloat, _ cy: CGFloat, outer: CGFloat, inner: CGFloat, points: 
 
 /// Draws in a 1024×1024 coordinate space (origin bottom-left).
 func drawIcon(small: Bool) {
-    // Body
     let bodyRect = NSRect(x: 100, y: 100, width: 824, height: 824)
-    let body = squircle(bodyRect)
-    withShadow(NSColor.black.withAlphaComponent(0.28), blur: 28, dy: -12) {
-        colors.bottom.setFill()
-        body.fill()
+    if layerMode {
+        // Scaled so the files (glyph box 13…87 × 13…75, centred on 50, 46) fit a 64 dp circle around the canvas
+        // centre: launchers may mask the 108 dp canvas to a 72 dp circle. The shelf board runs on to the edges.
+        let dp: CGFloat = 1024.0 / 108, s: CGFloat = 0.667 * dp
+        let t = NSAffineTransform()
+        t.translateX(by: (54 - 50 * 0.667) * dp, yBy: 1024 - (54 - 46 * 0.667) * dp)
+        t.scaleX(by: s, yBy: -s)
+        t.concat()
+        drawGlyph(small: small)
+        return
+    }
+    if bleedMode {
+        // The editors keep the square 150.5…873.5 of the Mac icon; the group mark's wide shelf keeps the whole body
+        // (100…924), so its files clear the platform's corner mask. The background runs past it.
+        let inset: CGFloat = isSuite ? 100 : 150.5
+        let k: CGFloat = 1024 / (1024 - 2 * inset)
+        let t = NSAffineTransform()
+        t.scale(by: k)
+        t.translateX(by: -inset, yBy: -inset)
+        t.concat()
+    }
+    // Body
+    let body = bleedMode ? NSBezierPath(rect: NSRect(x: 0, y: 0, width: 1024, height: 1024)) : squircle(bodyRect)
+    if !bleedMode {
+        withShadow(NSColor.black.withAlphaComponent(0.28), blur: 28, dy: -12) {
+            colors.bottom.setFill()
+            body.fill()
+        }
     }
     NSGraphicsContext.saveGraphicsState()
     body.addClip()
@@ -173,6 +214,7 @@ func drawIcon(small: Bool) {
     t.concat()
     drawGlyph(small: small)
     NSGraphicsContext.restoreGraphicsState()
+    if bleedMode { return }
 
     NSColor.white.withAlphaComponent(0.18).setStroke()
     body.lineWidth = 4
@@ -181,6 +223,7 @@ func drawIcon(small: Bool) {
 
 func drawGlyph(small: Bool) {
     let white = NSColor.white
+    if isSuite { drawSuite(small: small); return }
     switch app {
     case "PDF42":
         // A signed sheet, tilted, with a round seal overlapping its corner.
@@ -202,23 +245,29 @@ func drawGlyph(small: Bool) {
         }
 
     case "DOC42":
-        // A fountain-pen nib over a few faint lines, finishing a handwritten stroke.
-        if !small {
-            for (y, w) in [(22.0, 34.0), (30, 26), (38, 30)] { fill(rr(16, CGFloat(y), CGFloat(w), 3, 1.5), white.withAlphaComponent(0.28)) }
-        }
+        // A written page, tilted like the family's sheets, with a blue fountain-pen nib finishing its last line.
         let nibBlue = rgb(0x2C6FE0)
-        rotated(38, 52, 48) {
-            let nib = path("M52 10 C65 26 72 42 68 57 L60 70 L52 86 L44 70 L36 57 C32 42 39 26 52 10 Z")
-            withShadow(NSColor.black.withAlphaComponent(0.25), blur: 22, dy: -9) { fill(nib, white) }
-            if small {
-                fill(circle(52, 46, 6), nibBlue)
-                return
+        rotated(-6, 50, 50) {
+            lifted(rr(18, 12, 56, 72, 5), white)
+            if !small {
+                fill(rr(25, 21, 28, 5, 2.5), rgb(0xBBD3FA))
+                for (y, w) in [(32.0, 42.0), (39, 38), (46, 42), (53, 34), (60, 40), (67, 20)] {
+                    fill(rr(25, CGFloat(y), CGFloat(w), 3, 1.5), rgb(0xDCE6F5))
+                }
             }
-            clipped(nib) { NSGradient(starting: white, ending: rgb(0xE3EBF8))!.draw(in: NSRect(x: 30, y: 10, width: 44, height: 76), angle: 0) }
-            stroke(path("M52 48 L52 84"), nibBlue, 2.4)
-            fill(circle(52, 46, 4.2), nibBlue)
         }
-        if !small { stroke(path("M14 84 C24 78 32 86 42 80 C48 77 52 82 58 80"), white.withAlphaComponent(0.85), 3) }
+        rotated(38, 70, 62) {
+            // Nib scaled to ~60 %, its tip at the end of the last line.
+            let t = NSAffineTransform(); t.translateX(by: 70 - 52 * 0.6, yBy: 62 - 48 * 0.6); t.scale(by: 0.6)
+            let nib = path("M52 10 C65 26 72 42 68 57 L60 70 L52 86 L44 70 L36 57 C32 42 39 26 52 10 Z")
+            nib.transform(using: t as AffineTransform)
+            withShadow(NSColor.black.withAlphaComponent(0.3), blur: 20, dy: -8) { fill(nib, small ? rgb(0x0E3A8C) : nibBlue) }
+            if !small {
+                clipped(nib) { NSGradient(starting: rgb(0x5C9BFF), ending: rgb(0x1B55C4))!.draw(in: NSRect(x: 50, y: 30, width: 40, height: 60), angle: 0) }
+                stroke(path("M\(70) \(62 + 0.6) L70 \(62 + 38 * 0.6)"), white, 1.6)
+                fill(circle(70, 61, 2.6), white)
+            }
+        }
 
     case "XLS42":
         // A table whose numbers rise into a bar chart.
@@ -320,6 +369,288 @@ func drawGlyph(small: Bool) {
     }
 }
 
+func drawSuite(small: Bool) {
+    // On forest the object is white paper; on ivory it turns forest so it keeps its contrast.
+    let paper = suiteIvory ? rgb(0x1F5E4B) : NSColor.white
+    let line = suiteIvory ? rgb(0x4C9079) : rgb(0xDCE8E3)
+    let accents = suiteAccents.map { rgb($0) }
+    let white = NSColor.white
+    switch suiteVariant {
+    case "SHELF42", "BOLD42", "LEAN42", "LEAN2", "PLANK42", "LIE42", "CUBBY42", "FREE42":
+        drawShelf42(small: small, paper: paper)
+
+    case "SHELF":
+        // Seven lever-arch files on a shelf, spines out: label and finger hole on each.
+        let w: CGFloat = 8.4, gap: CGFloat = 0.8, bottom: CGFloat = 76
+        let tops: [CGFloat] = [24, 20, 23, 18, 22, 19, 25]
+        var x = 50 - (7 * w + 6 * gap) / 2
+        for (i, c) in accents.enumerated() {
+            lifted(rr(x, tops[i], w, bottom - tops[i], 1.6), c, alpha: 0.2)
+            if !small {
+                fill(rr(x + 1.6, tops[i] + 6, w - 3.2, 13, 1), white)
+                fill(rr(x + 2.6, tops[i] + 9, w - 5.2, 1.4, 0.7), c.withAlphaComponent(0.55))
+                fill(circle(x + w / 2, 66, 2.1), NSColor.black.withAlphaComponent(0.22))
+                stroke(circle(x + w / 2, 66, 2.1), white.withAlphaComponent(0.85), 0.9)
+            }
+            x += w + gap
+        }
+        lifted(rr(12, bottom, 76, 7, 2.5), paper)
+
+    case "DRAWER":
+        // A card-index drawer: seven coloured cards standing in depth above the drawer front.
+        let step: CGFloat = small ? 5 : 4.6
+        for (i, c) in accents.enumerated() {
+            let top = 18 + CGFloat(i) * step
+            if !small {
+                let tabX: CGFloat = [22, 43, 64][i % 3]
+                fill(rr(tabX, top - 4.4, 14, 8, 2), c)
+            }
+            withShadow(NSColor.black.withAlphaComponent(0.16), blur: 10, dy: -4) { fill(rr(20, top, 60, 40, 1.5), c) }
+        }
+        lifted(rr(14, 52, 72, 34, 5), paper)
+        if !small { stroke(rr(41, 58, 18, 7, 1), line, 1.2) }
+        fill(rr(40, small ? 66 : 70, 20, small ? 7 : 5, small ? 3.5 : 2.5), line)
+
+    case "STACK":
+        // Seven coloured sheets stepped behind a top sheet: their edges form a staircase.
+        let step: CGFloat = small ? 3.2 : 2.6, w: CGFloat = 46, h: CGFloat = 56
+        let x0: CGFloat = small ? 16 : 18, y0: CGFloat = small ? 34 : 32
+        rotated(-5, 50, 50) {
+            for (i, c) in accents.enumerated().reversed() {
+                let k = CGFloat(i + 1)
+                withShadow(NSColor.black.withAlphaComponent(0.14), blur: 10, dy: -4) {
+                    fill(rr(x0 + k * step, y0 - k * step, w, h, 1.2), c)
+                }
+            }
+            lifted(rr(x0, y0, w, h, 1.2), paper)
+            if !small {
+                fill(rr(x0 + 6, y0 + 8, 18, 4, 2), accents[5].withAlphaComponent(suiteIvory ? 0.9 : 0.75))
+                for (j, lw) in [30.0, 26, 32, 22].enumerated() { fill(rr(x0 + 6, y0 + 18 + CGFloat(j) * 7, CGFloat(lw), 3, 1.5), line) }
+            }
+        }
+
+    default: // TABS
+        // A white sheet with seven tall divider tabs rising above it in a staircase (r6-D).
+        let tops: [CGFloat] = [30, 26.5, 23, 19.5, 16, 12.5, 9]
+        let w: CGFloat = small ? 7.8 : 7, gap: CGFloat = small ? 0.5 : 1.3
+        rotated(-5, 50, 50) {
+            var x = 50 - (7 * w + 6 * gap) / 2
+            for (i, c) in accents.enumerated() {
+                lifted(rr(x, tops[i], w, 50 - tops[i], 2), c, alpha: 0.18)
+                x += w + gap
+            }
+            lifted(rr(18, 38, 64, 48, 3), paper)
+            if !small {
+                fill(rr(25, 47, 26, 4, 2), accents[5].withAlphaComponent(suiteIvory ? 0.9 : 0.75))
+                for (j, lw) in [44.0, 38, 42, 30].enumerated() { fill(rr(25, 56 + CGFloat(j) * 7, CGFloat(lw), 3, 1.5), line) }
+            }
+        }
+    }
+}
+
+/// Lever-arch files grouped four and two — a quiet nod to "42" — in several stagings (round 7, B42 series).
+/// Six app colours in spectral order; LBL's coral is left out as it reads as PPT's orange beside it.
+func drawShelf42(small: Bool, paper: NSColor) {
+    let white = NSColor.white
+    let colours = [0xE8394B, 0xF2812B, 0x21A862, 0x19A9BD, 0x2F74E8, 0x8A4CF2].map { rgb($0) }
+    let bold = suiteVariant != "SHELF42"
+    let shelfTop = suiteIvory ? rgb(0x3B8A70) : rgb(0xF2F5F3)
+
+    func shades(_ c: NSColor) -> (NSColor, NSColor) {
+        (c.blended(withFraction: 0.22, of: .white)!, c.blended(withFraction: 0.22, of: .black)!)
+    }
+    /// An upright file, spine out.
+    func upright(_ x: CGFloat, _ top: CGFloat, _ w: CGFloat, _ bottom: CGFloat, _ c: NSColor) {
+        let spine = rr(x, top, w, bottom - top, 1.4)
+        let (light, dark) = shades(c)
+        lifted(spine, c, alpha: 0.22)
+        guard !small else { return }
+        clipped(spine) {
+            NSGradient(colors: [light, c, c, dark], atLocations: [0, 0.3, 0.7, 1], colorSpace: .sRGB)!
+                .draw(in: NSRect(x: x, y: top, width: w, height: bottom - top), angle: 0)
+            fill(NSBezierPath(rect: NSRect(x: x, y: top, width: w, height: 1.5)), dark)
+            fill(NSBezierPath(rect: NSRect(x: x, y: bottom - 1.5, width: w, height: 1.5)), dark)
+        }
+        if bold {
+            fill(rr(x + 1.7, top + 6, w - 3.4, 15, 1.6), white)
+            fill(rr(x + 3.1, top + 9, w - 6.2, 3, 1.5), c)
+            fill(rr(x + 3.1, top + 14.5, w - 6.2, 1.6, 0.8), rgb(0xD5DBD6))
+            let hole = bottom - 11
+            fill(circle(x + w / 2, hole, 3), dark.blended(withFraction: 0.45, of: .black)!)
+            stroke(circle(x + w / 2, hole, 3), rgb(0xF4F6F5), 1.4)
+        } else {
+            let label = rr(x + 1.8, top + 5.5, w - 3.6, 17, 1)
+            fill(label, white)
+            stroke(label, dark.withAlphaComponent(0.35), 0.5)
+            fill(rr(x + 3, top + 8.5, w - 6, 2.4, 1.2), c)
+            fill(rr(x + 3, top + 13, w - 6, 1.4, 0.7), rgb(0xD5DBD6))
+            fill(rr(x + 3, top + 16, w - 7.4, 1.4, 0.7), rgb(0xD5DBD6))
+            fill(circle(x + w / 2, bottom - 10, 2.6), dark.blended(withFraction: 0.45, of: .black)!)
+            stroke(circle(x + w / 2, bottom - 10, 2.6), rgb(0xEEF1EF), 1.1)
+        }
+    }
+    /// A file lying on its side, spine out, ring hole to the right.
+    func lying(_ x: CGFloat, _ y: CGFloat, _ len: CGFloat, _ h: CGFloat, _ c: NSColor) {
+        let spine = rr(x, y, len, h, 1.4)
+        let (light, dark) = shades(c)
+        lifted(spine, c, alpha: 0.22)
+        guard !small else { return }
+        clipped(spine) {
+            NSGradient(colors: [light, c, c, dark], atLocations: [0, 0.3, 0.7, 1], colorSpace: .sRGB)!
+                .draw(in: NSRect(x: x, y: y, width: len, height: h), angle: -90)
+            fill(NSBezierPath(rect: NSRect(x: x, y: y, width: 1.5, height: h)), dark)
+            fill(NSBezierPath(rect: NSRect(x: x + len - 1.5, y: y, width: 1.5, height: h)), dark)
+        }
+        fill(rr(x + 4.5, y + 1.8, 13, h - 3.6, 1.6), white)
+        fill(rr(x + 6.5, y + h / 2 - 1.5, 7, 3, 1.5), c)
+        fill(circle(x + len - 6, y + h / 2, 2.6), dark.blended(withFraction: 0.45, of: .black)!)
+        stroke(circle(x + len - 6, y + h / 2, 2.6), rgb(0xF4F6F5), 1.3)
+    }
+    func shelf(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat) {
+        lifted(rr(x, y, w, 9, small ? 2 : 1.8), paper)
+        if !small { fill(rr(x, y, w, 2.6, 1.2), shelfTop) }
+    }
+    /// Lays out four + two upright files from `x0`; returns nothing, draws in order.
+    func row(_ x0: CGFloat, _ w: CGFloat, _ gap: CGFloat, _ groupGap: CGFloat, _ bottom: CGFloat, _ tops: [CGFloat]) {
+        var x = x0
+        for (i, c) in colours.enumerated() {
+            if i == 4 { x += groupGap - gap }
+            upright(x, tops[i], w, bottom, c)
+            x += w + gap
+        }
+    }
+
+    switch suiteVariant {
+    case "BOLD42":
+        // Fewer, larger details: a plain label with one colour bar and a big ring.
+        let w: CGFloat = small ? 11 : 10.5, gap: CGFloat = small ? 0.8 : 1, gg: CGFloat = small ? 10 : 9
+        row(50 - (6 * w + 4 * gap + gg) / 2, w, gap, gg, 74, [19, 15.5, 18, 16.5, 15, 18])
+        shelf(9, 74, 82)
+
+    case "LEAN42":
+        // Four upright; of the two, one stands and one leans on it.
+        let w: CGFloat = small ? 10.5 : 9.8, gap: CGFloat = 0.9, bottom: CGFloat = 74, gg: CGFloat = small ? 8 : 6.5
+        let tops: [CGFloat] = [21, 18, 20.5, 19, 18]
+        let lean: CGFloat = 12, h6: CGFloat = 54
+        let h5 = bottom - tops[4]
+        let reach = h5 * tan(lean * .pi / 180)
+        let total = 5 * w + 3 * gap + gg + reach + w * cos(lean * .pi / 180) + 2
+        var x = 50 - total / 2
+        for i in 0..<5 {
+            if i == 4 { x += gg - gap }
+            upright(x, tops[i], w, bottom, colours[i])
+            x += w + gap
+        }
+        let x6 = x - gap + reach
+        rotated(-lean, x6, bottom) { upright(x6, bottom - h6, w, bottom, colours[5]) }
+        shelf(9, bottom, 82)
+
+    case "PLANK42":
+        // Six upright files, four and two, on a shelf board that runs off both edges of the icon.
+        let bottom: CGFloat = 73, board: CGFloat = small ? 10.5 : 9.5
+        // Soft shadow the board casts on the wall below it.
+        withShadow(NSColor.black.withAlphaComponent(0.3), blur: 26, dy: -12) {
+            fill(NSBezierPath(rect: NSRect(x: -40, y: bottom, width: 180, height: board)), rgb(0xCDB68D))
+        }
+        NSGradient(starting: rgb(0xDCC9A4), ending: rgb(0xC4AB80))!
+            .draw(in: NSRect(x: -40, y: bottom, width: 180, height: board), angle: -90)
+        fill(NSBezierPath(rect: NSRect(x: -40, y: bottom, width: 180, height: small ? 2.8 : 2.6)), rgb(0xE6D6B6))
+        if !small { fill(NSBezierPath(rect: NSRect(x: -40, y: bottom + board - 0.8, width: 180, height: 0.8)), rgb(0xB0956A)) }
+        let w: CGFloat = small ? 11 : 10.5, gap: CGFloat = small ? 0.8 : 1, gg: CGFloat = small ? 10 : 9
+        row(50 - (6 * w + 4 * gap + gg) / 2, w, gap, gg, bottom + 1.3, [18, 14.5, 17, 15.5, 14, 17])
+
+    case "LEAN2":
+        // Four files stand; the last two lean into the gap, one on the other. The surface runs
+        // edge to edge: OFF42-LEAN2-IVORY-<TABLE|DESK|PLANK|MOSS>.
+        let surface = suiteParts.count > 3 ? suiteParts[3] : "TABLE"
+        let w: CGFloat = small ? 10.8 : 10, gap: CGFloat = small ? 0.8 : 1, bottom: CGFloat = 76
+        let tops: [CGFloat] = [21, 17.5, 20, 18.5]
+        let lean: CGFloat = 14, rad = lean * .pi / 180
+        let h5: CGFloat = 57, h6: CGFloat = 56
+        let reach = h5 * sin(rad)
+        let step = (w + 0.4) / cos(rad)
+        let total = 4 * w + 3 * gap + gap + reach + step + w * cos(rad)
+        let x0 = 50 - total / 2
+
+        // The surface first, so the files' shadows fall on it. Clipped to the body by drawIcon.
+        let full = NSRect(x: -5, y: bottom, width: 110, height: 40)
+        func band(_ top: Int, _ low: Int, edge: Int) {
+            NSGradient(starting: rgb(top), ending: rgb(low))!.draw(in: full, angle: -90)
+            fill(NSBezierPath(rect: NSRect(x: -5, y: bottom, width: 110, height: small ? 1.5 : 0.9)), rgb(edge))
+        }
+        switch surface {
+        case "DESK": band(0xD2BE98, 0xB89F76, edge: 0xE6D8BC)
+        case "MOSS": band(0x8DAA97, 0x6D8F7B, edge: 0xA9C2B1)
+        case "PLANK":
+            // A shelf board running off both edges, background visible below it.
+            NSGradient(starting: rgb(0xD9C6A0), ending: rgb(0xC7AF85))!.draw(in: NSRect(x: -5, y: bottom, width: 110, height: 9), angle: -90)
+            fill(NSBezierPath(rect: NSRect(x: -5, y: bottom, width: 110, height: small ? 2.2 : 2)), rgb(0xEADFC8))
+            withShadow(NSColor.black.withAlphaComponent(0.18), blur: 18, dy: -8) {
+                fill(NSBezierPath(rect: NSRect(x: -5, y: bottom + 8, width: 110, height: 1)), rgb(0xB99F73))
+            }
+        default: band(0xE4D6B8, 0xD3C19C, edge: 0xF1E8D4) // TABLE
+        }
+
+        var x = x0
+        for i in 0..<4 { upright(x, tops[i], w, bottom, colours[i]); x += w + gap }
+        let x5 = x - gap + h5 * sin(rad) - 0.2
+        rotated(-lean, x5, bottom) { upright(x5, bottom - h5, w, bottom, colours[4]) }
+        let x6 = x5 + step
+        rotated(-lean, x6, bottom) { upright(x6, bottom - h6, w, bottom, colours[5]) }
+
+    case "LIE42":
+        // Four files stand, two lie stacked beside them.
+        let w: CGFloat = small ? 11 : 10.5, gap: CGFloat = small ? 0.8 : 1, bottom: CGFloat = 74
+        let len: CGFloat = small ? 29 : 28, h: CGFloat = small ? 11 : 10.5, gg: CGFloat = small ? 6 : 5
+        let total = 4 * w + 3 * gap + gg + len + 1.5
+        var x = 50 - total / 2
+        for i in 0..<4 { upright(x, [19, 15.5, 18, 16.5][i], w, bottom, colours[i]); x += w + gap }
+        x += gg - gap
+        lying(x, bottom - h, len, h, colours[4])
+        lying(x + 1.5, bottom - 2 * h - 0.8, len, h, colours[5])
+        shelf(9, bottom, 82)
+
+    case "CUBBY42":
+        // An open bookcase with a divider: four files in the wide cell, two in the narrow one.
+        let frame = rr(10, 16, 80, 70, 4.5)
+        let frameTop = suiteIvory ? rgb(0x2F7A61) : white, frameBottom = suiteIvory ? rgb(0x1C5644) : rgb(0xE4ECE8)
+        withShadow(NSColor.black.withAlphaComponent(0.26), blur: 26, dy: -10) { fill(frame, frameBottom) }
+        clipped(frame) { NSGradient(starting: frameTop, ending: frameBottom)!.draw(in: NSRect(x: 10, y: 16, width: 80, height: 70), angle: -90) }
+        let back = suiteIvory ? rgb(0xE8DCC2) : rgb(0x2C7A60)
+        let cells = [rr(14, 20, 45.5, 61, 1.5), rr(63.5, 20, 22.5, 61, 1.5)]
+        for cell in cells {
+            fill(cell, back)
+            if !small {
+                clipped(cell) {
+                    NSGradient(starting: NSColor.black.withAlphaComponent(0.22), ending: NSColor.black.withAlphaComponent(0))!
+                        .draw(in: NSRect(x: 0, y: 20, width: 100, height: 6), angle: -90)
+                }
+            }
+        }
+        let w: CGFloat = 10.2, gap: CGFloat = 0.9
+        var x: CGFloat = 15.3
+        for i in 0..<4 { upright(x, [28, 25, 27.5, 26][i], w, 81, colours[i]); x += w + gap }
+        x = 64.4
+        for i in 4..<6 { upright(x, [25.5, 28][i - 4], w, 81, colours[i]); x += w + gap }
+
+    case "FREE42":
+        // No shelf: six large files standing on their own soft shadow.
+        let w: CGFloat = small ? 11.5 : 11, gap: CGFloat = small ? 0.8 : 1, gg: CGFloat = small ? 10 : 9
+        let bottom: CGFloat = 80
+        if !small {
+            withShadow(NSColor.black.withAlphaComponent(0.25), blur: 30, dy: 0) {
+                fill(NSBezierPath(ovalIn: NSRect(x: 14, y: bottom - 2, width: 72, height: 4)), NSColor.black.withAlphaComponent(0.12))
+            }
+        }
+        row(50 - (6 * w + 4 * gap + gg) / 2, w, gap, gg, bottom, [22, 18, 21, 19.5, 17.5, 21])
+
+    default: // SHELF42, the first draft
+        let w: CGFloat = small ? 10.5 : 10, gap: CGFloat = small ? 0.8 : 1, gg: CGFloat = small ? 9.5 : 8.5
+        row(50 - (6 * w + 4 * gap + gg) / 2, w, gap, gg, 74, [22, 19, 21.5, 20, 18.5, 21])
+        shelf(10, 74, 80)
+    }
+}
+
 func render(_ px: Int) -> NSBitmapImageRep {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -337,9 +668,15 @@ func render(_ px: Int) -> NSBitmapImageRep {
     return rep
 }
 
+if bleedMode || layerMode {
+    let px = layerMode ? 432 : (args.count > 3 ? Int(args[3])! : 1024)
+    try render(px).representation(using: .png, properties: [:])!.write(to: outDir)
+    exit(0)
+}
+
 if pngMode {
     try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-    for px in [16, 32, 48, 64, 128, 256, 512] {
+    for px in [16, 32, 48, 64, 128, 256, 512] + (isSuite ? [1024] : []) {
         let name = "\(app.lowercased())-\(px).png"
         try render(px).representation(using: .png, properties: [:])!.write(to: outDir.appendingPathComponent(name))
     }

@@ -234,7 +234,7 @@ alike. Apps compose these pieces; they do not style their own controls.
   stamps at the engine scale). Apps place it — PDF as an image stamp, documents and images as pictures.
 - **App accents** follow the icons (`make_icon.swift`, darker end of each gradient): DOC `#1659D6`, XLS `#0E8A4A`,
   PPT `#E5671A`, PDF `#D81E35`, IMG `#6A2BD9`, LBL `#E2522C`; lighter variants in the dark theme.
-- **App icons** come from `scripts/make_icon.swift`. The web drawer, iPhone and iPad library, and Android navigation display the full-colour artwork for each editor. `scripts/export-app-icons.sh` copies the artwork to the platform resources and exports desktop icons. Run `sh scripts/export-app-icons.sh --check` to compare the seven mobile and web sets with the desktop PNGs.
+- **App icons** come from `scripts/make_icon.swift`. The web drawer, iPhone and iPad library, and Android navigation display the full-colour artwork for each editor. `scripts/export-app-icons.sh` copies the artwork to the platform resources and exports desktop icons. Run `sh scripts/export-app-icons.sh --check` to compare the seven mobile and web sets with the desktop PNGs. The suite's group mark (combined apps, favicons) is exported by `python3 scripts/export-suite-icon.py`.
 - **Start screen** (`buildFileApp`, approved 2026-12-04; the same structure on Mac, Windows, Linux and web): under a slim
   top bar (☰ drawer, wordmark, Help) a 280 px left column (`.home-side`, `--chrome` tint, border on its inner edge) with
   the 64 px app icon, name, one line (`home.about.<app>`), *New …* (`pill-button`, primary) and *Open…*
@@ -740,10 +740,18 @@ documented by the app: PPT42 uses ⇧⌘P for Play from Current Slide and remove
 - Icons are drawn in code (`scripts/make_icon.swift`, redrawn by `build.sh` when the script changes, `./build.sh icons`
   forces it; the `.icns` files are committed). Apple's grid: 1024 px canvas, 824 px squircle body (superellipse n = 5)
   with 100 px margins and a soft drop shadow; body = vertical gradient of the app colour with a top light.
-  On it each app shows its tool, not a generic sheet: PDF — tilted page with a signature and a red seal, DOC — fountain-pen
-  nib over text lines, XLS — panel with bars and a trend line, IMG — two photos and a sparkle, PPT — screen on a tripod,
+  On it each app shows its tool, not a generic sheet: PDF — tilted page with a signature and a red seal, DOC — tilted written
+  page with a blue fountain-pen nib finishing its last line, XLS — panel with bars and a trend line, IMG — two photos and a sparkle, PPT — screen on a tripod,
   SCN — page coming out of a dark scanner over a glowing beam. Glyphs are drawn on a 100-unit grid (`path()` accepts a
   small SVG subset) and shadows scale with the output size. ≤ 32 px use a silhouette-only drawing.
+- The group mark (`make_icon.swift … OFF42`, approved 2026-12-08) stands for the suite: six lever-arch files, four
+  and two (a quiet "42"), in app colours on a warm shelf board that runs off both edges, on an ivory body
+  (`#FFFCF3→#E9DFC9`). It keeps the family's squircle, light and shadows but inverts the colours: light ground,
+  coloured objects. `scripts/export-suite-icon.py [site]` writes the macOS `.icns` (`Resources/OFF42`), the combined
+  iOS icon (`--bleed`, a full square), the combined Android adaptive icon (`--layer` foreground and a monochrome layer
+  over an ivory gradient drawable) and the favicons (`favicon.svg`, simplified, no text; `.ico`; the site's 192/512
+  and apple-touch icons). The brief and the review sheets of the selection are in `design/suite-logo/`; the round 7 drafts can be redrawn
+  as `OFF42-<VARIANT>-<FOREST|IVORY>`.
 - Dark mode: only semantic colours (`labelColor`, `separatorColor`, `controlAccentColor` …) in Shared drawing; layer
   colours (`cgColor`) are resolved again in `viewDidChangeEffectiveAppearance`. Paper-like things (stamp tiles,
   document pages) stay white on purpose.
