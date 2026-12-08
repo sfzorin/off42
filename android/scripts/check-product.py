@@ -56,7 +56,10 @@ def check(product, manifest, bundle):
     require('android.intent.action.MAIN' in handlers, 'Missing launcher')
     allowed = {
         'doc42': {'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.oasis.opendocument.text',
-                  'application/rtf', 'text/rtf', 'text/markdown', 'text/x-markdown', 'text/html', 'text/plain'},
+                  'application/rtf', 'text/rtf', 'application/msword', 'application/epub+zip', 'text/markdown',
+                  'text/x-markdown', 'text/html', 'text/plain', 'text/*', 'application/json', 'application/xml',
+                  'application/javascript', 'application/x-javascript', 'application/x-yaml', 'application/yaml',
+                  'application/x-sh', 'application/sql'},
         'xls42': {'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.oasis.opendocument.spreadsheet',
                   'application/vnd.ms-excel', 'text/csv', 'text/comma-separated-values'},
         'ppt42': {'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/vnd.oasis.opendocument.presentation'},

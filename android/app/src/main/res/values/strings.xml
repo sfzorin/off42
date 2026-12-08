@@ -75,6 +75,7 @@
     <string name="stamp_title">Stamp</string>
     <string name="stamp_template">Template</string>
     <string name="stamp_default_ink">Template default</string>
+    <string name="save_loss_word97">Word 97 files are saved as .docx.</string>
     <string name="section_documents">Documents</string>
     <string name="section_spreadsheets">Spreadsheets</string>
     <string name="section_presentations">Presentations</string>
@@ -184,4 +185,19 @@
     <string name="text_insert">Insert</string>
     <string name="text_apply">Apply</string>
     <string name="text_save">Save</string>
+    <string name="view_pages">Pages</string>
+    <string name="view_continuous">Continuous</string>
+    <string name="view_text">Text</string>
+    <string name="save_as_dialog">Save As…</string>
+    <string name="save_format">Format</string>
+    <string name="save_format_text">Plain text</string>
+    <string name="save_loss_markdown">Markdown keeps headings, emphasis, lists, links, images and tables; colour, alignment, fonts and page setup are not saved.</string>
+    <string name="save_loss_text">Plain text keeps only the text; all formatting is dropped.</string>
+    <string name="save_loss_html">HTML does not keep page setup, headers or footers.</string>
+    <string name="save_loss_pdf">PDF can\'t be edited. %1$s stays open; the PDF is saved alongside.</string>
+    <string name="sheet_pdf_all">PDF, all sheets</string>
+    <string name="picture_folder_notice">Pictures next to this file can’t be read. Allow access to its folder to show them and include them in PDF.</string>
+    <string name="picture_folder_allow">Allow folder access</string>
+    <string name="picture_folder_not_now">Not now</string>
+    <string name="picture_folder_none">None of this file’s pictures are in the chosen folder.</string>
 </resources>

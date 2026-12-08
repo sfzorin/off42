@@ -72,6 +72,7 @@
     <string name="stamp_title">Cop</string>
     <string name="stamp_template">Templat</string>
     <string name="stamp_default_ink">Lalai templat</string>
+    <string name="save_loss_word97">Fail Word 97 disimpan sebagai .docx.</string>
     <string name="section_documents">Dokumen</string>
     <string name="section_spreadsheets">Hamparan</string>
     <string name="section_presentations">Persembahan</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Sisipkan</string>
     <string name="text_apply">Gunakan</string>
     <string name="text_save">Simpan</string>
+    <string name="view_pages">Halaman</string>
+    <string name="view_continuous">Berterusan</string>
+    <string name="view_text">Teks</string>
+    <string name="save_as_dialog">Simpan Sebagai…</string>
+    <string name="save_format">Format</string>
+    <string name="save_format_text">Teks biasa</string>
+    <string name="save_loss_markdown">Markdown mengekalkan tajuk, penegasan, senarai, pautan, imej dan jadual; warna, penjajaran, fon dan persediaan halaman tidak disimpan.</string>
+    <string name="save_loss_text">Teks biasa hanya mengekalkan teks; semua pemformatan dibuang.</string>
+    <string name="save_loss_html">HTML tidak mengekalkan persediaan halaman, pengepala atau pengaki.</string>
+    <string name="save_loss_pdf">PDF tidak boleh disunting. %1$s kekal terbuka; PDF disimpan di sebelahnya.</string>
+    <string name="sheet_pdf_all">PDF, semua helaian</string>
+    <string name="picture_folder_notice">Gambar di sebelah fail ini tidak dapat dibaca. Benarkan akses ke foldernya untuk memaparkan dan menyertakannya dalam PDF.</string>
+    <string name="picture_folder_allow">Benarkan akses folder</string>
+    <string name="picture_folder_not_now">Bukan sekarang</string>
+    <string name="picture_folder_none">Tiada gambar fail ini dalam folder yang dipilih.</string>
 </resources>

@@ -127,7 +127,6 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.compose.material3.window.size)
-    implementation(libs.compose.material.icons)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.jna.aar) { artifact { type = "aar" } }
     debugImplementation(libs.compose.ui.tooling)

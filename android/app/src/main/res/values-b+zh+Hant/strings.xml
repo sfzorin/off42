@@ -72,6 +72,7 @@
     <string name="stamp_title">印章</string>
     <string name="stamp_template">範本</string>
     <string name="stamp_default_ink">範本預設</string>
+    <string name="save_loss_word97">Word 97 檔案會儲存為 .docx。</string>
     <string name="section_documents">文件</string>
     <string name="section_spreadsheets">試算表</string>
     <string name="section_presentations">簡報</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">插入</string>
     <string name="text_apply">應用</string>
     <string name="text_save">儲存</string>
+    <string name="view_pages">頁面</string>
+    <string name="view_continuous">連續</string>
+    <string name="view_text">文字</string>
+    <string name="save_as_dialog">另存新檔…</string>
+    <string name="save_format">格式</string>
+    <string name="save_format_text">純文字</string>
+    <string name="save_loss_markdown">Markdown 保留標題、強調、清單、連結、圖片和表格；顏色、對齊、字型和版面設定不會儲存。</string>
+    <string name="save_loss_text">純文字只保留文字，所有格式都會遺失。</string>
+    <string name="save_loss_html">HTML 不保留版面設定、頁首或頁尾。</string>
+    <string name="save_loss_pdf">PDF 無法編輯。%1$s 保持開啟，PDF 另行儲存。</string>
+    <string name="sheet_pdf_all">PDF（所有工作表）</string>
+    <string name="picture_folder_notice">無法讀取此檔案旁邊的圖片。允許存取其所在資料夾即可顯示圖片，並將其包含在 PDF 中。</string>
+    <string name="picture_folder_allow">允許存取資料夾</string>
+    <string name="picture_folder_not_now">暫時不要</string>
+    <string name="picture_folder_none">所選資料夾中沒有此檔案的任何圖片。</string>
 </resources>

@@ -21,18 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.FormatIndentDecrease
-import androidx.compose.material.icons.automirrored.outlined.FormatIndentIncrease
-import androidx.compose.material.icons.automirrored.outlined.KeyboardTab
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.automirrored.outlined.WrapText
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.FindReplace
-import androidx.compose.material.icons.outlined.FormatListNumbered
-import androidx.compose.material.icons.outlined.ZoomIn
-import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -134,7 +122,9 @@ class CodeEditorState(value: TextFieldValue, base: String) {
 
     fun fileChanged(text: String) {
         if (text == base) return
+        // [sent] marks the file's echo of our own commit once; a later change to the same text (Redo) is not ours.
         val ours = text == sent || text == value.text
+        sent = null
         base = text
         if (ours) return
         val start = value.selection.start.coerceAtMost(text.length)
@@ -238,6 +228,7 @@ fun CodeEditorPane(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     modifier: Modifier = Modifier,
+    trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
     val preferences = remember(context) { context.textPreferences() }
@@ -267,31 +258,31 @@ fun CodeEditorPane(
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.testTag("text-undo")) {
-                Icon(Icons.AutoMirrored.Outlined.Undo, stringResource(R.string.editor_undo))
+                Icon(SuiteIcons.named("undo"), stringResource(R.string.editor_undo))
             }
             IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.testTag("text-redo")) {
-                Icon(Icons.AutoMirrored.Outlined.Redo, stringResource(R.string.editor_redo))
+                Icon(SuiteIcons.named("redo"), stringResource(R.string.editor_redo))
             }
             IconToggleButton(checked = wrap, onCheckedChange = {
                 wrap = it
                 preferences.edit().putBoolean("wrap", it).apply()
             }, modifier = Modifier.testTag("text-wrap")) {
-                Icon(Icons.AutoMirrored.Outlined.WrapText, stringResource(R.string.text_wrap_lines))
+                Icon(SuiteIcons.named("wrap"), stringResource(R.string.text_wrap_lines))
             }
             IconButton(onClick = ::comment, modifier = Modifier.testTag("text-comment")) {
-                Icon(Icons.Outlined.Code, stringResource(R.string.text_toggle_comment))
+                Icon(SuiteIcons.named("code"), stringResource(R.string.text_toggle_comment))
             }
             IconButton(onClick = { goToLine = true }, modifier = Modifier.testTag("text-go-to-line")) {
-                Icon(Icons.Outlined.FormatListNumbered, stringResource(R.string.text_go_to_line))
+                Icon(SuiteIcons.named("number"), stringResource(R.string.text_go_to_line))
             }
             IconToggleButton(checked = finding, onCheckedChange = { finding = it }, modifier = Modifier.testTag("text-find")) {
-                Icon(Icons.Outlined.FindReplace, stringResource(R.string.text_find))
+                Icon(SuiteIcons.named("searchText"), stringResource(R.string.text_find))
             }
             IconButton(onClick = { fontSize = (fontSize - 2).coerceAtLeast(8); preferences.edit().putInt("size", fontSize).apply() }) {
-                Icon(Icons.Outlined.ZoomOut, stringResource(R.string.text_zoom_out))
+                Icon(SuiteIcons.named("zoomOut"), stringResource(R.string.text_zoom_out))
             }
             IconButton(onClick = { fontSize = (fontSize + 2).coerceAtMost(32); preferences.edit().putInt("size", fontSize).apply() }) {
-                Icon(Icons.Outlined.ZoomIn, stringResource(R.string.text_zoom_in))
+                Icon(SuiteIcons.named("zoomIn"), stringResource(R.string.text_zoom_in))
             }
         }
         if (finding) FindBar(state, onFound = { reveal(it); focus.requestFocus() })
@@ -390,20 +381,24 @@ fun CodeEditorPane(
 
         // Accessory keys above the keyboard (phones have no Tab key).
         HorizontalDivider()
+        // The status bar: accessory keys and the caret position, then (Markdown/HTML) the view buttons at its right end.
         Surface(tonalElevation = 2.dp) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = ::tab, modifier = Modifier.testTag("text-tab")) {
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardTab, stringResource(R.string.text_tab))
+                    Icon(SuiteIcons.named("last"), stringResource(R.string.text_tab))
                 }
                 IconButton(onClick = { shift(false) }, modifier = Modifier.testTag("text-shift-left")) {
-                    Icon(Icons.AutoMirrored.Outlined.FormatIndentDecrease, stringResource(R.string.text_shift_left))
+                    Icon(SuiteIcons.named("indentLess"), stringResource(R.string.text_shift_left))
                 }
                 IconButton(onClick = { shift(true) }, modifier = Modifier.testTag("text-shift-right")) {
-                    Icon(Icons.AutoMirrored.Outlined.FormatIndentIncrease, stringResource(R.string.text_shift_right))
+                    Icon(SuiteIcons.named("indentMore"), stringResource(R.string.text_shift_right))
                 }
                 StatusText(value, caretLine, caretColumn, status, Modifier.weight(1f, fill = false))
             }
+            trailing()
+          }
         }
     }
 

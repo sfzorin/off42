@@ -72,6 +72,7 @@
     <string name="stamp_title">Carimbo</string>
     <string name="stamp_template">Modelo</string>
     <string name="stamp_default_ink">Padrão do modelo</string>
+    <string name="save_loss_word97">Os ficheiros do Word 97 são guardados como .docx.</string>
     <string name="section_documents">Documentos</string>
     <string name="section_spreadsheets">Planilhas</string>
     <string name="section_presentations">Apresentações</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Inserir</string>
     <string name="text_apply">Aplicar</string>
     <string name="text_save">Guardar</string>
+    <string name="view_pages">Páginas</string>
+    <string name="view_continuous">Contínuo</string>
+    <string name="view_text">Texto</string>
+    <string name="save_as_dialog">Salvar como…</string>
+    <string name="save_format">Formato</string>
+    <string name="save_format_text">Texto simples</string>
+    <string name="save_loss_markdown">O Markdown mantém títulos, ênfase, listas, links, imagens e tabelas; cor, alinhamento, fontes e configuração de página não são salvos.</string>
+    <string name="save_loss_text">O texto simples mantém apenas o texto; toda a formatação é descartada.</string>
+    <string name="save_loss_html">O HTML não mantém a configuração de página, cabeçalhos nem rodapés.</string>
+    <string name="save_loss_pdf">O PDF não pode ser editado. %1$s continua aberto; o PDF é salvo à parte.</string>
+    <string name="sheet_pdf_all">PDF, todas as planilhas</string>
+    <string name="picture_folder_notice">Não é possível ler as imagens ao lado deste arquivo. Permita o acesso à pasta dele para exibi-las e incluí-las no PDF.</string>
+    <string name="picture_folder_allow">Permitir acesso à pasta</string>
+    <string name="picture_folder_not_now">Agora não</string>
+    <string name="picture_folder_none">Nenhuma imagem deste arquivo está na pasta escolhida.</string>
 </resources>

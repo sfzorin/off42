@@ -45,6 +45,7 @@ import cc.off42.office.Off42ViewModel
 import cc.off42.office.OpenedFile
 import cc.off42.office.R
 import cc.off42.office.columnName
+import cc.off42.office.officeSaveFormats
 import cc.off42.office.looksNumeric
 import cc.off42.office.sheetGrid
 
@@ -56,12 +57,18 @@ private val RowHeight = 32.dp
 fun SpreadsheetViewer(viewModel: Off42ViewModel, file: OpenedFile, workbook: Workbook, current: Int, selectSheet: (Int) -> Unit) {
     val sheet = workbook.sheets.getOrNull(current) ?: return
     Column(Modifier.fillMaxSize()) {
-        // Read-only workbooks (XLS) export their values as CSV only, as in the web app.
-        SaveAsRow(if (workbook.readOnly) emptyList() else saveFormats(file.kind), extra = {
+        // Read-only workbooks (XLS) are saved as PDF or their values as CSV only. PDF prints the sheet on screen;
+        // a workbook of several sheets can also be printed whole.
+        SaveAsRow(officeSaveFormats(if (workbook.readOnly) emptyList() else saveFormats(file.kind)), extra = {
+            if (workbook.sheets.size > 1) {
+                OutlinedButton(onClick = { viewModel.saveAs(file, "pdf", sheet = null) }, modifier = Modifier.testTag("save-pdf-all")) {
+                    Text(stringResource(R.string.sheet_pdf_all))
+                }
+            }
             OutlinedButton(onClick = { viewModel.saveSheetValues(file, current, sheet.name) }, modifier = Modifier.testTag("values-csv")) {
                 Text(stringResource(R.string.sheet_values_csv))
             }
-        }) { viewModel.saveAs(file, it) }
+        }) { viewModel.saveAs(file, it, sheet = current) }
         if (workbook.readOnly) Note(stringResource(if (file.extension == "xls") R.string.sheet_read_only else R.string.sheet_signed_read_only))
         if (sheet.truncated) Note(stringResource(R.string.sheet_truncated, MAX_ROWS, MAX_COLS))
         if (workbook.sheets.size > 1) {

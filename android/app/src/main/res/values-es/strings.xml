@@ -72,6 +72,7 @@
     <string name="stamp_title">Sello</string>
     <string name="stamp_template">Plantilla</string>
     <string name="stamp_default_ink">La de la plantilla</string>
+    <string name="save_loss_word97">Los archivos de Word 97 se guardan como .docx.</string>
     <string name="section_documents">Documentos</string>
     <string name="section_spreadsheets">Hojas de cálculo</string>
     <string name="section_presentations">Presentaciones</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Insertar</string>
     <string name="text_apply">Aplicar</string>
     <string name="text_save">Guardar</string>
+    <string name="view_pages">Páginas</string>
+    <string name="view_continuous">Continuo</string>
+    <string name="view_text">Texto</string>
+    <string name="save_as_dialog">Guardar como…</string>
+    <string name="save_format">Formato</string>
+    <string name="save_format_text">Texto sin formato</string>
+    <string name="save_loss_markdown">Markdown conserva títulos, énfasis, listas, enlaces, imágenes y tablas; no se guardan el color, la alineación, las fuentes ni la configuración de página.</string>
+    <string name="save_loss_text">El texto sin formato conserva solo el texto; se elimina todo el formato.</string>
+    <string name="save_loss_html">HTML no conserva la configuración de página, los encabezados ni los pies de página.</string>
+    <string name="save_loss_pdf">El PDF no se puede editar. %1$s sigue abierto; el PDF se guarda aparte.</string>
+    <string name="sheet_pdf_all">PDF, todas las hojas</string>
+    <string name="picture_folder_notice">No se pueden leer las imágenes junto a este archivo. Permite el acceso a su carpeta para mostrarlas e incluirlas en el PDF.</string>
+    <string name="picture_folder_allow">Permitir acceso a la carpeta</string>
+    <string name="picture_folder_not_now">Ahora no</string>
+    <string name="picture_folder_none">Ninguna de las imágenes de este archivo está en la carpeta elegida.</string>
 </resources>

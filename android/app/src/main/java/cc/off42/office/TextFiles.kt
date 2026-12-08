@@ -12,7 +12,8 @@ fun isMarkupExtension(extension: String): Boolean =
     extension.lowercase() in setOf("md", "markdown", "mdown", "mkd", "html", "htm", "xhtml")
 
 /** Plain text that opens in the text editor (source files are recognised by the engine's `isSourceFile`). */
-fun isPlainTextExtension(extension: String): Boolean = extension.lowercase() in setOf("txt", "text", "log")
+/** Plain text in DOC42; CSV/TSV only where no spreadsheet editor opens them (the DOC42 product, see openBytes). */
+fun isPlainTextExtension(extension: String): Boolean = extension.lowercase() in setOf("txt", "text", "log", "csv", "tsv")
 
 /** "markdown" or "html" for a markup extension. */
 fun markupKindOf(extension: String): String =

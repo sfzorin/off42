@@ -32,21 +32,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.outlined.AddLink
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.FindReplace
-import androidx.compose.material.icons.outlined.FormatBold
-import androidx.compose.material.icons.outlined.FormatItalic
-import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
-import androidx.compose.material.icons.outlined.FormatListNumbered
-import androidx.compose.material.icons.outlined.FormatStrikethrough
-import androidx.compose.material.icons.outlined.FormatUnderlined
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -57,10 +42,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -102,14 +85,15 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cc.off42.mobile.saveFormats
 import cc.off42.mobile.sourceIndentUnit
 import cc.off42.mobile.sourceLanguages
 import cc.off42.office.FileContent
 import cc.off42.office.MarkupBlock
 import cc.off42.office.MarkupChange
 import cc.off42.office.MarkupCommand
+import cc.off42.office.DocumentView
 import cc.off42.office.Off42ViewModel
+import cc.off42.office.documentViews
 import cc.off42.office.OpenedFile
 import cc.off42.office.R
 import cc.off42.office.Range16
@@ -119,11 +103,11 @@ import cc.off42.office.cellAt
 import cc.off42.office.dataUriBytes
 import cc.off42.office.encodingLabel
 import cc.off42.office.hasSpan
-import cc.off42.office.imageReference
 import cc.off42.office.lineEndingLabel
 import cc.off42.office.linkAt
 import cc.off42.office.locate
 import cc.off42.office.minimalReplace
+import cc.off42.office.relativePictures
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -135,22 +119,6 @@ private fun statusOf(language: String, settings: cc.off42.mobile.TextFileSetting
 }
 
 private val languageNames: Map<String, String> by lazy { sourceLanguages().associate { it.id to it.name } }
-
-/** Save (own format) and Save as (other formats, converted through the rich document path). */
-@Composable
-private fun TextSaveBar(file: OpenedFile, flush: suspend () -> Unit, viewModel: Off42ViewModel) {
-    val scope = rememberCoroutineScope()
-    fun current() = viewModel.state.value.files.firstOrNull { it.id == file.id }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = { scope.launch { flush(); current()?.let(viewModel::save) } },
-            modifier = Modifier.padding(start = 12.dp).testTag("text-save")) { Text(stringResource(R.string.text_save)) }
-        Box(Modifier.weight(1f)) {
-            SaveAsRow(saveFormats(file.kind).filter { it != file.extension }) { format ->
-                scope.launch { flush(); current()?.let { viewModel.saveAs(it, format) } }
-            }
-        }
-    }
-}
 
 // MARK: - Plain-text and source files
 
@@ -169,7 +137,7 @@ fun TextFileViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileCon
     DisposableEffect(file.id) { onDispose { if (editor.dirty) viewModel.editTextLater(file.id, editor.value.text) } }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().imePadding()) {
-        TextSaveBar(file, flush, viewModel)
+        DocumentSaveBar(file, flush, viewModel)
         CodeEditorPane(
             state = editor,
             language = content.language,
@@ -228,7 +196,9 @@ class FormattedState {
         val range = block.editRange(t.cell)
         val text = block.text.substring(range.start, range.end)
         if (text == base) return
+        // [sent] marks the echo of our own command once; Redo back to the same text must update the field.
         val ours = text == sent || text == field.text
+        sent = null
         base = text
         if (!ours) field = TextFieldValue(text, TextRange(field.selection.start.coerceAtMost(text.length), field.selection.end.coerceAtMost(text.length)))
     }
@@ -257,13 +227,19 @@ private fun blocksOf(viewModel: Off42ViewModel, id: Long): List<MarkupBlock> =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileContent.Markup, state: UiState) {
-    var markupView by rememberSaveable(file.id) { mutableStateOf(false) }
+    var view by rememberDocumentView(file)
+    val views = documentViews(file.extension)
+    val markupView = view == DocumentView.TEXT
     val editor = rememberCodeEditorState(file.id, content.source)
     val formatted = remember(file.id) { FormattedState() }
     LaunchedEffect(content.source) { editor.fileChanged(content.source) }
     LaunchedEffect(content.blocks) { formatted.sync(content.blocks) }
     val scope = rememberCoroutineScope()
     val id = file.id
+    // Relative pictures are read from the file's folder when access to it was granted (or offered once).
+    val references = remember(content.blocks) { relativePictures(content) }
+    LaunchedEffect(id, references) { if (references.isNotEmpty()) viewModel.loadFolderPictures(id) }
+    val pictures = remember(id, state.picturesVersion) { viewModel.pictures(id) }
 
     /** Applies a command after the pending typing; returns the change, or null (errors are shown). */
     suspend fun perform(command: (List<MarkupBlock>) -> String?): MarkupChange? = try {
@@ -285,21 +261,24 @@ fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileConte
         }
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
-        TextSaveBar(file, flush, viewModel)
-        SingleChoiceSegmentedButtonRow(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).testTag("markup-switch")) {
-            SegmentedButton(selected = !markupView, shape = SegmentedButtonDefaults.itemShape(0, 2),
-                onClick = { scope.launch {
-                    // The markup view's edits apply as one source step when switching back.
-                    try { editor.commit { viewModel.editMarkupSource(id, it) } }
-                    catch (e: CancellationException) { throw e } catch (e: Exception) { viewModel.notify(e.message ?: e.toString(), true) }
-                    markupView = false
-                } },
-                modifier = Modifier.testTag("view-formatted")) { Text(stringResource(R.string.text_formatted)) }
-            SegmentedButton(selected = markupView, shape = SegmentedButtonDefaults.itemShape(1, 2),
-                onClick = { scope.launch { perform { null }; formatted.target = null; markupView = true } },
-                modifier = Modifier.testTag("view-markup")) { Text(stringResource(R.string.text_markup)) }
+    /** Pages, Continuous or Text: the markup view's edits apply as one source step when leaving it. */
+    fun select(next: DocumentView) {
+        if (next == view || next !in views) return
+        scope.launch {
+            if (markupView) {
+                try { editor.commit { viewModel.editMarkupSource(id, it) } }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { viewModel.notify(e.message ?: e.toString(), true) }
+            } else {
+                perform { null }
+                formatted.target = null
+            }
+            view = next
         }
+    }
+
+    Column(Modifier.fillMaxSize().imePadding().viewShortcuts(views, ::select)) {
+        DocumentSaveBar(file, flush, viewModel)
+        if (id in state.pictureFolderOffers) PictureFolderNotice(viewModel, id)
         if (markupView) {
             val indent = remember(content.kind) { sourceIndentUnit(content.source, content.kind) }
             CodeEditorPane(
@@ -313,6 +292,7 @@ fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileConte
                 onUndo = { scope.launch { flush(); viewModel.historyNow(id, true) } },
                 onRedo = { scope.launch { flush(); viewModel.historyNow(id, false) } },
                 modifier = Modifier.weight(1f),
+                trailing = { ViewSwitch(views, view, ::select) },
             )
         } else {
             FormattedToolbar(formatted, content, html = content.kind == "html",
@@ -320,9 +300,9 @@ fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileConte
                 onUndo = { scope.launch { perform { null }; viewModel.historyNow(id, true) } },
                 onRedo = { scope.launch { viewModel.historyNow(id, false) } },
                 perform = { command -> scope.launch { perform(command) } },
-                pickImageName = { uri -> viewModel.displayName(uri) })
+                pickImageName = { uri -> viewModel.pickPicture(id, uri) })
             HorizontalDivider()
-            FormattedBlocks(formatted, content.blocks, html = content.kind == "html",
+            FormattedBlocks(formatted, content.blocks, pictures, html = content.kind == "html",
                 onStart = { target, offset ->
                     scope.launch {
                         perform { null }
@@ -342,6 +322,7 @@ fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileConte
                 },
                 onIdle = { scope.launch { perform { null } } },
                 modifier = Modifier.weight(1f))
+            DocumentStatusBar(formatName(file.extension), views, view, select = ::select)
         }
     }
 }
@@ -383,26 +364,26 @@ private fun FormattedToolbar(
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.testTag("markup-undo")) {
-            Icon(Icons.AutoMirrored.Outlined.Undo, stringResource(R.string.editor_undo))
+            Icon(SuiteIcons.named("undo"), stringResource(R.string.editor_undo))
         }
         IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.testTag("markup-redo")) {
-            Icon(Icons.AutoMirrored.Outlined.Redo, stringResource(R.string.editor_redo))
+            Icon(SuiteIcons.named("redo"), stringResource(R.string.editor_redo))
         }
         IconToggleButton(active("strong"), { toggle("strong") }, enabled = editing, modifier = Modifier.testTag("format-bold")) {
-            Icon(Icons.Outlined.FormatBold, stringResource(R.string.text_bold))
+            Icon(SuiteIcons.named("bold"), stringResource(R.string.text_bold))
         }
         IconToggleButton(active("emphasis"), { toggle("emphasis") }, enabled = editing, modifier = Modifier.testTag("format-italic")) {
-            Icon(Icons.Outlined.FormatItalic, stringResource(R.string.text_italic))
+            Icon(SuiteIcons.named("italic"), stringResource(R.string.text_italic))
         }
         IconToggleButton(active("strike"), { toggle("strike") }, enabled = editing, modifier = Modifier.testTag("format-strike")) {
-            Icon(Icons.Outlined.FormatStrikethrough, stringResource(R.string.text_strike))
+            Icon(SuiteIcons.named("strike"), stringResource(R.string.text_strike))
         }
         // Markdown has no underline.
         if (html) IconToggleButton(active("underline"), { toggle("underline") }, enabled = editing, modifier = Modifier.testTag("format-underline")) {
-            Icon(Icons.Outlined.FormatUnderlined, stringResource(R.string.text_underline))
+            Icon(SuiteIcons.named("underline"), stringResource(R.string.text_underline))
         }
         IconToggleButton(active("code"), { toggle("code") }, enabled = editing, modifier = Modifier.testTag("format-code")) {
-            Icon(Icons.Outlined.Code, stringResource(R.string.text_code))
+            Icon(SuiteIcons.named("code"), stringResource(R.string.text_code))
         }
         Box {
             val current = when {
@@ -413,7 +394,7 @@ private fun FormattedToolbar(
             }
             TextButton(onClick = { styles = true }, enabled = editing, modifier = Modifier.testTag("format-style")) {
                 Text(stringResource(current), maxLines = 1)
-                Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
+                Icon(SuiteIcons.named("down"), contentDescription = null)
             }
             DropdownMenu(styles, onDismissRequest = { styles = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.text_body)) }, onClick = { styles = false; style("paragraph") },
@@ -428,22 +409,22 @@ private fun FormattedToolbar(
         val bulleted = block?.lists?.lastOrNull()?.ordered == false
         val numbered = block?.lists?.lastOrNull()?.ordered == true
         IconToggleButton(bulleted, { list(false) }, enabled = editing, modifier = Modifier.testTag("format-bulleted")) {
-            Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, stringResource(R.string.text_bulleted))
+            Icon(SuiteIcons.named("bulletList"), stringResource(R.string.text_bulleted))
         }
         IconToggleButton(numbered, { list(true) }, enabled = editing, modifier = Modifier.testTag("format-numbered")) {
-            Icon(Icons.Outlined.FormatListNumbered, stringResource(R.string.text_numbered))
+            Icon(SuiteIcons.named("numberedList"), stringResource(R.string.text_numbered))
         }
         IconButton(onClick = { link = true }, enabled = editing, modifier = Modifier.testTag("insert-link")) {
-            Icon(Icons.Outlined.AddLink, stringResource(R.string.text_insert_link))
+            Icon(SuiteIcons.named("link"), stringResource(R.string.text_insert_link))
         }
         IconButton(onClick = { image = true }, modifier = Modifier.testTag("insert-image")) {
-            Icon(Icons.Outlined.Image, stringResource(R.string.text_insert_image))
+            Icon(SuiteIcons.named("picture"), stringResource(R.string.text_insert_image))
         }
         IconButton(onClick = { table = true }, modifier = Modifier.testTag("insert-table")) {
-            Icon(Icons.Outlined.TableChart, stringResource(R.string.text_insert_table))
+            Icon(SuiteIcons.named("table"), stringResource(R.string.text_insert_table))
         }
         IconButton(onClick = { replace = true }, modifier = Modifier.testTag("replace-all")) {
-            Icon(Icons.Outlined.FindReplace, stringResource(R.string.text_replace_all))
+            Icon(SuiteIcons.named("searchText"), stringResource(R.string.text_replace_all))
         }
     }
 
@@ -505,9 +486,10 @@ private fun ImageDialog(pickImageName: suspend (android.net.Uri) -> String, onDi
     var address by rememberSaveable { mutableStateOf("") }
     var alt by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    // The picture is referenced by its name: Android's picker does not say which folder it is in.
+    // The picture is referenced by its name (Android's picker does not say which folder it is in); the app keeps
+    // its bytes for printing.
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch { address = imageReference(pickImageName(uri)) }
+        if (uri != null) scope.launch { address = pickImageName(uri) }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -651,6 +633,7 @@ private class FieldLook(private val styled: (String) -> AnnotatedString) : Visua
 private fun FormattedBlocks(
     formatted: FormattedState,
     blocks: List<MarkupBlock>,
+    pictures: Map<String, ByteArray>,
     html: Boolean,
     onStart: (EditTarget, Int?) -> Unit,
     onEnter: () -> Unit,
@@ -693,7 +676,7 @@ private fun FormattedBlocks(
                             else if (block.text.substring(range.start).any { it != '\uFFFC' && !it.isWhitespace() } || block.images.isEmpty()) {
                                 Text(styledText(block, range), boxed.clickable { onStart(EditTarget(index), null) }, style = look.style)
                             }
-                            block.images.forEach { (_, src) -> PictureView(src, Modifier.clickable { onStart(EditTarget(index), null) }) }
+                            block.images.forEach { (_, src) -> PictureView(src, pictures[src], Modifier.clickable { onStart(EditTarget(index), null) }) }
                         }
                     }
                 }
@@ -764,19 +747,47 @@ private fun TableBlock(
     }
 }
 
-/** A picture of the document: `data:` pictures are shown; others (files next to the document) by their address. */
+/**
+ * A picture of the document: `data:` pictures and the files next to the document the app holds ([bytes]: chosen on
+ * this device or read from the granted folder) are shown; others by their address.
+ */
 @Composable
-private fun PictureView(src: String, modifier: Modifier = Modifier) {
-    val bitmap = remember(src) { dataUriBytes(src)?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
+private fun PictureView(src: String, bytes: ByteArray?, modifier: Modifier = Modifier) {
+    val bitmap = remember(src, bytes) { (bytes ?: dataUriBytes(src))?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
     if (bitmap != null) {
         Image(bitmap, contentDescription = src.takeUnless { it.startsWith("data:") }, contentScale = ContentScale.Fit,
             modifier = modifier.fillMaxWidth().heightIn(max = 320.dp).testTag("picture"))
     } else {
         Row(modifier.border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), RoundedCornerShape(6.dp)).padding(12.dp)
             .testTag("picture"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Outlined.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(SuiteIcons.named("picture"), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(src, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * Offered once per folder: the file's pictures are in a folder the app cannot read. Allowing opens the system folder
+ * picker at the file's location; either answer (or cancelling) stops the offer for that folder.
+ */
+@Composable
+private fun PictureFolderNotice(viewModel: Off42ViewModel, fileId: Long) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        viewModel.answerPictureFolder(fileId, tree)
+    }
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().testTag("picture-folder-notice")) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(stringResource(R.string.picture_folder_notice), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { viewModel.declinePictureFolder(fileId) }, modifier = Modifier.testTag("picture-folder-later")) {
+                    Text(stringResource(R.string.picture_folder_not_now))
+                }
+                TextButton(onClick = { picker.launch(viewModel.sourceOf(fileId)) }, modifier = Modifier.testTag("picture-folder-allow")) {
+                    Text(stringResource(R.string.picture_folder_allow))
+                }
+            }
         }
     }
 }

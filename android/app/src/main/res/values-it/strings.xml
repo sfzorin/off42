@@ -72,6 +72,7 @@
     <string name="stamp_title">Timbro</string>
     <string name="stamp_template">Modello</string>
     <string name="stamp_default_ink">Predefinito del modello</string>
+    <string name="save_loss_word97">I file di Word 97 vengono salvati come .docx.</string>
     <string name="section_documents">Documenti</string>
     <string name="section_spreadsheets">Fogli di calcolo</string>
     <string name="section_presentations">Presentazioni</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Inserisci</string>
     <string name="text_apply">Applica</string>
     <string name="text_save">Salva</string>
+    <string name="view_pages">Pagine</string>
+    <string name="view_continuous">Continuo</string>
+    <string name="view_text">Testo</string>
+    <string name="save_as_dialog">Salva con nome…</string>
+    <string name="save_format">Formato</string>
+    <string name="save_format_text">Testo semplice</string>
+    <string name="save_loss_markdown">Markdown mantiene titoli, enfasi, elenchi, link, immagini e tabelle; colore, allineamento, caratteri e impostazione pagina non vengono salvati.</string>
+    <string name="save_loss_text">Il testo semplice mantiene solo il testo; tutta la formattazione viene eliminata.</string>
+    <string name="save_loss_html">HTML non mantiene l’impostazione pagina, le intestazioni e i piè di pagina.</string>
+    <string name="save_loss_pdf">Il PDF non è modificabile. %1$s resta aperto; il PDF viene salvato a parte.</string>
+    <string name="sheet_pdf_all">PDF, tutti i fogli</string>
+    <string name="picture_folder_notice">Le immagini accanto a questo file non sono leggibili. Consenti l’accesso alla sua cartella per mostrarle e includerle nel PDF.</string>
+    <string name="picture_folder_allow">Consenti accesso alla cartella</string>
+    <string name="picture_folder_not_now">Non ora</string>
+    <string name="picture_folder_none">Nessuna immagine di questo file si trova nella cartella scelta.</string>
 </resources>

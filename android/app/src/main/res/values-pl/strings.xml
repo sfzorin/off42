@@ -72,6 +72,7 @@
     <string name="stamp_title">Pieczęć</string>
     <string name="stamp_template">Szablon</string>
     <string name="stamp_default_ink">Domyślny z szablonu</string>
+    <string name="save_loss_word97">Pliki Word 97 są zapisywane jako .docx.</string>
     <string name="section_documents">Dokumenty</string>
     <string name="section_spreadsheets">Arkusze kalkulacyjne</string>
     <string name="section_presentations">Prezentacje</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Wstaw</string>
     <string name="text_apply">Zastosuj</string>
     <string name="text_save">Zapisz</string>
+    <string name="view_pages">Strony</string>
+    <string name="view_continuous">Ciągły</string>
+    <string name="view_text">Tekst</string>
+    <string name="save_as_dialog">Zapisz jako…</string>
+    <string name="save_format">Format</string>
+    <string name="save_format_text">Zwykły tekst</string>
+    <string name="save_loss_markdown">Markdown zachowuje nagłówki, wyróżnienia, listy, łącza, obrazy i tabele; kolor, wyrównanie, czcionki i ustawienia strony nie są zapisywane.</string>
+    <string name="save_loss_text">Zwykły tekst zachowuje tylko tekst; całe formatowanie zostaje usunięte.</string>
+    <string name="save_loss_html">HTML nie zachowuje ustawień strony, nagłówków ani stopek.</string>
+    <string name="save_loss_pdf">Pliku PDF nie można edytować. %1$s pozostaje otwarty; PDF zostaje zapisany obok.</string>
+    <string name="sheet_pdf_all">PDF, wszystkie arkusze</string>
+    <string name="picture_folder_notice">Nie można odczytać obrazów obok tego pliku. Zezwól na dostęp do jego folderu, aby je wyświetlić i dołączyć do PDF.</string>
+    <string name="picture_folder_allow">Zezwól na dostęp do folderu</string>
+    <string name="picture_folder_not_now">Nie teraz</string>
+    <string name="picture_folder_none">W wybranym folderze nie ma żadnego obrazu tego pliku.</string>
 </resources>

@@ -72,6 +72,7 @@
     <string name="stamp_title">Kaşe</string>
     <string name="stamp_template">Şablon</string>
     <string name="stamp_default_ink">Şablon varsayılanı</string>
+    <string name="save_loss_word97">Word 97 dosyaları .docx olarak kaydedilir.</string>
     <string name="section_documents">Belgeler</string>
     <string name="section_spreadsheets">Elektronik tablolar</string>
     <string name="section_presentations">Sunular</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Ekle</string>
     <string name="text_apply">Uygula</string>
     <string name="text_save">Kaydet</string>
+    <string name="view_pages">Sayfalar</string>
+    <string name="view_continuous">Sürekli</string>
+    <string name="view_text">Metin</string>
+    <string name="save_as_dialog">Farklı Kaydet…</string>
+    <string name="save_format">Biçim</string>
+    <string name="save_format_text">Düz metin</string>
+    <string name="save_loss_markdown">Markdown başlıkları, vurguyu, listeleri, bağlantıları, görüntüleri ve tabloları korur; renk, hizalama, yazı tipleri ve sayfa yapısı kaydedilmez.</string>
+    <string name="save_loss_text">Düz metin yalnızca metni korur; tüm biçimlendirme kaldırılır.</string>
+    <string name="save_loss_html">HTML sayfa yapısını, üst bilgileri ve alt bilgileri korumaz.</string>
+    <string name="save_loss_pdf">PDF düzenlenemez. %1$s açık kalır; PDF yanına kaydedilir.</string>
+    <string name="sheet_pdf_all">PDF, tüm sayfalar</string>
+    <string name="picture_folder_notice">Bu dosyanın yanındaki resimler okunamıyor. Bunları göstermek ve PDF’ye eklemek için klasörüne erişim izni verin.</string>
+    <string name="picture_folder_allow">Klasör erişimine izin ver</string>
+    <string name="picture_folder_not_now">Şimdi değil</string>
+    <string name="picture_folder_none">Bu dosyanın resimlerinden hiçbiri seçilen klasörde değil.</string>
 </resources>

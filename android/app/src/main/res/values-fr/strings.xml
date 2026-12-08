@@ -72,6 +72,7 @@
     <string name="stamp_title">Tampon</string>
     <string name="stamp_template">Modèle</string>
     <string name="stamp_default_ink">Celle du modèle</string>
+    <string name="save_loss_word97">Les fichiers Word 97 sont enregistrés au format .docx.</string>
     <string name="section_documents">Documents</string>
     <string name="section_spreadsheets">Feuilles de calcul</string>
     <string name="section_presentations">Présentations</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Insertion</string>
     <string name="text_apply">Appliquer</string>
     <string name="text_save">Enregistrer</string>
+    <string name="view_pages">Pages</string>
+    <string name="view_continuous">Continu</string>
+    <string name="view_text">Texte</string>
+    <string name="save_as_dialog">Enregistrer sous…</string>
+    <string name="save_format">Format</string>
+    <string name="save_format_text">Texte brut</string>
+    <string name="save_loss_markdown">Markdown conserve les titres, l’emphase, les listes, les liens, les images et les tableaux ; la couleur, l’alignement, les polices et la mise en page ne sont pas enregistrés.</string>
+    <string name="save_loss_text">Le texte brut ne conserve que le texte ; toute la mise en forme est perdue.</string>
+    <string name="save_loss_html">HTML ne conserve pas la mise en page, les en-têtes ni les pieds de page.</string>
+    <string name="save_loss_pdf">Un PDF ne peut pas être modifié. %1$s reste ouvert ; le PDF est enregistré à côté.</string>
+    <string name="sheet_pdf_all">PDF, toutes les feuilles</string>
+    <string name="picture_folder_notice">Les images à côté de ce fichier sont illisibles. Autorisez l’accès à son dossier pour les afficher et les inclure dans le PDF.</string>
+    <string name="picture_folder_allow">Autoriser l’accès au dossier</string>
+    <string name="picture_folder_not_now">Pas maintenant</string>
+    <string name="picture_folder_none">Aucune image de ce fichier ne se trouve dans le dossier choisi.</string>
 </resources>

@@ -72,6 +72,7 @@
     <string name="stamp_title">ตราประทับ</string>
     <string name="stamp_template">เทมเพลต</string>
     <string name="stamp_default_ink">ค่าเริ่มต้นของเทมเพลต</string>
+    <string name="save_loss_word97">ไฟล์ Word 97 จะถูกบันทึกเป็น .docx</string>
     <string name="section_documents">เอกสาร</string>
     <string name="section_spreadsheets">สเปรดชีต</string>
     <string name="section_presentations">งานนำเสนอ</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">แทรก</string>
     <string name="text_apply">ใช้</string>
     <string name="text_save">บันทึก</string>
+    <string name="view_pages">หน้า</string>
+    <string name="view_continuous">ต่อเนื่อง</string>
+    <string name="view_text">ข้อความ</string>
+    <string name="save_as_dialog">บันทึกเป็น…</string>
+    <string name="save_format">รูปแบบ</string>
+    <string name="save_format_text">ข้อความธรรมดา</string>
+    <string name="save_loss_markdown">Markdown เก็บหัวเรื่อง การเน้น รายการ ลิงก์ รูปภาพ และตาราง แต่ไม่บันทึกสี การจัดแนว แบบอักษร และการตั้งค่าหน้า</string>
+    <string name="save_loss_text">ข้อความธรรมดาเก็บเฉพาะข้อความ การจัดรูปแบบทั้งหมดจะหายไป</string>
+    <string name="save_loss_html">HTML ไม่เก็บการตั้งค่าหน้า หัวกระดาษ หรือท้ายกระดาษ</string>
+    <string name="save_loss_pdf">แก้ไข PDF ไม่ได้ %1$s จะยังเปิดอยู่ และ PDF จะถูกบันทึกแยกไว้</string>
+    <string name="sheet_pdf_all">PDF ทุกชีต</string>
+    <string name="picture_folder_notice">อ่านรูปภาพที่อยู่ข้างไฟล์นี้ไม่ได้ อนุญาตให้เข้าถึงโฟลเดอร์ของไฟล์เพื่อแสดงรูปภาพและรวมไว้ใน PDF</string>
+    <string name="picture_folder_allow">อนุญาตให้เข้าถึงโฟลเดอร์</string>
+    <string name="picture_folder_not_now">ไม่ใช่ตอนนี้</string>
+    <string name="picture_folder_none">ไม่พบรูปภาพของไฟล์นี้ในโฟลเดอร์ที่เลือก</string>
 </resources>

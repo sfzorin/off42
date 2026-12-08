@@ -72,6 +72,7 @@
     <string name="stamp_title">الختم</string>
     <string name="stamp_template">القالب</string>
     <string name="stamp_default_ink">افتراضي القالب</string>
+    <string name="save_loss_word97">تُحفظ ملفات Word 97 بتنسيق ‎.docx.</string>
     <string name="section_documents">المستندات</string>
     <string name="section_spreadsheets">جداول البيانات</string>
     <string name="section_presentations">العروض التقديمية</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">إدراج</string>
     <string name="text_apply">تطبيق</string>
     <string name="text_save">حفظ</string>
+    <string name="view_pages">الصفحات</string>
+    <string name="view_continuous">متصل</string>
+    <string name="view_text">النص</string>
+    <string name="save_as_dialog">حفظ باسم…</string>
+    <string name="save_format">التنسيق</string>
+    <string name="save_format_text">نص عادي</string>
+    <string name="save_loss_markdown">يحتفظ Markdown بالعناوين والتأكيد والقوائم والروابط والصور والجداول؛ لا تُحفظ الألوان والمحاذاة والخطوط وإعداد الصفحة.</string>
+    <string name="save_loss_text">يحتفظ النص العادي بالنص فقط؛ ويُحذف كل التنسيق.</string>
+    <string name="save_loss_html">لا يحتفظ HTML بإعداد الصفحة أو الرؤوس أو التذييلات.</string>
+    <string name="save_loss_pdf">لا يمكن تحرير PDF. يبقى %1$s مفتوحًا، ويُحفظ ملف PDF بجانبه.</string>
+    <string name="sheet_pdf_all">PDF، كل الأوراق</string>
+    <string name="picture_folder_notice">لا يمكن قراءة الصور الموجودة بجانب هذا الملف. اسمح بالوصول إلى مجلده لعرضها وتضمينها في PDF.</string>
+    <string name="picture_folder_allow">السماح بالوصول إلى المجلد</string>
+    <string name="picture_folder_not_now">ليس الآن</string>
+    <string name="picture_folder_none">لا توجد أي من صور هذا الملف في المجلد المحدد.</string>
 </resources>

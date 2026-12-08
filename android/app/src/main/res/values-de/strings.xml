@@ -72,6 +72,7 @@
     <string name="stamp_title">Stempel</string>
     <string name="stamp_template">Vorlage</string>
     <string name="stamp_default_ink">Standard der Vorlage</string>
+    <string name="save_loss_word97">Word-97-Dateien werden als .docx gespeichert.</string>
     <string name="section_documents">Dokumente</string>
     <string name="section_spreadsheets">Tabellen</string>
     <string name="section_presentations">Präsentationen</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Einfügen</string>
     <string name="text_apply">Anwenden</string>
     <string name="text_save">Sichern</string>
+    <string name="view_pages">Seiten</string>
+    <string name="view_continuous">Fortlaufend</string>
+    <string name="view_text">Text</string>
+    <string name="save_as_dialog">Speichern unter…</string>
+    <string name="save_format">Format</string>
+    <string name="save_format_text">Reiner Text</string>
+    <string name="save_loss_markdown">Markdown behält Überschriften, Hervorhebungen, Listen, Links, Bilder und Tabellen; Farben, Ausrichtung, Schriften und Seiteneinrichtung werden nicht gespeichert.</string>
+    <string name="save_loss_text">Reiner Text behält nur den Text; alle Formatierungen gehen verloren.</string>
+    <string name="save_loss_html">HTML behält keine Seiteneinrichtung, Kopf- oder Fußzeilen.</string>
+    <string name="save_loss_pdf">PDF kann nicht bearbeitet werden. %1$s bleibt geöffnet; das PDF wird daneben gespeichert.</string>
+    <string name="sheet_pdf_all">PDF, alle Blätter</string>
+    <string name="picture_folder_notice">Bilder neben dieser Datei können nicht gelesen werden. Erlauben Sie den Zugriff auf ihren Ordner, um sie anzuzeigen und ins PDF aufzunehmen.</string>
+    <string name="picture_folder_allow">Ordnerzugriff erlauben</string>
+    <string name="picture_folder_not_now">Nicht jetzt</string>
+    <string name="picture_folder_none">Keines der Bilder dieser Datei befindet sich im gewählten Ordner.</string>
 </resources>

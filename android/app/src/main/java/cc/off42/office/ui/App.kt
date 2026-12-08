@@ -28,20 +28,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -158,7 +149,8 @@ val Section.shortTitle: Int
 fun pickerTypes(kind: FileKind): Array<String> = when (kind) {
     FileKind.DOCUMENT -> arrayOf(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.oasis.opendocument.text", "application/rtf", "text/rtf", "text/markdown", "text/x-markdown",
+        "application/vnd.oasis.opendocument.text", "application/rtf", "text/rtf", "application/msword", "application/epub+zip",
+        "text/markdown", "text/x-markdown",
         "text/html", "text/plain", "text/*", "application/json", "application/xml", "application/javascript",
         "application/x-yaml", "application/x-sh", "application/octet-stream",
     )
@@ -317,7 +309,7 @@ private fun PhoneNavigation(current: Section, show: (Section) -> Unit) {
             Row { NavigationBarItem(
                 selected = extra != null, onClick = { expanded = true },
                 icon = {
-                    if (extra == null) Icon(Icons.Outlined.MoreHoriz, contentDescription = null)
+                    if (extra == null) Icon(SuiteIcons.named("more"), contentDescription = null)
                     else ProductIcon(extra)
                 },
                 label = { Text(stringResource(extra?.shortTitle ?: R.string.nav_more), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -394,7 +386,7 @@ private fun FileList(
                     Button(onClick = create, modifier = Modifier.testTag("new-file")) { Text(stringResource(newLabel)) }
                 }
                 OutlinedButton(onClick = open, modifier = Modifier.testTag("open-file")) {
-                    Icon(Icons.Outlined.FileOpen, contentDescription = null)
+                    Icon(SuiteIcons.named("open"), contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.open_file))
                 }
@@ -417,7 +409,7 @@ private fun FileList(
                 supportingContent = { Text(sizeText(file.bytes.size)) },
                 trailingContent = {
                     IconButton(onClick = { onClose(file) }) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_file))
+                        Icon(SuiteIcons.named("close"), contentDescription = stringResource(R.string.close_file))
                     }
                 },
                 colors = if (file.id == selected?.id) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
@@ -473,7 +465,7 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                        Icon(SuiteIcons.named("back"), contentDescription = stringResource(R.string.back))
                     }
                 } else {
                     Spacer(Modifier.width(8.dp))
@@ -488,14 +480,15 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
                 val textual = file.content is FileContent.Markup || file.content is FileContent.Text
                 if (file.content != null && !textual && (file.content as? FileContent.Spreadsheet)?.workbook?.readOnly != true) {
                     if (file.id in editorState.previous) IconButton(onClick = { viewModel.history(file, true) }) {
-                        Icon(Icons.AutoMirrored.Outlined.Undo, stringResource(R.string.editor_undo))
+                        Icon(SuiteIcons.named("undo"), stringResource(R.string.editor_undo))
                     }
                     if (file.id in editorState.following) IconButton(onClick = { viewModel.history(file, false) }) {
-                        Icon(Icons.AutoMirrored.Outlined.Redo, stringResource(R.string.editor_redo))
+                        Icon(SuiteIcons.named("redo"), stringResource(R.string.editor_redo))
                     }
-                    if (file.kind != FileKind.IMAGE && file.kind != FileKind.PDF) IconButton(onClick = { viewModel.edit(file.id, current) },
+                    // Word 97 files are read only: they are edited after Save As .docx.
+                    if (file.kind != FileKind.IMAGE && file.kind != FileKind.PDF && cc.off42.office.savesInOwnFormat(file.extension)) IconButton(onClick = { viewModel.edit(file.id, current) },
                         modifier = Modifier.testTag("edit-file")) {
-                        Icon(Icons.Outlined.Edit, stringResource(R.string.edit_office))
+                        Icon(SuiteIcons.named("rename"), stringResource(R.string.edit_office))
                     }
                 }
             }
@@ -541,7 +534,7 @@ fun SaveAsRow(formats: List<String>, extra: @Composable () -> Unit = {}, onSave:
                 Box {
                     FilledTonalButton(onClick = { expanded = true }, modifier = Modifier.testTag("save-formats")) {
                         Text(stringResource(R.string.save_as))
-                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
+                        Icon(SuiteIcons.named("down"), contentDescription = null)
                     }
                     DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                         formats.forEach { format ->

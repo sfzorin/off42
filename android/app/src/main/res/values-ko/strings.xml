@@ -72,6 +72,7 @@
     <string name="stamp_title">도장</string>
     <string name="stamp_template">템플릿</string>
     <string name="stamp_default_ink">템플릿 기본값</string>
+    <string name="save_loss_word97">Word 97 파일은 .docx로 저장됩니다.</string>
     <string name="section_documents">문서</string>
     <string name="section_spreadsheets">스프레드시트</string>
     <string name="section_presentations">프레젠테이션</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">삽입</string>
     <string name="text_apply">적용</string>
     <string name="text_save">저장</string>
+    <string name="view_pages">페이지</string>
+    <string name="view_continuous">연속</string>
+    <string name="view_text">텍스트</string>
+    <string name="save_as_dialog">다른 이름으로 저장…</string>
+    <string name="save_format">형식</string>
+    <string name="save_format_text">일반 텍스트</string>
+    <string name="save_loss_markdown">Markdown은 제목, 강조, 목록, 링크, 이미지, 표를 유지합니다. 색상, 정렬, 글꼴, 페이지 설정은 저장되지 않습니다.</string>
+    <string name="save_loss_text">일반 텍스트는 텍스트만 유지하며 모든 서식이 제거됩니다.</string>
+    <string name="save_loss_html">HTML은 페이지 설정, 머리글, 바닥글을 유지하지 않습니다.</string>
+    <string name="save_loss_pdf">PDF는 편집할 수 없습니다. %1$s은(는) 열린 상태로 유지되고 PDF는 따로 저장됩니다.</string>
+    <string name="sheet_pdf_all">PDF(모든 시트)</string>
+    <string name="picture_folder_notice">이 파일 옆에 있는 그림을 읽을 수 없습니다. 폴더 접근을 허용하면 그림이 표시되고 PDF에도 포함됩니다.</string>
+    <string name="picture_folder_allow">폴더 접근 허용</string>
+    <string name="picture_folder_not_now">나중에</string>
+    <string name="picture_folder_none">선택한 폴더에 이 파일의 그림이 없습니다.</string>
 </resources>

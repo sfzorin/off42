@@ -34,6 +34,7 @@ import cc.off42.mobile.slideTitleObject
 import cc.off42.office.Off42ViewModel
 import cc.off42.office.OpenedFile
 import cc.off42.office.R
+import cc.off42.office.officeSaveFormats
 
 @Composable
 fun PresentationViewer(viewModel: Off42ViewModel, file: OpenedFile, slides: List<Slide>, current: Int, selectSlide: (Int) -> Unit) {
@@ -46,7 +47,7 @@ fun PresentationViewer(viewModel: Off42ViewModel, file: OpenedFile, slides: List
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
-                SaveAsRow(saveFormats(file.kind)) { viewModel.saveAs(file, it) }
+                SaveAsRow(officeSaveFormats(saveFormats(file.kind))) { viewModel.saveAs(file, it) }
                 Text(stringResource(R.string.slides_outline_note), Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

@@ -72,6 +72,7 @@
     <string name="stamp_title">Stamp</string>
     <string name="stamp_template">Template</string>
     <string name="stamp_default_ink">Default ng template</string>
+    <string name="save_loss_word97">Sine-save bilang .docx ang mga Word 97 file.</string>
     <string name="section_documents">Mga dokumento</string>
     <string name="section_spreadsheets">Mga spreadsheet</string>
     <string name="section_presentations">Mga presentasyon</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Ipasok</string>
     <string name="text_apply">Ilapat</string>
     <string name="text_save">I-save</string>
+    <string name="view_pages">Mga Pahina</string>
+    <string name="view_continuous">Tuloy-tuloy</string>
+    <string name="view_text">Teksto</string>
+    <string name="save_as_dialog">I-save Bilang…</string>
+    <string name="save_format">Format</string>
+    <string name="save_format_text">Plain text</string>
+    <string name="save_loss_markdown">Pinapanatili ng Markdown ang mga heading, diin, listahan, link, larawan at talahanayan; hindi nase-save ang kulay, alignment, font at page setup.</string>
+    <string name="save_loss_text">Teksto lang ang pinapanatili ng plain text; inaalis ang lahat ng format.</string>
+    <string name="save_loss_html">Hindi pinapanatili ng HTML ang page setup, header o footer.</string>
+    <string name="save_loss_pdf">Hindi mae-edit ang PDF. Mananatiling bukas ang %1$s; ise-save ang PDF sa tabi nito.</string>
+    <string name="sheet_pdf_all">PDF, lahat ng sheet</string>
+    <string name="picture_folder_notice">Hindi mabasa ang mga larawang katabi ng file na ito. Payagan ang access sa folder nito para maipakita at maisama ang mga ito sa PDF.</string>
+    <string name="picture_folder_allow">Payagan ang access sa folder</string>
+    <string name="picture_folder_not_now">Hindi muna</string>
+    <string name="picture_folder_none">Wala sa napiling folder ang alinman sa mga larawan ng file na ito.</string>
 </resources>

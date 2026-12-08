@@ -72,6 +72,7 @@
     <string name="stamp_title">Печать</string>
     <string name="stamp_template">Шаблон</string>
     <string name="stamp_default_ink">Как в шаблоне</string>
+    <string name="save_loss_word97">Файлы Word 97 сохраняются в формате .docx.</string>
     <string name="section_documents">Документы</string>
     <string name="section_spreadsheets">Таблицы</string>
     <string name="section_presentations">Презентации</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Вставить</string>
     <string name="text_apply">Применить</string>
     <string name="text_save">Сохранить</string>
+    <string name="view_pages">Страницы</string>
+    <string name="view_continuous">Сплошной</string>
+    <string name="view_text">Текст</string>
+    <string name="save_as_dialog">Сохранить как…</string>
+    <string name="save_format">Формат</string>
+    <string name="save_format_text">Обычный текст</string>
+    <string name="save_loss_markdown">Markdown сохраняет заголовки, выделение, списки, ссылки, изображения и таблицы; цвет, выравнивание, шрифты и параметры страницы не сохраняются.</string>
+    <string name="save_loss_text">Обычный текст сохраняет только текст; всё форматирование теряется.</string>
+    <string name="save_loss_html">HTML не сохраняет параметры страницы, колонтитулы.</string>
+    <string name="save_loss_pdf">PDF нельзя редактировать. %1$s остаётся открытым; PDF сохраняется рядом.</string>
+    <string name="sheet_pdf_all">PDF, все листы</string>
+    <string name="picture_folder_notice">Не удаётся прочитать рисунки рядом с этим файлом. Разрешите доступ к его папке, чтобы показать их и включить в PDF.</string>
+    <string name="picture_folder_allow">Разрешить доступ к папке</string>
+    <string name="picture_folder_not_now">Не сейчас</string>
+    <string name="picture_folder_none">В выбранной папке нет ни одного рисунка этого файла.</string>
 </resources>

@@ -72,6 +72,7 @@
     <string name="stamp_title">印鑑</string>
     <string name="stamp_template">テンプレート</string>
     <string name="stamp_default_ink">テンプレートの既定</string>
+    <string name="save_loss_word97">Word 97 ファイルは .docx として保存されます。</string>
     <string name="section_documents">文書</string>
     <string name="section_spreadsheets">スプレッドシート</string>
     <string name="section_presentations">プレゼンテーション</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">挿入</string>
     <string name="text_apply">適用</string>
     <string name="text_save">保存</string>
+    <string name="view_pages">ページ</string>
+    <string name="view_continuous">連続</string>
+    <string name="view_text">テキスト</string>
+    <string name="save_as_dialog">別名で保存…</string>
+    <string name="save_format">フォーマット</string>
+    <string name="save_format_text">プレーンテキスト</string>
+    <string name="save_loss_markdown">Markdown では見出し、強調、リスト、リンク、画像、表が保持されます。色、配置、フォント、ページ設定は保存されません。</string>
+    <string name="save_loss_text">プレーンテキストではテキストのみが保持され、書式はすべて失われます。</string>
+    <string name="save_loss_html">HTML ではページ設定、ヘッダー、フッターは保持されません。</string>
+    <string name="save_loss_pdf">PDF は編集できません。%1$s は開いたままで、PDF は別に保存されます。</string>
+    <string name="sheet_pdf_all">PDF（すべてのシート）</string>
+    <string name="picture_folder_notice">このファイルと同じ場所にある画像を読み込めません。フォルダーへのアクセスを許可すると、画像が表示され PDF にも含まれます。</string>
+    <string name="picture_folder_allow">フォルダーへのアクセスを許可</string>
+    <string name="picture_folder_not_now">今はしない</string>
+    <string name="picture_folder_none">選択したフォルダーには、このファイルの画像がありません。</string>
 </resources>

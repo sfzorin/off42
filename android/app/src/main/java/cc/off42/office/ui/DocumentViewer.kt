@@ -8,9 +8,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -18,9 +15,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import cc.off42.mobile.saveFormats
+import cc.off42.office.DocumentView
+import cc.off42.office.documentViewHtml
+import cc.off42.office.documentViews
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import cc.off42.office.FileContent
 import cc.off42.office.Off42ViewModel
 import cc.off42.office.OpenedFile
@@ -29,18 +29,17 @@ import java.io.ByteArrayInputStream
 
 @Composable
 fun DocumentViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileContent.Document) {
-    Column(Modifier.fillMaxSize()) {
-        SaveAsRow(saveFormats(file.kind)) { viewModel.saveAs(file, it) }
+    var view by rememberDocumentView(file)
+    val views = documentViews(file.extension)
+    Column(Modifier.fillMaxSize().viewShortcuts(views) { view = it }) {
+        DocumentSaveBar(file, {}, viewModel)
         val info = content.info
-        Text(
-            stringResource(R.string.doc_stats, info.words.toString(), info.characters.toString(), info.paragraphs.toString()),
-            Modifier.padding(horizontal = 16.dp).testTag("doc-stats"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         val description = stringResource(R.string.doc_preview)
-        DocumentPreview(content.html, Modifier.weight(1f).padding(top = 8.dp).semantics { contentDescription = description }
-            .testTag("doc-preview"))
+        val preview = Modifier.weight(1f).semantics { contentDescription = description }.testTag("doc-preview")
+        if (view == DocumentView.PAGES) DocumentPages(file, content.html, preview)
+        else DocumentPreview(documentViewHtml(content.html, view), preview)
+        val stats = stringResource(R.string.doc_stats, info.words.toString(), info.characters.toString(), info.paragraphs.toString())
+        DocumentStatusBar(formatName(file.extension) + " · " + stats, views, view, labelTag = "doc-stats") { view = it }
     }
 }
 
@@ -50,7 +49,7 @@ fun DocumentViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileCon
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun DocumentPreview(html: String, modifier: Modifier) {
+internal fun DocumentPreview(html: String, modifier: Modifier) {
     AndroidView(
         modifier = modifier.clipToBounds(),
         factory = { context ->

@@ -72,6 +72,7 @@
     <string name="stamp_title">Stempel</string>
     <string name="stamp_template">Templat</string>
     <string name="stamp_default_ink">Bawaan templat</string>
+    <string name="save_loss_word97">File Word 97 disimpan sebagai .docx.</string>
     <string name="section_documents">Dokumen</string>
     <string name="section_spreadsheets">Spreadsheet</string>
     <string name="section_presentations">Presentasi</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Sisipkan</string>
     <string name="text_apply">Terapkan</string>
     <string name="text_save">Simpan</string>
+    <string name="view_pages">Halaman</string>
+    <string name="view_continuous">Berkelanjutan</string>
+    <string name="view_text">Teks</string>
+    <string name="save_as_dialog">Simpan Sebagai…</string>
+    <string name="save_format">Format</string>
+    <string name="save_format_text">Teks biasa</string>
+    <string name="save_loss_markdown">Markdown menyimpan judul, penekanan, daftar, tautan, gambar, dan tabel; warna, perataan, font, dan pengaturan halaman tidak disimpan.</string>
+    <string name="save_loss_text">Teks biasa hanya menyimpan teks; semua format dihapus.</string>
+    <string name="save_loss_html">HTML tidak menyimpan pengaturan halaman, header, atau footer.</string>
+    <string name="save_loss_pdf">PDF tidak dapat diedit. %1$s tetap terbuka; PDF disimpan di sampingnya.</string>
+    <string name="sheet_pdf_all">PDF, semua lembar</string>
+    <string name="picture_folder_notice">Gambar di samping file ini tidak dapat dibaca. Izinkan akses ke foldernya untuk menampilkan dan menyertakannya dalam PDF.</string>
+    <string name="picture_folder_allow">Izinkan akses folder</string>
+    <string name="picture_folder_not_now">Lain kali</string>
+    <string name="picture_folder_none">Tidak ada gambar file ini di folder yang dipilih.</string>
 </resources>

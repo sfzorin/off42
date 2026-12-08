@@ -72,6 +72,7 @@
     <string name="stamp_title">Con dấu</string>
     <string name="stamp_template">Mẫu</string>
     <string name="stamp_default_ink">Mặc định của mẫu</string>
+    <string name="save_loss_word97">Tệp Word 97 được lưu dưới dạng .docx.</string>
     <string name="section_documents">Tài liệu</string>
     <string name="section_spreadsheets">Bảng tính</string>
     <string name="section_presentations">Bản trình bày</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Chèn</string>
     <string name="text_apply">Áp dụng</string>
     <string name="text_save">Lưu</string>
+    <string name="view_pages">Trang</string>
+    <string name="view_continuous">Liên tục</string>
+    <string name="view_text">Văn bản</string>
+    <string name="save_as_dialog">Lưu thành…</string>
+    <string name="save_format">Định dạng</string>
+    <string name="save_format_text">Văn bản thuần</string>
+    <string name="save_loss_markdown">Markdown giữ tiêu đề, nhấn mạnh, danh sách, liên kết, hình ảnh và bảng; màu, căn lề, phông chữ và thiết lập trang không được lưu.</string>
+    <string name="save_loss_text">Văn bản thuần chỉ giữ văn bản; mọi định dạng đều bị bỏ.</string>
+    <string name="save_loss_html">HTML không giữ thiết lập trang, đầu trang hoặc chân trang.</string>
+    <string name="save_loss_pdf">Không thể sửa PDF. %1$s vẫn mở; PDF được lưu riêng.</string>
+    <string name="sheet_pdf_all">PDF, tất cả trang tính</string>
+    <string name="picture_folder_notice">Không đọc được hình ảnh bên cạnh tệp này. Cho phép truy cập thư mục của tệp để hiển thị và đưa chúng vào PDF.</string>
+    <string name="picture_folder_allow">Cho phép truy cập thư mục</string>
+    <string name="picture_folder_not_now">Để sau</string>
+    <string name="picture_folder_none">Không có hình ảnh nào của tệp này trong thư mục đã chọn.</string>
 </resources>

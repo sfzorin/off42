@@ -297,4 +297,26 @@ class TextFilesTest {
         val docx = cc.off42.mobile.documentConvert("{\"a\": 1}".toByteArray(), "txt", "docx", false)
         assertTrue(documentHtml(docx, "docx").contains("&quot;a&quot;") || documentHtml(docx, "docx").contains("\"a\""))
     }
+
+    /** Redo back to the text the editor last committed left the editor showing the undone text (2026-12-08 review). */
+    @Test
+    fun redoOfTheLastCommitUpdatesTheEditor() {
+        val state = cc.off42.office.ui.CodeEditorState(androidx.compose.ui.text.input.TextFieldValue(""), "")
+        state.value = androidx.compose.ui.text.input.TextFieldValue("a")
+        kotlinx.coroutines.runBlocking { state.commit { } }
+        state.fileChanged("a")
+        assertEquals("a", state.value.text)
+        state.fileChanged("")
+        assertEquals("", state.value.text)
+        state.fileChanged("a")
+        assertEquals("a", state.value.text)
+        assertFalse(state.dirty)
+    }
+
+    /** DOC42 receives text/csv from other apps: it opens as plain text there. */
+    @Test
+    fun csvIsPlainTextForTheDocumentEditor() {
+        assertTrue(isTextFile("table.csv", "csv"))
+        assertEquals(FileKind.SPREADSHEET, kindOf("csv"))
+    }
 }

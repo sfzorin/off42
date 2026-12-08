@@ -90,6 +90,8 @@ fun extensionFor(name: String, mimeType: String?): String {
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
         "application/vnd.oasis.opendocument.text" -> "odt"
         "application/rtf", "text/rtf" -> "rtf"
+        "application/msword" -> "doc"
+        "application/epub+zip" -> "epub"
         "text/markdown", "text/x-markdown" -> "md"
         "text/html" -> "html"
         "text/plain" -> "txt"

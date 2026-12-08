@@ -72,6 +72,7 @@
     <string name="stamp_title">Bélyegző</string>
     <string name="stamp_template">Sablon</string>
     <string name="stamp_default_ink">A sablon alapértéke</string>
+    <string name="save_loss_word97">A Word 97-fájlok .docx formátumban lesznek mentve.</string>
     <string name="section_documents">Dokumentumok</string>
     <string name="section_spreadsheets">Táblázatok</string>
     <string name="section_presentations">Bemutatók</string>
@@ -181,4 +182,19 @@
     <string name="text_insert">Beszúrás</string>
     <string name="text_apply">Alkalmazás</string>
     <string name="text_save">Mentés</string>
+    <string name="view_pages">Oldalak</string>
+    <string name="view_continuous">Folyamatos</string>
+    <string name="view_text">Szöveg</string>
+    <string name="save_as_dialog">Mentés másként…</string>
+    <string name="save_format">Formátum</string>
+    <string name="save_format_text">Egyszerű szöveg</string>
+    <string name="save_loss_markdown">A Markdown megőrzi a címsorokat, a kiemelést, a listákat, a hivatkozásokat, a képeket és a táblázatokat; a szín, az igazítás, a betűtípusok és az oldalbeállítás nem kerül mentésre.</string>
+    <string name="save_loss_text">Az egyszerű szöveg csak a szöveget őrzi meg; minden formázás elvész.</string>
+    <string name="save_loss_html">A HTML nem őrzi meg az oldalbeállítást, az élőfejeket és az élőlábakat.</string>
+    <string name="save_loss_pdf">A PDF nem szerkeszthető. A(z) %1$s nyitva marad; a PDF mellé kerül mentésre.</string>
+    <string name="sheet_pdf_all">PDF, minden munkalap</string>
+    <string name="picture_folder_notice">A fájl melletti képek nem olvashatók. Engedélyezze a hozzáférést a mappájához, hogy megjelenjenek, és a PDF-be is bekerüljenek.</string>
+    <string name="picture_folder_allow">Mappahozzáférés engedélyezése</string>
+    <string name="picture_folder_not_now">Most nem</string>
+    <string name="picture_folder_none">A fájl egyik képe sincs a kiválasztott mappában.</string>
 </resources>

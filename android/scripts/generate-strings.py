@@ -87,9 +87,11 @@ WEB_STRINGS = {
     "stamp_title": ("stamp.title", []),
     "stamp_template": ("stamp.template", []),
     "stamp_default_ink": ("stamp.defaultInk", []),
+    "save_loss_word97": ("doc.word97SavedAsDocx", []),
 }
 
 EXTRA_ARGS = {
+    "save_loss_pdf": [("name", "s")],
     "doc_stats": [("words", "s"), ("characters", "s"), ("paragraphs", "s")],
     "formats_hint": [("formats", "s")],
     "convert_title": [("format", "s")],
