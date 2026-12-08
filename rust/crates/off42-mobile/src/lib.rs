@@ -117,7 +117,7 @@ pub fn normalized_extension(name: String) -> String {
 #[uniffi::export]
 pub fn file_kind(name: String) -> Option<FileKind> {
     Some(match extension_of(&name).as_str() {
-        "docx" | "odt" | "rtf" | "md" | "html" | "txt" | "log" => FileKind::Document,
+        "docx" | "doc" | "odt" | "rtf" | "epub" | "md" | "html" | "txt" | "log" => FileKind::Document,
         _ if is_source_file(name.clone()) => FileKind::Document,
         "xlsx" | "ods" | "xls" | "csv" => FileKind::Spreadsheet,
         "pptx" | "odp" => FileKind::Presentation,
@@ -131,7 +131,7 @@ pub fn file_kind(name: String) -> Option<FileKind> {
 #[uniffi::export]
 pub fn save_formats(kind: FileKind) -> Vec<String> {
     let list: &[&str] = match kind {
-        FileKind::Document => &["docx", "odt", "rtf", "md", "html", "txt"],
+        FileKind::Document => &["docx", "odt", "rtf", "md", "html", "txt", "epub"],
         FileKind::Spreadsheet => &["xlsx", "ods", "csv"],
         FileKind::Presentation => &["pptx", "odp"],
         FileKind::Pdf => &[],
@@ -147,6 +147,8 @@ pub fn mime_type(extension: String) -> String {
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "odt" => "application/vnd.oasis.opendocument.text",
         "rtf" => "application/rtf",
+        "doc" => "application/msword",
+        "epub" => "application/epub+zip",
         "md" => "text/markdown",
         "html" => "text/html",
         "txt" => "text/plain",
@@ -195,6 +197,96 @@ pub struct DocumentInfo {
 #[uniffi::export]
 pub fn document_convert(bytes: Vec<u8>, from: String, to: String, drop_package_parts: bool) -> Result<Vec<u8>> {
     core(api::document_convert(&bytes, &from, &to, drop_package_parts))
+}
+
+/// A document (docx, odt, rtf, doc42, md, html, txt) as a paginated PDF laid out as DOC42 prints it: page setup,
+/// headers and footers, styled text with the font embedded, lists, tables and pictures. Pass the current (edited)
+/// bytes; `title` goes into the PDF's metadata (empty for none).
+#[uniffi::export]
+pub fn document_pdf(bytes: Vec<u8>, from: String, title: String) -> Result<Vec<u8>> {
+    core(api::document_pdf(&bytes, &crate::extension_of(&from), &title))
+}
+
+/// A document as a paginated PDF with options JSON (`title`, `author`, `fileName`, `date` "YYYY-MM-DD", `time`
+/// "HH:MM", `utcOffset` minutes east of UTC; DATE/TIME fields print the device's local date and time when none is
+/// given) and, for Markdown and HTML, the pictures it uses by relative path (path → bytes). Remote pictures print as links; nothing is fetched.
+#[uniffi::export]
+pub fn document_pdf_with_resources(bytes: Vec<u8>, from: String, options: String, resources: HashMap<String, Vec<u8>>) -> Result<Vec<u8>> {
+    core(api::document_pdf_with(&bytes, &crate::extension_of(&from), &options, &resources))
+}
+
+/// The fonts a document needs to print as written, as JSON: `{"families": [{"name", "substitute",
+/// "substituteName", "bold", "italic", "available"}], "scripts": [{"id", "name", "web", "available"}]}`.
+#[uniffi::export]
+pub fn document_font_needs(bytes: Vec<u8>, from: String) -> Result<String> {
+    core(api::document_font_needs(&bytes, &crate::extension_of(&from)))
+}
+
+/// Adds a TrueType/OpenType font (or collection) for PDF export, for example from the app's bundled fonts; returns
+/// its family names. System fonts are found without this.
+#[uniffi::export]
+pub fn register_font(bytes: Vec<u8>) -> Result<Vec<String>> {
+    core(api::register_font(bytes))
+}
+
+/// Adds every font file in a folder (such as an installed font pack) for PDF export; returns how many faces were
+/// added.
+#[uniffi::export]
+pub fn register_font_folder(path: String) -> u32 {
+    doc42_core::rich::pdf::fonts::register_font_dir(std::path::Path::new(&path)) as u32
+}
+
+/// Adds a font file (or collection) by path for PDF export and printing; returns its family names. The file is
+/// memory-mapped and read only where a document needs it, so large files such as Apple Color Emoji (about 190 MB of
+/// bitmaps) cost what is printed. On iOS, pass the URLs CoreText gives for system fonts
+/// (`CTFontCopyAttribute(font, kCTFontURLAttribute)`), for example Apple Color Emoji for emoji. A path registered
+/// again returns its families without reading it again.
+#[uniffi::export]
+pub fn register_font_file(path: String) -> Result<Vec<String>> {
+    doc42_core::rich::pdf::fonts::register_font_file(std::path::Path::new(&path)).map_err(|message| Off42Error::Failed { message })
+}
+
+/// A font the app supplies table by table, for fonts whose files cannot be read: on iOS, `CTFontCopyTable` of a
+/// system font. Tags are the four-letter OpenType table tags ("head", "cmap", "sbix", "CFF ").
+#[uniffi::export(with_foreign)]
+pub trait FontTableSource: Send + Sync {
+    /// The whole table, or None if the font has no such table.
+    fn table(&self, tag: String) -> Option<Vec<u8>>;
+    /// `length` bytes of the table from `offset` (None past its end). Only `sbix` bitmaps are read this way, a glyph
+    /// at a time, so keep the table's data (for example the CFData) rather than copying it per call.
+    fn table_range(&self, tag: String, offset: u64, length: u64) -> Option<Vec<u8>>;
+}
+
+struct ForeignTables(std::sync::Arc<dyn FontTableSource>);
+
+impl doc42_core::rich::pdf::fonts::FontTables for ForeignTables {
+    fn table(&self, tag: [u8; 4]) -> Option<Vec<u8>> {
+        self.0.table(String::from_utf8_lossy(&tag).into_owned())
+    }
+    fn table_range(&self, tag: [u8; 4], offset: u64, length: u64) -> Option<Vec<u8>> {
+        self.0.table_range(String::from_utf8_lossy(&tag).into_owned(), offset, length)
+    }
+}
+
+/// Adds a font the app supplies table by table (see [`FontTableSource`]) for PDF export and printing; returns its
+/// family names. Every table but `sbix` is read now; `sbix` bitmaps (Apple Color Emoji) are read one glyph at a time
+/// when printed. Prefer [`register_font_file`] when the font's file can be read.
+#[uniffi::export]
+pub fn register_font_tables(source: std::sync::Arc<dyn FontTableSource>) -> Result<Vec<String>> {
+    doc42_core::rich::pdf::fonts::register_font_tables(std::sync::Arc::new(ForeignTables(source)))
+        .map_err(|message| Off42Error::Failed { message })
+}
+
+/// Document formats the engine opens: docx, doc (Word 97–2003, read only), odt, rtf, epub, md, html, txt, doc42.
+#[uniffi::export]
+pub fn document_open_formats() -> Vec<String> {
+    api::DOCUMENT_OPEN_FORMATS.iter().map(|f| f.to_string()).collect()
+}
+
+/// Whether a document can be saved in this format or file name's format ("doc" cannot: save it as "docx").
+#[uniffi::export]
+pub fn document_writable(format: String) -> bool {
+    api::document_writable(&crate::extension_of(&format))
 }
 
 #[derive(uniffi::Record)]
@@ -296,6 +388,16 @@ pub fn spreadsheet_values_csv(bytes: Vec<u8>, from: String, sheet: u32) -> Resul
     core(api::spreadsheet_values_csv(&bytes, &from, sheet as usize))
 }
 
+/// A workbook (xlsx, ods, xls, csv) as the PDF XLS42 prints: the sheet's page setup (paper, orientation, margins),
+/// print area, repeated title rows/columns, fit-to-page scaling and headers/footers, then one page per chart.
+/// `options` is JSON, empty for the defaults: `{"allSheets": false, "sheet": 0 | "Name", "charts": true}`
+/// (`allSheets` prints every sheet instead of the active one; `sheet` prints one sheet, by 0-based position or name,
+/// with its charts).
+#[uniffi::export]
+pub fn spreadsheet_pdf(bytes: Vec<u8>, from: String, options: String) -> Result<Vec<u8>> {
+    core(suite42_app::print_pdf::spreadsheet_pdf(&bytes, &crate::extension_of(&from), &options))
+}
+
 // MARK: - Presentations
 
 #[derive(Debug, Clone, PartialEq, Deserialize, uniffi::Record)]
@@ -327,6 +429,15 @@ struct OutlineJson {
 #[uniffi::export]
 pub fn presentation_outline(bytes: Vec<u8>, from: String) -> Result<Vec<Slide>> {
     Ok(parse::<OutlineJson>(&core(api::presentation_outline(&bytes, &from))?)?.slides)
+}
+
+/// A presentation (pptx, odp) as a PDF drawn as PPT42 draws its slides. `options` is JSON, empty for one page per
+/// visible slide: `{"layout": "slides" | "notes" | "handouts", "handouts": 1 | 2 | 3 | 4 | 6 | 9, "hidden": false}`
+/// (notes pages are A4 with the slide above its speaker notes; handouts put that many framed slides on each A4
+/// page; `hidden` includes hidden slides).
+#[uniffi::export]
+pub fn presentation_pdf(bytes: Vec<u8>, from: String, options: String) -> Result<Vec<u8>> {
+    core(suite42_app::print_pdf::presentation_pdf(&bytes, &crate::extension_of(&from), &options))
 }
 
 /// The title a slide shows: its own title, else its title placeholder, else (for slides without placeholders) its

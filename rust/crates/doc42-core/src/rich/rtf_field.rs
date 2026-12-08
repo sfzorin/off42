@@ -4,6 +4,8 @@ pub(super) enum Parsed {
     Hyperlink(String),
     PageNumber,
     PageCount,
+    /// DATE, TIME, TITLE, SUBJECT, AUTHOR and FILENAME, shown with their current value.
+    Other(FieldKind),
 }
 pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, Error> {
     let text = std::str::from_utf8(bytes).map_err(|e| Error::Invalid(e.to_string()))?;
@@ -14,16 +16,68 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, Error> {
     let inst = upper
         .find("\\FLDINST")
         .ok_or_else(|| Error::Unsupported("RTF field instruction".into()))?;
-    let tail = upper[inst + 8..].trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '{');
-    let word = tail
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .next()
-        .unwrap_or("");
-    match word {
-        "PAGE" => Ok(Parsed::PageNumber),
-        "NUMPAGES" => Ok(Parsed::PageCount),
+    let instruction = instruction_text(&text[inst + 8..]);
+    let word = instruction.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+    match word.as_str() {
+        // A number format switch (`PAGE \\* roman`) stays with the field (`extras::settle_page_fields`).
+        "PAGE" | "NUMPAGES" => match super::extras::page_field_instruction(&instruction) {
+            Some((count, Some(format))) => Ok(Parsed::Other(FieldKind::Custom(super::extras::page_instruction(count, Some(format))))),
+            _ if word == "PAGE" => Ok(Parsed::PageNumber),
+            _ => Ok(Parsed::PageCount),
+        },
+        "DATE" => Ok(Parsed::Other(FieldKind::Date)),
+        "TIME" | "TITLE" | "SUBJECT" | "AUTHOR" | "FILENAME" => Ok(Parsed::Other(FieldKind::Custom(word))),
         _ => Err(Error::Unsupported("RTF non-page field".into())),
     }
+}
+/// The text of a field instruction group that starts after `\\fldinst`: control words and groups' braces are
+/// left out, `\\\\`, `\\{` and `\\}` are the characters they escape. It ends where the instruction group ends.
+fn instruction_text(rest: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0i32;
+    let mut chars = rest.chars().peekable();
+    // The control word `\fldinst` may be followed by its delimiting space.
+    if chars.peek() == Some(&' ') {
+        chars.next();
+    }
+    while let Some(c) = chars.next() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            '\\' => match chars.peek().copied() {
+                Some(e @ ('\\' | '{' | '}')) => {
+                    out.push(e);
+                    chars.next();
+                }
+                Some(a) if a.is_ascii_alphabetic() => {
+                    while chars.peek().is_some_and(char::is_ascii_alphabetic) {
+                        chars.next();
+                    }
+                    if chars.peek() == Some(&'-') {
+                        chars.next();
+                    }
+                    while chars.peek().is_some_and(char::is_ascii_digit) {
+                        chars.next();
+                    }
+                    if chars.peek() == Some(&' ') {
+                        chars.next();
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            },
+            '\r' | '\n' => {}
+            c => out.push(c),
+        }
+    }
+    out.trim().to_owned()
 }
 pub(super) fn target(bytes: &[u8]) -> Result<String, Error> {
     let input = std::str::from_utf8(bytes).map_err(|e| Error::Invalid(e.to_string()))?;

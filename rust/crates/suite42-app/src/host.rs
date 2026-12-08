@@ -184,6 +184,23 @@ pub trait App {
     fn save_formats(&self) -> Vec<FileFormat> {
         vec![]
     }
+    /// A Save As format that writes a copy and leaves the window on its file, unsaved changes included (DOC42's
+    /// PDF): the host publishes the bytes but neither marks the revision saved nor moves to the new path.
+    fn save_writes_copy(&self, _format: &str) -> bool {
+        false
+    }
+    /// One line for the save UI, shown before saving in `format` (a `save_formats` id): what that format will not
+    /// keep of this document. `current` is the window's file, if any.
+    fn save_format_note(&self, _format: &str, _current: Option<&Path>) -> Option<String> {
+        None
+    }
+    /// DOC42's paginated documents: `Some(true)` while the Continuous view (no page breaks, text at the window's
+    /// width) is chosen, `Some(false)` for the Pages view, `None` when the app leaves the layout to the host.
+    fn continuous_layout(&self) -> Option<bool> {
+        None
+    }
+    /// The host's own layout control (Windows View > Print Layout) chose Pages (`false`) or Continuous (`true`).
+    fn set_continuous_layout(&mut self, _continuous: bool) {}
     fn command_specs(&self) -> Vec<CommandSpec> {
         vec![]
     }
@@ -421,6 +438,11 @@ pub trait App {
     }
     /// Ordinary document printing, shared by File > Print and Ctrl+P.
     fn default_print_command(&self)->Option<u16>{None}
+    /// `print_job(id)` is a PDF (`ActualSizePdf`/`FitPdf`), so hosts that print only PDF (Linux, through CUPS) can
+    /// offer the command. Answered without building the job.
+    fn prints_pdf(&self, _id: u16) -> bool {
+        false
+    }
     /// Use the native selection and insertion-point formatting rules for this command.
     fn rich_format_command(&self, _id: u16) -> Option<RichFormatCommand> { None }
     fn print_job(&self, _id: u16) -> Option<PrintJob> {
@@ -712,10 +734,16 @@ pub trait App {
     fn edit_native_text(&mut self, _native: &[u16], _selection: (usize, usize)) -> Result<(), String> {
         Err("Native text editing unavailable".into())
     }
-    /// A segmented view switch for the status area (Formatted | Markup): command ids with titles, and the selected
-    /// segment. Choosing a segment runs its command.
+    /// The view buttons at the right end of the status bar (DOC42: Pages | Continuous | Text, only the views the
+    /// file has): command ids with titles, and the selected view (`len()` for none). Choosing one runs its command;
+    /// hosts label each with its command's accelerator.
     fn view_switch(&self) -> Option<(Vec<(u16, &'static str)>, usize)> {
         None
+    }
+    /// The zoom control sits at the right end of the status bar, after the view buttons, instead of on the toolbar
+    /// (DOC42, like Word).
+    fn status_bar_zoom(&self) -> bool {
+        false
     }
     /// The Windows rich editor's raw text right after `rich_text()` was loaded into it, so the app can check its
     /// projection; `take_rich_reload` then says whether to load again.

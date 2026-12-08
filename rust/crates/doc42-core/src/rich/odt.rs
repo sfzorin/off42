@@ -15,6 +15,13 @@ const D: &str = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const SVG: &str = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
 const XL: &str = "http://www.w3.org/1999/xlink";
 const MIME: &str = "application/vnd.oasis.opendocument.text";
+mod drawing;
+mod sections;
+/// The page settings of the first page layout of a styles document (for tests of other modules).
+#[cfg(test)]
+pub(super) fn sections_page_of(styles: &roxmltree::Document<'_>) -> Result<PageSettings, Error> {
+    sections::page_of(styles, None)
+}
 const NS:&str="xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
 fn bad(e: impl std::fmt::Display) -> Error {
     Error::Invalid(e.to_string())
@@ -100,6 +107,12 @@ struct ParaPatch {
 struct Styles {
     defs: HashMap<(String, String), Def>,
     list_types: HashMap<(String, u8), bool>,
+    /// Graphic styles of frames and shapes by name.
+    graphics: HashMap<String, Graphic>,
+    /// Gradients, stroke dashes and markers of drawn shapes by name.
+    drawing: drawing::Definitions,
+    /// Number formats of list styles by name (level 0 is text:level 1).
+    list_levels: HashMap<String, BTreeMap<u8, ListLevel>>,
     cell_fills: HashMap<String, Option<u32>>,
     cell_borders: HashMap<String, Option<Border>>,
     column_widths: HashMap<String, u32>,
@@ -114,6 +127,9 @@ impl Styles {
         let mut out = Self {
             defs: HashMap::new(),
             list_types: HashMap::new(),
+            list_levels: HashMap::new(),
+            graphics: HashMap::new(),
+            drawing: drawing::Definitions::default(),
             cell_fills: HashMap::new(),
             cell_borders: HashMap::new(),
             column_widths: HashMap::new(),
@@ -260,6 +276,16 @@ impl Styles {
                 }
                 out.defs.insert((family.into(), name.into()), d);
             }
+            out.drawing.read(doc);
+            for n in doc.descendants().filter(|n| n.has_tag_name((S, "style")) && attr(*n, S, "family") == Some("graphic")) {
+                if let Some(name) = attr(n, S, "name") {
+                    let mut g = attr(n, S, "parent-style-name").and_then(|p| out.graphics.get(p)).cloned().unwrap_or_default();
+                    if let Some(props) = n.children().find(|c| c.has_tag_name((S, "graphic-properties"))) {
+                        g.read(props);
+                    }
+                    out.graphics.insert(name.into(), g);
+                }
+            }
             for n in doc
                 .descendants()
                 .filter(|n| n.has_tag_name((T, "list-style")))
@@ -276,6 +302,9 @@ impl Styles {
                             .parse::<u8>()
                             .map_err(bad)?;
                         out.list_types.insert((name.into(), level), numbered);
+                        if (1..=10).contains(&level) {
+                            out.list_levels.entry(name.into()).or_default().insert(level - 1, list_level(child, level, numbered));
+                        }
                     }
                 }
             }
@@ -350,6 +379,180 @@ impl Styles {
         Ok(())
     }
 }
+/// Is it a frame or a drawn shape?
+fn is_drawing(n: roxmltree::Node<'_, '_>) -> bool {
+    n.is_element() && n.tag_name().namespace() == Some(D) && matches!(n.tag_name().name(), "frame" | "rect" | "ellipse" | "line" | "custom-shape")
+}
+fn is_text_box(n: roxmltree::Node<'_, '_>) -> bool {
+    n.has_tag_name((D, "frame")) && n.children().any(|c| c.has_tag_name((D, "text-box")))
+}
+/// What the layout needs of a graphic style: wrapping, position references, clip, fill and outline.
+#[derive(Clone, Debug, Default)]
+struct Graphic {
+    wrap: Option<super::extras::Wrap>,
+    x_from: super::AnchorFrom,
+    y_from: super::AnchorFrom,
+    /// fo:clip lengths: top, right, bottom, left.
+    clip: Option<[i32; 4]>,
+    fill: Option<u32>,
+    fill_none: bool,
+    stroke: Option<u32>,
+    stroke_none: bool,
+    stroke_width: Option<i32>,
+    /// draw:fill="gradient" and the draw:fill-gradient-name.
+    gradient_fill: bool,
+    gradient: Option<String>,
+    /// draw:fill="hatch" or "bitmap", its definition's name, and whether a hatch is drawn on the fill colour.
+    hatch_fill: bool,
+    hatch: Option<String>,
+    hatch_solid: bool,
+    bitmap_fill: bool,
+    bitmap: Option<String>,
+    /// draw:stroke="dash" and the draw:stroke-dash name.
+    dashed: bool,
+    dash: Option<String>,
+    /// draw:marker-start and draw:marker-end names.
+    marker_start: Option<String>,
+    marker_end: Option<String>,
+    /// draw:marker-start-width and draw:marker-end-width (twips).
+    marker_start_width: Option<i32>,
+    marker_end_width: Option<i32>,
+}
+impl Graphic {
+    fn read(&mut self, p: roxmltree::Node<'_, '_>) {
+        use super::extras::Wrap;
+        if let Some(wrap) = attr(p, S, "wrap") {
+            self.wrap = Some(match wrap {
+                "none" => Wrap::TopBottom,
+                "run-through" if attr(p, S, "run-through") == Some("background") => Wrap::Behind,
+                "run-through" => Wrap::InFront,
+                _ => Wrap::Square,
+            });
+        }
+        let relation = |v: Option<&str>| match v {
+            Some("page") => Some(super::AnchorFrom::Page),
+            Some("page-content" | "page-content-left" | "page-content-right") => Some(super::AnchorFrom::Margin),
+            Some(_) => Some(super::AnchorFrom::Paragraph),
+            None => None,
+        };
+        if let Some(r) = relation(attr(p, S, "horizontal-rel")) {
+            self.x_from = r;
+        }
+        if let Some(r) = relation(attr(p, S, "vertical-rel")) {
+            self.y_from = r;
+        }
+        if let Some(clip) = attr(p, F, "clip").and_then(|c| c.trim().strip_prefix("rect(")).and_then(|c| c.strip_suffix(')')) {
+            let values: Vec<i32> = clip.split([',', ' ']).filter(|v| !v.is_empty()).filter_map(|v| length(v).ok()).collect();
+            if let [t, r, b, l] = values[..] {
+                self.clip = Some([t, r, b, l]);
+            }
+        }
+        match attr(p, D, "fill") {
+            Some("none") => (self.fill_none, self.gradient_fill) = (true, false),
+            Some(fill) => {
+                (self.fill_none, self.gradient_fill) = (false, fill == "gradient");
+                (self.hatch_fill, self.bitmap_fill) = (fill == "hatch", fill == "bitmap");
+            }
+            None => {}
+        }
+        if let Some(name) = attr(p, D, "fill-hatch-name") {
+            self.hatch = Some(name.into());
+        }
+        if let Some(solid) = attr(p, D, "fill-hatch-solid") {
+            self.hatch_solid = solid == "true";
+        }
+        if let Some(name) = attr(p, D, "fill-image-name") {
+            self.bitmap = Some(name.into());
+        }
+        if let Some(name) = attr(p, D, "fill-gradient-name") {
+            self.gradient = Some(name.into());
+        }
+        if let Some(name) = attr(p, D, "stroke-dash") {
+            self.dash = Some(name.into());
+        }
+        if let Some(name) = attr(p, D, "marker-start") {
+            self.marker_start = Some(name.into());
+        }
+        if let Some(name) = attr(p, D, "marker-end") {
+            self.marker_end = Some(name.into());
+        }
+        if let Some(w) = attr(p, D, "marker-start-width").and_then(|w| length(w).ok()) {
+            self.marker_start_width = Some(w);
+        }
+        if let Some(w) = attr(p, D, "marker-end-width").and_then(|w| length(w).ok()) {
+            self.marker_end_width = Some(w);
+        }
+        if let Some(c) = attr(p, D, "fill-color").and_then(|c| color(c).ok()) {
+            self.fill = Some(c);
+        }
+        match attr(p, D, "stroke") {
+            Some("none") => (self.stroke_none, self.dashed) = (true, false),
+            Some(stroke) => (self.stroke_none, self.dashed) = (false, stroke == "dash"),
+            None => {}
+        }
+        if let Some(c) = attr(p, SVG, "stroke-color").and_then(|c| color(c).ok()) {
+            self.stroke = Some(c);
+        }
+        if let Some(w) = attr(p, SVG, "stroke-width").and_then(|w| length(w).ok()) {
+            self.stroke_width = Some(w);
+        }
+    }
+}
+/// The number format of an OpenDocument list level style: `style:num-format` with its prefix and suffix,
+/// `text:display-levels` and `text:start-value`, or the bullet character.
+fn list_level(n: roxmltree::Node<'_, '_>, level: u8, numbered: bool) -> ListLevel {
+    if !numbered {
+        let bullet = attr(n, T, "bullet-char").filter(|b| !b.trim().is_empty()).unwrap_or("•");
+        return ListLevel { format: "bullet".into(), text: bullet.into(), start: 1 };
+    }
+    let format = match attr(n, S, "num-format").unwrap_or("1") {
+        "" => "none",
+        "a" => "lowerLetter",
+        "A" => "upperLetter",
+        "i" => "lowerRoman",
+        "I" => "upperRoman",
+        _ => "decimal",
+    };
+    let shown = attr(n, T, "display-levels").and_then(|v| v.parse::<u8>().ok()).unwrap_or(1).clamp(1, level);
+    let numbers: Vec<String> = (level + 1 - shown..=level).map(|l| format!("%{l}")).collect();
+    let numbers = if format == "none" { String::new() } else { numbers.join(".") };
+    let text = format!("{}{numbers}{}", attr(n, S, "num-prefix").unwrap_or(""), attr(n, S, "num-suffix").unwrap_or(""));
+    let start = attr(n, T, "start-value").and_then(|v| v.parse().ok()).unwrap_or(1);
+    ListLevel { format: format.into(), text, start }
+}
+/// The OpenDocument attributes of a list level (the reverse of [`list_level`]); None for bullets.
+fn list_level_attributes(l: &ListLevel) -> Option<String> {
+    let format = match l.format.as_str() {
+        "bullet" => return None,
+        "none" => "",
+        "lowerLetter" => "a",
+        "upperLetter" => "A",
+        "lowerRoman" => "i",
+        "upperRoman" => "I",
+        _ => "1",
+    };
+    let first = l.text.find('%');
+    let last = l.text.rfind('%').map(|i| i + 1 + l.text[i + 1..].chars().take_while(char::is_ascii_digit).map(char::len_utf8).sum::<usize>());
+    let (prefix, suffix) = match (first, last) {
+        (Some(a), Some(b)) => (&l.text[..a], &l.text[b..]),
+        _ => ("", l.text.as_str()),
+    };
+    let shown = l.text.matches('%').count().max(1);
+    let mut out = format!(" style:num-format=\"{format}\"");
+    if !prefix.is_empty() {
+        out.push_str(&format!(" style:num-prefix=\"{}\"", esc(prefix)));
+    }
+    if !suffix.is_empty() {
+        out.push_str(&format!(" style:num-suffix=\"{}\"", esc(suffix)));
+    }
+    if shown > 1 {
+        out.push_str(&format!(" text:display-levels=\"{shown}\""));
+    }
+    if l.start != 1 {
+        out.push_str(&format!(" text:start-value=\"{}\"", l.start));
+    }
+    Some(out)
+}
 fn attr_key(a: roxmltree::Attribute<'_, '_>) -> Result<String, Error> {
     let prefix = match a.namespace() {
         Some(F) => "fo",
@@ -416,6 +619,8 @@ fn para_patch(n: roxmltree::Node<'_, '_>) -> Result<ParaPatch, Error> {
                     _ => return Err(unsupported("ODT alignment")),
                 })
             }
+            // A page-number restart starts a section (read with the master page, see `sections`).
+            (Some(S), "page-number") => {}
             (Some(F), "margin-left") => p.left = Some(length(a.value())?),
             (Some(F), "margin-right") => p.right = Some(length(a.value())?),
             (Some(F), "text-indent") => p.first = Some(length(a.value())?),
@@ -712,7 +917,15 @@ struct Reader<'a> {
     pending_bookmarks: Vec<(usize, String, u8)>,
     bookmark_marks: Vec<(Position, String, u8)>,
     pending_tocs: Vec<PendingToc>,
+    /// The list style of each list read (nested lists without a style of their own use their parent's).
+    list_style_names: HashMap<u64, String>,
     source_automatic_styles: BTreeMap<String, (String, Vec<String>)>,
+    /// Where sections begin in the body.
+    sections: sections::Marks,
+    /// The paragraph read next is a body paragraph, whose drawings `blocks` reads.
+    body_paragraph: bool,
+    /// The paragraph whose inline content is being read is a body paragraph.
+    body_paragraph_inline: bool,
 }
 impl Reader<'_> {
     fn index_styles(&self, node: roxmltree::Node<'_, '_>) -> String {
@@ -960,14 +1173,46 @@ impl Reader<'_> {
                     return Err(unsupported("ODT page field selection"));
                 }
                 let offset = out.iter().map(|r| r.text.len()).sum();
-                self.pending_fields.push((
-                    offset,
-                    if n.tag_name().name() == "page-number" {
-                        FieldKind::PageNumber
-                    } else {
-                        FieldKind::PageCount
-                    },
-                ));
+                let count = n.tag_name().name() == "page-count";
+                // A number format of the field's own (`style:num-format`); settled after reading (see
+                // `extras::settle_page_fields`).
+                let format = match attr(n, S, "num-format") {
+                    Some("1") => Some(PageNumberFormat::Decimal),
+                    Some("i") => Some(PageNumberFormat::LowerRoman),
+                    Some("I") => Some(PageNumberFormat::UpperRoman),
+                    Some("a") => Some(PageNumberFormat::LowerLetter),
+                    Some("A") => Some(PageNumberFormat::UpperLetter),
+                    _ => None,
+                };
+                let kind = match format {
+                    Some(f) => FieldKind::Custom(extras::page_instruction(count, Some(f))),
+                    None if count => FieldKind::PageCount,
+                    None => FieldKind::PageNumber,
+                };
+                self.pending_fields.push((offset, kind));
+                Ok(())
+            }
+            "frame" | "rect" | "ellipse" | "line" | "custom-shape"
+                if n.tag_name().namespace() == Some(D)
+                    && (attr(n, T, "anchor-type") != Some("as-char") || !self.body_paragraph_inline) =>
+            {
+                // Read by `blocks` as a floating picture or a shape of the paragraph (by `para` outside the body,
+                // where drawings set as characters are kept too).
+                Ok(())
+            }
+            "date" | "time" | "title" | "subject" | "initial-creator" | "author-name" | "file-name"
+                if n.tag_name().namespace() == Some(T) =>
+            {
+                let offset = out.iter().map(|r| r.text.len()).sum();
+                let kind = match n.tag_name().name() {
+                    "date" => FieldKind::Date,
+                    "time" => FieldKind::Custom("TIME".into()),
+                    "title" => FieldKind::Custom("TITLE".into()),
+                    "subject" => FieldKind::Custom("SUBJECT".into()),
+                    "file-name" => FieldKind::Custom("FILENAME".into()),
+                    _ => FieldKind::Custom("AUTHOR".into()),
+                };
+                self.pending_fields.push((offset, kind));
                 Ok(())
             }
             "line-break" => Err(unsupported("ODT line break inside paragraph")),
@@ -979,6 +1224,9 @@ impl Reader<'_> {
         n: roxmltree::Node<'_, '_>,
         list: Option<ListMarker>,
     ) -> Result<Paragraph, Error> {
+        // Drawings of body paragraphs are read by `blocks`; those of cells, headers, footers, notes and text
+        // boxes here.
+        let body = std::mem::take(&mut self.body_paragraph);
         let mut run = TextStyle::default();
         let mut para = ParagraphStyle::default();
         self.styles.defaults(&mut run, &mut para);
@@ -994,9 +1242,11 @@ impl Reader<'_> {
         }
         para.list = list;
         let mut runs = Vec::new();
+        let outer = std::mem::replace(&mut self.body_paragraph_inline, body);
         for c in n.children() {
             self.inline(c, &run, &para, None, &mut runs)?
         }
+        self.body_paragraph_inline = outer;
         let id = self.id();
         for (offset, name, kind) in std::mem::take(&mut self.pending_bookmarks) {
             if kind != 2 && self.bookmarks.insert(name.clone(), id).is_some() {
@@ -1038,6 +1288,11 @@ impl Reader<'_> {
                 kind,
             });
         }
+        if !body {
+            // Drawings set in the line as characters (`as-char`) outside the body are kept at the paragraph's start.
+            let drawings: Vec<_> = n.children().filter(|c| is_drawing(*c)).collect();
+            self.anchored_drawings(&drawings, id)?;
+        }
         Ok(Paragraph {
             id,
             style: para,
@@ -1052,22 +1307,61 @@ impl Reader<'_> {
     ) -> Result<(), Error> {
         for n in parent.children().filter(|n| n.is_element()) {
             match n.tag_name().name() {
+                "p" | "h" | "table" if !self.inside_note => {
+                    let style = if n.tag_name().name() == "table" { attr(n, TB, "style-name") } else { attr(n, T, "style-name") };
+                    self.sections.block(style, self.state.blocks.len());
+                }
+                _ => {}
+            }
+            match n.tag_name().name() {
+                "section" if n.tag_name().namespace() == Some(T) && !self.inside_note => {
+                    self.sections.section(n, self.state.blocks.len());
+                    self.blocks(n, level, active)?;
+                    self.sections.marks.push((self.state.blocks.len(), sections::Mark::Resume));
+                }
                 "p" | "h" => {
-                    if let Some(frame) = n.children().find(|c| c.has_tag_name((D, "frame"))) {
-                        if n.children()
-                            .any(|c| c.is_text() && !c.text().unwrap_or("").trim().is_empty())
-                            || n.children().filter(|c| c.is_element()).count() != 1
-                        {
-                            return Err(unsupported("ODT inline image mixed with text"));
-                        }
-                        let image = self.image(frame)?;
+                    // Frames and shapes anchored to the paragraph (not set in its line as characters).
+                    let anchored: Vec<_> = n.children().filter(|c| is_drawing(*c) && attr(*c, T, "anchor-type") != Some("as-char")).collect();
+                    let text = n.children().any(|c| {
+                        (c.is_text() && !c.text().unwrap_or("").trim().is_empty()) || (c.is_element() && !is_drawing(c))
+                    });
+                    let only_frame = anchored.len() == 1 && !text && anchored[0].has_tag_name((D, "frame")) && !self.floating(anchored[0]) && !is_text_box(anchored[0]);
+                    if only_frame {
+                        let image = self.image(anchored[0])?;
                         self.state.blocks.push(Block::Image(image));
+                    } else if !anchored.is_empty() {
+                        let mut shapes = Vec::new();
+                        for d in &anchored {
+                            if d.has_tag_name((D, "frame")) && !is_text_box(*d) {
+                                let image = self.image(*d)?;
+                                let (anchor, crop) = self.placement(*d, &image)?;
+                                self.state.layout.floats.insert(image.id, anchor);
+                                if !crop.is_empty() {
+                                    self.state.layout.crops.insert(image.id, crop);
+                                }
+                                self.state.blocks.push(Block::Image(image));
+                            } else {
+                                shapes.push(self.shape(*d)?);
+                            }
+                        }
+                        let list = active.map(|(id, numbered)| ListMarker { id, numbered, level });
+                        self.body_paragraph = true;
+                        let p = if text || !shapes.is_empty() { Some(self.para(n, list)?) } else { None };
+                        self.body_paragraph = false;
+                        if let Some(p) = p {
+                            for mut shape in shapes {
+                                shape.anchor = p.id;
+                                self.state.layout.shapes.push(shape);
+                            }
+                            self.state.blocks.push(Block::Paragraph(p));
+                        }
                     } else {
                         let list = active.map(|(id, numbered)| ListMarker {
                             id,
                             numbered,
                             level,
                         });
+                        self.body_paragraph = true;
                         let p = self.para(n, list)?;
                         self.state.blocks.push(Block::Paragraph(p));
                     }
@@ -1087,6 +1381,19 @@ impl Reader<'_> {
                         .or(active.map(|v| v.1))
                         .unwrap_or(false);
                     let id = self.id();
+                    // Nested lists continue the numbering of their style; a top-level list starts again unless it
+                    // continues the one before it.
+                    let style_name = if name.is_empty() { active.and_then(|(parent, _)| self.list_style_names.get(&parent).cloned()) } else { Some(name.to_owned()) };
+                    if let Some(style_name) = style_name {
+                        if let Some(levels) = self.styles.list_levels.get(&style_name) {
+                            let continues = matches!(attr(n, T, "continue-numbering"), Some("true")) || attr(n, T, "continue-list").is_some();
+                            self.state.layout.list_styles.insert(
+                                id,
+                                ListStyle { name: Some(style_name.clone()), levels: levels.clone(), restart: active.is_none() && !continues },
+                            );
+                        }
+                        self.list_style_names.insert(id, style_name);
+                    }
                     for item in n.children().filter(|n| n.is_element()) {
                         if !item.has_tag_name((T, "list-item")) {
                             return Err(unsupported("ODT list item"));
@@ -1285,6 +1592,216 @@ impl Reader<'_> {
             alt,
         })
     }
+    /// Whether a frame alone in its paragraph is placed at a position (has svg:x or svg:y, or text wraps around it)
+    /// rather than standing in the flow as a picture of its own.
+    fn floating(&self, frame: roxmltree::Node<'_, '_>) -> bool {
+        attr(frame, SVG, "x").is_some()
+            || attr(frame, SVG, "y").is_some()
+            || attr(frame, D, "style-name").and_then(|n| self.styles.graphics.get(n)).is_some_and(|g| g.wrap.is_some_and(|w| w != super::extras::Wrap::TopBottom))
+    }
+    /// The anchor and crop of a floating frame.
+    fn placement(&self, frame: roxmltree::Node<'_, '_>, image: &Image) -> Result<(super::Anchor, super::Crop), Error> {
+        let graphic = attr(frame, D, "style-name").and_then(|n| self.styles.graphics.get(n)).cloned().unwrap_or_default();
+        let anchor = super::Anchor {
+            x_twips: attr(frame, SVG, "x").map(length).transpose()?.unwrap_or(0),
+            y_twips: attr(frame, SVG, "y").map(length).transpose()?.unwrap_or(0),
+            x_from: graphic.x_from,
+            y_from: if attr(frame, T, "anchor-type") == Some("page") { super::AnchorFrom::Page } else { graphic.y_from },
+            wrap: graphic.wrap.unwrap_or_default(),
+        };
+        let mut crop = super::Crop::default();
+        if let Some(clip) = &graphic.clip {
+            // fo:clip cuts lengths of the picture at its own size (96 pixels per inch when it gives none).
+            if let Ok((w, h)) = image::ImageReader::new(std::io::Cursor::new(&image.data)).with_guessed_format().map_err(bad).and_then(|r| r.into_dimensions().map_err(bad)) {
+                let natural = [w as f64 * 15.0, h as f64 * 15.0];
+                let fraction = |v: i32, side: usize| ((f64::from(v) / natural[side]).clamp(0.0, 0.99) * 100_000.0).round() as i32;
+                crop = super::Crop { top: fraction(clip[0], 1), right: fraction(clip[1], 0), bottom: fraction(clip[2], 1), left: fraction(clip[3], 0) };
+            }
+        }
+        Ok((anchor, crop))
+    }
+    /// Pictures and shapes anchored to paragraph `id` of a table cell, header, footer, note or text box.
+    fn anchored_drawings(&mut self, drawings: &[roxmltree::Node<'_, '_>], id: u64) -> Result<(), Error> {
+        for d in drawings {
+            if d.has_tag_name((D, "frame")) && !is_text_box(*d) {
+                let image = self.image(*d)?;
+                let (mut position, crop) = self.placement(*d, &image)?;
+                if attr(*d, T, "anchor-type") == Some("as-char") {
+                    position = super::Anchor { wrap: super::extras::Wrap::TopBottom, ..Default::default() };
+                }
+                self.state.layout.anchored_pictures.push(super::AnchoredPicture { anchor: id, image, position, crop });
+            } else {
+                let mut shape = self.shape(*d)?;
+                if attr(*d, T, "anchor-type") == Some("as-char") {
+                    shape.position = super::Anchor { wrap: super::extras::Wrap::TopBottom, ..Default::default() };
+                }
+                shape.anchor = id;
+                self.state.layout.shapes.push(shape);
+            }
+        }
+        Ok(())
+    }
+    /// A drawn shape: draw:rect, draw:ellipse, draw:line, draw:custom-shape (as its bounding rectangle) or a frame
+    /// with a text box (its paragraphs). A text box may hold drawings of its own: in its paragraphs, or directly in
+    /// `draw:text-box` (anchored to the frame, `text:anchor-type="frame"`), which are anchored to its first paragraph.
+    fn shape(&mut self, n: roxmltree::Node<'_, '_>) -> Result<super::Shape, Error> {
+        use super::extras::ShapeKind;
+        let graphic = attr(n, D, "style-name").and_then(|name| self.styles.graphics.get(name)).cloned().unwrap_or_default();
+        let len = |name: &str| attr(n, SVG, name).map(length).transpose();
+        let mut kind = match n.tag_name().name() {
+            "ellipse" => ShapeKind::Ellipse,
+            "line" => ShapeKind::Line,
+            "frame" => ShapeKind::TextBox,
+            _ => ShapeKind::Rectangle,
+        };
+        let (mut x, mut y) = (len("x")?.unwrap_or(0), len("y")?.unwrap_or(0));
+        let (mut w, mut h) = (len("width")?.unwrap_or(0), len("height")?.unwrap_or(0));
+        let mut flip = false;
+        // A DOC42 line starts at its left end (the top end of a vertical line); the ODF line at (x1, y1).
+        let mut reversed = false;
+        if kind == ShapeKind::Line {
+            let (x1, y1, x2, y2) = (len("x1")?.unwrap_or(0), len("y1")?.unwrap_or(0), len("x2")?.unwrap_or(0), len("y2")?.unwrap_or(0));
+            (x, y, w, h) = (x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs());
+            flip = (x2 - x1).signum() * (y2 - y1).signum() < 0;
+            reversed = x1 > x2 || x1 == x2 && y1 > y2;
+        }
+        let mut warp = None;
+        if n.tag_name().name() == "custom-shape" {
+            let geometry = n.children().find(|c| c.has_tag_name((D, "enhanced-geometry"))).and_then(|g| attr(g, D, "type"));
+            // Fontwork: the shape's text bent along a path (WordArt).
+            warp = geometry.and_then(super::extras::TextWarp::from_odf);
+            if geometry == Some("ellipse") {
+                kind = ShapeKind::Ellipse;
+            } else if let Some(preset) = geometry.and_then(ShapeKind::from_odf_type) {
+                kind = preset;
+            }
+        }
+        let mut paragraphs = Vec::new();
+        if let Some(text_box) = n.children().find(|c| c.has_tag_name((D, "text-box"))) {
+            let mut loose = Vec::new();
+            for p in text_box.children().filter(|c| c.is_element()) {
+                if is_drawing(p) {
+                    loose.push(p);
+                    continue;
+                }
+                if !(p.has_tag_name((T, "p")) || p.has_tag_name((T, "h"))) {
+                    return Err(unsupported("ODT text box content"));
+                }
+                paragraphs.push(self.para(p, None)?);
+            }
+            if !loose.is_empty() {
+                if paragraphs.is_empty() {
+                    let mut run = TextStyle::default();
+                    let mut style = ParagraphStyle::default();
+                    self.styles.defaults(&mut run, &mut style);
+                    paragraphs.push(Paragraph { id: self.id(), style, runs: vec![Run { text: String::new(), style: run, link: None }] });
+                }
+                let first = paragraphs[0].id;
+                self.anchored_drawings(&loose, first)?;
+            }
+        } else {
+            // Text typed into a shape.
+            for p in n.children().filter(|c| c.has_tag_name((T, "p"))) {
+                paragraphs.push(self.para(p, None)?);
+            }
+            if !paragraphs.is_empty() && kind == ShapeKind::Rectangle || warp.is_some() {
+                kind = ShapeKind::TextBox;
+            }
+        }
+        let to_twips = |v: i32| u32::try_from(v.max(0)).unwrap_or(0);
+        let defs = &self.styles.drawing;
+        let gradient = graphic
+            .gradient
+            .as_deref()
+            .filter(|_| graphic.gradient_fill && !graphic.fill_none && kind != ShapeKind::Line)
+            .and_then(|name| defs.gradient(name));
+        // Drawn shapes are filled by default (LibreOffice's default blue); frames (text boxes) are not.
+        let default_fill = if matches!(kind, ShapeKind::Line) || n.tag_name().name() == "frame" { None } else { Some(0x729fcf) };
+        // Hatches and small two-colour bitmaps as patterns: a hatch's lines on the fill colour (white when the hatch
+        // is drawn without it), a bitmap's darker cells on its lighter ones.
+        let patterned = !graphic.fill_none && kind != ShapeKind::Line;
+        let pattern = if patterned && graphic.hatch_fill {
+            graphic.hatch.as_deref().and_then(|name| defs.hatch(name)).map(|(style, colour, distance, rotation)| {
+                let back = if graphic.hatch_solid { graphic.fill.or(default_fill).unwrap_or(0xFF_FFFF) } else { 0xFF_FFFF };
+                super::fill::pattern(super::fill::hatch(&style, rotation, distance), colour, back)
+            })
+        } else if patterned && graphic.bitmap_fill {
+            graphic
+                .bitmap
+                .as_deref()
+                .and_then(|name| defs.fill_image(name))
+                .and_then(|href| self.parts.get(href.trim_start_matches("./")))
+                .and_then(|data| super::fill::from_picture(data))
+                .map(|(cells, fore, back)| super::fill::pattern(cells, fore, back))
+        } else {
+            None
+        };
+        let fill = if graphic.fill_none {
+            None
+        } else {
+            gradient.map(|(from, _)| from).or(pattern.map(|p| p.average())).or(graphic.fill).or(default_fill)
+        };
+        let stroke = if graphic.stroke_none { None } else { Some(graphic.stroke.unwrap_or(0x3465a4)) };
+        let dash = match graphic.dash.as_deref() {
+            Some(name) if graphic.dashed && stroke.is_some() => defs.dash(name, graphic.stroke_width.unwrap_or(0)),
+            _ => super::extras::LineDash::Solid,
+        };
+        let marker = |name: &Option<String>| match name {
+            Some(name) if kind == ShapeKind::Line => defs.marker(name),
+            _ => super::extras::Arrowhead::None,
+        };
+        let (mut head, mut tail) = (marker(&graphic.marker_start), marker(&graphic.marker_end));
+        // An arrowhead's size relative to the line's width: about two widths small, three medium, five large.
+        let line_points = (f64::from(graphic.stroke_width.unwrap_or(0)) / 20.0).max(0.25);
+        let size = |width: Option<i32>| {
+            width.map_or(super::ArrowSize::Medium, |w| {
+                let ratio = f64::from(w) / 20.0 / line_points.max(1.5);
+                if ratio < 2.5 {
+                    super::ArrowSize::Small
+                } else if ratio < 4.0 {
+                    super::ArrowSize::Medium
+                } else {
+                    super::ArrowSize::Large
+                }
+            })
+        };
+        let (mut head_size, mut tail_size) = (size(graphic.marker_start_width), size(graphic.marker_end_width));
+        if reversed {
+            std::mem::swap(&mut head, &mut tail);
+            std::mem::swap(&mut head_size, &mut tail_size);
+        }
+        // Fontwork's fill and outline are its glyphs' (the text's colour), not a box's.
+        let (fill, stroke, pattern, gradient) = if warp.is_some() { (None, None, None, None) } else { (fill, stroke, pattern, gradient) };
+        Ok(super::Shape {
+            id: self.id(),
+            anchor: 0,
+            kind,
+            position: super::Anchor {
+                x_twips: x,
+                y_twips: y,
+                x_from: graphic.x_from,
+                y_from: if attr(n, T, "anchor-type") == Some("page") { super::AnchorFrom::Page } else { graphic.y_from },
+                wrap: graphic.wrap.unwrap_or(super::extras::Wrap::InFront),
+            },
+            width_twips: to_twips(w),
+            height_twips: to_twips(h),
+            fill,
+            stroke,
+            stroke_twips: graphic.stroke_width.unwrap_or(0).max(0) as u32,
+            flip,
+            paragraphs,
+            gradient: gradient.map(|(_, g)| g),
+            dash,
+            head,
+            tail,
+            head_width: head_size,
+            head_length: head_size,
+            tail_width: tail_size,
+            tail_length: tail_size,
+            pattern,
+            warp,
+        })
+    }
     fn table(&mut self, n: roxmltree::Node<'_, '_>) -> Result<Table, Error> {
         let mut widths = Vec::new();
         for column in n
@@ -1314,7 +1831,23 @@ impl Reader<'_> {
         }
         let mut rows = Vec::new();
         let mut pending: Vec<u16> = Vec::new();
-        for r in n.children().filter(|c| c.has_tag_name((TB, "table-row"))) {
+        // Rows of table:table-header-rows come first and repeat on every page.
+        let mut header_rows = 0u16;
+        let mut row_nodes = Vec::new();
+        for c in n.children().filter(|c| c.is_element()) {
+            if c.has_tag_name((TB, "table-header-rows")) {
+                if !row_nodes.is_empty() {
+                    return Err(unsupported("ODT table header rows after body rows"));
+                }
+                for r in c.children().filter(|r| r.has_tag_name((TB, "table-row"))) {
+                    row_nodes.push(r);
+                    header_rows = header_rows.saturating_add(1);
+                }
+            } else if c.has_tag_name((TB, "table-row")) {
+                row_nodes.push(c);
+            }
+        }
+        for r in row_nodes {
             let repeat = attr(r, TB, "number-rows-repeated")
                 .unwrap_or("1")
                 .parse::<usize>()
@@ -1457,8 +1990,12 @@ impl Reader<'_> {
         if !widths.is_empty() && rows.iter().any(|row| row.len() != widths.len()) {
             return Err(unsupported("ODT table columns do not match cells"));
         }
+        let id = self.id();
+        if header_rows > 0 {
+            self.state.layout.header_rows.insert(id, header_rows);
+        }
         Ok(Table {
-            id: self.id(),
+            id,
             rows,
             column_widths_twips: widths,
         })
@@ -1490,31 +2027,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
         n.has_tag_name((S, "page-layout"))
             && (layout_name.is_none() || attr(*n, S, "name") == layout_name)
     });
-    let mut page = PageSettings::default();
-    if let Some(p) = layout.and_then(|n| {
-        n.children()
-            .find(|c| c.has_tag_name((S, "page-layout-properties")))
-    }) {
-        if let Some(v) = attr(p, F, "margin") {
-            let v = nonnegative(v)?;
-            page.margin_left = v;
-            page.margin_right = v;
-            page.margin_top = v;
-            page.margin_bottom = v;
-        }
-        for (name, target) in [
-            ("page-width", &mut page.width_twips),
-            ("page-height", &mut page.height_twips),
-            ("margin-left", &mut page.margin_left),
-            ("margin-right", &mut page.margin_right),
-            ("margin-top", &mut page.margin_top),
-            ("margin-bottom", &mut page.margin_bottom),
-        ] {
-            if let Some(v) = attr(p, F, name) {
-                *target = nonnegative(v)?;
-            }
-        }
-    }
+    let page = sections::page_of(&styles_doc, layout.and_then(|n| attr(n, S, "name")))?;
     let body = content_doc
         .descendants()
         .find(|n| n.has_tag_name((O, "text")))
@@ -1535,6 +2048,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
         pending_bookmarks: vec![],
         bookmark_marks: vec![],
         pending_tocs: vec![],
+        list_style_names: HashMap::new(),
+        sections: sections::Marks::new(&[&styles_doc, &content_doc])?,
+        body_paragraph: false,
+        body_paragraph_inline: false,
         source_automatic_styles: {
             let mut map = BTreeMap::new();
             if let Some(node) = content_doc
@@ -1610,9 +2127,37 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
                 target.push(r.para(p, None)?);
             }
         }
+        // Left (even) pages and the first page may have their own header and footer (style:header-left,
+        // style:header-first of ODF 1.3); one that is switched off (style:display="false") is not used.
+        for child in master.children().filter(|n| n.is_element() && n.tag_name().namespace() == Some(S)) {
+            let name = child.tag_name().name();
+            if !matches!(name, "header-left" | "footer-left" | "header-first" | "footer-first") || attr(child, S, "display") == Some("false") {
+                continue;
+            }
+            let mut paras = Vec::new();
+            for p in child.children().filter(|n| n.is_element()) {
+                if !p.has_tag_name((T, "p")) {
+                    return Err(unsupported("ODT header content"));
+                }
+                paras.push(r.para(p, None)?);
+            }
+            let variants = r.state.layout.section(0);
+            match name {
+                "header-left" => variants.even_header = Some(paras),
+                "footer-left" => variants.even_footer = Some(paras),
+                "header-first" => variants.first_header = Some(paras),
+                _ => variants.first_footer = Some(paras),
+            }
+            if name.ends_with("-first") {
+                variants.title_page = true;
+            } else {
+                r.state.layout.even_and_odd_headers = true;
+            }
+        }
         r.state.sections[0].header = header.clone();
         r.state.sections[0].footer = footer.clone();
         let header_ids: HashSet<_> = header.iter().chain(&footer).map(|p| p.id).collect();
+        extras::settle_page_fields(&mut r.state);
         r.state.odt_source_header_fields = Some(
             r.state
                 .fields
@@ -1675,8 +2220,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
             end: end.ok_or_else(|| bad("ODT bookmark end"))?,
         });
     }
-    r.state.next_id = r.next;
     r.state.sections[0].page = page.clone();
+    let marks = std::mem::take(&mut r.sections.marks);
+    sections::build(&mut r, &styles_doc, marks)?;
+    extras::settle_page_fields(&mut r.state);
+    r.state.next_id = r.next;
     r.state.odt_source_page = Some(page);
     let mut state = r.state;
     state.odt_parts = parts;
@@ -1691,6 +2239,14 @@ struct Writer {
     comments: Vec<Annotation>,
     notes: Vec<Footnote>,
     bookmarks: Vec<Bookmark>,
+    layout: super::LayoutExtras,
+    /// Frames of floating pictures waiting for the paragraph they are anchored to.
+    pending_frames: String,
+    /// Body paragraphs (drawings anchored elsewhere are anchored to their paragraph even when placed from the page:
+    /// headers, cells and notes hold no page-anchored frames).
+    top_level: HashSet<u64>,
+    /// Gradients, stroke dashes and markers of drawn shapes (for office:styles), by name.
+    draw_definitions: BTreeMap<String, String>,
 }
 impl Writer {
     fn name(&mut self, prefix: &str) -> String {
@@ -1761,7 +2317,7 @@ impl Writer {
         let mut out = format!("<text:{tag} text:style-name=\"{name}\"{outline}>");
         #[derive(Clone)]
         enum Marker {
-            Field(FieldKind),
+            Field(FieldKind, Option<PageNumberFormat>),
             Start(Annotation),
             End(u64),
             Note(String),
@@ -1773,7 +2329,7 @@ impl Writer {
             .fields
             .iter()
             .filter(|f| f.at.paragraph == p.id)
-            .map(|f| (f.at.offset, 1, Marker::Field(f.kind.clone())))
+            .map(|f| (f.at.offset, 1, Marker::Field(f.kind.clone(), self.layout.field_formats.get(&f.id).copied())))
             .collect();
         for comment in &self.comments {
             if comment.start.paragraph == p.id {
@@ -1835,7 +2391,7 @@ impl Writer {
         markers.sort_by_key(|(offset, priority, _)| (*offset, *priority));
         let emit = |marker: &Marker| -> Result<String, Error> {
             Ok(match marker {
-                Marker::Field(kind) => odt_field(kind)?.to_owned(),
+                Marker::Field(kind, format) => odt_field_in(kind, *format)?,
                 Marker::Start(comment) => {
                     if comment
                         .text
@@ -1930,7 +2486,216 @@ impl Writer {
             marker_index += 1;
         }
         out.push_str(&format!("</text:{tag}>"));
+        // Floating pictures and shapes anchored to this paragraph come first in it.
+        let mut drawings = std::mem::take(&mut self.pending_frames);
+        let in_body = self.top_level.contains(&p.id);
+        let pictures: Vec<super::AnchoredPicture> = self.layout.anchored_pictures.iter().filter(|x| x.anchor == p.id).cloned().collect();
+        for picture in &pictures {
+            let crop = Some(&picture.crop).filter(|c| !c.is_empty());
+            drawings.push_str(&self.floating_frame(&picture.image, &picture.position, crop, in_body)?);
+        }
+        let shapes: Vec<super::Shape> = self.layout.shapes.iter().filter(|x| x.anchor == p.id).cloned().collect();
+        for shape in &shapes {
+            drawings.push_str(&self.shape(shape, in_body)?);
+        }
+        if !drawings.is_empty() {
+            let at = opening_tag_end(&out, 0)? + 1;
+            out.insert_str(at, &drawings);
+        }
         Ok(out)
+    }
+    /// A graphic style for a floating object: wrapping, position references, and clip, fill and outline.
+    fn graphic_style(&mut self, anchor: &super::Anchor, extra: &str) -> String {
+        use super::extras::Wrap;
+        let name = self.name("G");
+        let wrap = match anchor.wrap {
+            Wrap::TopBottom => r#" style:wrap="none""#,
+            Wrap::Square => r#" style:wrap="parallel""#,
+            Wrap::InFront => r#" style:wrap="run-through" style:run-through="foreground""#,
+            Wrap::Behind => r#" style:wrap="run-through" style:run-through="background""#,
+        };
+        let rel = |from: super::AnchorFrom| match from {
+            super::AnchorFrom::Paragraph => "paragraph",
+            super::AnchorFrom::Margin => "page-content",
+            super::AnchorFrom::Page => "page",
+        };
+        self.automatic.push_str(&format!(
+            "<style:style style:name=\"{name}\" style:family=\"graphic\"><style:graphic-properties{wrap} style:horizontal-pos=\"from-left\" style:horizontal-rel=\"{}\" style:vertical-pos=\"from-top\" style:vertical-rel=\"{}\"{extra}/></style:style>",
+            rel(anchor.x_from),
+            rel(anchor.y_from)
+        ));
+        name
+    }
+    /// A floating picture as a frame placed in the next paragraph.
+    fn floating_image(&mut self, i: &Image, anchor: &super::Anchor) -> Result<(), Error> {
+        let crop = self.layout.crops.get(&i.id).cloned();
+        let frame = self.floating_frame(i, anchor, crop.as_ref(), true)?;
+        self.pending_frames.push_str(&frame);
+        Ok(())
+    }
+    /// The frame of a picture placed at a position; `in_body`: its paragraph is a body paragraph.
+    fn floating_frame(&mut self, i: &Image, anchor: &super::Anchor, crop: Option<&super::Crop>, in_body: bool) -> Result<String, Error> {
+        let plain = self.image(i)?;
+        let frame_start = plain.find("<draw:frame").ok_or_else(|| bad("ODT frame"))?;
+        let frame_end = plain.rfind("</text:p>").ok_or_else(|| bad("ODT frame"))?;
+        let mut frame = plain[frame_start..frame_end].to_owned();
+        let mut clip = String::new();
+        if let Some(crop) = crop.filter(|c| !c.is_empty()) {
+            if let Ok((w, h)) = image::ImageReader::new(std::io::Cursor::new(&i.data)).with_guessed_format().map_err(bad).and_then(|r| r.into_dimensions().map_err(bad)) {
+                let (w, h) = (f64::from(w) * 0.75, f64::from(h) * 0.75);
+                let pt = |v: i32, side: f64| f64::from(v.clamp(0, 99_000)) / 100_000.0 * side;
+                clip = format!(
+                    " fo:clip=\"rect({:.3}pt, {:.3}pt, {:.3}pt, {:.3}pt)\"",
+                    pt(crop.top, h),
+                    pt(crop.right, w),
+                    pt(crop.bottom, h),
+                    pt(crop.left, w)
+                );
+            }
+        }
+        let style = self.graphic_style(anchor, &clip);
+        let anchor_type = if anchor.y_from == super::AnchorFrom::Page && in_body { "page" } else { "paragraph" };
+        frame = frame.replacen(
+            "<draw:frame text:anchor-type=\"paragraph\"",
+            &format!(
+                "<draw:frame draw:style-name=\"{style}\" text:anchor-type=\"{anchor_type}\" svg:x=\"{}pt\" svg:y=\"{}pt\"",
+                f64::from(anchor.x_twips) / 20.0,
+                f64::from(anchor.y_twips) / 20.0
+            ),
+            1,
+        );
+        Ok(frame)
+    }
+    /// Frames still waiting for a paragraph (at the end, or before a table) get one of their own.
+    fn flush_frames(&mut self) -> String {
+        let frames = std::mem::take(&mut self.pending_frames);
+        if frames.is_empty() { frames } else { format!("<text:p>{frames}</text:p>") }
+    }
+    /// A drawn shape: draw:rect, draw:ellipse, draw:line or a frame with a text box.
+    fn shape(&mut self, shape: &super::Shape, in_body: bool) -> Result<String, Error> {
+        use super::extras::ShapeKind;
+        let pt = |v: i64| v as f64 / 20.0;
+        let mut extra = String::new();
+        match (shape.fill, shape.gradient) {
+            (Some(_), None) if shape.kind != ShapeKind::Line && shape.pattern.is_some() => {
+                // A pattern as a hatch on the background colour when it is one, otherwise as a repeated bitmap.
+                let p = shape.pattern.unwrap_or_default();
+                if let Some((style, angle, distance)) = super::fill::as_hatch(&p.cells) {
+                    let (name, definition) = drawing::hatch_definition(style, angle, distance, p.fore);
+                    extra.push_str(&format!(
+                        " draw:fill=\"hatch\" draw:fill-hatch-name=\"{name}\" draw:fill-hatch-solid=\"true\" draw:fill-color=\"#{:06x}\"",
+                        p.back & 0xFF_FFFF
+                    ));
+                    self.draw_definitions.insert(name, definition);
+                } else {
+                    let cells: String = p.cells.iter().map(|r| format!("{r:02x}")).collect();
+                    let name = format!("DOC42Pattern_{cells}_{:06x}_{:06x}", p.fore & 0xFF_FFFF, p.back & 0xFF_FFFF);
+                    let path = format!("Pictures/{name}.png");
+                    if self.used.insert(path.clone()) {
+                        self.pictures.push((path.clone(), "image/png".into(), super::fill::png(&p.cells, p.fore, p.back)));
+                    }
+                    extra.push_str(&format!(
+                        " draw:fill=\"bitmap\" draw:fill-image-name=\"{name}\" style:repeat=\"repeat\" draw:fill-color=\"#{:06x}\"",
+                        p.average() & 0xFF_FFFF
+                    ));
+                    self.draw_definitions.insert(name.clone(), drawing::fill_image_definition(&name, &path));
+                }
+            }
+            (Some(c), Some(g)) if shape.kind != ShapeKind::Line => {
+                let (name, definition) = drawing::gradient_definition(c, g);
+                extra.push_str(&format!(" draw:fill=\"gradient\" draw:fill-gradient-name=\"{name}\" draw:fill-color=\"#{:06x}\"", c & 0xFF_FFFF));
+                self.draw_definitions.insert(name, definition);
+            }
+            (Some(c), None) if shape.kind != ShapeKind::Line => extra.push_str(&format!(" draw:fill=\"solid\" draw:fill-color=\"#{:06x}\"", c & 0xFF_FFFF)),
+            _ => extra.push_str(" draw:fill=\"none\""),
+        }
+        match shape.stroke {
+            Some(c) => {
+                let dash = drawing::dash_definition(shape.dash);
+                extra.push_str(&format!(
+                    " draw:stroke=\"{}\" svg:stroke-color=\"#{:06x}\" svg:stroke-width=\"{}pt\"",
+                    if dash.is_some() { "dash" } else { "solid" },
+                    c & 0xFF_FFFF,
+                    pt(i64::from(shape.stroke_twips))
+                ));
+                if let Some((name, definition)) = dash {
+                    extra.push_str(&format!(" draw:stroke-dash=\"{name}\""));
+                    self.draw_definitions.insert(name, definition);
+                }
+                // The ODF line is written from its left end, where a DOC42 line starts.
+                if shape.kind == ShapeKind::Line {
+                    let line = (f64::from(shape.stroke_twips) / 20.0).max(0.25);
+                    let ends = [("start", shape.head, shape.head_width, shape.head_length), ("end", shape.tail, shape.tail_width, shape.tail_length)];
+                    for (end, a, width, length) in ends {
+                        let size = super::pdf::arrow_dims(line, width, length).1;
+                        if let Some((name, definition, centred)) = drawing::marker_definition(a) {
+                            extra.push_str(&format!(" draw:marker-{end}=\"{name}\" draw:marker-{end}-width=\"{size:.2}pt\" draw:marker-{end}-center=\"{centred}\""));
+                            self.draw_definitions.insert(name, definition);
+                        }
+                    }
+                }
+            }
+            None => extra.push_str(" draw:stroke=\"none\""),
+        }
+        if shape.warp.is_some() {
+            // Fontwork glyphs are filled with the shape's fill: the colour of the text.
+            extra = format!(" draw:fill=\"solid\" draw:fill-color=\"#{:06x}\" draw:stroke=\"none\"", super::fill::text_colour(shape));
+        }
+        let style = self.graphic_style(&shape.position, &extra);
+        let a = &shape.position;
+        let anchor_type = if a.y_from == super::AnchorFrom::Page && in_body { "page" } else { "paragraph" };
+        let (x, y, w, h) = (i64::from(a.x_twips), i64::from(a.y_twips), i64::from(shape.width_twips), i64::from(shape.height_twips));
+        let head = format!("draw:style-name=\"{style}\" text:anchor-type=\"{anchor_type}\"");
+        Ok(match shape.kind {
+            ShapeKind::Line => {
+                let (y1, y2) = if shape.flip { (y + h, y) } else { (y, y + h) };
+                format!("<draw:line {head} svg:x1=\"{}pt\" svg:y1=\"{}pt\" svg:x2=\"{}pt\" svg:y2=\"{}pt\"/>", pt(x), pt(y1), pt(x + w), pt(y2))
+            }
+            ShapeKind::TextBox if shape.warp.is_none() => {
+                let mut inner = String::new();
+                for p in &shape.paragraphs {
+                    inner.push_str(&self.paragraph(p)?);
+                }
+                format!("<draw:frame {head} svg:x=\"{}pt\" svg:y=\"{}pt\" svg:width=\"{}pt\" svg:height=\"{}pt\"><draw:text-box>{inner}</draw:text-box></draw:frame>", pt(x), pt(y), pt(w), pt(h))
+            }
+            // WordArt as fontwork: the text on a path of the warp's shape.
+            ShapeKind::TextBox if shape.warp.is_some() => {
+                let mut inner = String::new();
+                for p in &shape.paragraphs {
+                    inner.push_str(&self.paragraph(p)?);
+                }
+                format!(
+                    "<draw:custom-shape {head} svg:x=\"{}pt\" svg:y=\"{}pt\" svg:width=\"{}pt\" svg:height=\"{}pt\">{inner}<draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\" draw:type=\"{}\" draw:text-path=\"true\" draw:text-path-mode=\"shape\" draw:text-path-scale=\"shape\"/></draw:custom-shape>",
+                    pt(x),
+                    pt(y),
+                    pt(w),
+                    pt(h),
+                    shape.warp.map_or("fontwork-plain-text", |w| w.odf())
+                )
+            }
+            kind if kind.is_preset() => {
+                let mut inner = String::new();
+                for p in &shape.paragraphs {
+                    inner.push_str(&self.paragraph(p)?);
+                }
+                format!(
+                    "<draw:custom-shape {head} svg:x=\"{}pt\" svg:y=\"{}pt\" svg:width=\"{}pt\" svg:height=\"{}pt\">{inner}<draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\" draw:type=\"{}\"/></draw:custom-shape>",
+                    pt(x),
+                    pt(y),
+                    pt(w),
+                    pt(h),
+                    kind.odf_type().unwrap_or("rectangle")
+                )
+            }
+            kind => format!(
+                "<draw:{} {head} svg:x=\"{}pt\" svg:y=\"{}pt\" svg:width=\"{}pt\" svg:height=\"{}pt\"/>",
+                if kind == ShapeKind::Ellipse { "ellipse" } else { "rect" },
+                pt(x),
+                pt(y),
+                pt(w),
+                pt(h)
+            ),
+        })
     }
     fn image(&mut self, i: &Image) -> Result<String, Error> {
         let ext = match i.mime.as_str() {
@@ -1960,7 +2725,14 @@ impl Writer {
             ));
         }
         let layout = super::table_edit::table_layout(t)?;
+        let header_rows = self.layout.header_rows.get(&t.id).map_or(0, |n| usize::from(*n)).min(t.rows.len());
         for (row_index, row) in t.rows.iter().enumerate() {
+            if row_index == 0 && header_rows > 0 {
+                out.push_str("<table:table-header-rows>");
+            }
+            if row_index == header_rows && header_rows > 0 {
+                out.push_str("</table:table-header-rows>");
+            }
             out.push_str("<table:table-row>");
             for (index, cell) in row.iter().enumerate() {
                 if layout[row_index][index] != (row_index, index) {
@@ -2014,8 +2786,43 @@ impl Writer {
             }
             out.push_str("</table:table-row>");
         }
+        if header_rows == t.rows.len() && header_rows > 0 {
+            out.push_str("</table:table-header-rows>");
+        }
         out.push_str("</table:table>");
         Ok(out)
+    }
+}
+/// The OpenDocument field of a field, with the field's own number format (`style:num-format`) for page fields.
+fn odt_field_in(kind: &FieldKind, format: Option<PageNumberFormat>) -> Result<String, Error> {
+    let format = match kind {
+        FieldKind::Custom(instruction) => extras::page_field_instruction(instruction).and_then(|(_, f)| f).or(format),
+        _ => format,
+    };
+    let page = match kind {
+        FieldKind::PageNumber => Some(false),
+        FieldKind::PageCount => Some(true),
+        FieldKind::Custom(instruction) => extras::page_field_instruction(instruction).map(|(count, _)| count),
+        _ => None,
+    };
+    match (page, format) {
+        (Some(count), Some(f)) => {
+            let value = match f {
+                PageNumberFormat::Decimal => "1",
+                PageNumberFormat::LowerRoman => "i",
+                PageNumberFormat::UpperRoman => "I",
+                PageNumberFormat::LowerLetter => "a",
+                PageNumberFormat::UpperLetter => "A",
+            };
+            let shown = f.format(1);
+            Ok(if count {
+                format!("<text:page-count style:num-format=\"{value}\">{shown}</text:page-count>")
+            } else {
+                format!("<text:page-number style:num-format=\"{value}\" text:select-page=\"current\">{shown}</text:page-number>")
+            })
+        }
+        (Some(count), None) => odt_field(if count { &FieldKind::PageCount } else { &FieldKind::PageNumber }).map(str::to_owned),
+        _ => odt_field(kind).map(str::to_owned),
     }
 }
 fn odt_field(kind: &FieldKind) -> Result<&'static str, Error> {
@@ -2024,7 +2831,23 @@ fn odt_field(kind: &FieldKind) -> Result<&'static str, Error> {
             Ok("<text:page-number text:select-page=\"current\">1</text:page-number>")
         }
         FieldKind::PageCount => Ok("<text:page-count>1</text:page-count>"),
-        _ => Err(unsupported("ODT field")),
+        FieldKind::Date => Ok("<text:date/>"),
+        FieldKind::Custom(instruction) => match odt_custom_field(instruction) {
+            Some(xml) => Ok(xml),
+            None => Err(unsupported("ODT field")),
+        },
+    }
+}
+/// The OpenDocument field of a Word-style field instruction (TIME, TITLE, SUBJECT, AUTHOR, FILENAME).
+fn odt_custom_field(instruction: &str) -> Option<&'static str> {
+    match instruction.split_whitespace().next()?.to_ascii_uppercase().as_str() {
+        "TIME" => Some("<text:time/>"),
+        "DATE" => Some("<text:date/>"),
+        "TITLE" => Some("<text:title/>"),
+        "SUBJECT" => Some("<text:subject/>"),
+        "AUTHOR" => Some("<text:initial-creator/>"),
+        "FILENAME" => Some("<text:file-name/>"),
+        _ => None,
     }
 }
 fn odt_text(text: &str) -> String {
@@ -2205,9 +3028,25 @@ fn insert_child(
     Ok(())
 }
 pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
-    if s.sections.len() != 1 || s.sections[0].page.columns != 1 || !s.revisions.is_empty() {
-        return Err(unsupported("ODT sections, columns or review content"));
+    if !s.revisions.is_empty() || s.sections.iter().any(|sec| !(1..=12).contains(&sec.page.columns)) {
+        return Err(unsupported("ODT columns or review content"));
     }
+    if s.blocks.iter().enumerate().any(|(index, b)| {
+        matches!(b, Block::SectionBreak) && !s.sections.iter().any(|sec| sec.start_block == index + 1)
+    }) {
+        return Err(unsupported("ODT section break"));
+    }
+    if s.layout.section_headers.keys().any(|k| *k >= s.sections.len()) {
+        return Err(unsupported("ODT section headers"));
+    }
+    if let Some(original) = &s.odt_source_page {
+        let current = &s.sections[0].page;
+        let columns = |p: &PageSettings| (p.columns, p.column_gap, p.column_widths_twips.clone(), p.column_gaps_twips.clone(), p.column_rule);
+        if columns(original) != columns(current) && (original.columns > 1 || current.columns > 1) {
+            return Err(unsupported("editing ODT page columns"));
+        }
+    }
+    let modes = sections::modes(s);
     let body_ids: HashSet<_> = s
         .blocks
         .iter()
@@ -2242,11 +3081,17 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
         .chain(&s.sections[0].footer)
         .map(|p| p.id)
         .collect();
+    let section_header_ids: HashSet<_> =
+        s.sections.iter().skip(1).flat_map(|sec| sec.header.iter().chain(&sec.footer)).map(|p| p.id).collect();
+    let extra_ids: HashSet<u64> = s.layout.paragraphs().map(|p| p.id).collect();
     if s.fields.iter().any(|f| {
-        !header_ids.contains(&f.at.paragraph)
-            || !matches!(f.kind, FieldKind::PageNumber | FieldKind::PageCount)
+        !(header_ids.contains(&f.at.paragraph)
+            || section_header_ids.contains(&f.at.paragraph)
+            || body_ids.contains(&f.at.paragraph)
+            || extra_ids.contains(&f.at.paragraph))
+            || odt_field_in(&f.kind, None).is_err()
     }) {
-        return Err(unsupported("ODT body or custom fields"));
+        return Err(unsupported("ODT custom fields"));
     }
     if s.odt_source_page.is_none()
         && (s.sections[0].page.header_distance_twips
@@ -2294,6 +3139,10 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
         comments: s.comments.clone(),
         notes: s.footnotes.clone(),
         bookmarks: s.bookmarks.clone(),
+        layout: s.layout.clone(),
+        pending_frames: String::new(),
+        draw_definitions: BTreeMap::new(),
+        top_level: s.blocks.iter().filter_map(|b| if let Block::Paragraph(p) = b { Some(p.id) } else { None }).collect(),
     };
     if let Some(styles) = parts.get("styles.xml") {
         let xml = std::str::from_utf8(styles).map_err(bad)?;
@@ -2305,6 +3154,7 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                         .or_else(|| name.strip_prefix("DOC42T"))
                         .or_else(|| name.strip_prefix("DOC42C"))
                         .or_else(|| name.strip_prefix("DOC42W"))
+                        .or_else(|| name.strip_prefix("DOC42G"))
                 })
                 .and_then(|n| n.parse::<usize>().ok())
             {
@@ -2349,7 +3199,9 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
     }
     let source_styles = source_by_name.into_values().collect::<String>();
     let mut lists = String::new();
-    let mut list_names = HashMap::new();
+    let mut list_names: HashMap<(u64, bool), String> = HashMap::new();
+    // Lists that share a list style name (read from OpenDocument) share one style again.
+    let mut named: HashMap<(String, bool), String> = HashMap::new();
     let mut seen = HashSet::new();
     for p in s.blocks.iter().filter_map(|b| {
         if let Block::Paragraph(p) = b {
@@ -2363,6 +3215,11 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                 return Err(unsupported("ODT list depth"));
             }
             if seen.insert((l.id, l.numbered)) {
+                let own = s.layout.list_styles.get(&l.id);
+                if let Some(existing) = own.and_then(|o| o.name.clone()).and_then(|n| named.get(&(n, l.numbered))) {
+                    list_names.insert((l.id, l.numbered), existing.clone());
+                    continue;
+                }
                 let kind = if l.numbered { "number" } else { "bullet" };
                 let base = format!("DOC42L{}{}", l.id, if l.numbered { "N" } else { "B" });
                 let mut name = base.clone();
@@ -2373,12 +3230,17 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                 }
                 style_names.insert(name.clone());
                 list_names.insert((l.id, l.numbered), name.clone());
+                if let Some(source) = own.and_then(|o| o.name.clone()) {
+                    named.insert((source, l.numbered), name.clone());
+                }
                 lists.push_str(&format!("<text:list-style style:name=\"{}\">", esc(&name)));
-                for level in 1..=9 {
-                    let extra = if l.numbered {
-                        " style:num-format=\"1\""
-                    } else {
-                        " text:bullet-char=\"•\""
+                for level in 1..=9u8 {
+                    let given = own.and_then(|o| o.levels.get(&(level - 1)));
+                    let extra = match given {
+                        Some(g) if l.numbered => list_level_attributes(g).unwrap_or_else(|| " style:num-format=\"1\"".into()),
+                        Some(g) if g.format == "bullet" => format!(" text:bullet-char=\"{}\"", esc(g.text.chars().next().map(String::from).as_deref().unwrap_or("•"))),
+                        _ if l.numbered => " style:num-format=\"1\"".into(),
+                        _ => " text:bullet-char=\"•\"".into(),
                     };
                     lists.push_str(&format!(
                         "<text:list-level-style-{kind} text:level=\"{level}\"{extra}/>"
@@ -2390,7 +3252,30 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
     }
     let mut body = String::new();
     let mut stack: Vec<(u64, bool)> = Vec::new();
-    for block in &s.blocks {
+    // Where sections with a master page of their own begin in the body, and whether a text:section is open.
+    let mut master_marks: Vec<(usize, usize)> = Vec::new();
+    // The first section numbers its pages from its own start: its first paragraph or table names the first master
+    // page with the page number (`style:page-number`).
+    if s.layout.section_start(0).page_number_start.is_some() {
+        master_marks.push((body.len(), 0));
+    }
+    let mut open_section = false;
+    for (index, block) in s.blocks.iter().enumerate() {
+        if let Some(k) = s.sections.iter().position(|sec| sec.start_block == index).filter(|k| *k > 0) {
+            close_lists(&mut body, &mut stack);
+            if std::mem::take(&mut open_section) {
+                body.push_str("</text:section>");
+            }
+            match modes[k] {
+                sections::Mode::Text => {
+                    let frames = w.flush_frames();
+                    body.push_str(&frames);
+                    body.push_str(&sections::text_section(&mut w, s, k));
+                    open_section = true;
+                }
+                sections::Mode::Master => master_marks.push((body.len(), k)),
+            }
+        }
         if let Block::Paragraph(p) = block {
             if let Some(toc) = s.tables_of_contents.iter().find(|t| {
                 t.odt_cached
@@ -2477,7 +3362,12 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                     let name = list_names
                         .get(&(list.id, list.numbered))
                         .ok_or_else(|| bad("ODT list style"))?;
-                    body.push_str(&format!("<text:list text:style-name=\"{}\">", esc(name)));
+                    let continues = level == 0 && s.layout.list_styles.get(&list.id).is_some_and(|o| !o.restart && o.name.is_some());
+                    body.push_str(&format!(
+                        "<text:list text:style-name=\"{}\"{}>",
+                        esc(name),
+                        if continues { " text:continue-numbering=\"true\"" } else { "" }
+                    ));
                     stack.push((list.id, list.numbered));
                 }
                 body.push_str("<text:list-item>");
@@ -2537,9 +3427,20 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                 }
                 body.push_str(&xml);
             }
-            Block::Image(i) => body.push_str(&w.image(i)?),
-            Block::Table(t) => body.push_str(&w.table(t)?),
-            Block::SectionBreak => return Err(unsupported("ODT section break")),
+            Block::Image(i) => match s.layout.floats.get(&i.id) {
+                Some(anchor) => w.floating_image(i, anchor)?,
+                None => {
+                    let frames = w.flush_frames();
+                    body.push_str(&frames);
+                    body.push_str(&w.image(i)?)
+                }
+            },
+            Block::Table(t) => {
+                let frames = w.flush_frames();
+                body.push_str(&frames);
+                body.push_str(&w.table(t)?)
+            }
+            Block::SectionBreak => {}
         }
         if let Block::Paragraph(p) = block {
             if s.tables_of_contents
@@ -2551,8 +3452,17 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
         }
     }
     close_lists(&mut body, &mut stack);
+    let frames = w.flush_frames();
+    body.push_str(&frames);
+    if open_section {
+        body.push_str("</text:section>");
+    }
+    sections::apply_masters(&mut body, &mut w, s, &master_marks)?;
     let content=format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content {NS} office:version=\"1.3\"><office:automatic-styles>{source_styles}{lists}{}</office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document-content>",w.automatic);
     parts.insert("content.xml".into(), content.into_bytes());
+    let section_styles_from = w.automatic.len();
+    let (section_layouts, section_masters) = sections::masters(&mut w, s, &modes)?;
+    let section_styles = w.automatic[section_styles_from..].to_owned();
     if let Some(existing) = parts.get("styles.xml").cloned() {
         let text = String::from_utf8(existing).map_err(bad)?;
         let changed_page = s
@@ -2582,6 +3492,7 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                         .or_else(|| name.strip_prefix("DOC42T"))
                         .or_else(|| name.strip_prefix("DOC42C"))
                         .or_else(|| name.strip_prefix("DOC42W"))
+                        .or_else(|| name.strip_prefix("DOC42G"))
                         .and_then(|n| n.parse::<usize>().ok())
                     {
                         if number.checked_add(MAX_BYTES).is_none() {
@@ -2592,6 +3503,12 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                 }
             }
             let updated = overlay_styles(&text, s, &mut w, changed_page, changed_headers)?;
+            parts.insert("styles.xml".into(), updated.into_bytes());
+        }
+        // The master pages of later sections (replacing those of an earlier save).
+        let text = String::from_utf8(parts.get("styles.xml").cloned().unwrap_or_default()).map_err(bad)?;
+        let updated = sections::into_styles(&text, &format!("{section_styles}{section_layouts}"), &section_masters)?;
+        if updated != text {
             parts.insert("styles.xml".into(), updated.into_bytes());
         }
     }
@@ -2617,8 +3534,42 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
             out.push_str("</style:footer>");
             out
         };
-        let styles=format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-styles {NS} office:version=\"1.3\"><office:styles/><office:automatic-styles>{}<style:page-layout style:name=\"DOC42Page\"><style:page-layout-properties fo:page-width=\"{}pt\" fo:page-height=\"{}pt\" fo:margin-left=\"{}pt\" fo:margin-right=\"{}pt\" fo:margin-top=\"{}pt\" fo:margin-bottom=\"{}pt\"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name=\"Standard\" style:page-layout-name=\"DOC42Page\">{header}{footer}</style:master-page></office:master-styles></office:document-styles>",w.automatic,p.width_twips as f64/20.0,p.height_twips as f64/20.0,p.margin_left as f64/20.0,p.margin_right as f64/20.0,p.margin_top as f64/20.0,p.margin_bottom as f64/20.0);
+        // First-page and left-page headers and footers (ODF 1.3 style:header-first, style:header-left).
+        let mut variants = String::new();
+        if let Some(v) = s.layout.section_headers.get(&0) {
+            let even = s.layout.even_and_odd_headers;
+            for (tag, paras, used) in [
+                ("header-left", &v.even_header, even),
+                ("header-first", &v.first_header, v.title_page),
+                ("footer-left", &v.even_footer, even),
+                ("footer-first", &v.first_footer, v.title_page),
+            ] {
+                if !used {
+                    continue;
+                }
+                let mut out = format!("<style:{tag}>");
+                for paragraph in paras.as_deref().unwrap_or_default() {
+                    out.push_str(&w.paragraph(paragraph)?)
+                }
+                out.push_str(&format!("</style:{tag}>"));
+                variants.push_str(&out);
+            }
+        }
+        // style:header-left and style:header-first follow style:header; footers follow the headers.
+        let (header, footer) = {
+            let split = variants.find("<style:footer-").unwrap_or(variants.len());
+            (format!("{header}{}", &variants[..split]), format!("{footer}{}", &variants[split..]))
+        };
+        let styles=format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-styles {NS} office:version=\"1.3\"><office:styles/><office:automatic-styles>{}<style:page-layout style:name=\"DOC42Page\"><style:page-layout-properties fo:page-width=\"{}pt\" fo:page-height=\"{}pt\" fo:margin-left=\"{}pt\" fo:margin-right=\"{}pt\" fo:margin-top=\"{}pt\" fo:margin-bottom=\"{}pt\"{}>{}</style:page-layout-properties></style:page-layout>{section_layouts}</office:automatic-styles><office:master-styles><style:master-page style:name=\"Standard\" style:page-layout-name=\"DOC42Page\">{header}{footer}</style:master-page>{section_masters}</office:master-styles></office:document-styles>",w.automatic,p.width_twips as f64/20.0,p.height_twips as f64/20.0,p.margin_left as f64/20.0,p.margin_right as f64/20.0,p.margin_top as f64/20.0,p.margin_bottom as f64/20.0,sections::number_format_xml(p),sections::columns_xml(p));
         parts.insert("styles.xml".into(), styles.into_bytes());
+    }
+    // Gradients, dashes and markers of drawn shapes belong to office:styles.
+    if let Some(styles) = parts.get("styles.xml") {
+        let text = std::str::from_utf8(styles).map_err(bad)?;
+        let updated = drawing::with_definitions(text, &w.draw_definitions)?;
+        if updated != text {
+            parts.insert("styles.xml".into(), updated.into_bytes());
+        }
     }
     let mut manifest = if let Some(bytes) = parts.remove("META-INF/manifest.xml") {
         let text = String::from_utf8(bytes).map_err(bad)?;

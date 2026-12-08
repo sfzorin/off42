@@ -11,8 +11,9 @@ Android and iPadOS use `suite42_app::office` through UniFFI. The browser uses th
 | --- | --- |
 | Files | `file_kind`, `normalized_extension`, `save_formats`, `mime_type`, `version` |
 | Documents | `document_convert`, `document_html`, `document_info` |
-| Spreadsheets | `spreadsheet_open` (→ `Workbook`/`Sheet`/`Cell`), `spreadsheet_convert`, `spreadsheet_values_csv` |
-| Presentations | `presentation_outline` (→ `Slide`/`SlideObject`), `slide_title_object`, `presentation_convert` |
+| Fonts for printing | `register_font(bytes)` (up to 64 MB), `register_font_file(path)` (memory-mapped, read only where printed: pass CoreText font URLs on iOS, for example Apple Color Emoji), `register_font_tables(source)` (a `FontTableSource` callback: whole tables, `sbix` bitmaps read one glyph at a time, for `CTFontCopyTable`), `register_font_folder(path)`. Colour emoji (sbix, CBDT, COLR v0/v1) print as pictures, so apps need not rasterise emoji into a font of their own |
+| Spreadsheets | `spreadsheet_open` (→ `Workbook`/`Sheet`/`Cell`), `spreadsheet_convert`, `spreadsheet_values_csv`, `spreadsheet_pdf(bytes, from, options)` (the desktop print: print area, page setup, repeated titles, headers/footers, charts; options JSON `{"allSheets":bool,"sheet":index|"name","charts":bool}`, `""` for the active sheet with charts; `sheet` prints one sheet, 0-based or by name, with its charts) |
+| Presentations | `presentation_outline` (→ `Slide`/`SlideObject`), `slide_title_object`, `presentation_convert`, `presentation_pdf(bytes, from, options)` (slides at their size, or A4 notes pages or handouts; options JSON `{"layout":"slides"\|"notes"\|"handouts","handouts":1\|2\|3\|4\|6\|9,"hidden":bool}`) |
 | PDF | `pdf_info` (→ `PdfInfo`) |
 | Codes, labels, marks | `barcode_png`, `barcode_svg`, `label_stocks`, `parse_label_lines`, `label_sheet_pdf`, `product_marks`, `product_mark_svg`, `product_mark_png` |
 | Signatures, stamps | `signature_options`, `signature_designs`, `signature_png`, `stamp_templates`, `stamp_png` |

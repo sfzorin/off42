@@ -18,6 +18,13 @@ pub(crate) enum Mode {
 pub(crate) enum SavedSource {
     Own(String),
     Converted(Box<RichDocument>),
+    /// Saved as Markdown, HTML or plain text: the window reopens the written file in its own text mode.
+    Text(PathBuf, Vec<u8>),
+}
+
+/// Save As formats the window then edits as their own text.
+pub(crate) fn text_target(format: &str) -> bool {
+    matches!(format, "md" | "html" | "txt")
 }
 
 pub(crate) const STRIKE: u16 = 380;
@@ -38,7 +45,11 @@ pub(crate) const MARKUP: u16 = 397;
 pub(crate) const PAGES: u16 = 398;
 /// Back from the pages to the text editor ("Text" or "Code").
 pub(crate) const SOURCE_VIEW: u16 = 399;
-pub(crate) const EXPORT_PDF: u16 = 402;
+/// The three views, each offered only where it fits the file (`Doc::views`): paginated layout, the formatted
+/// document without page breaks at the window's width, and the file's own text.
+pub(crate) const VIEW_PAGES: u16 = 403;
+pub(crate) const VIEW_CONTINUOUS: u16 = 404;
+pub(crate) const VIEW_TEXT: u16 = 405;
 const PRINT: u16 = 315;
 const PRINT_PREVIEW: u16 = 316;
 
@@ -65,7 +76,72 @@ pub(crate) fn command_specs() -> Vec<CommandSpec> {
     ]
     .into_iter()
     .map(|(id, title, accelerator)| CommandSpec { id, title, accelerator, group: "Format" })
+    .chain(view_specs())
     .collect()
+}
+
+/// View > Pages / Continuous / Text with their shortcuts (Cmd+1/2/3 on the Mac); the hosts show them in the View
+/// menu (`view_actions`) and label the status-bar buttons with these accelerators.
+pub(crate) fn view_specs() -> [CommandSpec; 3] {
+    [(VIEW_PAGES, "Pages", "Ctrl+1"), (VIEW_CONTINUOUS, "Continuous", "Ctrl+2"), (VIEW_TEXT, "Text", "Ctrl+3")]
+        .map(|(id, title, accelerator)| CommandSpec { id, title, accelerator: Some(accelerator), group: "View" })
+}
+
+pub(crate) fn view_title(id: u16) -> &'static str {
+    match id {
+        VIEW_PAGES => "Pages",
+        VIEW_CONTINUOUS => "Continuous",
+        _ => "Text",
+    }
+}
+
+/// The view last chosen for paginated documents ("continuous") and for Markdown/HTML ("text"), kept between
+/// sessions like Wrap Lines (not read or written by unit tests).
+fn view_file(kind: &str) -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    suite42_app::storage::local_data().map(|d| d.join("DOC42").join(format!("view-{kind}")))
+}
+pub(crate) fn view_preference(kind: &str) -> Option<String> {
+    view_file(kind).and_then(|p| std::fs::read_to_string(p).ok()).map(|v| v.trim().to_owned())
+}
+fn save_view_preference(kind: &str, value: &str) {
+    if let Some(path) = view_file(kind) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, value);
+    }
+}
+
+/// Richer formatting than the target format holds; `None` when nothing is lost.
+pub(crate) fn loss_note(source: SourceKind, target: &str, current: Option<&Path>) -> Option<String> {
+    let t = suite42_app::localization::text;
+    match target {
+        "pdf" => {
+            let name = current.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| t("Untitled"));
+            Some(t("PDF can't be edited. This window stays with %@; the PDF is saved alongside.").replacen("%@", &name, 1))
+        }
+        "md" if matches!(source, SourceKind::Document | SourceKind::Html) => Some(t(
+            "Markdown keeps headings, emphasis, lists, links, images and tables; colour, alignment, fonts and page setup are not saved.",
+        )),
+        "txt" if source != SourceKind::Plain => Some(t("Plain text keeps only the text; all formatting is dropped.")),
+        "html" if source == SourceKind::Document => Some(t("HTML does not keep page setup, headers or footers.")),
+        "epub" if source == SourceKind::Document => Some(t("EPUB does not keep page setup, headers or footers.")),
+        _ => None,
+    }
+}
+
+/// How much formatting the open file can hold, for the Save As loss line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceKind {
+    /// Text and source files.
+    Plain,
+    Markdown,
+    Html,
+    /// DOC42 projects, Word, OpenDocument and RTF documents.
+    Document,
 }
 
 /// Text files the text editor opens: source and configuration files, and .txt/.log/.text.
@@ -379,7 +455,11 @@ impl Doc {
     pub(crate) fn mode_status(&self) -> Option<String> {
         let t = suite42_app::localization::text;
         if self.pages_view {
-            let pages = self.mode_pages().map_or(0, |p| p.len());
+            let pages = match self.mode_pages_result() {
+                Some(Err(error)) => return Some(error),
+                Some(Ok(p)) => p.len(),
+                None => 0,
+            };
             let language = match &self.mode {
                 Mode::Markup(m) => m.language().name.to_owned(),
                 Mode::Text(d) if d.language.id == "text" => t("Plain Text"),
@@ -400,19 +480,80 @@ impl Doc {
             Mode::Text(d) => text_modes::editor_status(d.editor(), &d.text, d.selection, d.language, &d.meta),
         })
     }
-    /// Formatted | Markup for Markdown/HTML (neither while the pages are shown); Pages | Text (or Code) for text
-    /// and source files, as on the Mac.
-    pub(crate) fn mode_view_switch(&self) -> Option<(Vec<(u16, &'static str)>, usize)> {
+    /// The views this file has, in button order: Pages and Continuous for documents, Continuous and Text for
+    /// Markdown/HTML, only Text for text and source files.
+    pub(crate) fn views(&self) -> &'static [u16] {
         match &self.mode {
-            Mode::Rich => None,
-            Mode::Markup(m) => {
-                Some((vec![(FORMATTED, "Formatted"), (MARKUP, "Markup")], if self.pages_view { 2 } else { usize::from(m.markup_view) }))
+            // EPUB is reflowable: it has no pages to show.
+            Mode::Rich if self.rich_ext == "epub" => &[VIEW_CONTINUOUS],
+            Mode::Rich => &[VIEW_PAGES, VIEW_CONTINUOUS],
+            Mode::Markup(_) => &[VIEW_CONTINUOUS, VIEW_TEXT],
+            Mode::Text(_) => &[VIEW_TEXT],
+        }
+    }
+    /// The view shown; `None` while Print layout preview shows a text file's pages.
+    pub(crate) fn current_view(&self) -> Option<u16> {
+        match &self.mode {
+            Mode::Rich if self.print_preview => None,
+            Mode::Rich => Some(if self.continuous || self.rich_ext == "epub" { VIEW_CONTINUOUS } else { VIEW_PAGES }),
+            _ if self.pages_view => None,
+            Mode::Markup(m) => Some(if m.markup_view { VIEW_TEXT } else { VIEW_CONTINUOUS }),
+            Mode::Text(_) => Some(VIEW_TEXT),
+        }
+    }
+    /// The status-bar view buttons: only when the file has more than one view.
+    pub(crate) fn mode_view_switch(&self) -> Option<(Vec<(u16, &'static str)>, usize)> {
+        let views = self.views();
+        if views.len() < 2 {
+            return None;
+        }
+        let current = self.current_view();
+        let buttons: Vec<(u16, &'static str)> = views.iter().map(|id| (*id, view_title(*id))).collect();
+        let selected = buttons.iter().position(|(id, _)| Some(*id) == current).unwrap_or(buttons.len());
+        Some((buttons, selected))
+    }
+    pub(crate) fn view_state(&self, id: u16) -> CommandState {
+        CommandState { enabled: self.views().contains(&id), checked: self.current_view() == Some(id) }
+    }
+    /// Pages, Continuous or Text: never converts or rewrites the file.
+    pub(crate) fn view_action(&mut self, id: u16) -> Result<(), String> {
+        if !self.views().contains(&id) {
+            return Err("Not available for this file".into());
+        }
+        match &mut self.mode {
+            Mode::Rich => {
+                self.continuous = id == VIEW_CONTINUOUS;
+                save_view_preference("paged", if self.continuous { "continuous" } else { "pages" });
+                Ok(())
             }
-            Mode::Text(t) => {
-                let second = if t.language.is_code() { "Code" } else { "Text" };
-                Some((vec![(PAGES, "Pages"), (SOURCE_VIEW, second)], usize::from(!self.pages_view)))
+            Mode::Markup(_) => {
+                let text = id == VIEW_TEXT;
+                save_view_preference("markup", if text { "text" } else { "continuous" });
+                self.mode_action(if text { MARKUP } else { FORMATTED }).unwrap_or(Ok(()))
+            }
+            Mode::Text(_) => {
+                self.pages_view = false;
+                self.reload_editor = true;
+                Ok(())
             }
         }
+    }
+    /// Save As in `format` would drop formatting this file has (or, for PDF, write a copy).
+    pub(crate) fn save_note(&self, format: &str, current: Option<&Path>) -> Option<String> {
+        let source = match &self.mode {
+            Mode::Rich => SourceKind::Document,
+            Mode::Markup(m) if m.kind() == Kind::Html => SourceKind::Html,
+            Mode::Markup(_) => SourceKind::Markdown,
+            Mode::Text(_) => SourceKind::Plain,
+        };
+        // The file's own format keeps everything.
+        if self.own_format(format) {
+            return None;
+        }
+        if self.is_rich() && self.rich_ext == "doc" && format == "docx" {
+            return Some(suite42_app::localization::text("Word 97 files are saved as .docx"));
+        }
+        loss_note(source, format, current)
     }
 
     // ----- Pages, printing and PDF -----------------------------------------------------------------------------
@@ -457,13 +598,18 @@ impl Doc {
     }
     /// The laid-out pages, kept until the text changes.
     pub(crate) fn mode_pages(&self) -> Option<std::sync::Arc<Vec<suite42_app::PrintPage>>> {
+        self.mode_pages_result()?.ok()
+    }
+    /// The laid-out pages or why the file could not be laid out; a failure is also kept until the text changes,
+    /// so a file the converter rejects is not converted again on every frame.
+    fn mode_pages_result(&self) -> Option<Result<std::sync::Arc<Vec<suite42_app::PrintPage>>, String>> {
         let revision = self.text_revision()?;
         if let Some((r, pages)) = self.pages_cache.borrow().as_ref() {
             if *r == revision {
                 return Some(pages.clone());
             }
         }
-        let pages = std::sync::Arc::new(crate::text_pages::print_pages(&self.text_layout().ok()?));
+        let pages = self.text_layout().map(|layout| std::sync::Arc::new(crate::text_pages::print_pages(&layout)));
         *self.pages_cache.borrow_mut() = Some((revision, pages.clone()));
         Some(pages)
     }
@@ -514,11 +660,14 @@ impl Doc {
     // ----- Commands --------------------------------------------------------------------------------------------
 
     pub(crate) fn mode_command_state(&self, id: u16) -> Option<CommandState> {
+        if matches!(id, VIEW_PAGES..=VIEW_TEXT) {
+            return Some(self.view_state(id));
+        }
         let state = |enabled: bool, checked: bool| Some(CommandState { enabled, checked });
         let pages = self.pages_view;
         match &self.mode {
             Mode::Rich => match id {
-                STRIKE..=BODY | MARKUP_VIEW..=SOURCE_VIEW | EXPORT_PDF => state(false, false),
+                STRIKE..=BODY | MARKUP_VIEW..=SOURCE_VIEW => state(false, false),
                 _ => None,
             },
             Mode::Text(t) => match id {
@@ -526,7 +675,7 @@ impl Doc {
                 5 => state(t.history.can_redo(), false),
                 PAGES => state(true, pages),
                 SOURCE_VIEW => state(true, !pages),
-                PRINT | PRINT_PREVIEW | EXPORT_PDF => state(true, false),
+                PRINT | PRINT_PREVIEW => state(true, false),
                 WRAP_LINES => state(true, self.wrap_lines),
                 GO_TO_LINE | SHIFT_RIGHT | SHIFT_LEFT => state(!pages, false),
                 TOGGLE_COMMENT => state(!pages && t.language.is_code(), false),
@@ -543,7 +692,7 @@ impl Doc {
                     MARKUP_VIEW => state(true, m.markup_view && !pages),
                     FORMATTED => state(true, !m.markup_view && !pages),
                     MARKUP => state(true, m.markup_view && !pages),
-                    PRINT | PRINT_PREVIEW | EXPORT_PDF => state(true, false),
+                    PRINT | PRINT_PREVIEW => state(true, false),
                     WRAP_LINES => state(true, self.wrap_lines),
                     GO_TO_LINE | SHIFT_RIGHT | SHIFT_LEFT | TOGGLE_COMMENT => state(m.markup_view && !pages, false),
                     317 => state(self.zoom_percent < 200, false),
@@ -649,9 +798,12 @@ impl Doc {
 
     /// Commands in the Markdown/HTML and text modes; `None` for a rich document.
     pub(crate) fn mode_action(&mut self, id: u16) -> Option<Result<(), String>> {
+        if matches!(id, VIEW_PAGES..=VIEW_TEXT) {
+            return Some(self.view_action(id));
+        }
         if self.is_rich() {
             return match id {
-                STRIKE..=BODY | MARKUP_VIEW..=SOURCE_VIEW | EXPORT_PDF => Some(Err("Not available for this document".into())),
+                STRIKE..=BODY | MARKUP_VIEW..=SOURCE_VIEW => Some(Err("Not available for this document".into())),
                 _ => None,
             };
         }
@@ -723,14 +875,6 @@ impl Doc {
         if self.is_rich() {
             return None;
         }
-        if id == EXPORT_PDF {
-            return Some((|| {
-                let bytes = self.mode_pdf()?;
-                // The save dialog has confirmed replacing an existing file.
-                let existing = if path.exists() { Some(suite42_core::session::FileIdentity::read(path).map_err(|e| e.to_string())?) } else { None };
-                suite42_core::session::publish(path, &bytes, existing.as_ref()).map(|_| ()).map_err(|e| e.to_string())
-            })());
-        }
         Some((|| {
             let m = self.markup_mut().filter(|m| !m.markup_view && id == INSERT_IMAGE).ok_or("Not available for this file")?;
             let src = picture_address(m.folder.as_deref(), path);
@@ -755,19 +899,21 @@ impl Doc {
     /// The file's own save format: its Markdown/HTML or text written back as it came.
     fn own_format(&self, format: &str) -> bool {
         match &self.mode {
-            Mode::Rich => false,
+            Mode::Rich => !self.rich_ext.is_empty() && format == self.rich_ext,
             Mode::Markup(m) => format == "source" || format == m.extension(),
             Mode::Text(_) => format == "source" || format == "txt",
         }
     }
     /// The file's own format, after the rich formats (whose menu positions stay as they are).
-    pub(crate) fn mode_save_formats(&self) -> Option<FileFormat> {
+    /// Then PDF: the pages as printed, written as a copy (the window stays on its file).
+    pub(crate) fn mode_save_formats(&self) -> Vec<FileFormat> {
         let (title, ext) = match &self.mode {
-            Mode::Rich => return None,
+            // Documents: PDF of the printed pages (doc42-core rich::pdf), after the editable formats.
+            Mode::Rich => return vec![FileFormat { id: "pdf", title: "PDF", extensions: &["pdf"] }],
             Mode::Markup(m) => (if m.kind() == Kind::Html { "HTML" } else { "Markdown" }, m.file_extension),
             Mode::Text(t) => ("Text", t.extension),
         };
-        Some(FileFormat { id: "source", title, extensions: extension_list(ext) })
+        vec![FileFormat { id: "source", title, extensions: extension_list(ext) }, FileFormat { id: "pdf", title: "PDF", extensions: &["pdf"] }]
     }
     pub(crate) fn mode_open_format() -> FileFormat {
         FileFormat { id: "text", title: "Text", extensions: TEXT_EXTENSIONS }
@@ -821,18 +967,39 @@ impl Doc {
                 self.source_saves.insert(revision, SavedSource::Own(self.source_text()));
                 return Ok((revision, suite42_core::session::SaveBundle { main: bytes, sidecars: Vec::new() }));
             }
+            if format == "pdf" {
+                // A copy: nothing is recorded, the host does not mark this revision saved.
+                return Ok((revision, suite42_core::session::SaveBundle { main: self.mode_pdf()?, sidecars: Vec::new() }));
+            }
             let target = suite42_app::office::document_format(format)?;
             let doc = self.converted()?;
+            // HTML, Markdown and text are written from any converted file, dropping what they cannot hold (the Save As
+            // loss line says what; doc42-core `rich::convert`).
             let bundle = match (target, path) {
-                (Format::Markdown, Some(path)) => doc.markdown_bundle(path).map_err(|e| e.to_string())?,
+                (Format::Markdown, Some(path)) => RichDocument::markdown_bundle_snapshot(doc.snapshot(), path).map_err(|e| e.to_string())?,
+                _ if text_target(format) => suite42_core::session::SaveBundle {
+                    main: RichDocument::export_snapshot(doc.snapshot(), target).map_err(|e| e.to_string())?,
+                    sidecars: Vec::new(),
+                },
                 _ => suite42_core::session::SaveBundle { main: doc.encode(target).map_err(|e| e.to_string())?, sidecars: Vec::new() },
             };
-            self.source_saves.insert(revision, SavedSource::Converted(Box::new(doc)));
+            let saved = match path.filter(|_| text_target(format)) {
+                Some(path) => SavedSource::Text(path.to_path_buf(), bundle.main.clone()),
+                None => SavedSource::Converted(Box::new(doc)),
+            };
+            self.source_saves.insert(revision, saved);
             Ok((revision, bundle))
         })())
     }
     /// Mark a published revision saved; a conversion turns the window into an ordinary document.
     pub(crate) fn mode_saved(&mut self, revision: u64) -> bool {
+        if let Some(SavedSource::Text(..)) = self.source_saves.get(&revision) {
+            if let Some(SavedSource::Text(path, bytes)) = self.source_saves.remove(&revision) {
+                self.reopen_as_text(&path, &bytes);
+            }
+            self.source_saves.retain(|id, _| *id > revision);
+            return true;
+        }
         if self.is_rich() {
             return false;
         }
@@ -850,10 +1017,28 @@ impl Doc {
                 self.selection = (0, 0);
                 self.reload_editor = true;
             }
-            None => {}
+            Some(SavedSource::Text(..)) | None => {}
         }
         self.source_saves.retain(|id, _| *id > revision);
         true
+    }
+    /// After Save As Markdown, HTML or text: the window edits the written file as its own text, like opening it.
+    fn reopen_as_text(&mut self, path: &Path, bytes: &[u8]) {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let zoom = self.zoom_percent;
+        if self.open_text_modes(path, bytes, &ext) {
+            self.apply_markup_view_preference();
+            self.zoom_percent = zoom;
+            self.reload_editor = true;
+        }
+    }
+    /// Markdown/HTML open in the view last chosen for them (Continuous by default).
+    pub(crate) fn apply_markup_view_preference(&mut self) {
+        if view_preference("markup").as_deref() == Some("text") {
+            if let Mode::Markup(m) = &mut self.mode {
+                m.show_markup(true);
+            }
+        }
     }
     pub(crate) fn mode_recovery(&self) -> Option<suite42_app::recovery::Snapshot> {
         let ext = match &self.mode {

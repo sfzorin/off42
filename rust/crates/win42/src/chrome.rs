@@ -175,6 +175,10 @@ pub(crate) enum Icon {
     Globe,
     /// Generic command glyph for toolbar commands without a specific icon.
     Command,
+    /// DOC42's Pages view: a sheet with a folded corner.
+    Page,
+    /// DOC42's Text view: code brackets.
+    Code,
 }
 
 /// Icon for a toolbar button: the command's specific icon, or the generic command icon.
@@ -235,8 +239,8 @@ pub(crate) fn icon_for(title: &str) -> Option<Icon> {
 pub(crate) enum Mark {
     Line(Vec<(f64, f64)>),
     Closed(Vec<(f64, f64)>),
-    Dot(f64, f64, f64),
-    Ring(f64, f64, f64),
+    /// A filled shape (the few filled suite icons, such as Play and More).
+    Fill(Vec<(f64, f64)>),
 }
 
 fn arc(cx: f64, cy: f64, r: f64, from: f64, to: f64) -> Vec<(f64, f64)> {
@@ -249,175 +253,99 @@ fn arc(cx: f64, cy: f64, r: f64, from: f64, to: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> Mark {
-    Mark::Closed(vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
-}
-
-fn chain(parts: &[Vec<(f64, f64)>]) -> Vec<(f64, f64)> {
-    parts.iter().flatten().copied().collect()
-}
-
-/// Geometry of an icon on the 24-unit grid (angles in degrees, y pointing down).
-pub(crate) fn marks(icon: Icon) -> Vec<Mark> {
-    use Mark::*;
+/// The suite icon (design/icons/suite-icons.json) drawn for each interface icon.
+fn suite_name(icon: Icon) -> &'static str {
     match icon {
-        Icon::Undo => vec![
-            Line(vec![(9.0, 14.0), (4.0, 9.0), (9.0, 4.0)]),
-            Line(chain(&[vec![(4.0, 9.0), (15.0, 9.0)], arc(15.0, 14.0, 5.0, -90.0, 90.0), vec![(12.0, 19.0)]])),
-        ],
-        Icon::Redo => vec![
-            Line(vec![(15.0, 14.0), (20.0, 9.0), (15.0, 4.0)]),
-            Line(chain(&[vec![(20.0, 9.0), (9.0, 9.0)], arc(9.0, 14.0, 5.0, 270.0, 90.0), vec![(12.0, 19.0)]])),
-        ],
-        Icon::Print => vec![
-            Line(vec![(7.0, 9.0), (7.0, 3.0), (17.0, 3.0), (17.0, 9.0)]),
-            Closed(vec![(3.0, 9.0), (21.0, 9.0), (21.0, 17.0), (3.0, 17.0)]),
-            rect(7.0, 14.0, 10.0, 7.0),
-        ],
-        Icon::Save => vec![
-            Line(vec![(12.0, 4.0), (12.0, 15.0)]),
-            Line(vec![(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]),
-            Line(vec![(5.0, 20.0), (19.0, 20.0)]),
-        ],
-        Icon::Bold => vec![
-            Line(chain(&[vec![(7.0, 12.0), (7.0, 5.0), (13.0, 5.0)], arc(13.0, 8.5, 3.5, -90.0, 90.0), vec![(7.0, 12.0)]])),
-            Line(chain(&[vec![(7.0, 12.0), (14.0, 12.0)], arc(14.0, 15.5, 3.5, -90.0, 90.0), vec![(7.0, 19.0), (7.0, 12.0)]])),
-        ],
-        Icon::Italic => vec![
-            Line(vec![(10.0, 5.0), (18.0, 5.0)]),
-            Line(vec![(6.0, 19.0), (14.0, 19.0)]),
-            Line(vec![(14.0, 5.0), (10.0, 19.0)]),
-        ],
-        Icon::Underline => vec![
-            Line(chain(&[vec![(7.0, 4.0), (7.0, 11.0)], arc(12.0, 11.0, 5.0, 180.0, 0.0), vec![(17.0, 4.0)]])),
-            Line(vec![(5.0, 20.0), (19.0, 20.0)]),
-        ],
-        Icon::AlignLeft => lines(&[(4.0, 20.0), (4.0, 14.0), (4.0, 20.0), (4.0, 14.0)]),
-        Icon::AlignCenter => lines(&[(4.0, 20.0), (7.0, 17.0), (4.0, 20.0), (7.0, 17.0)]),
-        Icon::AlignRight => lines(&[(4.0, 20.0), (10.0, 20.0), (4.0, 20.0), (10.0, 20.0)]),
-        Icon::Justify => lines(&[(4.0, 20.0), (4.0, 20.0), (4.0, 20.0), (4.0, 20.0)]),
-        Icon::Table => vec![
-            rect(3.5, 5.0, 17.0, 14.0),
-            Line(vec![(3.5, 10.0), (20.5, 10.0)]),
-            Line(vec![(3.5, 14.5), (20.5, 14.5)]),
-            Line(vec![(10.0, 5.0), (10.0, 19.0)]),
-        ],
-        Icon::Chart => vec![
-            Line(vec![(4.0, 4.0), (4.0, 20.0), (20.0, 20.0)]),
-            Line(vec![(8.5, 16.0), (8.5, 12.0)]),
-            Line(vec![(12.5, 16.0), (12.5, 7.0)]),
-            Line(vec![(16.5, 16.0), (16.5, 10.0)]),
-        ],
-        Icon::Copy => vec![
-            Closed(vec![(9.0, 9.0), (20.0, 9.0), (20.0, 20.0), (9.0, 20.0)]),
-            Line(vec![(15.0, 9.0), (15.0, 4.0), (4.0, 4.0), (4.0, 15.0), (9.0, 15.0)]),
-        ],
-        Icon::Paste => vec![
-            Line(vec![(9.0, 5.0), (6.0, 5.0), (6.0, 21.0), (18.0, 21.0), (18.0, 5.0), (15.0, 5.0)]),
-            rect(9.0, 3.0, 6.0, 4.0),
-        ],
-        Icon::Plus => vec![Line(vec![(12.0, 5.0), (12.0, 19.0)]), Line(vec![(5.0, 12.0), (19.0, 12.0)])],
-        Icon::More => vec![Dot(5.5, 12.0, 1.7), Dot(12.0, 12.0, 1.7), Dot(18.5, 12.0, 1.7)],
-        Icon::TextSelect => vec![
-            Line(vec![(9.0, 4.0), (15.0, 4.0)]),
-            Line(vec![(9.0, 20.0), (15.0, 20.0)]),
-            Line(vec![(12.0, 4.0), (12.0, 20.0)]),
-        ],
-        Icon::TextBox => vec![
-            rect(3.5, 4.0, 17.0, 16.0),
-            Line(vec![(8.0, 8.5), (16.0, 8.5)]),
-            Line(vec![(12.0, 8.5), (12.0, 16.0)]),
-        ],
-        Icon::Shape => vec![Ring(9.0, 9.0, 5.0), Closed(vec![(11.0, 11.0), (20.0, 11.0), (20.0, 20.0), (11.0, 20.0)])],
-        Icon::Play => vec![Closed(vec![(8.0, 5.0), (19.0, 12.0), (8.0, 19.0)])],
-        Icon::ZoomIn => vec![
-            Ring(10.5, 10.5, 6.5),
-            Line(vec![(15.5, 15.5), (20.0, 20.0)]),
-            Line(vec![(10.5, 7.5), (10.5, 13.5)]),
-            Line(vec![(7.5, 10.5), (13.5, 10.5)]),
-        ],
-        Icon::ZoomOut => vec![
-            Ring(10.5, 10.5, 6.5),
-            Line(vec![(15.5, 15.5), (20.0, 20.0)]),
-            Line(vec![(7.5, 10.5), (13.5, 10.5)]),
-        ],
-        Icon::Fit => vec![
-            Line(vec![(4.0, 9.0), (4.0, 4.0), (9.0, 4.0)]),
-            Line(vec![(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)]),
-            Line(vec![(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)]),
-            Line(vec![(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)]),
-        ],
-        Icon::RotateLeft => vec![
-            Line(arc(12.0, 13.0, 7.0, 200.0, 520.0)),
-            Line(vec![(4.0, 6.5), (5.4, 10.6), (9.4, 9.0)]),
-        ],
-        Icon::RotateRight => vec![
-            Line(arc(12.0, 13.0, 7.0, 340.0, 20.0)),
-            Line(vec![(20.0, 6.5), (18.6, 10.6), (14.6, 9.0)]),
-        ],
-        Icon::Rectangle => vec![rect(4.0, 6.0, 16.0, 12.0)],
-        Icon::Highlight => vec![
-            Line(vec![(14.0, 4.0), (20.0, 10.0), (11.0, 19.0), (5.0, 13.0), (14.0, 4.0)]),
-            Line(vec![(5.0, 13.0), (3.0, 20.0), (8.0, 18.0)]),
-        ],
-        Icon::Scan => vec![
-            Line(vec![(4.0, 8.0), (4.0, 4.0), (8.0, 4.0)]),
-            Line(vec![(16.0, 4.0), (20.0, 4.0), (20.0, 8.0)]),
-            Line(vec![(20.0, 16.0), (20.0, 20.0), (16.0, 20.0)]),
-            Line(vec![(8.0, 20.0), (4.0, 20.0), (4.0, 16.0)]),
-            Line(vec![(3.0, 12.0), (21.0, 12.0)]),
-        ],
-        Icon::Crop => vec![
-            Line(vec![(7.0, 3.0), (7.0, 17.0), (21.0, 17.0)]),
-            Line(vec![(3.0, 7.0), (17.0, 7.0), (17.0, 21.0)]),
-        ],
-        Icon::Previous => vec![Line(vec![(15.0, 5.0), (8.0, 12.0), (15.0, 19.0)])],
-        Icon::Next => vec![Line(vec![(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)])],
-        Icon::Slide => vec![
-            rect(3.0, 6.0, 15.0, 11.0),
-            Line(vec![(18.0, 9.0), (21.0, 9.0), (21.0, 20.0), (6.0, 20.0), (6.0, 17.0)]),
-        ],
-        Icon::SelectRange => vec![
-            Line(vec![(4.0, 8.0), (4.0, 4.0), (8.0, 4.0)]),
-            Line(vec![(12.0, 4.0), (14.0, 4.0)]),
-            Line(vec![(18.0, 4.0), (20.0, 4.0), (20.0, 8.0)]),
-            Line(vec![(4.0, 12.0), (4.0, 14.0)]),
-            Line(vec![(4.0, 18.0), (4.0, 20.0), (8.0, 20.0)]),
-            Closed(vec![(13.0, 13.0), (20.0, 15.6), (17.0, 17.0), (15.6, 20.0)]),
-        ],
-        Icon::NumberFormat => vec![
-            Line(vec![(10.0, 4.0), (8.0, 20.0)]),
-            Line(vec![(16.0, 4.0), (14.0, 20.0)]),
-            Line(vec![(5.0, 9.0), (20.0, 9.0)]),
-            Line(vec![(4.0, 15.0), (19.0, 15.0)]),
-        ],
-        Icon::Font => vec![
-            Line(vec![(3.0, 19.0), (8.5, 5.0), (14.0, 19.0)]),
-            Line(vec![(5.2, 14.0), (11.8, 14.0)]),
-            Ring(17.5, 16.0, 3.0),
-            Line(vec![(20.5, 12.5), (20.5, 19.0)]),
-        ],
-        Icon::Folder => vec![Closed(vec![(3.0, 6.0), (9.0, 6.0), (11.0, 8.5), (21.0, 8.5), (21.0, 19.0), (3.0, 19.0)])],
-        Icon::Globe => vec![
-            Ring(12.0, 12.0, 9.0),
-            Line(vec![(3.0, 12.0), (21.0, 12.0)]),
-            Closed(vec![(12.0, 3.0), (15.5, 7.5), (16.0, 12.0), (15.5, 16.5), (12.0, 21.0), (8.5, 16.5), (8.0, 12.0), (8.5, 7.5)]),
-        ],
-        Icon::Command => vec![
-            rect(4.0, 4.0, 16.0, 16.0),
-            Line(vec![(8.5, 9.0), (11.5, 12.0), (8.5, 15.0)]),
-            Line(vec![(13.0, 15.0), (16.0, 15.0)]),
-        ],
+        Icon::Undo => "undo",
+        Icon::Redo => "redo",
+        Icon::Print => "print",
+        Icon::Save => "download",
+        Icon::Bold => "bold",
+        Icon::Italic => "italic",
+        Icon::Underline => "underline",
+        Icon::AlignLeft => "alignLeft",
+        Icon::AlignCenter => "alignCenter",
+        Icon::AlignRight => "alignRight",
+        Icon::Justify => "alignJustify",
+        Icon::Table => "table",
+        Icon::Chart => "chart",
+        Icon::Copy => "copy",
+        Icon::Paste => "paste",
+        Icon::Plus => "plus",
+        Icon::More => "more",
+        Icon::TextSelect => "textCursor",
+        Icon::TextBox => "textBox",
+        Icon::Shape => "shapes",
+        Icon::Play => "play",
+        Icon::ZoomIn => "zoomIn",
+        Icon::ZoomOut => "zoomOut",
+        Icon::Fit => "fullscreen",
+        Icon::RotateLeft => "rotateLeft",
+        Icon::RotateRight => "rotate",
+        Icon::Rectangle => "frame",
+        Icon::Highlight => "highlighter",
+        Icon::Scan => "scanner",
+        Icon::Crop => "crop",
+        Icon::Previous => "prev",
+        Icon::Next => "next",
+        Icon::Slide => "slides",
+        Icon::SelectRange => "dashedFrame",
+        Icon::NumberFormat => "number",
+        Icon::Font => "textFormat",
+        Icon::Folder => "folder",
+        Icon::Globe => "globe",
+        Icon::Command => "shortcut",
+        Icon::Page => "file",
+        Icon::Code => "code",
     }
 }
 
-/// Four horizontal text lines from per-line (start, end) pairs: the alignment icons.
-fn lines(spans: &[(f64, f64); 4]) -> Vec<Mark> {
-    [6.0, 10.0, 14.0, 18.0]
-        .iter()
-        .zip(spans)
-        .map(|(&y, &(a, b))| Mark::Line(vec![(a, y), (b, y)]))
-        .collect()
+/// Geometry of an icon on the 24-unit grid (y pointing down): the suite icon's path, with curves
+/// flattened into short segments for GDI polylines.
+pub(crate) fn marks(icon: Icon) -> Vec<Mark> {
+    let Some((filled, data)) = crate::suite_icons::lookup(suite_name(icon)) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut current: Vec<(f64, f64)> = Vec::new();
+    let finish = |current: &mut Vec<(f64, f64)>, out: &mut Vec<Mark>, closed: bool| {
+        if current.len() > 1 {
+            let points = std::mem::take(current);
+            out.push(if filled { Mark::Fill(points) } else if closed { Mark::Closed(points) } else { Mark::Line(points) });
+        }
+        current.clear();
+    };
+    let spaced: String = data.chars().flat_map(|c| if c.is_ascii_alphabetic() { vec![' ', c, ' '] } else { vec![c] }).collect();
+    let mut tokens = spaced.split_whitespace().peekable();
+    let mut num = |tokens: &mut std::iter::Peekable<std::str::SplitWhitespace>| tokens.next().and_then(|t| t.parse::<f64>().ok()).unwrap_or(0.0);
+    while let Some(cmd) = tokens.next() {
+        match cmd {
+            "M" => {
+                finish(&mut current, &mut out, false);
+                let p = (num(&mut tokens), num(&mut tokens));
+                current.push(p);
+            }
+            "L" => {
+                let p = (num(&mut tokens), num(&mut tokens));
+                current.push(p);
+            }
+            "C" => {
+                let (x1, y1, x2, y2) = (num(&mut tokens), num(&mut tokens), num(&mut tokens), num(&mut tokens));
+                let (x3, y3) = (num(&mut tokens), num(&mut tokens));
+                let (x0, y0) = *current.last().unwrap_or(&(x1, y1));
+                for i in 1..=8 {
+                    let t = i as f64 / 8.0;
+                    let u = 1.0 - t;
+                    current.push((
+                        u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x3,
+                        u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y3,
+                    ));
+                }
+            }
+            "Z" => finish(&mut current, &mut out, true),
+            _ => {}
+        }
+    }
+    finish(&mut current, &mut out, false);
+    out
 }
 
 #[cfg(windows)]
@@ -630,13 +558,12 @@ mod sys {
         pub(crate) fn icon(&self, icon: Icon, x: f64, y: f64, size: f64) {
             let s = size / 24.0;
             let at = |p: &(f64, f64)| (x + p.0 * s, y + p.1 * s);
-            let width = (1.8 * s).max(1.1);
+            let width = (f64::from(crate::suite_icons::STROKE) * s).max(1.0);
             for mark in marks(icon) {
                 match mark {
                     Mark::Line(points) => self.stroke(&points.iter().map(at).collect::<Vec<_>>(), width, false),
                     Mark::Closed(points) => self.stroke(&points.iter().map(at).collect::<Vec<_>>(), width, true),
-                    Mark::Dot(cx, cy, r) => self.circle(x + cx * s, y + cy * s, r * s),
-                    Mark::Ring(cx, cy, r) => self.ring(x + cx * s, y + cy * s, r * s, width),
+                    Mark::Fill(points) => self.polygon(&points.iter().map(at).collect::<Vec<_>>()),
                 }
             }
         }
@@ -1046,14 +973,14 @@ mod tests {
             Icon::Play, Icon::ZoomIn, Icon::ZoomOut, Icon::Fit, Icon::RotateLeft, Icon::RotateRight,
             Icon::Rectangle, Icon::Highlight, Icon::Scan, Icon::Crop, Icon::Previous, Icon::Next, Icon::Slide,
             Icon::SelectRange, Icon::NumberFormat, Icon::Font, Icon::Folder, Icon::Globe, Icon::Command,
+            Icon::Page, Icon::Code,
         ];
         for icon in all {
             let marks = marks(icon);
             assert!(!marks.is_empty(), "{icon:?}");
             for mark in marks {
                 let points = match mark {
-                    Mark::Line(p) | Mark::Closed(p) => p,
-                    Mark::Dot(x, y, r) | Mark::Ring(x, y, r) => vec![(x - r, y - r), (x + r, y + r)],
+                    Mark::Line(p) | Mark::Closed(p) | Mark::Fill(p) => p,
                 };
                 for (x, y) in points {
                     assert!((1.0..=23.0).contains(&x) && (1.0..=23.0).contains(&y), "{icon:?} at {x},{y}");

@@ -2633,6 +2633,18 @@ impl suite42_app::App for Pdf {
     }
 
     fn default_print_command(&self)->Option<u16>{Some(52)}
+    /// Off Windows, Print hands the document itself (with its unsaved edits) to the host, which prints PDF through
+    /// CUPS; Windows renders the pages in the background instead.
+    fn prints_pdf(&self, id: u16) -> bool {
+        cfg!(not(windows)) && id == 52
+    }
+    fn print_job(&self, id: u16) -> Option<suite42_app::PrintJob> {
+        if cfg!(windows) || id != 52 {
+            return None;
+        }
+        let (bytes, _) = self.doc.as_ref()?.save_snapshot().ok()?;
+        Some(suite42_app::PrintJob::FitPdf(bytes.into()))
+    }
     fn name(&self) -> &'static str {
         "PDF42"
     }
@@ -3036,9 +3048,10 @@ impl suite42_app::App for Pdf {
                 {
                     self.print_pending.is_none()&&self.print_ready.is_none()
                 }
+                // The Linux host prints the document's PDF through CUPS (`print_job`).
                 #[cfg(not(windows))]
                 {
-                    false
+                    id == 52
                 }
             }
             53 => {
@@ -4012,5 +4025,21 @@ mod linux_window {
         let sample: Option<std::path::PathBuf> = { Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/page-export.pdf")) };
         egui42::testing::capture_states(env!("CARGO_PKG_NAME"), || Box::new(super::Pdf::default()), sample.as_deref(), &["Pages", "Page"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The Linux host prints the open PDF itself through CUPS, fitted to the paper.
+#[cfg(all(test, not(windows)))]
+mod linux_print {
+    use super::*;
+    use suite42_app::App;
+    #[test]
+    fn print_hands_the_document_pdf_to_the_host() {
+        let mut app = Pdf::default();
+        assert!(app.print_job(52).is_none(), "nothing to print without a document");
+        app.new_document().unwrap();
+        assert!(app.prints_pdf(52) && app.enabled(52));
+        let Some(suite42_app::PrintJob::FitPdf(pdf)) = app.print_job(52) else { panic!("the document's PDF") };
+        assert_eq!(lopdf::Document::load_mem(&pdf).unwrap().get_pages().len(), 1);
     }
 }

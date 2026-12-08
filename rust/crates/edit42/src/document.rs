@@ -20,6 +20,8 @@ pub fn format(name: &str) -> Result<Format> {
         "md" | "markdown" => Format::Markdown,
         "html" | "htm" => Format::Html,
         "txt" | "text" => Format::Text,
+        "epub" => Format::Epub,
+        "doc" => Format::Doc,
         other => return Err(format!("Unsupported document format: {other}")),
     })
 }

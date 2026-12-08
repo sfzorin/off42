@@ -285,3 +285,13 @@ fn markup_source_is_coloured() {
     let kinds: Vec<(&str, TokenKind)> = tokens(html, page).iter().map(|t| (&page[t.byte_start..t.byte_end], t.kind)).collect();
     assert_eq!(kinds, [("p", TokenKind::Keyword), ("class", TokenKind::Key), ("\"x\"", TokenKind::String), ("&amp;", TokenKind::Number), ("<!-- n -->", TokenKind::Comment), ("p", TokenKind::Keyword)]);
 }
+
+/// A byte order mark followed by bytes invalid in its encoding saved replacement characters (EF BB BF FF became
+/// EF BB BF EF BF BD); such files now keep their bytes.
+#[test]
+fn invalid_bytes_after_a_mark_survive_unedited() {
+    round_trip(b"\xEF\xBB\xBF\xFF");
+    round_trip(b"\xEF\xBB\xBFok \xC3(\n");
+    round_trip(b"\xFF\xFEA\x00B");
+    round_trip(b"\xFE\xFF\x00A\x00");
+}

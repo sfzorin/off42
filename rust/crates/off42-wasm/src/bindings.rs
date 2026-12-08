@@ -13,9 +13,33 @@ pub fn version() -> String {
     env!("CARGO_PKG_VERSION").into()
 }
 
+/// Document formats the engine opens: docx, doc (Word 97–2003, read only), odt, rtf, epub, md, html, txt, doc42.
+#[wasm_bindgen(js_name = documentOpenFormats)]
+pub fn document_open_formats() -> Vec<String> {
+    crate::DOCUMENT_OPEN_FORMATS.iter().map(|f| f.to_string()).collect()
+}
+
+/// Document formats the engine writes: docx, odt, rtf, epub, md, html, txt, doc42 (and PDF via `documentPdf`).
+#[wasm_bindgen(js_name = documentSaveFormats)]
+pub fn document_save_formats() -> Vec<String> {
+    crate::DOCUMENT_SAVE_FORMATS.iter().map(|f| f.to_string()).collect()
+}
+
+/// Whether a document can be saved in its own format ("doc" cannot: save it as "docx").
+#[wasm_bindgen(js_name = documentWritable)]
+pub fn document_writable(format: &str) -> bool {
+    crate::document_writable(format)
+}
+
 #[wasm_bindgen(js_name = documentConvert)]
 pub fn document_convert(bytes: &[u8], from: &str, to: &str, drop_package_parts: bool) -> JsResult<Vec<u8>> {
     js(crate::document_convert(bytes, from, to, drop_package_parts))
+}
+
+/// A document (docx, odt, rtf, doc42, md, html, txt) as a paginated PDF laid out as DOC42 prints it.
+#[wasm_bindgen(js_name = documentPdf)]
+pub fn document_pdf(bytes: &[u8], from: &str, title: &str) -> JsResult<Vec<u8>> {
+    js(crate::document_pdf(bytes, from, title))
 }
 
 #[wasm_bindgen(js_name = documentHtml)]
@@ -76,6 +100,77 @@ pub fn edit_snapshot(id: u32, options: &str) -> JsResult<String> {
 #[wasm_bindgen(js_name = editSave)]
 pub fn edit_save(id: u32, format: &str, drop_package_parts: bool) -> JsResult<Vec<u8>> {
     js(crate::edit_save(id, format, drop_package_parts))
+}
+
+/// The edited document of a session as a paginated PDF (the session is not marked saved).
+#[wasm_bindgen(js_name = editPdf)]
+pub fn edit_pdf(id: u32, title: &str) -> JsResult<Vec<u8>> {
+    js(crate::edit_pdf(id, title))
+}
+
+/// The fonts a document needs to print as written, as JSON: `{"families": [{"name", "substitute", "substituteName",
+/// "bold", "italic", "available"}], "scripts": [{"id", "name", "web", "available"}]}`. Fetch what is missing from
+/// the app's own `fonts/suite/` (by `substitute`) and `fonts/scripts/` (by `web`) and pass it to `registerFont`.
+#[wasm_bindgen(js_name = documentFontNeeds)]
+pub fn document_font_needs(bytes: &[u8], from: &str) -> JsResult<String> {
+    js(crate::document_font_needs(bytes, from))
+}
+
+/// The fonts the edited document of a session needs to print (JSON as `documentFontNeeds`).
+#[wasm_bindgen(js_name = editFontNeeds)]
+pub fn edit_font_needs(id: u32) -> JsResult<String> {
+    js(crate::edit_font_needs(id))
+}
+
+/// Adds a TrueType/OpenType font (or collection) for PDF export; returns its family names.
+#[wasm_bindgen(js_name = registerFont)]
+pub fn register_font(bytes: Vec<u8>) -> JsResult<Vec<String>> {
+    js(crate::register_font(bytes))
+}
+
+/// Families of the fonts added with `registerFont`.
+#[wasm_bindgen(js_name = registeredFonts)]
+pub fn registered_fonts() -> Vec<String> {
+    crate::registered_fonts()
+}
+
+/// Adds a picture that Markdown and HTML documents use by relative path, for the next `documentPdfWith`.
+#[wasm_bindgen(js_name = addPdfResource)]
+pub fn add_pdf_resource(path: &str, bytes: Vec<u8>) {
+    crate::add_pdf_resource(path, bytes)
+}
+
+#[wasm_bindgen(js_name = clearPdfResources)]
+pub fn clear_pdf_resources() {
+    crate::clear_pdf_resources()
+}
+
+/// A document as a paginated PDF with options JSON (`title`, `author`, `fileName`, `date` "YYYY-MM-DD", `time`
+/// "HH:MM"; DATE fields print `date`) and the pictures added with `addPdfResource`.
+#[wasm_bindgen(js_name = documentPdfWith)]
+pub fn document_pdf_with(bytes: &[u8], from: &str, options: &str) -> JsResult<Vec<u8>> {
+    js(crate::document_pdf_with_options(bytes, from, options))
+}
+
+/// The edited document of a session as a paginated PDF with options JSON (see `documentPdfWith`).
+#[wasm_bindgen(js_name = editPdfWith)]
+pub fn edit_pdf_with(id: u32, options: &str) -> JsResult<Vec<u8>> {
+    js(crate::edit_pdf_with(id, options))
+}
+
+/// A workbook (xlsx, ods, xls, csv) as the PDF XLS42 prints (page setup, print area, fit to page, charts).
+/// `options` is JSON `{"allSheets": bool, "sheet": index | "name", "charts": bool}` or empty (`sheet`: one sheet by
+/// 0-based position or name; also accepted by `editPdfWith` for spreadsheet sessions).
+#[wasm_bindgen(js_name = spreadsheetPdf)]
+pub fn spreadsheet_pdf(bytes: &[u8], from: &str, options: &str) -> JsResult<Vec<u8>> {
+    js(crate::spreadsheet_pdf(bytes, from, options))
+}
+
+/// A presentation (pptx, odp) as a PDF. `options` is JSON `{"layout": "slides" | "notes" | "handouts",
+/// "handouts": 1 | 2 | 3 | 4 | 6 | 9, "hidden": bool}` or empty.
+#[wasm_bindgen(js_name = presentationPdf)]
+pub fn presentation_pdf(bytes: &[u8], from: &str, options: &str) -> JsResult<Vec<u8>> {
+    js(crate::presentation_pdf(bytes, from, options))
 }
 
 #[wasm_bindgen(js_name = editMarkSaved)]

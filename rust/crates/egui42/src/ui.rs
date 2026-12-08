@@ -19,6 +19,9 @@ use suite42_core::session::FileIdentity;
 #[cfg(all(test, feature = "kittest"))]
 #[path = "rejected_edit_tests.rs"]
 mod rejected_edit_tests;
+#[cfg(test)]
+#[path = "print_tests.rs"]
+mod print_tests;
 
 fn tr(source: &str) -> String {
     localization::text(source)
@@ -37,6 +40,8 @@ fn clean(title: &str) -> String {
 
 /// Height of the spreadsheet's sheet-tab bar at the bottom of the window.
 const SHEET_TABS_HEIGHT: f32 = 40.0;
+/// Height of the editor frame's status bar at the bottom of the window.
+const STATUS_BAR_HEIGHT: f32 = 30.0;
 
 struct Snack {
     pub(crate) text: String,
@@ -135,6 +140,10 @@ pub struct Host {
     persist: bool,
     /// The primary button went down on the interactive canvas and has not been released yet.
     canvas_pressed: bool,
+    /// The print dialog of a PDF print job (CUPS).
+    print: Option<crate::print::PdfPrint>,
+    /// How printers are listed and jobs submitted (`lp`/`lpstat`; replaced in tests).
+    pub(crate) spooler: crate::print::Spooler,
 }
 
 #[cfg(any(test, feature = "kittest"))]
@@ -146,9 +155,21 @@ impl Host {
     pub fn app(&self) -> &dyn App {
         self.app.as_ref()
     }
+    /// Run an app command as a menu item would (tests of apps outside this crate).
+    pub fn run_command(&mut self, ctx: &egui::Context, id: u16) {
+        self.command(ctx, id);
+    }
     /// Hand the editor's draft to the model, as a command or save would (tests of apps outside this crate).
     pub fn commit_edits(&mut self) -> bool {
         self.commit_text()
+    }
+    /// Replace the CUPS commands so a test never reaches a real printer.
+    pub fn set_spooler(&mut self, spooler: crate::print::Spooler) {
+        self.spooler = spooler;
+    }
+    /// Pages of the open print dialog's PDF, if the dialog is shown.
+    pub fn print_dialog_pages(&self) -> Option<usize> {
+        self.print.as_ref().map(|p| p.pages)
     }
 }
 
@@ -205,6 +226,8 @@ impl Host {
             styled: false,
             persist,
             canvas_pressed: false,
+            print: None,
+            spooler: Default::default(),
         };
         host.zoom = host.default_zoom();
         if let Some(file) = file {
@@ -474,13 +497,23 @@ impl Host {
             return;
         }
         let name = format!("{}.{ext}", self.stem());
-        self.files = Some(FileDialog::new(
-            Purpose::SaveAs,
-            format!("{} (.{ext})", tr("Save as")),
-            self.start_dir().as_deref(),
-            name,
-            vec![ext.to_ascii_lowercase()],
-        ));
+        // Every format the app writes, the requested one chosen; each with what it would not keep of this document.
+        let current = self.path.clone();
+        let formats: Vec<crate::files::SaveChoice> = self
+            .app
+            .save_formats()
+            .iter()
+            .filter_map(|f| {
+                let extension = f.extensions.first()?.to_string();
+                Some(crate::files::SaveChoice { title: tr(f.title), extension, note: self.app.save_format_note(f.id, current.as_deref()) })
+            })
+            .collect();
+        let chosen = formats.iter().position(|f| f.extension.eq_ignore_ascii_case(&ext));
+        let mut dialog = FileDialog::new(Purpose::SaveAs, tr("Save as"), self.start_dir().as_deref(), name, vec![ext.to_ascii_lowercase()]);
+        if let Some(chosen) = chosen {
+            dialog = dialog.with_formats(formats, chosen);
+        }
+        self.files = Some(dialog);
     }
 
     fn choose_file_action(&mut self, id: u16, values: Option<Vec<String>>) {
@@ -591,6 +624,27 @@ impl Host {
         self.app.default_print_command() == Some(id) || title.trim_start_matches('&').to_ascii_lowercase().starts_with("print")
     }
 
+    /// The app's ordinary Print command (File > Print…, Ctrl+P). Every job prints through CUPS as a PDF: PDF jobs
+    /// as they are, scene pages drawn into one (`suite42_app::print_pdf`).
+    fn pdf_print_command(&self) -> Option<u16> {
+        self.app.default_print_command()
+    }
+
+    /// Open the print dialog for a print job, made a PDF first if it is pages of scenes.
+    fn start_print(&mut self, job: suite42_app::PrintJob) {
+        let (pdf, fit) = match suite42_app::print_pdf::job_pdf(job) {
+            Ok(pdf) => pdf,
+            Err(error) => {
+                self.report(Err(error), String::new());
+                return;
+            }
+        };
+        match crate::print::PdfPrint::new(pdf, fit, &self.spooler) {
+            Ok(job) => self.print = Some(job),
+            Err(error) => self.report(Err(error), String::new()),
+        }
+    }
+
     /// Whether the Linux host can carry out a command (no printing or Windows-only dialogs).
     fn available(&self, id: u16) -> bool {
         if let Some(request) = self.app.clipboard_request(id) {
@@ -636,7 +690,20 @@ impl Host {
             }
             return;
         }
-        if self.app.rich_preview(id).is_some() || self.app.print_job(id).is_some() {
+        if self.app.prints_pdf(id) {
+            match self.app.print_job(id) {
+                Some(job) => self.start_print(job),
+                None => self.notify(tr("This document cannot be printed")),
+            }
+            return;
+        }
+        // Scene jobs (XLS42, PPT42) are ready at once; IMG42 and SCN42 render theirs in the background through
+        // `action` and hand them over in `take_pending_print_job` (see `draw`).
+        if let Some(job) = self.app.print_job(id) {
+            self.start_print(job);
+            return;
+        }
+        if self.app.rich_preview(id).is_some() {
             self.notify(tr("Printing is not available on Linux yet"));
             return;
         }
@@ -692,8 +759,17 @@ impl Host {
     fn app_commands(&self) -> Vec<(String, u16, String, Option<String>)> {
         let mut out: Vec<(String, u16, String, Option<String>)> = Vec::new();
         let mut push = |group: &str, id: u16, title: &str, acc: Option<&str>| {
-            if id != UNDO && id != REDO && !out.iter().any(|c| c.1 == id) {
-                out.push((group.to_string(), id, title.to_string(), acc.map(str::to_string)));
+            if id == UNDO || id == REDO {
+                return;
+            }
+            match out.iter_mut().find(|c| c.1 == id) {
+                // A menu action listed again in `command_specs` lends it its accelerator (DOC42's View > Pages, Ctrl+1).
+                Some(known) => {
+                    if known.3.is_none() {
+                        known.3 = acc.map(str::to_string);
+                    }
+                }
+                None => out.push((group.to_string(), id, title.to_string(), acc.map(str::to_string))),
             }
         };
         for (id, title) in self.app.actions() {
@@ -748,10 +824,26 @@ impl Host {
         if self.app.supports_new() && pressed(Modifiers::COMMAND, Key::N) {
             self.new_document();
         }
+        if let Some(id) = self.pdf_print_command().filter(|_| !self.home) {
+            if self.command_enabled(id) && pressed(Modifiers::COMMAND, Key::P) {
+                self.command(ctx, id);
+            }
+        }
         if pressed(Modifiers::COMMAND, Key::Q) {
             self.request_document_action(DocumentAction::Close);
         }
-        if typing || self.home {
+        if self.home {
+            return;
+        }
+        if typing {
+            // Ctrl+digit means nothing to a text field: the view shortcuts (DOC42 Ctrl+1/2/3) work while editing.
+            for (_, id, title, acc) in self.app_commands() {
+                let Some((m, k)) = acc.as_deref().and_then(parse_accelerator) else { continue };
+                let digit = matches!(k, Key::Num0 | Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 | Key::Num7 | Key::Num8 | Key::Num9);
+                if digit && m.command && self.command_enabled(id) && !self.is_print(id, &title) && pressed(m, k) {
+                    self.command(ctx, id);
+                }
+            }
             return;
         }
         if pressed(Modifiers::COMMAND, Key::Z) && self.app.can_undo() {
@@ -779,6 +871,13 @@ impl Host {
         self.icons.load(&ctx);
         if self.app.poll_background() {
             self.refresh();
+        }
+        // A print job prepared in the background (IMG42, SCN42) opens the print dialog once it is ready.
+        if let Some(job) = self.app.take_pending_print_job() {
+            match job {
+                Ok(job) => self.start_print(job),
+                Err(error) => self.report(Err(error), String::new()),
+            }
         }
         if let Some(path) = self.app.take_pending_open() {
             self.open_path(&path);
@@ -1473,6 +1572,9 @@ impl Host {
             .frame(Frame::new().fill(p.bg).inner_margin(Margin { left: 16, right: 16, top: 6, bottom: 8 }))
             .show_separator_line(false)
             .show(root, |ui| self.toolbar(ui, &ctx, kind, p));
+        if self.has_status_bar() {
+            self.status_bar(root, &ctx, kind, p);
+        }
         match kind {
             Kind::Table => {
                 self.sheet_tabs(root, p);
@@ -1689,6 +1791,13 @@ impl Host {
                 }
             });
         });
+        if let Some(id) = self.pdf_print_command() {
+            Self::separator(ui, p, false);
+            if self.menu_item(ui, Some(Icon::Printer), &tr("Print…"), Some("Ctrl+P"), self.command_enabled(id), false).clicked() {
+                self.command(_ctx, id);
+                ui.close();
+            }
+        }
         let imports: Vec<_> = self.app.file_actions().iter().filter(|a| !a.save && !a.title.trim_start_matches('&').starts_with("Insert")).copied().collect();
         if !imports.is_empty() {
             ui.menu_button(tr("Import"), |ui| {
@@ -1814,7 +1923,9 @@ impl Host {
                     self.command(ctx, REDO);
                 }
                 Self::separator(ui, p, true);
-                self.zoom_combo(ui, kind, p);
+                if !self.app.status_bar_zoom() {
+                    self.zoom_combo(ui, kind, p);
+                }
                 let commands = self.toolbar_commands();
                 // The app's primary command (LBL42's Print…) and caption sit at the right end of the strip.
                 let primary = self.app.toolbar_primary().zip(self.toolbar_primary_title());
@@ -2037,14 +2148,20 @@ impl Host {
         }
         let zoom = self.zoom.unwrap_or(1.0);
         let readonly = self.app.text_readonly();
-        let page_w = 816.0 * zoom;
-        let page_h = 1056.0 * zoom;
-        let (mx, my) = (96.0 * zoom, 84.0 * zoom);
+        // DOC42's Continuous view: no sheet, the text runs at the window's width with a comfortable margin.
+        let continuous = self.app.continuous_layout() == Some(true);
+        let mut page_w = 816.0 * zoom;
+        let page_h = if continuous { ui.available_height() - 40.0 } else { 1056.0 * zoom };
+        let (mut mx, my) = (96.0 * zoom, if continuous { 24.0 } else { 84.0 * zoom });
         let mut changed = false;
         let mut lost = false;
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(20.0);
             let avail = ui.available_width();
+            if continuous {
+                page_w = (avail - 32.0).max(240.0);
+                mx = 48.0f32.min(page_w / 8.0);
+            }
             let left = ((avail - page_w) / 2.0).max(16.0);
             ui.horizontal(|ui| {
                 ui.add_space(left);
@@ -2090,14 +2207,16 @@ impl Host {
                     });
                     let bottom = (content.response.rect.bottom() + my).max(top.y + page_h);
                     let rect = Rect::from_min_max(top, Pos2::new(top.x + page_w, bottom));
-                    ui.painter().set(
-                        paper,
-                        egui::Shape::Vec(vec![theme::paper_shadow(p.dark).as_shape(rect, 0.0).into(), egui::Shape::rect_filled(rect, 0.0, p.paper)]),
-                    );
+                    let sheet = if continuous {
+                        egui::Shape::rect_filled(rect, 6.0, p.paper)
+                    } else {
+                        egui::Shape::Vec(vec![theme::paper_shadow(p.dark).as_shape(rect, 0.0).into(), egui::Shape::rect_filled(rect, 0.0, p.paper)])
+                    };
+                    ui.painter().set(paper, sheet);
                     ui.allocate_rect(rect, Sense::hover());
                     rect
                 });
-                Self::landmark(ui, frame.inner, Role::Document, "Page");
+                Self::landmark(ui, frame.inner, Role::Document, if continuous { "Continuous" } else { "Page" });
             });
             ui.add_space(32.0);
         });
@@ -2665,59 +2784,104 @@ impl Host {
     fn bottom_bar(&self) -> f32 {
         if !self.home && matches!(self.kind(), Kind::Table) {
             SHEET_TABS_HEIGHT
+        } else if self.has_status_bar() {
+            STATUS_BAR_HEIGHT
         } else {
             0.0
         }
     }
 
-    /// The status chip, led by the view switch where the document has one (DOC42 Markdown/HTML: Formatted |
-    /// Markup), as the status bar's right group on the Mac.
-    fn status_chip(&mut self, ctx: &egui::Context, p: &Palette) {
-        let switch = if self.home { None } else { self.app.view_switch() };
+    /// The editor frame's status bar: shown when there is a status to read, view buttons or a zoom control for it
+    /// (spreadsheets report in the sheet-tab bar instead).
+    pub(crate) fn has_status_bar(&self) -> bool {
+        !self.home
+            && !matches!(self.kind(), Kind::Table)
+            && (self.app.status_bar_zoom() || self.app.view_switch().is_some() || self.status_summary().is_some())
+    }
+
+    /// Icon and accessible label of a status-bar view button: the view's title and its shortcut ("Pages Ctrl+1").
+    pub(crate) fn view_button(&self, id: u16, title: &str) -> (Icon, String) {
+        let icon = match title {
+            "Pages" => Icon::Page,
+            "Continuous" => Icon::AlignLeft,
+            "Text" => Icon::Code,
+            _ => Icon::Command,
+        };
+        let shortcut = self.app_commands().into_iter().find(|c| c.1 == id).and_then(|c| c.3);
+        let label = match shortcut {
+            Some(shortcut) => format!("{} {shortcut}", tr(title)),
+            None => tr(title),
+        };
+        (icon, label)
+    }
+
+    /// The status bar along the window's bottom edge, as on the Mac, Windows and the web: the document's status
+    /// (its format first) on the left; on the right the view buttons (DOC42: Pages | Continuous | Text, only the
+    /// views the file has) and then, for apps that keep it there, the zoom control.
+    fn status_bar(&mut self, root: &mut Ui, ctx: &egui::Context, kind: Kind, p: &Palette) {
+        let switch = self.app.view_switch();
         let summary = self.status_summary();
-        if summary.is_none() && switch.is_none() {
-            return;
-        }
+        let zoom = self.app.status_bar_zoom();
+        let buttons: Vec<(u16, Icon, String, bool)> = switch
+            .iter()
+            .flat_map(|(views, selected)| {
+                views.iter().enumerate().map(move |(i, (id, title))| (*id, title, i == *selected))
+            })
+            .map(|(id, title, on)| {
+                let (icon, label) = self.view_button(id, title);
+                (id, icon, label, on)
+            })
+            .collect();
         let mut chosen = None;
-        egui::Area::new(egui::Id::unique("off42-status-chip"))
-            .order(egui::Order::Foreground)
-            .interactable(switch.is_some())
-            .movable(false)
-            .anchor(Align2::RIGHT_BOTTOM, Vec2::new(-24.0, -16.0 - self.bottom_bar()))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some((segments, selected)) = &switch {
-                        let bar = Frame::new().fill(p.toolbar).corner_radius(12).inner_margin(Margin::symmetric(4, 2)).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                for (i, (id, title)) in segments.iter().enumerate() {
-                                    let selected = i == *selected;
-                                    if ui.selectable_label(selected, RichText::new(tr(title)).size(12.0)).clicked() && !selected {
+        let panel = egui::Panel::bottom("status")
+            .exact_size(STATUS_BAR_HEIGHT)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(p.bg).inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 }))
+            .show(root, |ui| {
+                let r = ui.max_rect();
+                ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, p.separator));
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let right = if zoom { 92.0 } else { 0.0 } + buttons.len() as f32 * 30.0 + 16.0;
+                    if let Some(summary) = &summary {
+                        let width = (ui.available_width() - right).max(40.0);
+                        let text = ui
+                            .scope(|ui| {
+                                ui.set_max_width(width);
+                                ui.add(egui::Label::new(RichText::new(summary).size(12.0).color(p.icon)).truncate())
+                            })
+                            .inner;
+                        Self::landmark(ui, text.rect, Role::Status, "Document status");
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if zoom {
+                            self.zoom_combo(ui, kind, p);
+                            ui.add_space(6.0);
+                        }
+                        if !buttons.is_empty() {
+                            let group = ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                theme::flat(ui);
+                                // This row runs right to left: the last view is placed first.
+                                for (id, icon, label, on) in buttons.iter().rev() {
+                                    if self.icon_button(ui, *icon, label, true, *on, p).clicked() && !on {
                                         chosen = Some(*id);
                                     }
                                 }
                             });
-                        });
-                        Self::landmark(ui, bar.response.rect, Role::RadioGroup, "View");
-                    }
-                    if let Some(summary) = &summary {
-                        let chip = Frame::new()
-                            .fill(p.toolbar)
-                            .corner_radius(12)
-                            .inner_margin(Margin::symmetric(10, 4))
-                            .show(ui, |ui| {
-                                ui.add(egui::Label::new(RichText::new(summary).size(12.0).color(p.icon)).extend());
-                            });
-                        Self::landmark(ui, chip.response.rect, Role::Status, "Document status");
-                    }
+                            Self::landmark(ui, group.response.rect, Role::RadioGroup, "View");
+                        }
+                    });
                 });
             });
+        Self::landmark(root, panel.response.rect, Role::Footer, "Status bar");
         if let Some(id) = chosen {
             self.command(ctx, id);
         }
     }
 
     fn overlays(&mut self, ctx: &egui::Context, p: &Palette) {
-        self.status_chip(ctx, p);
         if let Some(mut dialog) = self.files.take() {
             match dialog.show(ctx, &self.icons, p) {
                 Outcome::None => self.files = Some(dialog),
@@ -2774,6 +2938,9 @@ impl Host {
             if modal.should_close() && self.files.is_none() {
                 self.pending_document = None;
             }
+        }
+        if let Some(job) = self.print.take() {
+            self.print_dialog(ctx, job, p);
         }
         if let Some(form) = self.input.take() {
             self.input_form(ctx, form, p);
@@ -2895,6 +3062,95 @@ impl Host {
                     self.report(result, tr("Done"));
                 }
             }
+        }
+    }
+
+    /// Print: printer (CUPS), copies and pages, then the PDF goes to `lp`.
+    fn print_dialog(&mut self, ctx: &egui::Context, mut job: crate::print::PdfPrint, p: &Palette) {
+        let mut close = false;
+        let mut print = false;
+        let modal = egui::Modal::new(egui::Id::unique("off42-print")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(RichText::new(tr("Print")).font(theme::semibold(18.0)));
+            ui.add_space(12.0);
+            egui::Grid::new("off42-print-grid").num_columns(2).spacing(Vec2::new(12.0, 10.0)).show(ui, |ui| {
+                ui.label(tr("Printer"));
+                if job.printers.is_empty() {
+                    ui.label(RichText::new(tr("No printers found. Add a printer in the system settings (CUPS).")).color(p.muted));
+                } else {
+                    let current = job.printers[job.printer.min(job.printers.len() - 1)].clone();
+                    let combo = egui::ComboBox::from_id_salt("off42-print-printer").selected_text(current.clone()).show_ui(ui, |ui| {
+                        for (i, name) in job.printers.iter().enumerate() {
+                            ui.selectable_value(&mut job.printer, i, name);
+                        }
+                    });
+                    combo.response.widget_info(|| {
+                        let mut info = WidgetInfo::labeled(Role::ComboBox, true, "Printer");
+                        info.current_text_value = Some(current.clone());
+                        info
+                    });
+                }
+                ui.end_row();
+                ui.label(tr("Copies"));
+                let copies = ui.add(egui::DragValue::new(&mut job.copies).range(1..=999));
+                copies.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, "Copies"));
+                ui.end_row();
+                ui.label(tr("Pages"));
+                ui.vertical(|ui| {
+                    let all = job.range.is_none();
+                    if ui.radio(all, format!("{} ({})", tr("All"), job.pages)).clicked() {
+                        job.range = None;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.radio(!all, tr("From")).clicked() && all {
+                            job.range = Some((1, job.pages));
+                        }
+                        let (mut first, mut last) = job.range.unwrap_or((1, job.pages));
+                        let pages = job.pages;
+                        let a = ui.add_enabled(!all, egui::DragValue::new(&mut first).range(1..=pages));
+                        a.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, "First page"));
+                        ui.label(tr("to"));
+                        let b = ui.add_enabled(!all, egui::DragValue::new(&mut last).range(1..=pages));
+                        b.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, "Last page"));
+                        if !all {
+                            job.range = Some((first, last.max(first)));
+                        }
+                    });
+                });
+                ui.end_row();
+            });
+            if let Some(error) = &job.error {
+                ui.add_space(8.0);
+                ui.label(RichText::new(error).color(Color32::from_rgb(0xd9, 0x30, 0x25)));
+            }
+            ui.add_space(16.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let enabled = !job.printers.is_empty();
+                let button = ui.add_enabled(enabled, egui::Button::new(RichText::new(tr("Print")).color(Color32::WHITE)).fill(self.info.accent));
+                button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, "Print"));
+                if button.clicked() {
+                    print = true;
+                }
+                if ui.button(tr("Cancel")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if modal.should_close() {
+            close = true;
+        }
+        if print {
+            let title = self.path.as_deref().map(display_name).unwrap_or_else(|| tr("Untitled"));
+            match crate::print::submit(&job, &title, &self.spooler) {
+                Ok(_) => {
+                    self.notify(format!("{} {title}", tr("Sent to the printer:")));
+                    return;
+                }
+                Err(error) => job.error = Some(error),
+            }
+        }
+        if !close {
+            self.print = Some(job);
         }
     }
 

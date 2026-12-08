@@ -2734,3 +2734,42 @@ mod linux_window {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// The Linux host prints through CUPS: the sheet's print pages become a PDF at the sheet's paper size.
+#[cfg(all(test, not(windows)))]
+mod linux_print {
+    use super::*;
+    use suite42_app::App;
+    #[test]
+    fn print_pages_become_a_pdf_of_the_paper_size() {
+        let mut book = Workbook::new(3, 2).unwrap();
+        book.set_cell(0, 0, "Region".into()).unwrap();
+        book.set_cell(1, 0, "North".into()).unwrap();
+        let app = Xls {
+            goal_seek: Default::default(),
+            solver: Default::default(),
+            book,
+            row: 0,
+            col: 0,
+            preview: None,
+            visible_cache: std::cell::RefCell::new(Default::default()),
+            picture_cache: Default::default(),
+            viewport: Default::default(),
+            selected_picture: None,
+            source: None,
+        };
+        let job = app.print_job(app.default_print_command().unwrap()).unwrap();
+        let suite42_app::PrintJob::Scenes(pages) = &job else { panic!("sheets print as scenes") };
+        let paper = pages[0].geometry;
+        let (pdf, fit) = suite42_app::print_pdf::job_pdf(job.clone()).unwrap();
+        assert!(fit);
+        let doc = lopdf::Document::load_mem(&pdf).unwrap();
+        assert_eq!(doc.get_pages().len(), pages.len());
+        let first = *doc.get_pages().values().next().unwrap();
+        let media = doc.get_dictionary(first).unwrap().get(b"MediaBox").unwrap().as_array().unwrap().clone();
+        assert!((media[2].as_float().unwrap() - paper.width_twips as f32 / 20.).abs() < 0.1);
+        assert!((media[3].as_float().unwrap() - paper.height_twips as f32 / 20.).abs() < 0.1);
+        let text = doc.extract_text(&[1]).unwrap();
+        assert!(text.contains("Region") && text.contains("North"), "{text}");
+    }
+}

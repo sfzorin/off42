@@ -92,7 +92,7 @@ fn points_with_limit(s: &str, limit: f64) -> Result<f64, Error> {
     }
     Ok(v)
 }
-fn css(s: &str, text: &mut TextStyle, para: &mut ParagraphStyle) -> Result<(), Error> {
+pub(super) fn css(s: &str, text: &mut TextStyle, para: &mut ParagraphStyle) -> Result<(), Error> {
     for item in s.split(';').filter(|x| !x.trim().is_empty()) {
         let (k, v) = item
             .split_once(':')
@@ -133,6 +133,16 @@ fn css(s: &str, text: &mut TextStyle, para: &mut ParagraphStyle) -> Result<(), E
             }
             "color" => text.color = Some(color(v)?),
             "background-color" => text.highlight = Some(color(v)?),
+            // Superscript and subscript text (a text position, as RTF `\super`/`\sub` and Word `w:vertAlign`).
+            "vertical-align" => super::extras::set_vertical_position(
+                text,
+                match v {
+                    "super" => 1,
+                    "sub" => -1,
+                    "baseline" => 0,
+                    _ => return Err(err("HTML vertical alignment")),
+                },
+            ),
             "text-align" => {
                 para.alignment = match v {
                     "left" | "start" => Alignment::Left,
@@ -281,8 +291,10 @@ impl Reader<'_> {
                         check_attrs(node, &["style"])?;
                         next.font = "monospace".into()
                     }
+                    // Note references as DOC42 writes them (superscript links); read as their text.
+                    "sup" => check_attrs(node, &["style", "class"])?,
                     "a" => {
-                        check_attrs(node, &["href", "style"])?;
+                        check_attrs(node, &["href", "style", "id", "role"])?;
                         l = Some(
                             attribute(node, "href").ok_or_else(|| err("HTML link without href"))?,
                         )
@@ -537,12 +549,15 @@ impl Reader<'_> {
                 let tag = name.local.as_ref();
                 match tag {
                     "html" | "body" | "div" | "main" | "article" | "section" => {
-                        check_attrs(node, &[])?;
+                        // DOC42's own notes list: a section and a div per note, named by id, class and role.
+                        check_attrs(node, &["class", "id", "role"])?;
                         for child in node.children.borrow().iter() {
                             self.block(child)?
                         }
                         Ok(())
                     }
+                    // The rule before the notes list.
+                    "hr" => check_attrs(node, &[]),
                     "head" => {
                         for c in node.children.borrow().iter() {
                             if !matches!(node_name(c).as_deref(), Some("meta"))
@@ -815,7 +830,7 @@ fn fmt_color(c: u32) -> String {
     format!("#{:06x}", c & 0xffffff)
 }
 fn style_text(t: &TextStyle) -> Result<String, Error> {
-    if t.source_style.is_some() || t.theme_color.is_some() || !t.odt_extra.is_empty() {
+    if t.source_style.is_some() || t.theme_color.is_some() || !super::extras::only_text_position(t) {
         return Err(err("HTML named or theme character style"));
     }
     let decoration = match (t.underline, t.strike) {
@@ -837,9 +852,15 @@ fn style_text(t: &TextStyle) -> Result<String, Error> {
     if let Some(c) = t.highlight {
         s.push_str(&format!(";background-color:{}", fmt_color(c)))
     }
+    match super::extras::vertical_position(t) {
+        1 => s.push_str(";vertical-align:super"),
+        -1 => s.push_str(";vertical-align:sub"),
+        _ => {}
+    }
     Ok(s)
 }
-fn paragraph_markup(p: &Paragraph, tag: &str) -> Result<String, Error> {
+/// Paragraph markup with inline HTML (note references) inserted at UTF-8 byte offsets of its text.
+fn paragraph_markup_with(p: &Paragraph, tag: &str, inserts: &[(usize, String)]) -> Result<String, Error> {
     if p.style.source_style.is_some()
         || !p.style.odt_extra.is_empty()
         || p.style.keep_with_next
@@ -865,22 +886,46 @@ fn paragraph_markup(p: &Paragraph, tag: &str) -> Result<String, Error> {
         line.push_str(";page-break-before:always");
     }
     let mut out=format!("<{tag} style=\"text-align:{a};margin-left:{}pt;margin-right:{}pt;text-indent:{}pt;margin-top:{}pt;margin-bottom:{}pt{line}\">",p.style.left_twips as f64/20.0,p.style.right_twips as f64/20.0,p.style.first_line_twips as f64/20.0,p.style.before_twips as f64/20.0,p.style.after_twips as f64/20.0);
+    let mut inserts = inserts.to_vec();
+    inserts.sort_by_key(|(offset, _)| *offset);
+    let mut pending = inserts.iter().peekable();
+    let mut start = 0usize;
     for r in &p.runs {
-        let content = format!(
-            "<span style=\"{}\">{}</span>",
-            style_text(&r.style)?,
-            escape(&r.text)
-        );
-        if let Some(link) = &r.link {
-            out.push_str(&format!("<a href=\"{}\">{content}</a>", escape(link)))
-        } else {
-            out.push_str(&content)
+        let style = style_text(&r.style)?;
+        let end = start + r.text.len();
+        let mut from = start;
+        loop {
+            // Inline insertions at this point of the text come before the rest of the run.
+            while let Some((_, html)) = pending.next_if(|(offset, _)| *offset <= from) {
+                out.push_str(html);
+            }
+            let to = pending.peek().map_or(end, |(offset, _)| (*offset).min(end));
+            if to > from || (r.text.is_empty() && from == start) {
+                let piece = r.text.get(from - start..to - start).ok_or_else(|| err("HTML note position"))?;
+                let content = format!("<span style=\"{style}\">{}</span>", escape(piece));
+                if let Some(link) = &r.link {
+                    out.push_str(&format!("<a href=\"{}\">{content}</a>", escape(link)))
+                } else {
+                    out.push_str(&content)
+                }
+            }
+            if to >= end {
+                break;
+            }
+            from = to;
         }
+        start = end;
+    }
+    for (_, html) in pending {
+        out.push_str(html);
     }
     out.push_str(&format!("</{tag}>"));
     Ok(out)
 }
 pub(super) fn table_markup(table: &Table) -> Result<String, Error> {
+    table_markup_with(table, &Default::default())
+}
+fn table_markup_with(table: &Table, refs: &NoteRefs) -> Result<String, Error> {
     let mut out = String::from("<table>");
     if !table.column_widths_twips.is_empty() {
         out.push_str("<colgroup>");
@@ -928,7 +973,7 @@ pub(super) fn table_markup(table: &Table) -> Result<String, Error> {
                 if paragraph.style.list.is_some() || paragraph.style.outline_level.is_some() {
                     return Err(err("HTML table paragraph"));
                 }
-                out.push_str(&paragraph_markup(paragraph, "p")?);
+                out.push_str(&paragraph_markup_with(paragraph, "p", refs.at(paragraph.id))?);
             }
             out.push_str("</td>");
         }
@@ -938,28 +983,23 @@ pub(super) fn table_markup(table: &Table) -> Result<String, Error> {
     Ok(out)
 }
 pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
-    if s.sections.first().is_none_or(|section| section.page != PageSettings::default()) {
+    // A saved HTML file would turn notes into plain text and links: exporting refuses them (Save As converts
+    // through `convert`, which accepts that loss); the preview shows them.
+    if s.sections.len() != 1
+        || s.sections[0].page != PageSettings::default()
+        || !s.footnotes.is_empty()
+    {
         return Err(err("HTML would discard page or review content"));
     }
     body_preview(s)
 }
 
-/// A reflowable preview can show the body of a US Letter page without changing its saved geometry.
-pub(super) fn body_preview(s: &State) -> Result<Vec<u8>, Error> {
-    if s.sections.len() != 1
-        || s.sections[0].page.columns != 1
-        || !s.sections[0].header.is_empty()
-        || !s.sections[0].footer.is_empty()
-        || !s.comments.is_empty()
-        || !s.footnotes.is_empty()
-        || !s.revisions.is_empty()
-        || !s.fields.is_empty()
-    {
-        return Err(err("HTML would discard page or review content"));
-    }
-    let mut out = String::from("<!doctype html><html><head><meta charset=\"utf-8\"></head><body>");
+/// The markup of a run of blocks: paragraphs (list items grouped into lists), tables and pictures. Section breaks
+/// are left out (the sections around them are rendered one after the other).
+fn blocks_markup(blocks: &[Block], refs: &NoteRefs) -> Result<String, Error> {
+    let mut out = String::new();
     let mut list: Option<(u64, bool)> = None;
-    for block in &s.blocks {
+    for block in blocks {
         let next = match block {
             Block::Paragraph(p) => p.style.list.as_ref().map(|l| (l.id, l.numbered)),
             _ => None,
@@ -986,9 +1026,9 @@ pub(super) fn body_preview(s: &State) -> Result<Vec<u8>, Error> {
                         .map(|v| format!("h{}", v + 1))
                         .unwrap_or_else(|| "p".into())
                 };
-                out.push_str(&paragraph_markup(p, &tag)?);
+                out.push_str(&paragraph_markup_with(p, &tag, refs.at(p.id))?);
             }
-            Block::Table(t) => out.push_str(&table_markup(t)?),
+            Block::Table(t) => out.push_str(&table_markup_with(t, refs)?),
             Block::Image(i) => {
                 if !((i.mime == "image/png" && i.data.starts_with(b"\x89PNG\r\n\x1a\n"))
                     || (i.mime == "image/jpeg" && i.data.starts_with(&[0xff, 0xd8, 0xff])))
@@ -1004,12 +1044,182 @@ pub(super) fn body_preview(s: &State) -> Result<Vec<u8>, Error> {
                     escape(&i.alt)
                 ));
             }
-            _ => return Err(err("HTML section break")),
+            Block::SectionBreak => {}
         }
     }
     if let Some((_, numbered)) = list {
         out.push_str(if numbered { "</ol>" } else { "</ul>" })
     }
+    Ok(out)
+}
+
+fn twips_pt(twips: u32) -> String {
+    let v = f64::from(twips) / 20.0;
+    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") }
+}
+
+/// The approximate length of a block, in lines of about 40 characters, to share blocks over unequal columns.
+fn block_weight(b: &Block) -> u64 {
+    let chars = |p: &Paragraph| p.runs.iter().map(|r| r.text.chars().count() as u64).sum::<u64>();
+    match b {
+        Block::Paragraph(p) => 1 + chars(p) / 40,
+        Block::Table(t) => t
+            .rows
+            .iter()
+            .map(|r| 1 + r.iter().flat_map(|c| &c.paragraphs).map(|p| chars(p) / 40).max().unwrap_or(0))
+            .sum::<u64>()
+            .max(1),
+        Block::Image(i) => 1 + u64::from(i.height_twips) / 280,
+        Block::SectionBreak => 0,
+    }
+}
+
+/// One section of the preview. Equal columns use CSS multi-column layout (`column-count`, `column-gap`,
+/// `column-rule`); unequal columns cannot be expressed that way, so they become a grid with one track per column at
+/// its relative width and the gaps between them, with the section's blocks shared over the columns in reading order
+/// by their approximate length.
+fn section_markup(index: usize, page: &PageSettings, blocks: &[Block], refs: &NoteRefs) -> Result<String, Error> {
+    let columns = usize::from(page.columns.max(1));
+    if columns == 1 {
+        return Ok(format!("<section class=\"doc-section\" data-section=\"{index}\">{}</section>", blocks_markup(blocks, refs)?));
+    }
+    let explicit = page.column_widths_twips.len() == columns;
+    let unequal = explicit
+        && (page.column_widths_twips.windows(2).any(|w| w[0] != w[1])
+            || page.column_gaps_twips.windows(2).any(|w| w[0] != w[1]));
+    if !unequal {
+        let gap = if explicit { page.column_gaps_twips.first().copied().unwrap_or(page.column_gap) } else { page.column_gap };
+        let rule = if page.column_rule { "column-rule:0.5pt solid currentColor;" } else { "" };
+        return Ok(format!(
+            "<section class=\"doc-section doc-columns\" data-section=\"{index}\" style=\"column-count:{columns};column-gap:{}pt;{rule}\">{}</section>",
+            twips_pt(gap),
+            blocks_markup(blocks, refs)?
+        ));
+    }
+    let widths: Vec<u64> = page.column_widths_twips.iter().map(|w| u64::from(*w).max(1)).collect();
+    let mut template = Vec::new();
+    for (i, w) in widths.iter().enumerate() {
+        template.push(format!("minmax(0,{w}fr)"));
+        if i + 1 < columns {
+            template.push(format!("{}pt", twips_pt(page.column_gaps_twips.get(i).copied().unwrap_or(page.column_gap))));
+        }
+    }
+    // Each column takes a share of the total length in proportion to its width; a block is never split.
+    let total: u64 = blocks.iter().map(block_weight).sum();
+    let width_total: u64 = widths.iter().sum();
+    let (mut start, mut used, mut share) = (0usize, 0u64, 0u64);
+    let mut out = format!(
+        "<section class=\"doc-section doc-columns\" data-section=\"{index}\" style=\"display:grid;grid-template-columns:{};align-items:start\">",
+        template.join(" ")
+    );
+    for (column, w) in widths.iter().enumerate() {
+        share += w;
+        let target = total * share / width_total;
+        let mut end = start;
+        if column + 1 == columns {
+            end = blocks.len();
+        } else {
+            while end < blocks.len() && used < target {
+                let next = block_weight(&blocks[end]);
+                // Stop before a block that would overshoot the column's share by more than half of itself.
+                if end > start && used + next > target && (used + next - target) * 2 > next {
+                    break;
+                }
+                used += next;
+                end += 1;
+            }
+        }
+        if column > 0 {
+            let rule = if page.column_rule {
+                "background:linear-gradient(currentColor,currentColor) center/0.5pt 100% no-repeat;"
+            } else {
+                ""
+            };
+            out.push_str(&format!("<div class=\"doc-column-gap\" style=\"align-self:stretch;{rule}\"></div>"));
+        }
+        out.push_str(&format!("<div class=\"doc-column\" style=\"min-width:0\">{}</div>", blocks_markup(&blocks[start..end], refs)?));
+        start = end;
+    }
+    out.push_str("</section>");
+    Ok(out)
+}
+
+/// Note references by paragraph: superscript links to the notes listed after the body.
+#[derive(Default)]
+struct NoteRefs(std::collections::HashMap<u64, Vec<(usize, String)>>);
+impl NoteRefs {
+    fn at(&self, paragraph: u64) -> &[(usize, String)] {
+        self.0.get(&paragraph).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The notes after the body, footnotes then endnotes, in reading order; each starts with its label linking back
+/// to its reference.
+fn notes_markup(s: &State, order: &[(usize, String)]) -> Result<String, Error> {
+    let mut out = String::new();
+    for endnote in [false, true] {
+        let notes: Vec<_> = order.iter().filter(|(i, _)| s.footnotes[*i].endnote == endnote).collect();
+        if notes.is_empty() {
+            continue;
+        }
+        out.push_str(&format!(
+            "<section class=\"{}\" role=\"doc-{}\"><hr>",
+            if endnote { "endnotes" } else { "footnotes" },
+            if endnote { "endnotes" } else { "footnotes" }
+        ));
+        for (index, label) in notes {
+            let note = &s.footnotes[*index];
+            out.push_str(&format!("<div class=\"note\" id=\"note-{index}\" role=\"doc-{}\">", if endnote { "endnote" } else { "footnote" }));
+            let back = vec![(0, format!("<sup><a href=\"#noteref-{index}\" role=\"doc-backlink\">{}</a></sup> ", escape(label)))];
+            if note.paragraphs.is_empty() {
+                out.push_str(&format!("<p>{}</p>", back[0].1));
+            }
+            for (i, paragraph) in note.paragraphs.iter().enumerate() {
+                let tag = paragraph.style.outline_level.map(|v| format!("h{}", v.min(5) + 1)).unwrap_or_else(|| "p".into());
+                out.push_str(&paragraph_markup_with(paragraph, &tag, if i == 0 { &back } else { &[] })?);
+            }
+            out.push_str("</div>");
+        }
+        out.push_str("</section>");
+    }
+    Ok(out)
+}
+
+/// A reflowable preview can show the body of a US Letter page without changing its saved geometry.
+pub(super) fn body_preview(s: &State) -> Result<Vec<u8>, Error> {
+    if !s.sections.iter().all(|section| section.header.is_empty() && section.footer.is_empty())
+        || !s.comments.is_empty()
+        || !s.revisions.is_empty()
+        || !s.fields.is_empty()
+    {
+        return Err(err("HTML would discard page or review content"));
+    }
+    // Footnotes and endnotes: a superscript link at each reference, the notes listed after the body.
+    let order = super::convert::notes_in_order(s);
+    let mut refs = NoteRefs::default();
+    for (index, label) in &order {
+        let note = &s.footnotes[*index];
+        refs.0.entry(note.at.paragraph).or_default().push((
+            note.at.offset,
+            format!(
+                "<sup class=\"noteref\"><a id=\"noteref-{index}\" href=\"#note-{index}\" role=\"doc-noteref\">{}</a></sup>",
+                escape(label)
+            ),
+        ));
+    }
+    let mut out = String::from("<!doctype html><html><head><meta charset=\"utf-8\"></head><body>");
+    if s.sections.len() == 1 && s.sections[0].page.columns == 1 {
+        out.push_str(&blocks_markup(&s.blocks, &refs)?);
+    } else {
+        // Continuous view is not paginated: sections follow each other, page size and margins are not shown, and a
+        // section with columns flows its text through them.
+        for (index, section) in s.sections.iter().enumerate() {
+            let end = s.sections.get(index + 1).map_or(s.blocks.len(), |next| next.start_block);
+            let blocks = &s.blocks[section.start_block.min(end)..end];
+            out.push_str(&section_markup(index, &section.page, blocks, &refs)?);
+        }
+    }
+    out.push_str(&notes_markup(s, &order)?);
     out.push_str("</body></html>");
     Ok(out.into_bytes())
 }

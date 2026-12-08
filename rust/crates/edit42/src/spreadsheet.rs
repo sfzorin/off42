@@ -405,6 +405,11 @@ impl SpreadsheetSession {
     pub fn workbook(&self) -> &Workbook {
         &self.book
     }
+    /// The workbook for operations that only change which sheet is shown (printing every sheet); edits go through
+    /// the session's commands so they can be undone.
+    pub fn workbook_mut(&mut self) -> &mut Workbook {
+        &mut self.book
+    }
 
     pub(crate) fn undo(&mut self) -> bool {
         self.book.undo()

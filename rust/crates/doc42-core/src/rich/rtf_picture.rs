@@ -189,6 +189,8 @@ fn parse_inner(bytes: &[u8], id: u64, projection: bool) -> Result<Image, Error> 
                 "picwgoal" => width = arg.and_then(|n| u32::try_from(n).ok()),
                 "pichgoal" => height = arg.and_then(|n| u32::try_from(n).ok()),
                 "picw" | "pich" | "bliptag" | "picscalex" | "picscaley" => {}
+                // Cropping (read by `crop`); the picture shows its visible part at the goal size less the crop.
+                "piccropl" | "piccropr" | "piccropt" | "piccropb" => {}
                 "bin" => {
                     let length = arg
                         .and_then(|n| usize::try_from(n).ok())
@@ -228,14 +230,66 @@ fn parse_inner(bytes: &[u8], id: u64, projection: bool) -> Result<Image, Error> 
     {
         return Err(Error::Invalid("invalid picture bytes".into()));
     }
+    let crop = crop(bytes);
+    let width = width.ok_or_else(|| Error::Invalid("picture width".into()))?;
+    let height = height.ok_or_else(|| Error::Invalid("picture height".into()))?;
+    let visible = |size: u32, a: i32, b: i32| {
+        let cut = i64::from(a.max(0)) + i64::from(b.max(0));
+        u32::try_from((i64::from(size) - i64::from(size) * cut / 100_000).max(1)).unwrap_or(size)
+    };
     Ok(Image {
         id,
         mime: mime.into(),
         data,
-        width_twips: width.ok_or_else(|| Error::Invalid("picture width".into()))?,
-        height_twips: height.ok_or_else(|| Error::Invalid("picture height".into()))?,
+        width_twips: visible(width, crop.left, crop.right),
+        height_twips: visible(height, crop.top, crop.bottom),
         alt: String::new(),
     })
+}
+/// The cropping of a `{\pict}` group (`\piccropl` … `\piccropb`, twips of the picture at its goal size) as
+/// fractions of that size.
+pub(super) fn crop(bytes: &[u8]) -> super::Crop {
+    let number = |word: &[u8]| -> Option<i64> {
+        let at = bytes.windows(word.len()).position(|w| w == word)? + word.len();
+        let mut end = at;
+        if bytes.get(end) == Some(&b'-') {
+            end += 1;
+        }
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+        std::str::from_utf8(&bytes[at..end]).ok()?.parse().ok()
+    };
+    let (w, h) = (number(b"\\picwgoal").unwrap_or(0), number(b"\\pichgoal").unwrap_or(0));
+    let fraction = |word: &[u8], size: i64| {
+        if size <= 0 {
+            return 0;
+        }
+        number(word).map_or(0, |v| (v.clamp(0, size) * 100_000 / size) as i32)
+    };
+    super::Crop { left: fraction(b"\\piccropl", w), right: fraction(b"\\piccropr", w), top: fraction(b"\\piccropt", h), bottom: fraction(b"\\piccropb", h) }
+}
+/// A picture with its crop: the goal size is the whole picture, the crop cuts it to the visible size.
+pub(super) fn write_cropped(image: &Image, crop: &super::Crop) -> Result<String, Error> {
+    let whole = |size: u32, a: i32, b: i32| {
+        let kept = 100_000 - i64::from(a.clamp(0, 99_000)) - i64::from(b.clamp(0, 99_000));
+        (i64::from(size) * 100_000 / kept.max(1_000)) as u32
+    };
+    let w = whole(image.width_twips, crop.left, crop.right);
+    let h = whole(image.height_twips, crop.top, crop.bottom);
+    let mut whole_image = image.clone();
+    whole_image.width_twips = w;
+    whole_image.height_twips = h;
+    let plain = write(&whole_image)?;
+    let cut = |f: i32, size: u32| i64::from(f.clamp(0, 99_000)) * i64::from(size) / 100_000;
+    let controls = format!(
+        "\\piccropl{}\\piccropr{}\\piccropt{}\\piccropb{}",
+        cut(crop.left, w),
+        cut(crop.right, w),
+        cut(crop.top, h),
+        cut(crop.bottom, h)
+    );
+    Ok(plain.replacen(" ", &format!("{controls} "), 1))
 }
 
 #[cfg(test)]

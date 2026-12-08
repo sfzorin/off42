@@ -21,6 +21,8 @@ struct RunPatch {
     theme_color: Option<String>,
     theme_tint: Option<String>,
     theme_shade: Option<String>,
+    /// `w:vertAlign`: superscript (1), subscript (-1) or baseline (0).
+    vertical: Option<i8>,
 }
 #[derive(Clone, Default)]
 struct ParaPatch {
@@ -169,6 +171,13 @@ impl Styles {
                 "i" => p.italic = Some(on()),
                 "u" => p.underline = Some(!matches!(v(), Some("none" | "0"))),
                 "strike" => p.strike = Some(on()),
+                "vertAlign" => {
+                    p.vertical = Some(match v() {
+                        Some("superscript") => 1,
+                        Some("subscript") => -1,
+                        _ => 0,
+                    })
+                }
                 "highlight" => {
                     p.highlight = Some(match v() {
                         None | Some("none") => None,
@@ -418,6 +427,9 @@ fn apply_run(t: &mut TextStyle, p: &RunPatch) {
     }
     if let Some(v) = p.strike {
         t.strike = v
+    }
+    if let Some(v) = p.vertical {
+        crate::rich::extras::set_vertical_position(t, v)
     }
     if let Some(v) = p.highlight {
         t.highlight = v

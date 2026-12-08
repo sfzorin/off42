@@ -331,6 +331,10 @@ impl MarkupDoc {
         self.session.apply(&Command::Source { from: step.from, to, text: step.old.clone() }).map_err(|e| e.to_string())?;
         self.after_history(step.from + len16(&step.old));
         self.history.redo.push(step);
+        // Undone below the point where the Markup view opened: later view edits fold against this source.
+        if self.view_base.as_ref().is_some_and(|(_, len)| self.history.undo.len() < *len) {
+            self.view_base = Some((self.session.source().to_owned(), self.history.undo.len()));
+        }
         Ok(())
     }
 

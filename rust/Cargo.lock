@@ -1330,17 +1330,28 @@ name = "doc42-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "chrono",
  "encoding_rs",
  "flate2",
+ "fonts42",
  "html5ever",
  "image",
+ "lopdf",
+ "lzfse_rust",
  "markup5ever_rcdom",
+ "memmap2",
  "pulldown-cmark",
  "roxmltree",
+ "rustybuzz 0.14.1",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "suite42-core",
+ "suite42-pdf-text",
+ "ttf-parser 0.21.1",
+ "unicode-bidi",
+ "unicode-linebreak",
+ "unicode-script",
  "unicode-segmentation",
  "zip 6.0.0",
 ]
@@ -1515,6 +1526,7 @@ dependencies = [
  "egui_kittest",
  "fonts42",
  "image",
+ "lopdf",
  "resvg",
  "suite42-app",
  "suite42-core",
@@ -2328,6 +2340,7 @@ dependencies = [
  "egui42",
  "image",
  "img42-core",
+ "lopdf",
  "suite42-app",
  "suite42-core",
  "suite42-pdf-raster",
@@ -2698,6 +2711,12 @@ dependencies = [
  "thiserror 2.0.21",
  "weezl 0.2.1",
 ]
+
+[[package]]
+name = "lzfse_rust"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5edeac3ec657925dececc672bdd58fa2212291886ddcb3e08aa46924c78340c6"
 
 [[package]]
 name = "mac"
@@ -5870,6 +5889,7 @@ dependencies = [
  "suite42-pdf-raster",
  "tempfile",
  "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 
@@ -6231,6 +6251,7 @@ dependencies = [
  "egui42",
  "image",
  "label42",
+ "lopdf",
  "serde_json",
  "suite42-app",
  "win42",

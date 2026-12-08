@@ -17,4 +17,6 @@ serde_json = "1"
 egui42 = { path = "../../crates/egui42" }
 
 [target.'cfg(not(windows))'.dev-dependencies]
+# Reads the PDF a Linux print job becomes.
+lopdf = "0.47"
 egui42 = { path = "../../crates/egui42", features = ["kittest"] }

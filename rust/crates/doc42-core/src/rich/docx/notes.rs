@@ -203,6 +203,7 @@ pub(super) fn read(
             return Err(bad("invalid DOCX note part"));
         }
         allowed(root, &[kind])?;
+        let _part = nested::Part::new(&format!("word/_rels/{name}.rels"));
         for node in root.children().filter(|n| n.is_element()) {
             let raw = val(node, "id").ok_or_else(|| bad("note id"))?;
             if let Some(typ) = val(node, "type") {

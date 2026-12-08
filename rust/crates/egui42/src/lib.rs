@@ -3,8 +3,9 @@
 //! It drives the same `App` document models as the Win32 host through their portable surface:
 //! item list, plain text, table cells, RGBA image, canvas scenes, commands, input forms and
 //! Save As formats. The window follows the suite's shared web design (home screen, title row
-//! with menu bar, one toolbar strip, paper canvas, sheet tabs, slide strip, snackbar). Rich
-//! text pages, printing and Windows-only dialogs are not available here.
+//! with menu bar, one toolbar strip, paper canvas, status bar, sheet tabs, slide strip, snackbar).
+//! Print jobs that are PDFs (DOC42) go to CUPS (`print`); other print jobs, RichEdit pages and
+//! Windows-only dialogs are not available here.
 use suite42_app::{App, FileFormat};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -13,8 +14,11 @@ use suite42_core::session::{publish_bundle, FileIdentity};
 mod document_body;
 mod files;
 mod icons;
+mod suite_icons;
 mod scene;
 mod pdf_page;
+mod print;
+pub use print::Spooler;
 mod text_views;
 mod theme;
 mod ui;
@@ -261,6 +265,10 @@ fn save_to_version(app: &mut dyn App, path: &Path, expected: Option<&FileIdentit
     if let Some(format) = format {
         if let Some((revision, bundle)) = app.save_bundle_to(format.id, path, is_current)? {
             let identity = publish_bundle(path, &bundle, expected).map_err(|e| e.to_string())?;
+            if app.save_writes_copy(format.id) {
+                // DOC42's PDF: written alongside; the window stays on its file with its unsaved changes.
+                return Ok(None);
+            }
             app.saved_snapshot(revision);
             return Ok(Some(identity));
         }

@@ -2,15 +2,21 @@
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 use std::collections::BTreeMap;
 mod font_program;
+pub mod glyphs;
 pub use font_program::FontProgram;
 
 pub struct PdfFont {
     pub id: ObjectId,
     pub chars: BTreeMap<char, (u16, u16, u32)>,
 }
+
+/// The bundled Noto Sans program that [`PdfFont`] embeds, for callers that measure text with the same metrics.
+pub fn noto_sans() -> &'static [u8] {
+    include_bytes!("../../doc42-layout-probe/fixtures/NotoSans.ttf")
+}
 impl PdfFont {
     pub fn validate(text: &str) -> Result<(), String> {
-        let data = include_bytes!("../../doc42-layout-probe/fixtures/NotoSans.ttf");
+        let data = noto_sans();
         let face =
             ttf_parser::Face::parse(data, 0).map_err(|e| format!("Invalid bundled font: {e:?}"))?;
         for ch in text.chars() {
@@ -35,7 +41,7 @@ impl PdfFont {
     }
     fn embed_impl(doc: &mut Document, text: &str, subset: bool, invisible:bool) -> Result<Self, String> {
         // Noto Sans is distributed under OFL 1.1 alongside the bundled font.
-        let font_data = include_bytes!("../../doc42-layout-probe/fixtures/NotoSans.ttf");
+        let font_data = noto_sans();
         Self::embed_data(doc,text,subset,invisible,font_data,"NotoSans")
     }
     fn embed_data(doc:&mut Document,text:&str,subset:bool,invisible:bool,font_data:&[u8],name:&str)->Result<Self,String>{

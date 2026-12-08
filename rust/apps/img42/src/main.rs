@@ -1503,3 +1503,34 @@ mod linux_window {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// The Linux host prints through CUPS: the picture, prepared in the background, becomes a PDF page of its size.
+#[cfg(all(test, not(windows)))]
+mod linux_print {
+    use super::*;
+    use suite42_app::App;
+    #[test]
+    fn background_print_job_becomes_a_pdf() {
+        let doc = ImageDocument::from_rgba(144, 72, vec![200; 144 * 72 * 4], None).unwrap();
+        // One frame: the open picture.
+        let mut app = Img { doc: Some(doc), frames: vec![None], ..Default::default() };
+        let id = app.default_print_command().unwrap();
+        assert!(app.print_job(id).is_none(), "the job is prepared in the background");
+        app.action(id).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let job = loop {
+            if let Some(job) = app.take_pending_print_job() {
+                break job.unwrap();
+            }
+            assert!(std::time::Instant::now() < deadline, "print preparation finished");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let (pdf, fit) = suite42_app::print_pdf::job_pdf(job).unwrap();
+        assert!(fit);
+        let doc = lopdf::Document::load_mem(&pdf).unwrap();
+        assert_eq!(doc.get_pages().len(), 1);
+        let page = *doc.get_pages().values().next().unwrap();
+        let media = doc.get_dictionary(page).unwrap().get(b"MediaBox").unwrap().as_array().unwrap().clone();
+        assert!(media[2].as_float().unwrap() > media[3].as_float().unwrap(), "landscape picture, landscape page");
+    }
+}

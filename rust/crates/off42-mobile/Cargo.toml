@@ -22,7 +22,7 @@ required-features = ["cli"]
 cli = ["uniffi/cli"]
 
 [dependencies]
-suite42-app = { path = "../suite42-app" }
+suite42-app = { path = "../suite42-app", features = ["slide-pdf"] }
 # Markdown/HTML as their own text and the plain-text/source editor (src/text.rs).
 doc42-core = { path = "../doc42-core" }
 serde = { version = "1", features = ["derive"] }

@@ -100,13 +100,15 @@ fn utf16(bytes: &[u8], le: bool) -> Option<String> {
 
 /// Text, encoding and byte order mark of a text file of unknown origin.
 pub fn decode(bytes: &[u8]) -> (String, Encoding, bool) {
+    // A mark followed by bytes that are not valid in its encoding is not trusted: decoding with replacement
+    // characters would change the file on save, so such files take the detection below (byte-exact single-byte).
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return (String::from_utf8_lossy(rest).into_owned(), Encoding::Utf8, true);
+        if let Ok(text) = std::str::from_utf8(rest) {
+            return (text.to_owned(), Encoding::Utf8, true);
+        }
     }
     for (mark, le) in [([0xFF, 0xFE], true), ([0xFE, 0xFF], false)] {
-        if let Some(rest) = bytes.strip_prefix(&mark) {
-            let encoding = if le { encoding_rs::UTF_16LE } else { encoding_rs::UTF_16BE };
-            let text = encoding.decode_without_bom_handling(rest).0.into_owned();
+        if let Some(text) = bytes.strip_prefix(&mark).and_then(|rest| utf16(rest, le)) {
             return (text, if le { Encoding::Utf16Le } else { Encoding::Utf16Be }, true);
         }
     }

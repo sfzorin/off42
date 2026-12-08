@@ -16,6 +16,8 @@ mod text_modes;
 mod text_pages;
 #[cfg(test)]
 mod text_mode_tests;
+#[cfg(test)]
+mod pdf_tests;
 use modes::Mode;
 struct Doc {
     doc: RichDocument,
@@ -23,10 +25,12 @@ struct Doc {
     mode: Mode,
     source_saves: HashMap<u64, modes::SavedSource>,
     wrap_lines: bool,
-    /// Text and Markdown/HTML files shown as read-only pages (the "Pages" view).
+    /// Text and Markdown/HTML files shown as read-only pages (Print layout preview).
     pages_view: bool,
+    /// Documents in the Continuous view (no page breaks) instead of Pages.
+    continuous: bool,
     /// Pages laid out for the current text: (text revision, pages).
-    pages_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<suite42_app::PrintPage>>)>>,
+    pages_cache: std::cell::RefCell<Option<(u64, Result<std::sync::Arc<Vec<suite42_app::PrintPage>>, String>)>>,
     /// Host selections of the formatted view are Windows editor positions (mapped through the projection).
     native_selection: bool,
     pending_word:Option<doc42_core::rich::PreparedWordEdit>,
@@ -39,6 +43,16 @@ struct Doc {
     navigator_open: bool,
     navigator_rows: std::cell::RefCell<Vec<navigator::Entry>>,
     reload_editor: bool,
+    /// Extension of the formatted document's file ("docx", "epub", "doc", …; empty for a new document): its
+    /// views, status-bar format name and Save behaviour (Word 97 files are saved as .docx).
+    rich_ext: String,
+    /// Save As revisions and the format each writes, so a published conversion updates `rich_ext`.
+    save_targets: HashMap<u64, String>,
+    /// Windows Print layout preview of a formatted document: its printed pages (the shared doc42-core layout, as
+    /// printed and saved as PDF) shown read-only until the next command.
+    print_preview: bool,
+    /// The previewed pages and the document state they were laid out from (by address).
+    preview_pages: std::cell::RefCell<Option<(usize, std::sync::Arc<Vec<suite42_app::PrintPage>>)>>,
 }
 impl Doc {
     fn new() -> Self {
@@ -48,6 +62,7 @@ impl Doc {
             source_saves: HashMap::new(),
             wrap_lines: modes::wrap_preference(),
             pages_view: false,
+            continuous: modes::view_preference("paged").as_deref() == Some("continuous"),
             pages_cache: Default::default(),
             native_selection: cfg!(windows),
             pending_word:None,
@@ -60,6 +75,10 @@ impl Doc {
             navigator_open: false,
             navigator_rows: Default::default(),
             reload_editor: false,
+            rich_ext: String::new(),
+            save_targets: HashMap::new(),
+            print_preview: false,
+            preview_pages: Default::default(),
         }
     }
     fn table_anchor(
@@ -422,6 +441,15 @@ impl Doc {
                         .all(|r| !r.style.strike && r.style.highlight.is_none())
             })
     }
+    /// The edited document as a paginated PDF (Save As PDF): a copy under a fresh revision that is never recorded as
+    /// saved, so the window stays on its file with its unsaved changes.
+    fn rich_pdf(&mut self, title: &str) -> Result<(u64, Vec<u8>), String> {
+        let bytes = doc42_core::rich::pdf::state_pdf(self.doc.state(), &doc42_core::rich::PdfOptions::titled(title).with_now_local())
+            .map_err(|e| e.to_string())?;
+        let revision = self.next_revision;
+        self.next_revision = self.next_revision.checked_add(1).ok_or("Revision overflow")?;
+        Ok((revision, bytes))
+    }
     fn rich_print(&self) -> Option<suite42_app::RichPrint> {
         let s = self.doc.state();
         if s.sections.len() != 1
@@ -553,6 +581,32 @@ fn resolve_local_image(base: &Path, reference: &str) -> Result<Vec<u8>, doc42_co
         }
 impl Doc {
     /// Read a file through the rich-document importers (DOCX, ODT, RTF, project; Markdown/HTML conversions).
+    /// Print layout preview of a formatted document: the pages of the shared layout (doc42-core `rich::pdf`), the
+    /// same pages as printing, Save As PDF and Linux's Pages view.
+    fn open_print_preview(&mut self) -> Result<(), String> {
+        self.print_preview = true;
+        if self.preview_pages().is_none() {
+            self.print_preview = false;
+            return Err("This document cannot be laid out for printing".into());
+        }
+        Ok(())
+    }
+    /// The previewed pages, laid out again when the document has changed.
+    fn preview_pages(&self) -> Option<std::sync::Arc<Vec<suite42_app::PrintPage>>> {
+        if !self.print_preview || !self.is_rich() {
+            return None;
+        }
+        let key = self.doc.state() as *const State as usize;
+        if let Some((k, pages)) = self.preview_pages.borrow().as_ref() {
+            if *k == key {
+                return Some(pages.clone());
+            }
+        }
+        let layout = doc42_core::rich::pdf::state_layout(self.doc.state()).ok()?;
+        let pages = std::sync::Arc::new(text_pages::print_pages(&layout));
+        *self.preview_pages.borrow_mut() = Some((key, pages.clone()));
+        Some(pages)
+    }
     fn open_rich_data(&mut self, p: &Path, data: &[u8], ext: &str) -> Result<(), String> {
         let base = p.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
         let resolve = |reference: &str| resolve_local_image(&base, reference);
@@ -562,9 +616,31 @@ impl Doc {
             .map_err(|e| format!("Cannot safely display this document: {e}"))?;
         self.doc = doc;
         self.mode = Mode::Rich;
+        self.print_preview = false;
+        self.rich_ext = ext.to_owned();
         self.selection = (0, 0);
         self.snapshots.clear();
         Ok(())
+    }
+    /// The printed pages of the formatted document as a PDF (doc42-core `rich::pdf`), the same pages as the
+    /// Pages view and Save As PDF. A4 documents print at actual size on A4; other sizes are fitted to the paper.
+    fn document_print_job(&self) -> Option<suite42_app::PrintJob> {
+        let state = self.doc.state();
+        let pdf = doc42_core::rich::pdf::state_pdf(state, &doc42_core::rich::PdfOptions::titled("DOC42").with_now_local()).ok()?;
+        let a4 = state.sections.iter().all(|s| s.page.width_twips == 11906 && s.page.height_twips == 16838);
+        Some(if a4 { suite42_app::PrintJob::ActualSizePdf(pdf.into()) } else { suite42_app::PrintJob::FitPdf(pdf.into()) })
+    }
+    /// The status bar's name for the formatted document's file format (empty for a new document).
+    fn rich_format_label(&self) -> &'static str {
+        match self.rich_ext.as_str() {
+            "docx" => "Word",
+            "doc" => "Word 97",
+            "odt" => "OpenDocument",
+            "rtf" => "RTF",
+            "epub" => "EPUB",
+            "doc42" => "DOC42",
+            _ => "",
+        }
     }
     #[cfg(test)]
     fn open_rich(&mut self, p: &Path) -> Result<(), String> {
@@ -590,6 +666,65 @@ fn statistics_text(stats: doc42_core::rich::TextStatistics) -> String {
     )
 }
 
+impl Doc {
+    fn save_bundle_in(
+        &mut self,
+        format: &str,
+        path: &Path,
+        is_current: bool,
+    ) -> Result<Option<(u64, suite42_core::session::SaveBundle)>, String> {
+        if let Some(result) = self.mode_save_bundle(format, Some(path)) {
+            return result.map(Some);
+        }
+        if format == "pdf" {
+            let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "DOC42".into());
+            let (revision, main) = self.rich_pdf(&title)?;
+            return Ok(Some((revision, suite42_core::session::SaveBundle { main, sidecars: Vec::new() })));
+        }
+        if suite42_app::office::document_format(format)? != Format::Markdown {
+            let saved = self.save_snapshot_to(format, path, is_current)?;
+            if let Some((revision, main)) = saved.as_ref().filter(|_| modes::text_target(format) && !is_current) {
+                // Saved as HTML or text: the window then edits that file as its own text.
+                self.source_saves.insert(*revision, modes::SavedSource::Text(path.to_path_buf(), main.clone()));
+            }
+            return Ok(saved.map(|(revision, main)| {
+                (
+                    revision,
+                    suite42_core::session::SaveBundle {
+                        main,
+                        sidecars: Vec::new(),
+                    },
+                )
+            }));
+        }
+        let snapshot = self.doc.snapshot();
+        // Markdown from any document: what it cannot hold is dropped (the Save As loss line says what), pictures are
+        // written as files in `<name>.assets/` next to it.
+        let bundle = RichDocument::markdown_bundle_snapshot(snapshot.clone(), path).map_err(|e| e.to_string())?;
+        self.snapshots.clear();
+        let revision = self.next_revision;
+        self.next_revision = self
+            .next_revision
+            .checked_add(1)
+            .ok_or("Revision overflow")?;
+        self.snapshots.insert(revision, snapshot);
+        if !is_current {
+            // Save As Markdown: the window then edits that file as its own text.
+            self.source_saves.insert(revision, modes::SavedSource::Text(path.to_path_buf(), bundle.main.clone()));
+        }
+        Ok(Some((revision, bundle)))
+    }
+    fn saved_revision(&mut self, revision: u64) {
+        if self.mode_saved(revision) {
+            self.snapshots.retain(|id, _| *id > revision);
+            return;
+        }
+        if let Some(snapshot) = self.snapshots.remove(&revision) {
+            let _ = self.doc.mark_saved_snapshot(snapshot);
+        }
+        self.snapshots.retain(|id, _| *id > revision);
+    }
+}
 impl App for Doc {
     fn supports_technical_elements(&self) -> bool {
         true
@@ -687,6 +822,10 @@ impl App for Doc {
         true
     }
     fn default_print_command(&self)->Option<u16>{Some(315)}
+    fn prints_pdf(&self, id: u16) -> bool {
+        // Documents always print their PDF; text files do off Windows (see `print_job`).
+        id == 315 && (self.is_rich() || cfg!(not(windows)))
+    }
     fn toolbar_command_visible(&self,id:u16)->bool{matches!(id,300..=303|305|306|313)}
     fn rich_format_command(&self,id:u16)->Option<suite42_app::RichFormatCommand>{
         if !self.is_rich() { return None; }
@@ -718,19 +857,7 @@ impl App for Doc {
                 format: "PNG or JPEG image",
                 pattern: "*.png;*.jpg;*.jpeg",
             },
-            // Text and Markdown/HTML files: the pages as printed.
-            suite42_app::FileAction {
-                id: modes::EXPORT_PDF,
-                title: "Export as PDF…",
-                save: true,
-                extension: "pdf",
-                format: "PDF",
-                pattern: "*.pdf",
-            },
         ]
-    }
-    fn enabled(&self, id: u16) -> bool {
-        id != modes::EXPORT_PDF || !self.is_rich()
     }
     fn file_action(&mut self, id: u16, path: &Path) -> Result<(), String> {
         if let Some(result) = self.mode_file_action(id, path) {
@@ -812,6 +939,7 @@ impl App for Doc {
     fn new_document(&mut self) -> Result<(), String> {
         self.doc = RichDocument::new();
         self.mode = Mode::Rich;
+        self.rich_ext.clear();
         self.source_saves.clear();
         self.selection = (0, 0);
         self.snapshots.clear();
@@ -1045,7 +1173,11 @@ impl App for Doc {
     }
     fn open_formats(&self) -> Vec<FileFormat> {
         let mut formats = self.save_formats();
-        formats.retain(|f| f.id != "source");
+        // PDF is written as a copy; DOC42 does not open PDF files.
+        formats.retain(|f| f.id != "source" && f.id != "pdf");
+        // Word 97–2003 documents are read only; Save writes them as .docx.
+        let at = formats.iter().position(|f| f.id == "docx").map_or(formats.len(), |i| i + 1);
+        formats.insert(at, FileFormat { id: "doc", title: "Word 97–2003 document", extensions: &["doc"] });
         formats.push(Self::mode_open_format());
         formats
     }
@@ -1093,18 +1225,67 @@ impl App for Doc {
                 title: "UTF-8 text",
                 extensions: &["txt"],
             },
+            FileFormat {
+                id: "epub",
+                title: "EPUB e-book",
+                extensions: &["epub"],
+            },
         ]
         .into_iter()
         .chain(self.mode_save_formats())
-        .collect()
+        .collect::<Vec<_>>()
+        .into_iter()
+        // An opened Word 97 file is saved as .docx: that format comes first, so Save As opens on it.
+        .fold(Vec::new(), |mut formats, f| {
+            if self.rich_ext == "doc" && self.is_rich() && f.id == "docx" {
+                formats.insert(0, f);
+            } else {
+                formats.push(f);
+            }
+            formats
+        })
+    }
+    fn can_save_in_place(&self) -> bool {
+        // DOC42 does not write Word 97 files: Save goes through Save As (.docx).
+        !(self.is_rich() && self.rich_ext == "doc")
+    }
+    fn save_writes_copy(&self, format: &str) -> bool {
+        format == "pdf"
+    }
+    fn save_format_note(&self, format: &str, current: Option<&Path>) -> Option<String> {
+        self.save_note(format, current)
+    }
+    fn continuous_layout(&self) -> Option<bool> {
+        match &self.mode {
+            Mode::Rich => Some(self.continuous || self.rich_ext == "epub"),
+            // Markdown/HTML's formatted view is the Continuous view.
+            Mode::Markup(m) if !m.markup_view && !self.pages_view => Some(true),
+            _ => None,
+        }
+    }
+    fn set_continuous_layout(&mut self, continuous: bool) {
+        if self.is_rich() && continuous != self.continuous {
+            let _ = self.view_action(if continuous { modes::VIEW_CONTINUOUS } else { modes::VIEW_PAGES });
+        }
     }
     fn save_snapshot(&mut self, format: &str) -> Result<Option<(u64, Vec<u8>)>, String> {
         if let Some(result) = self.mode_save_bundle(format, None) {
             return result.map(|(revision, bundle)| Some((revision, bundle.main)));
         }
+        if format == "pdf" {
+            return self.rich_pdf("DOC42").map(Some);
+        }
         let snapshot = self.doc.snapshot();
-        let bytes = RichDocument::encode_snapshot(snapshot.clone(), suite42_app::office::document_format(format)?)
-            .map_err(|e| e.to_string())?;
+        let target = suite42_app::office::document_format(format)?;
+        let bytes = if format == "epub" || modes::text_target(format) {
+            // An e-book, HTML, Markdown or plain text has no place for a Word or OpenDocument package's own parts
+            // (styles, settings, page setup) or for what else the format cannot hold (doc42-core `rich::convert`);
+            // Save As shows that loss line before saving.
+            RichDocument::export_snapshot(snapshot.clone(), target)
+        } else {
+            RichDocument::encode_snapshot(snapshot.clone(), target)
+        }
+        .map_err(|e| e.to_string())?;
         // The native host publishes synchronously; discard abandoned attempts.
         self.snapshots.clear();
         let revision = self.next_revision;
@@ -1121,41 +1302,23 @@ impl App for Doc {
         path: &Path,
         is_current: bool,
     ) -> Result<Option<(u64, suite42_core::session::SaveBundle)>, String> {
-        if let Some(result) = self.mode_save_bundle(format, Some(path)) {
-            return result.map(Some);
+        let saved = self.save_bundle_in(format, path, is_current)?;
+        if let Some((revision, _)) = saved.as_ref().filter(|_| format != "pdf") {
+            self.save_targets.insert(*revision, format.to_owned());
         }
-        if suite42_app::office::document_format(format)? != Format::Markdown {
-            return Ok(self
-                .save_snapshot_to(format, path, is_current)?
-                .map(|(revision, main)| {
-                    (
-                        revision,
-                        suite42_core::session::SaveBundle {
-                            main,
-                            sidecars: Vec::new(),
-                        },
-                    )
-                }));
-        }
-        let snapshot = self.doc.snapshot();
-        let bundle = self.doc.markdown_bundle(path).map_err(|e| e.to_string())?;
-        self.snapshots.clear();
-        let revision = self.next_revision;
-        self.next_revision = self
-            .next_revision
-            .checked_add(1)
-            .ok_or("Revision overflow")?;
-        self.snapshots.insert(revision, snapshot);
-        Ok(Some((revision, bundle)))
+        Ok(saved)
     }
     fn saved_snapshot(&mut self, revision: u64) {
-        if self.mode_saved(revision) {
-            return;
+        let target = self.save_targets.remove(&revision);
+        self.save_targets.retain(|id, _| *id > revision);
+        self.saved_revision(revision);
+        if let Some(format) = target.filter(|_| self.is_rich()) {
+            // Saved as another formatted format: the window now edits that file.
+            self.rich_ext = format;
+            if self.rich_ext == "epub" {
+                self.continuous = true;
+            }
         }
-        if let Some(snapshot) = self.snapshots.remove(&revision) {
-            let _ = self.doc.mark_saved_snapshot(snapshot);
-        }
-        self.snapshots.retain(|id, _| *id > revision);
     }
     fn command_specs(&self) -> Vec<CommandSpec> {
         [
@@ -1314,9 +1477,10 @@ impl App for Doc {
             };
         }
         if id == 315 || id == 316 {
+            // Printing and its preview go through the PDF layout, which takes every document.
             return CommandState {
-                enabled: self.rich_print().is_some(),
-                checked: false,
+                enabled: true,
+                checked: id == 316 && self.print_preview && self.is_rich(),
             };
         }
         if id == 309
@@ -2402,19 +2566,18 @@ impl App for Doc {
         }
         self.rich_print()
     }
-    fn rich_preview(&self, id: u16) -> Option<suite42_app::RichPrint> {
-        if id == 316 && self.is_rich() {
-            self.rich_print()
-        } else {
-            None
-        }
-    }
+    /// Documents print the shared doc42-core layout as a PDF on every host, so the sheets match the Pages view and
+    /// Save As PDF. Text and Markdown/HTML files print their laid-out pages: as scenes on Windows, as the same pages'
+    /// PDF on Linux (whose host prints PDF through CUPS).
     fn print_job(&self, id: u16) -> Option<suite42_app::PrintJob> {
         if !self.is_rich() {
+            if cfg!(not(windows)) && id == 315 {
+                return self.mode_pdf().ok().map(|pdf| suite42_app::PrintJob::ActualSizePdf(pdf.into()));
+            }
             return self.mode_print_job(id);
         }
-        if id == 315 && self.is_rich() {
-            self.rich_print().map(suite42_app::PrintJob::RichText)
+        if id == 315 {
+            self.document_print_job()
         } else {
             None
         }
@@ -2532,7 +2695,14 @@ impl App for Doc {
     }
     fn view_actions(&self) -> &'static [(u16, &'static str)] {
         // The same list for every file: the Windows menu bar is built once per window.
-        &[(NAVIGATOR, "Navigator"), (modes::MARKUP_VIEW, "Markup View"), (modes::PAGES, "Pages"), (modes::WRAP_LINES, "Wrap Lines")]
+        // Pages / Continuous / Text take their shortcuts from `command_specs`; a file's other views are disabled.
+        &[
+            (modes::VIEW_PAGES, "Pages"),
+            (modes::VIEW_CONTINUOUS, "Continuous"),
+            (modes::VIEW_TEXT, "Text"),
+            (NAVIGATOR, "Navigator"),
+            (modes::WRAP_LINES, "Wrap Lines"),
+        ]
     }
     fn live_rich_sidebar(&self) -> bool {
         self.navigator_open && self.is_rich()
@@ -2584,8 +2754,10 @@ impl App for Doc {
                 if count > 0 { format!(" · {count} changes") } else { String::new() }
             ),
         };
+        let label = self.rich_format_label();
         format!(
-            "{} words · {}%{review}{}{}{}",
+            "{}{} words · {}%{review}{}{}{}",
+            if label.is_empty() { String::new() } else { format!("{label} · ") },
             self.doc.statistics().words,
             self.zoom_percent,
             if headers {
@@ -2647,6 +2819,7 @@ impl App for Doc {
             return Err("The file exceeds the 16 MB limit".into());
         }
         if self.open_text_modes(p, &data, &ext) {
+            self.apply_markup_view_preference();
             return Ok(());
         }
         self.open_rich_data(p, &data, &ext)
@@ -2696,8 +2869,21 @@ impl App for Doc {
         self.external_url.take()
     }
     fn action(&mut self, id: u16) -> Result<(), String> {
+        if !matches!(id, 316..=318) {
+            // Any other command (a view, Undo, an edit) leaves Print layout preview.
+            self.print_preview = false;
+        }
         if let Some(result) = self.mode_action(id) {
             return result;
+        }
+        if id == 316 {
+            if cfg!(windows) {
+                // Windows: the printed pages, read-only (they were RichEdit's own pagination before, which differed
+                // from what is printed).
+                return self.open_print_preview();
+            }
+            // Linux: the preview is the Pages view, laid out as printed.
+            return self.view_action(modes::VIEW_PAGES);
         }
         match id {
             370 => {
@@ -3012,6 +3198,9 @@ impl App for Doc {
     fn view_switch(&self) -> Option<(Vec<(u16, &'static str)>, usize)> {
         self.mode_view_switch()
     }
+    fn status_bar_zoom(&self) -> bool {
+        true
+    }
     fn native_text_loaded(&mut self, raw: &[u16]) {
         self.mode_native_loaded(raw);
     }
@@ -3019,10 +3208,12 @@ impl App for Doc {
         self.mode_source_shortcut(key)
     }
     fn page_view(&self) -> Option<suite42_app::PageView> {
-        self.mode_page_view()
+        self.mode_page_view().or_else(|| {
+            self.preview_pages().map(|pages| suite42_app::PageView { pages, zoom_percent: self.zoom_percent })
+        })
     }
     fn text_readonly(&self) -> bool {
-        self.pages_view && !self.is_rich()
+        (self.pages_view && !self.is_rich()) || (self.print_preview && self.is_rich())
     }
 }
 /// Win32 host on Windows; the experimental egui host elsewhere.
@@ -3729,6 +3920,11 @@ mod tests {
         let identity = suite42_core::session::publish_bundle(&destination, &bundle, None).unwrap();
         app.saved_snapshot(revision);
         assert!(!app.dirty());
+        // Save As Markdown turned the window into the Markdown file; its pictures resolve next to it.
+        assert!(app.markup().is_some() && !app.is_rich());
+        // In-place saves of a document keep it a document: reopen the Markdown through the rich importer.
+        app.open_rich(&destination).unwrap();
+        assert!(!app.dirty());
         let (older_revision, older_bundle) = app
             .save_bundle_to("md", &destination, true)
             .unwrap()
@@ -4105,7 +4301,7 @@ mod linux_window {
     }
 
     #[test]
-    fn linux_ctrl_l_goes_to_line_and_the_pages_segment_shows_pages() {
+    fn linux_ctrl_l_goes_to_line_and_text_files_have_no_view_buttons() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("notes.txt");
         std::fs::write(&file, "first line\nsecond line\n").unwrap();
@@ -4117,25 +4313,47 @@ mod linux_window {
         assert!(window.query_by_label_contains("Line number (1–3):").is_some(), "Ctrl+L asks for a line in the text editor");
         window.key_press(egui::Key::Escape);
         window.run_steps(3);
-        assert!(window.query_by_role_and_label(egui::accesskit::Role::Document, "Pages").is_none());
-        window.get_by_role_and_label(egui::accesskit::Role::Button, "Pages").click();
+        // Only the Text view: no buttons in the status chip, the file's format leads it.
+        assert!(window.query_by_role_and_label(egui::accesskit::Role::RadioGroup, "View").is_none());
+        assert!(window.query_by_label_contains("Pages Ctrl+1").is_none() && window.query_by_label_contains("Text Ctrl+3").is_none());
+        assert!(window.state().app().status().contains("Plain Text") || window.state().app().status().starts_with("Line "), "{}", window.state().app().status());
+        // Print layout preview still shows the pages; View > Text (Ctrl+3) returns to the editor.
+        let ctx = window.ctx.clone();
+        window.state_mut().run_command(&ctx, 316);
         window.run_steps(3);
         assert!(window.state().app().page_view().is_some_and(|v| v.pages.len() == 1));
         assert!(window.query_by_label("Document text").is_none(), "the editor gives way to the pages");
         assert!(window.query_by_role_and_label(egui::accesskit::Role::Document, "Pages").is_some(), "the sheets are the Pages landmark");
-        window.get_by_role_and_label(egui::accesskit::Role::Button, "Text").click();
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num3);
         window.run_steps(3);
         assert!(window.state().app().page_view().is_none());
         assert!(window.query_by_label("Document text").is_some());
     }
 
     #[test]
-    fn linux_markdown_formatted_edit_and_markup_view() {
+    fn linux_markdown_continuous_edit_and_text_view() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("note.md");
         std::fs::write(&file, "# Title\n\nFirst *word* here.\n").unwrap();
         let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&file), false);
         assert!(window.state().app().markup_blocks().is_some());
+        // The view buttons sit in the status bar along the bottom edge, after the document's status, with their
+        // shortcuts; the zoom control follows them at the right end (not on the toolbar).
+        let group = window.get_by_role_and_label(egui::accesskit::Role::RadioGroup, "View").rect();
+        let status = window.get_by_role_and_label(egui::accesskit::Role::Status, "Document status").rect();
+        let continuous = window.get_by_label("Continuous Ctrl+2").rect();
+        let text = window.get_by_label("Text Ctrl+3").rect();
+        assert!(status.max.x <= continuous.min.x && continuous.max.x <= text.min.x, "status, then Continuous, then Text: {status:?} {continuous:?} {text:?}");
+        assert!(group.contains(continuous.center()) && group.contains(text.center()));
+        let bar = window.get_by_role_and_label(egui::accesskit::Role::Footer, "Status bar").rect();
+        let zoom = window.get_by_label("Zoom 100%").rect();
+        assert!(bar.contains(status.center()) && bar.contains(group.center()) && bar.contains(zoom.center()));
+        assert!(text.max.x <= zoom.min.x, "the zoom control follows the view buttons: {text:?} {zoom:?}");
+        assert!(bar.max.y >= 799.0 && bar.height() <= 32.0, "a bar along the bottom edge: {bar:?}");
+        let toolbar = window.get_by_label("Toolbar").rect();
+        assert!(!toolbar.contains(zoom.center()), "zoom left the toolbar");
+        assert!(window.query_by_label_contains("Pages Ctrl+1").is_none(), "Markdown has no Pages view");
+        assert!(window.query_by_role_and_label(egui::accesskit::Role::Document, "Continuous").is_some());
         window.get_by_label("First word here.").click();
         window.run_steps(3);
         window.get_by_label("Formatted text").focus();
@@ -4148,15 +4366,127 @@ mod linux_window {
         window.run_steps(2);
         let source = std::fs::read_to_string(&file).unwrap();
         assert_eq!(source, "# Title\n\nFirst *word* here.\n", "nothing is written before saving");
-        // The Markup view shows the edited source in the text editor.
-        window.get_by_label("Markup").click();
+        // The Text view shows the edited source in the text editor.
+        window.get_by_label("Text Ctrl+3").click();
         window.run_steps(3);
-        assert!(window.state().app().source_editor().is_some(), "the Markup segment shows the source");
+        assert!(window.state().app().source_editor().is_some(), "the Text button shows the source");
         let shown = window.get_by_label("Document text").accesskit_node().value().unwrap_or_default();
         assert_eq!(shown, "# Title\n\nFirst *word* here. Now\n");
-        window.get_by_label("Formatted").click();
+        // Ctrl+2 while the editor has the keyboard returns to Continuous.
+        window.get_by_label("Document text").focus();
+        window.run_steps(2);
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num2);
         window.run_steps(3);
         assert!(window.state().app().markup_blocks().is_some());
+    }
+
+    #[test]
+    fn linux_documents_switch_pages_and_continuous() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("letter.docx");
+        let mut doc = super::Doc::new();
+        doc.edit("Dear reader".into()).unwrap();
+        std::fs::write(&file, doc.doc.encode(doc42_core::rich::Format::Docx).unwrap()).unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&file), false);
+        assert!(window.query_by_role_and_label(egui::accesskit::Role::Document, "Page").is_some(), "documents open in Pages");
+        assert!(window.query_by_label_contains("Text Ctrl+3").is_none(), "documents have no Text view");
+        window.get_by_label("Continuous Ctrl+2").click();
+        window.run_steps(3);
+        assert_eq!(window.state().app().continuous_layout(), Some(true));
+        assert!(window.query_by_role_and_label(egui::accesskit::Role::Document, "Continuous").is_some());
+        window.get_by_label("Pages Ctrl+1").click();
+        window.run_steps(3);
+        assert!(window.query_by_role_and_label(egui::accesskit::Role::Document, "Page").is_some());
+    }
+
+    static PRINTED: std::sync::Mutex<Vec<(Vec<String>, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+    fn fake_printers() -> (Vec<String>, Option<String>) {
+        (vec!["Office".into(), "Draft".into()], Some("Draft".into()))
+    }
+    fn fake_submit(args: &[String]) -> Result<String, String> {
+        let bytes = std::fs::read(args.last().unwrap()).unwrap();
+        PRINTED.lock().unwrap().push((args.to_vec(), bytes));
+        Ok("request id is Draft-1".into())
+    }
+
+    #[test]
+    fn linux_prints_documents_through_cups_with_the_pdf_layout() {
+        use doc42_core::rich::{Block, Format, RichDocument};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("long.docx");
+        let mut doc = RichDocument::new();
+        doc.transact(|s| {
+            let Block::Paragraph(first) = s.blocks[0].clone() else { unreachable!() };
+            s.blocks = (1..=120u64)
+                .map(|i| {
+                    let mut p = first.clone();
+                    p.id = i;
+                    p.runs[0].text = format!("Paragraph {i} of a document long enough for several printed pages.");
+                    Block::Paragraph(p)
+                })
+                .collect();
+            s.next_id = 121;
+            Ok(())
+        })
+        .unwrap();
+        std::fs::write(&file, doc.encode(Format::Docx).unwrap()).unwrap();
+        let reopened = RichDocument::decode(&std::fs::read(&file).unwrap(), Format::Docx).unwrap();
+        let expected = doc42_core::rich::pdf::state_layout(reopened.state()).unwrap().pages.len();
+        assert!(expected >= 3, "{expected}");
+        let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&file), false);
+        window.state_mut().set_spooler(egui42::Spooler { printers: fake_printers, submit: fake_submit });
+        assert!(window.state().app().status().starts_with("Word · "), "{}", window.state().app().status());
+        // File > Print… (Ctrl+P) opens the print dialog over the PDF pages, which are the Pages view's layout.
+        window.get_by_label("File").click();
+        window.run_steps(3);
+        window.get_all_by_label_contains("Print").last().unwrap().click();
+        window.run_steps(3);
+        assert_eq!(window.state().print_dialog_pages(), Some(expected));
+        let printer = window.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Printer").accesskit_node().value();
+        assert_eq!(printer.as_deref(), Some("Draft"), "the default printer is chosen");
+        window.get_by_role_and_label(egui::accesskit::Role::Button, "Print").click();
+        window.run_steps(3);
+        assert_eq!(window.state().print_dialog_pages(), None, "the dialog closes once the job is accepted");
+        let (args, pdf) = PRINTED.lock().unwrap().pop().expect("a job went to lp");
+        assert_eq!(&args[..6], ["-t", "long.docx", "-n", "1", "-d", "Draft"]);
+        assert!(args.contains(&"print-scaling=none".to_string()), "A4 documents print at actual size: {args:?}");
+        assert_eq!(lopdf::Document::load_mem(&pdf).unwrap().get_pages().len(), expected, "print == PDF == Pages layout");
+        // Ctrl+P works while the page has the keyboard too.
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
+        window.run_steps(3);
+        assert_eq!(window.state().print_dialog_pages(), Some(expected));
+        window.get_by_label("Cancel").click();
+        window.run_steps(3);
+        assert_eq!(window.state().print_dialog_pages(), None);
+    }
+
+    #[test]
+    fn linux_epub_has_continuous_only_and_word97_saves_as_docx() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub = dir.path().join("book.epub");
+        std::fs::write(&epub, include_bytes!("../../../crates/doc42-core/fixtures/epub3-sample.epub")).unwrap();
+        let window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&epub), false);
+        assert_eq!(window.state().app().continuous_layout(), Some(true));
+        assert!(window.query_by_role_and_label(egui::accesskit::Role::RadioGroup, "View").is_none(), "EPUB: no view buttons");
+        assert!(window.query_by_role_and_label(egui::accesskit::Role::Document, "Continuous").is_some());
+        assert!(window.state().app().status().starts_with("EPUB · "), "{}", window.state().app().status());
+        assert!(window.query_by_label("Zoom 100%").is_some(), "the status bar keeps the zoom control");
+
+        let doc = dir.path().join("old.doc");
+        std::fs::write(&doc, include_bytes!("../../../crates/doc42-core/fixtures/word97-basic.doc")).unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&doc), false);
+        assert!(window.query_by_label("Pages Ctrl+1").is_some() && window.query_by_label("Continuous Ctrl+2").is_some());
+        assert!(window.state().app().status().starts_with("Word 97 · "), "{}", window.state().app().status());
+        // Save never overwrites the .doc: it asks for a name, offering Word (.docx) with the explanation.
+        window.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::COMMAND, egui::Key::S);
+        window.run_steps(3);
+        assert!(window.query_by_label_contains("Word 97 files are saved as .docx").is_some());
+        window.get_all_by_label("Save").last().unwrap().click();
+        window.run_steps(4);
+        let saved = dir.path().join("old.docx");
+        assert!(saved.exists(), "saved as old.docx");
+        assert!(window.state().app().status().starts_with("Word · "), "the window now edits the .docx: {}", window.state().app().status());
+        assert_eq!(std::fs::read(&doc).unwrap(), include_bytes!("../../../crates/doc42-core/fixtures/word97-basic.doc"));
     }
 
     #[test]
@@ -4310,7 +4640,170 @@ mod linux_window {
         let sample: Option<std::path::PathBuf> = { let p = dir.join("Quarterly report.md");
             std::fs::write(&p, "# Quarterly report\n\nRevenue grew by **12%** while costs stayed flat.\n\n## Next steps\n\n- Hire two engineers\n- Ship the browser version\n").unwrap();
             Some(p) };
-        egui42::testing::capture_states(env!("CARGO_PKG_NAME"), || Box::new(super::Doc::new()), sample.as_deref(), &["Page", "Quarterly report"]);
+        // Markdown opens in the Continuous view (no sheet).
+        egui42::testing::capture_states(env!("CARGO_PKG_NAME"), || Box::new(super::Doc::new()), sample.as_deref(), &["Continuous", "Quarterly report"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod epub_and_word97 {
+    use super::*;
+    use modes::{VIEW_CONTINUOUS, VIEW_PAGES, VIEW_TEXT};
+
+    fn opened(dir: &Path, name: &str, bytes: &[u8]) -> Doc {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let mut doc = Doc::new();
+        doc.open(&path).unwrap();
+        doc
+    }
+
+    fn pdf_pages(job: Option<suite42_app::PrintJob>) -> (usize, bool) {
+        match job {
+            Some(suite42_app::PrintJob::ActualSizePdf(pdf)) => (lopdf::Document::load_mem(&pdf).unwrap().get_pages().len(), false),
+            Some(suite42_app::PrintJob::FitPdf(pdf)) => (lopdf::Document::load_mem(&pdf).unwrap().get_pages().len(), true),
+            _ => panic!("documents print a PDF"),
+        }
+    }
+
+    #[test]
+    fn views_print_and_save_follow_epub_and_word97() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub = opened(dir.path(), "book.epub", include_bytes!("../../../crates/doc42-core/fixtures/epub3-sample.epub"));
+        assert_eq!(epub.views(), [VIEW_CONTINUOUS], "EPUB is reflowable: Continuous only");
+        assert!(epub.view_switch().is_none(), "one view: no buttons");
+        assert_eq!(epub.continuous_layout(), Some(true));
+        assert!(epub.command_state(VIEW_CONTINUOUS).checked && !epub.command_state(VIEW_PAGES).enabled && !epub.command_state(VIEW_TEXT).enabled);
+        assert!(epub.can_save_in_place(), "an EPUB is edited and saved as EPUB");
+        assert!(epub.save_format_note("epub", None).is_none(), "its own format keeps everything");
+        assert!(epub.status().starts_with("EPUB · "), "{}", epub.status());
+
+        let word97 = opened(dir.path(), "old.doc", include_bytes!("../../../crates/doc42-core/fixtures/word97-basic.doc"));
+        assert_eq!(word97.views(), [VIEW_PAGES, VIEW_CONTINUOUS]);
+        assert_eq!(word97.view_switch().unwrap().0.iter().map(|v| v.1).collect::<Vec<_>>(), ["Pages", "Continuous"]);
+        assert!(!word97.can_save_in_place(), "Word 97 files are never overwritten");
+        assert_eq!(word97.save_formats()[0].id, "docx", "Save As opens on Word (.docx)");
+        assert_eq!(word97.save_format_note("docx", None).as_deref(), Some("Word 97 files are saved as .docx"));
+        assert!(word97.open_formats().iter().any(|f| f.id == "doc" && f.extensions == ["doc"]));
+        assert!(!word97.save_formats().iter().any(|f| f.id == "doc"), "DOC42 never writes .doc");
+        // Printed pages are the shared layout's: the same count as the PDF writer and the Pages view lay out.
+        let expected = doc42_core::rich::pdf::state_layout(word97.doc.state()).unwrap().pages.len();
+        let (pages, fit) = pdf_pages(word97.print_job(315));
+        assert_eq!(pages, expected);
+        assert!(fit, "a US Letter document is fitted to the printer's paper");
+        assert!(word97.prints_pdf(315) && word97.command_state(315).enabled);
+
+        // Saving the Word 97 document as .docx converts it: the window then edits the .docx.
+        let mut word97 = word97;
+        let target = dir.path().join("old.docx");
+        let (revision, bundle) = word97.save_bundle_to("docx", &target, false).unwrap().unwrap();
+        std::fs::write(&target, &bundle.main).unwrap();
+        word97.saved_snapshot(revision);
+        assert!(word97.can_save_in_place() && word97.status().starts_with("Word · "), "{}", word97.status());
+        let reopened = RichDocument::decode(&bundle.main, Format::Docx).unwrap();
+        assert!(reopened.editor_text().unwrap_or_default().contains("Привет, мир"));
+
+        // A Word document saved as EPUB becomes an EPUB window (Continuous only), with the loss line first.
+        let docx = opened(dir.path(), "again.docx", &bundle.main);
+        assert_eq!(docx.save_format_note("epub", None).as_deref(), Some("EPUB does not keep page setup, headers or footers."));
+        let mut docx = docx;
+        let book = dir.path().join("again.epub");
+        let (revision, bundle) = docx.save_bundle_to("epub", &book, false).unwrap().unwrap();
+        word97_round(&bundle.main);
+        docx.saved_snapshot(revision);
+        assert_eq!(docx.views(), [VIEW_CONTINUOUS]);
+        assert_eq!(docx.continuous_layout(), Some(true));
+    }
+
+    /// Save As HTML, Markdown or text from an opened Word document was refused ("conversion would discard retained
+    /// Word package parts"). Now any document converts, pictures included, and the window follows the new file.
+    #[test]
+    fn word_documents_save_as_html_markdown_and_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = include_bytes!("../../../crates/doc42-core/fixtures/python-docx-single-column.docx");
+        for format in ["html", "md", "txt"] {
+            let mut doc = opened(dir.path(), "word.docx", fixture);
+            assert!(!doc.doc.state().docx_parts.is_empty(), "the fixture keeps Word package parts");
+            let strict = doc.doc.encode(suite42_app::office::document_format(format).unwrap());
+            assert!(strict.is_err(), "{format}: the core's own export still refuses the loss");
+            assert!(doc.save_format_note(format, None).is_some(), "{format}: the loss line is shown first");
+            let target = dir.path().join(format!("word.{format}"));
+            let (revision, bundle) = doc.save_bundle_to(format, &target, false).unwrap().unwrap();
+            assert!(!bundle.main.is_empty());
+            std::fs::write(&target, &bundle.main).unwrap();
+            doc.saved_snapshot(revision);
+            assert!(!doc.is_rich(), "{format}: the window now edits the saved file as text");
+            let reopened = RichDocument::decode(&bundle.main, suite42_app::office::document_format(format).unwrap()).unwrap();
+            let words = reopened.statistics().words;
+            assert!(words > 0 && words == RichDocument::decode(fixture, Format::Docx).unwrap().statistics().words, "{format}");
+        }
+
+        // A Word 97 picture is written next to the Markdown file and read from there again.
+        let mut word97 = opened(dir.path(), "picture.doc", include_bytes!("../../../crates/doc42-core/fixtures/word97-picture.doc"));
+        let picture = word97.doc.state().blocks.iter().find_map(|b| match b {
+            Block::Image(i) => Some(i.data.clone()),
+            _ => None,
+        }).expect("the fixture has a picture");
+        let target = dir.path().join("picture.md");
+        let (revision, bundle) = word97.save_bundle_to("md", &target, false).unwrap().unwrap();
+        assert_eq!(bundle.sidecars.len(), 1);
+        assert!(bundle.sidecars[0].relative_path.starts_with("picture.assets"), "{:?}", bundle.sidecars[0].relative_path);
+        assert_eq!(bundle.sidecars[0].bytes, picture);
+        std::fs::write(&target, &bundle.main).unwrap();
+        std::fs::create_dir_all(dir.path().join("picture.assets")).unwrap();
+        std::fs::write(dir.path().join(&bundle.sidecars[0].relative_path), &bundle.sidecars[0].bytes).unwrap();
+        word97.saved_snapshot(revision);
+        assert!(!word97.is_rich());
+        let base = dir.path().to_path_buf();
+        let reopened = RichDocument::decode_with_resources(&bundle.main, Format::Markdown, &|r| resolve_local_image(&base, r)).unwrap();
+        assert!(reopened.state().blocks.iter().any(|b| matches!(b, Block::Image(i) if i.data == picture)));
+    }
+
+    /// Windows Print layout preview (316) used RichEdit's pagination, whose page breaks differed from the printed
+    /// PDF. It now shows the shared layout's pages, the same as printing, for documents and text files alike.
+    #[test]
+    fn print_preview_shows_the_printed_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut doc = opened(dir.path(), "table.doc", include_bytes!("../../../crates/doc42-core/fixtures/word97-table.doc"));
+        assert!(doc.rich_preview(316).is_none(), "no host previews through RichEdit");
+        assert!(doc.command_state(316).enabled);
+        doc.open_print_preview().unwrap();
+        let view = doc.page_view().expect("the preview shows pages");
+        let expected = doc42_core::rich::pdf::state_layout(doc.doc.state()).unwrap();
+        assert_eq!(view.pages.len(), expected.pages.len());
+        let printed = pdf_pages(doc.print_job(315)).0;
+        assert_eq!(view.pages.len(), printed, "the preview has the printed pages");
+        assert_eq!(view.pages[0].geometry, text_pages::geometry(&expected.pages[0].page));
+        assert!(!view.pages[0].scene.items.is_empty());
+        assert!(doc.text_readonly() && doc.command_state(316).checked && doc.current_view().is_none());
+        assert!(std::sync::Arc::ptr_eq(&view.pages, &doc.page_view().unwrap().pages), "laid out once while unchanged");
+        // Any other command returns to the editor.
+        doc.action(modes::VIEW_PAGES).unwrap();
+        assert!(doc.page_view().is_none() && !doc.text_readonly());
+
+        // Text files preview the pages they print on every host.
+        let mut text = opened(dir.path(), "notes.txt", b"One\nTwo\n");
+        text.action(316).unwrap();
+        assert_eq!(text.page_view().unwrap().pages.len(), 1);
+    }
+
+    fn word97_round(epub: &[u8]) {
+        let book = RichDocument::decode(epub, Format::Epub).unwrap();
+        let text: String = book.state().blocks.iter().filter_map(|b| match b {
+            Block::Paragraph(p) => Some(p.runs.iter().map(|r| r.text.as_str()).collect::<String>()),
+            _ => None,
+        }).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("Привет, мир"), "{text}");
+    }
+
+    #[test]
+    fn formatted_documents_print_the_pdf_on_every_host() {
+        let mut doc = Doc::new();
+        doc.edit("Printed through the shared layout".into()).unwrap();
+        let expected = doc42_core::rich::pdf::state_layout(doc.doc.state()).unwrap().pages.len();
+        let (pages, fit) = pdf_pages(doc.print_job(315));
+        assert_eq!((pages, fit), (expected, false), "A4 prints at actual size");
+        assert!(doc.print_job(316).is_none());
     }
 }

@@ -16,13 +16,20 @@ pub(super) struct SearchLine {
     pub width: f32,
 }
 
-pub(super) struct Typesetter {
+pub(crate) struct Typesetter {
     fonts: FontSystem,
+    /// Print jobs leave out characters no installed font has instead of refusing the whole job.
+    skip_missing: bool,
     swash: SwashCache,
     forms: HashMap<(cosmic_text::fontdb::ID, u16), ObjectId>,
 }
 
 impl Typesetter {
+    /// For print jobs: characters without a glyph in any installed font are left blank.
+    pub(crate) fn lenient() -> Self {
+        Self { skip_missing: true, ..Self::new() }
+    }
+
     pub(super) fn new() -> Self {
         let mut fonts = FontSystem::new();
         fonts.db_mut().load_font_data(
@@ -31,9 +38,39 @@ impl Typesetter {
         fonts.db_mut().set_sans_serif_family("Noto Sans");
         Self {
             fonts,
+            skip_missing: false,
             swash: SwashCache::new(),
             forms: HashMap::new(),
         }
+    }
+
+    /// The lines `text` breaks into at `width` points in `font` (paragraphs split at line feeds; an empty paragraph
+    /// is an empty line), for notes pages that continue on further pages.
+    pub(super) fn wrap_lines(&mut self, text: &str, font: &crate::SceneFont, width: f64) -> Vec<String> {
+        let points = font.points as f32;
+        let mut out = Vec::new();
+        for paragraph in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+            if paragraph.trim().is_empty() {
+                out.push(String::new());
+                continue;
+            }
+            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(points, points * 1.2));
+            buffer.set_size(&mut self.fonts, Some(width as f32), None);
+            buffer.set_wrap(&mut self.fonts, Wrap::WordOrGlyph);
+            let attrs = Attrs::new().family(Family::Name(&font.family));
+            buffer.set_text(&mut self.fonts, paragraph, &attrs, Shaping::Advanced);
+            buffer.shape_until_scroll(&mut self.fonts, false);
+            let before = out.len();
+            for run in buffer.layout_runs() {
+                let start = run.glyphs.iter().map(|g| g.start).min().unwrap_or(0);
+                let end = run.glyphs.iter().map(|g| g.end).max().unwrap_or(0);
+                out.push(run.text.get(start..end).unwrap_or_default().trim_end().to_owned());
+            }
+            if out.len() == before {
+                out.push(paragraph.to_owned());
+            }
+        }
+        out
     }
 
     pub(super) fn draw(
@@ -114,6 +151,9 @@ impl Typesetter {
                     left = left.min(glyph.x);
                     let cluster = &run.text[glyph.start..glyph.end];
                     if cluster.chars().all(char::is_whitespace) {
+                        continue;
+                    }
+                    if glyph.glyph_id == 0 && self.skip_missing {
                         continue;
                     }
                     if glyph.glyph_id == 0 {

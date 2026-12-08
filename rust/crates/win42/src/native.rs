@@ -482,7 +482,7 @@ unsafe fn format_dialog(
     formats: &[crate::FileFormat],
     save: bool,
 ) -> Option<(PathBuf, usize)> {
-    format_dialog_from(hwnd, formats, save, 0)
+    format_dialog_from(hwnd, formats, save, 0, None)
 }
 /// File dialog over `formats` with the filter at `preferred` selected first.
 unsafe fn format_dialog_from(
@@ -490,8 +490,18 @@ unsafe fn format_dialog_from(
     formats: &[crate::FileFormat],
     save: bool,
     preferred: usize,
+    suggested_stem: Option<&str>,
 ) -> Option<(PathBuf, usize)> {
     let mut buf = vec![0u16; 32768];
+    let preferred = preferred.min(formats.len().saturating_sub(1));
+    let default_ext = wide(formats.get(preferred).and_then(|f| f.extensions.first()).copied().unwrap_or(""));
+    if let Some(stem) = suggested_stem.filter(|_| save) {
+        let ext = formats.get(preferred).and_then(|f| f.extensions.first()).copied().unwrap_or("");
+        let name = wide(&if ext.is_empty() { stem.to_owned() } else { format!("{stem}.{ext}") });
+        if name.len() <= buf.len() {
+            buf[..name.len()].copy_from_slice(&name);
+        }
+    }
     let mut filter = Vec::new();
     for format in formats {
         let pattern = format
@@ -510,7 +520,11 @@ unsafe fn format_dialog_from(
     f.lStructSize = size_of::<OPENFILENAMEW>() as u32;
     f.hwndOwner = hwnd;
     f.lpstrFilter = filter.as_ptr();
-    f.nFilterIndex = preferred.min(formats.len().saturating_sub(1)) as u32 + 1;
+    f.nFilterIndex = preferred as u32 + 1;
+    // With a default extension the dialog swaps the name's extension when another format is chosen.
+    if save && default_ext.len() > 1 {
+        f.lpstrDefExt = default_ext.as_ptr();
+    }
     f.lpstrFile = buf.as_mut_ptr();
     f.nMaxFile = buf.len() as u32;
     f.Flags = OFN_EXPLORER
@@ -577,16 +591,52 @@ unsafe fn save_snapshot(hwnd: HWND, save_as: bool, preferred: Option<&'static st
     } else {
         None
     };
+    let mut note_shown = false;
     let (path, index) = if let (Some(location), Some(index)) = (&existing, selected) {
         (location.path.clone(), index)
     } else {
-        let first = preferred.and_then(|id| formats.iter().position(|f| f.id == id)).unwrap_or(0);
-        match format_dialog_from(hwnd, &formats, true, first) {
-            Some(v) => v,
-            None => return false,
+        // Save As opens on the document's current format, named after its file.
+        let first = preferred
+            .and_then(|id| formats.iter().position(|f| f.id == id))
+            .or_else(|| existing.as_ref().and_then(|l| formats.iter().position(|f| f.id == l.format)))
+            .unwrap_or(0);
+        let stem = existing.as_ref().and_then(|l| l.path.file_stem()).map(|s| s.to_string_lossy().into_owned());
+        // Every format's loss note is computed before the dialog runs its message loop, so the dialog's events never
+        // borrow the app; the dialog shows the chosen format's note under the file name.
+        let notes = STATE.with(|s| {
+            let s = s.borrow();
+            let s = s.as_ref().unwrap();
+            crate::save_dialog::format_notes(&formats, |id| {
+                s.app.save_format_note(id, existing.as_ref().map(|l| l.path.as_path()))
+            })
+        });
+        match crate::save_dialog::show(hwnd, &formats, first, stem.as_deref(), notes) {
+            Ok(Some(v)) => {
+                note_shown = true;
+                v
+            }
+            Ok(None) => return false,
+            // Without the Common Item Dialog the old dialog is used, and the note is asked after it.
+            Err(()) => match format_dialog_from(hwnd, &formats, true, first, stem.as_deref()) {
+                Some(v) => v,
+                None => return false,
+            },
         }
     };
     let format = &formats[index];
+    // The fallback dialog has no room for what the chosen format will not keep; ask before anything is written.
+    let note = STATE.with(|s| {
+        let s = s.borrow();
+        let s = s.as_ref().unwrap();
+        if selected.is_some() || note_shown { None } else { s.app.save_format_note(format.id, existing.as_ref().map(|l| l.path.as_path())) }
+    });
+    if let Some(note) = note {
+        let question = format!("{note}\n\n{}", crate::localization::text("Save in this format?"));
+        if msg(hwnd, &question, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK {
+            return false;
+        }
+    }
+    let writes_copy = STATE.with(|s| s.borrow().as_ref().unwrap().app.save_writes_copy(format.id));
     if crate::recovery::directory().is_some_and(|root|crate::recovery::owns_destination(&root,&path)){
         msg(hwnd,&crate::localization::text("Choose a save destination outside the automatic recovery folder."),MB_OK|MB_ICONWARNING);return false;
     }
@@ -662,6 +712,11 @@ unsafe fn save_snapshot(hwnd: HWND, save_as: bool, preferred: Option<&'static st
     };
     if let Err(e) = publish_bundle(&path, &bundle, expected.as_ref()) {
         msg(hwnd, &e.to_string(), MB_OK | MB_ICONERROR);
+        return false;
+    }
+    if writes_copy {
+        // DOC42's PDF: the window stays on its own file, unsaved changes included.
+        notify_saved_as(hwnd, Some(&path));
         return false;
     }
     let result = STATE.with(|s| {
@@ -995,12 +1050,21 @@ unsafe fn refresh() {
     let pages_shown = IsWindowVisible(canvas) != 0;
     ShowWindow(canvas, if image { SW_SHOW } else { SW_HIDE });
     InvalidateRect(canvas, null(), 1);
-    // DOC42: the status-bar view switch, and the Pages view taking the keyboard when it opens.
-    let (switch_changed, pages) = STATE.with(|s| {
+    // DOC42: the status-bar view buttons, and the Pages view taking the keyboard when it opens.
+    let (switch_changed, pages, print_layout) = STATE.with(|s| {
         let s = s.borrow();
-        let app = s.as_ref().unwrap().app.as_ref();
-        (crate::text_editor::sync_switch(hwnd, app), app.page_view().is_some())
+        let s = s.as_ref().unwrap();
+        let app = s.app.as_ref();
+        // Pages | Continuous of a paginated document is the Print Layout desk on or off.
+        let print_layout = app.continuous_layout().filter(|_| app.uses_rich_edit() && app.rich_ruler().is_some()).map(|continuous| !continuous);
+        (crate::text_editor::sync_switch(hwnd, app, s.tooltip), app.page_view().is_some(), print_layout)
     });
+    if let Some(on) = print_layout.filter(|on| *on != crate::rich_pages::requested()) {
+        STATE.with(|s| s.borrow_mut().as_mut().unwrap().ruler_format = None);
+        crate::rich_pages::set_requested(edit, on);
+        layout(hwnd);
+        sync_panel_menu();
+    }
     if pages && !pages_shown {
         crate::text_editor::reset_page_scroll();
         SetFocus(canvas);
@@ -2962,7 +3026,15 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
             (s.app.uses_rich_edit() && s.app.rich_ruler().is_some()).then_some(s.edit)
         });
         if let Some(edit) = edit {
-            crate::rich_pages::set_requested(edit, !crate::rich_pages::requested());
+            let on = !crate::rich_pages::requested();
+            crate::rich_pages::set_requested(edit, on);
+            // DOC42 keeps its Pages | Continuous view in step with the menu.
+            STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.set_continuous_layout(!on));
+            STATE.with(|s| {
+                let s = s.borrow();
+                let s = s.as_ref().unwrap();
+                crate::text_editor::sync_switch(hwnd, s.app.as_ref(), s.tooltip);
+            });
             layout(hwnd);
             sync_panel_menu();
             SetFocus(edit);
@@ -4472,6 +4544,7 @@ pub fn run(app: Box<dyn App>) {
             editmenu as usize,
             wide(&crate::localization::menu("&Edit")).as_ptr(),
         );
+        let specs_for_menu = app.command_specs();
         let view = CreatePopupMenu();
         for (id,title) in [(TOGGLE_SIDEBAR,"Show Sidebar"),(TOGGLE_TOOLBAR,"Show Toolbar"),(TOGGLE_STATUS,"Show Status Bar"),(TOGGLE_RULERS,"Show Rulers")]{item(view,id,title);}
         if app.uses_rich_edit() && app.rich_ruler().is_some() {
@@ -4479,7 +4552,11 @@ pub fn run(app: Box<dyn App>) {
         }
         AppendMenuW(view,MF_SEPARATOR,0,null());
         for &(id, title) in app.view_actions() {
-            item(view, id, title);
+            // DOC42's View > Pages / Continuous / Text show the shortcuts `command_specs` gives them.
+            match specs_for_menu.iter().find(|spec| spec.id == id).and_then(|spec| spec.accelerator) {
+                Some(key) => item(view, id, &format!("{title}\t{key}")),
+                None => item(view, id, title),
+            }
         }
         let languages = CreatePopupMenu();
         for (index, language) in crate::localization::LANGUAGES.iter().enumerate() {
@@ -4511,6 +4588,10 @@ pub fn run(app: Box<dyn App>) {
         let mut groups: Vec<(&str, HMENU)> = Vec::new();
         for spec in &specs {
             if Some(spec.id)==print_command{continue;}
+            // Listed in the Edit or View menu already: the spec only lends its accelerator.
+            if app.actions().iter().chain(app.view_actions()).any(|(id, _)| *id == spec.id) {
+                continue;
+            }
             let menu = if let Some((_, menu)) = groups.iter().find(|(name, _)| *name == spec.group)
             {
                 *menu
@@ -7389,6 +7470,8 @@ unsafe fn custom_draw_button(draw: &NMCUSTOMDRAW) -> Option<LRESULT> {
             ButtonKind::Plain(ui::Icon::Plus)
         } else if h == s.toolbar_more {
             ButtonKind::Strip(Some(ui::Icon::More))
+        } else if let Some(icon) = crate::text_editor::switch_icon(h) {
+            ButtonKind::Plain(icon)
         } else {
             let index = s.toolbar.iter().position(|&(_, b)| b == h)?;
             ButtonKind::Strip(s.toolbar_info.get(index).and_then(|info| info.1))
@@ -7543,10 +7626,14 @@ unsafe fn draw_list_item(item: &DRAWITEMSTRUCT) {
 
 /// One transient "Saved: name" message after a successful save.
 unsafe fn notify_saved(hwnd: HWND) {
+    notify_saved_as(hwnd, None)
+}
+/// "Saved: name" above the status row: the window's file, or `copy` written alongside it (DOC42's PDF).
+unsafe fn notify_saved_as(hwnd: HWND, copy: Option<&Path>) {
     let Some((name, status, tab_bar)) = STATE.with(|s| {
         let s = s.try_borrow().ok()?;
         let s = s.as_ref()?;
-        let name = s.path.as_ref()?.file_name()?.to_string_lossy().into_owned();
+        let name = copy.or(s.path.as_deref())?.file_name()?.to_string_lossy().into_owned();
         Some((name, s.panels.status && s.name_box.is_null(), s.frame.tab_bar))
     }) else {
         return;

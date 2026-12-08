@@ -72,7 +72,7 @@ mod native {
     use windows_sys::Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        UI::{HiDpi::GetDpiForWindow, Shell::DefSubclassProc, WindowsAndMessaging::*},
+        UI::{Controls::*, HiDpi::GetDpiForWindow, Shell::DefSubclassProc, WindowsAndMessaging::*},
     };
 
     const EM_LINEINDEX: u32 = 0x00BB;
@@ -89,6 +89,7 @@ mod native {
         static STARTS: RefCell<Option<Vec<usize>>> = const { RefCell::new(None) };
         static GUTTER: Cell<i32> = const { Cell::new(0) };
         static SWITCH: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+        static SWITCH_ICONS: RefCell<Vec<crate::chrome::Icon>> = const { RefCell::new(Vec::new()) };
         static PAGE_SCROLL: Cell<i32> = const { Cell::new(0) };
     }
 
@@ -181,14 +182,37 @@ mod native {
         ReleaseDC(edit, dc);
     }
 
-    // ----- Status-bar view switch ------------------------------------------------------------------------------
+    // ----- Status-bar view buttons ------------------------------------------------------------------------------
 
-    /// Create, label and check the switch's segments for `app`; returns whether its visibility changed.
-    pub(crate) unsafe fn sync_switch(hwnd: HWND, app: &dyn App) -> bool {
+    /// Icon of a view by its (English) title: Pages, Continuous, Text.
+    pub(crate) fn view_icon(title: &str) -> crate::chrome::Icon {
+        match title {
+            "Pages" => crate::chrome::Icon::Page,
+            "Continuous" => crate::chrome::Icon::AlignLeft,
+            "Text" => crate::chrome::Icon::Code,
+            _ => crate::chrome::Icon::Command,
+        }
+    }
+
+    /// Accessible name and tooltip of a view button: its title and shortcut ("Pages Ctrl+1").
+    pub(crate) fn view_label(app: &dyn App, id: u16, title: &str) -> String {
+        let shortcut = app.command_specs().into_iter().find(|spec| spec.id == id).and_then(|spec| spec.accelerator);
+        match shortcut {
+            Some(shortcut) => format!("{} {shortcut}", crate::localization::text(title)),
+            None => crate::localization::text(title),
+        }
+    }
+
+    /// The icon a status-bar view button paints (see `custom_draw_button`).
+    pub(crate) fn switch_icon(button: HWND) -> Option<crate::chrome::Icon> {
+        SWITCH.with(|s| s.borrow().iter().position(|b| *b == button)).and_then(|i| SWITCH_ICONS.with(|icons| icons.borrow().get(i).copied()))
+    }
+
+    /// Create, label and check the view buttons for `app`; returns whether their visibility changed.
+    pub(crate) unsafe fn sync_switch(hwnd: HWND, app: &dyn App, tooltip: HWND) -> bool {
         let switch = app.view_switch();
         let wanted = switch.as_ref().map_or(0, |s| s.0.len());
         let instance = GetWindowLongPtrW(hwnd, GWLP_HINSTANCE);
-        let dpi = GetDpiForWindow(hwnd).max(96) as i32;
         let before = SWITCH.with(|s| s.borrow().iter().filter(|b| IsWindowVisible(**b) != 0).count());
         SWITCH.with(|buttons| {
             let mut buttons = buttons.borrow_mut();
@@ -198,28 +222,53 @@ mod native {
                 if button.is_null() {
                     break;
                 }
-                SendMessageW(button, WM_SETFONT, crate::chrome::font(crate::chrome::scale(dpi, crate::chrome::SMALL), 400) as usize, 0);
+                crate::theme::chrome(&[button]);
+                if !tooltip.is_null() {
+                    let mut info: TTTOOLINFOW = zeroed();
+                    info.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
+                    info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+                    info.hwnd = hwnd;
+                    info.uId = button as usize;
+                    let mut empty = wide("");
+                    info.lpszText = empty.as_mut_ptr();
+                    SendMessageW(tooltip, TTM_ADDTOOLW, 0, &info as *const _ as isize);
+                }
                 buttons.push(button);
             }
+            let mut icons = Vec::new();
             for (i, button) in buttons.iter().enumerate() {
                 match switch.as_ref().and_then(|(segments, selected)| segments.get(i).map(|s| (s, i == *selected))) {
                     Some(((id, title), checked)) => {
-                        // The segment's command arrives as WM_COMMAND like a menu item.
+                        // The view's command arrives as WM_COMMAND like a menu item; the window text is the
+                        // accessible name, painted as an icon.
                         SetWindowLongPtrW(*button, GWLP_ID, *id as isize);
-                        SetWindowTextW(*button, wide(&crate::localization::text(title)).as_ptr());
+                        let label = wide(&view_label(app, *id, title));
+                        SetWindowTextW(*button, label.as_ptr());
+                        if !tooltip.is_null() {
+                            let mut info: TTTOOLINFOW = zeroed();
+                            info.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
+                            info.hwnd = hwnd;
+                            info.uId = *button as usize;
+                            info.lpszText = label.as_ptr() as *mut u16;
+                            SendMessageW(tooltip, TTM_UPDATETIPTEXTW, 0, &info as *const _ as isize);
+                        }
                         SendMessageW(*button, BM_SETCHECK, usize::from(checked), 0);
+                        InvalidateRect(*button, null_mut(), 0);
                         ShowWindow(*button, SW_SHOW);
+                        icons.push(view_icon(title));
                     }
                     None => {
                         ShowWindow(*button, SW_HIDE);
+                        icons.push(crate::chrome::Icon::Command);
                     }
                 }
             }
+            SWITCH_ICONS.with(|i| *i.borrow_mut() = icons);
         });
         before != wanted
     }
 
-    /// Place the shown segments at the right end of the status row; returns the width they take.
+    /// Place the shown view buttons at the right end of the status row; returns the width they take.
     pub(crate) unsafe fn place_switch(hwnd: HWND, right: i32, top: i32, height: i32) -> i32 {
         let dpi = GetDpiForWindow(hwnd).max(96) as i32;
         let px = |v: i32| crate::chrome::scale(dpi, v);
@@ -228,27 +277,20 @@ mod native {
             return 0;
         }
         if height <= 0 {
-            // The status row is hidden: so is the switch.
+            // The status row is hidden: so are the buttons.
             for button in &shown {
                 MoveWindow(*button, 0, 0, 0, 0, 0);
             }
             return 0;
         }
-        let font = crate::chrome::font(px(crate::chrome::SMALL), 400);
-        let widths: Vec<i32> = shown.iter().map(|b| crate::chrome::measure(*b, font, &text_of(*b)).cx + px(20)).collect();
-        let total: i32 = widths.iter().sum();
+        let side = (height - px(4)).clamp(px(16), px(28));
+        let total = side * shown.len() as i32 + px(2) * (shown.len() as i32 - 1);
         let mut x = right - total - px(8);
-        for (button, w) in shown.iter().zip(&widths) {
-            MoveWindow(*button, x, top + px(2), *w, (height - px(4)).max(px(16)), 1);
-            x += w;
+        for button in &shown {
+            MoveWindow(*button, x, top + (height - side) / 2, side, side, 1);
+            x += side + px(2);
         }
         total + px(16)
-    }
-
-    unsafe fn text_of(h: HWND) -> String {
-        let mut buf = [0u16; 128];
-        let n = GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
-        String::from_utf16_lossy(&buf[..n])
     }
 
     // ----- Pages view ------------------------------------------------------------------------------------------

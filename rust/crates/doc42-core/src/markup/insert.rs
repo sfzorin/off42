@@ -141,6 +141,17 @@ fn after_block(s: &Session, at: usize) -> Result<(usize, String), Error> {
     }
 }
 
+/// A Markdown block inserted at `p` (a line end) needs a blank line after it when the next line has text, or that
+/// line would join it (a paragraph becomes a table row or continues the picture's paragraph).
+fn markdown_trail(s: &Session, p: usize) -> &'static str {
+    let rest = s.slice([p, s.len16()]);
+    let mut lines = rest.split('\n');
+    match (lines.next().map(|l| l.trim_end_matches('\r')), lines.next()) {
+        (Some(""), Some(next)) if !next.trim().is_empty() => "\n",
+        _ => "",
+    }
+}
+
 /// Image command: a picture paragraph after the paragraph at `at`.
 pub(super) fn image(s: &mut Session, at: usize, src: &str, alt: &str) -> Result<usize, Error> {
     if src.trim().is_empty() {
@@ -151,7 +162,7 @@ pub(super) fn image(s: &mut Session, at: usize, src: &str, alt: &str) -> Result<
         Kind::Markdown => {
             let alt = alt.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
             let lead = if p == 0 { "" } else { "\n\n" };
-            format!("{lead}![{alt}]({})", markdown_href(src.trim()))
+            format!("{lead}![{alt}]({}){}", markdown_href(src.trim()), markdown_trail(s, p))
         }
         Kind::Html => format!("\n{indent}<p><img src=\"{}\" alt=\"{}\"></p>", attribute(src.trim()), attribute(alt)),
     };
@@ -193,6 +204,7 @@ pub(super) fn table(s: &mut Session, at: usize, rows: usize, columns: usize, hea
             // Caret in the first body cell (or the first header cell for a one-row table), after "| ".
             let lines: Vec<&str> = t[lead.len()..].split('\n').collect();
             let caret = if rows > 1 { u16_len(lead) + u16_len(lines[0]) + u16_len(lines[1]) + 2 + 2 } else { u16_len(lead) + 2 };
+            t.push_str(markdown_trail(s, p));
             (t, caret)
         }
         Kind::Html => {
@@ -252,7 +264,7 @@ pub(super) fn table_row(s: &mut Session, b: &Block, at: usize) -> Result<usize, 
             let source = s.source();
             let lower = source.to_ascii_lowercase();
             let open = lower[..byte].rfind("<tr").ok_or(Error::Unsupported("a new row here"))?;
-            if open < b.source[0].min(s.index.byte(b.source[0])) {
+            if open < s.index.byte(b.source[0]) {
                 return Err(Error::Unsupported("a new row here"));
             }
             let close = lower[byte..].find("</tr>").map(|k| byte + k + 5).ok_or(Error::Unsupported("a new row in a table without </tr>"))?;

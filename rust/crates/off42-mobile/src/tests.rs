@@ -409,3 +409,107 @@ fn markup_documents_edit_their_own_text() {
     assert!(markup_blocks(s("html"), applied.source.clone()).unwrap().contains("Hi!"));
     assert_eq!(markup_save(applied.source, opened.settings).unwrap(), b"<p>Hi!</p>");
 }
+
+#[test]
+fn documents_print_to_pdf() {
+    let docx = document_convert(MARKDOWN.to_vec(), s("md"), s("docx"), false).unwrap();
+    let odt = document_convert(MARKDOWN.to_vec(), s("md"), s("odt"), false).unwrap();
+    let rtf = document_convert(odt.clone(), s("odt"), s("rtf"), true).unwrap();
+    for (bytes, from) in [(docx, "Report.DOCX"), (odt, "odt"), (rtf, "rtf"), (MARKDOWN.to_vec(), "notes.markdown")] {
+        let pdf = document_pdf(bytes, s(from), s("Отчёт")).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"), "{from}");
+        let info = pdf_info(pdf).unwrap();
+        assert_eq!(info.pages, 1, "{from}");
+    }
+    assert!(matches!(document_pdf(b"x".to_vec(), s("pdf"), s("")), Err(Off42Error::UnsupportedFormat { .. })));
+}
+
+#[test]
+fn epub_and_word97_documents_open_and_epub_is_written() {
+    let word97 = include_bytes!("../../doc42-core/fixtures/word97-basic.doc").to_vec();
+    let epub = include_bytes!("../../doc42-core/fixtures/epub3-sample.epub").to_vec();
+    assert_eq!(file_kind(s("Old.DOC")), Some(FileKind::Document));
+    assert_eq!(file_kind(s("book.epub")), Some(FileKind::Document));
+    assert!(save_formats(FileKind::Document).contains(&s("epub")) && !save_formats(FileKind::Document).contains(&s("doc")));
+    assert_eq!(mime_type(s("epub")), "application/epub+zip");
+    assert_eq!(mime_type(s("x.doc")), "application/msword");
+    assert!(document_open_formats().contains(&s("doc")) && document_open_formats().contains(&s("epub")));
+    assert!(!document_writable(s("Old.doc")) && document_writable(s("book.epub")) && document_writable(s("notes.markdown")));
+    // Word 97: read, previewed and converted; never written.
+    assert!(document_html(word97.clone(), s("doc")).unwrap().contains("Привет, мир"));
+    let docx = document_convert(word97.clone(), s("doc"), s("docx"), false).unwrap();
+    assert!(document_html(docx, s("docx")).unwrap().contains("Привет, мир"));
+    assert!(document_convert(word97.clone(), s("doc"), s("doc"), false).is_err());
+    assert!(document_pdf(word97, s("old.doc"), s("Old")).unwrap().starts_with(b"%PDF"));
+    // EPUB: read and written; an EPUB round trip keeps the text.
+    // (The sample has a footnote, which the HTML preview does not show: compare statistics instead.)
+    let info = document_info(epub.clone(), s("epub")).unwrap();
+    assert!(info.words > 10, "{}", info.words);
+    let book = document_convert(MARKDOWN.to_vec(), s("md"), s("epub"), false).unwrap();
+    assert!(book.starts_with(b"PK") && document_html(book, s("epub")).unwrap().contains("world"));
+    let again = document_convert(epub.clone(), s("epub"), s("epub"), false).unwrap();
+    let again = document_info(again, s("epub")).unwrap();
+    assert_eq!((again.words, again.characters, again.paragraphs), (info.words, info.characters, info.paragraphs));
+}
+
+#[test]
+fn spreadsheets_and_presentations_print_to_pdf() {
+    let xlsx = include_bytes!("../../../../web/test/fixtures/sheets.xlsx").to_vec();
+    let active = spreadsheet_pdf(xlsx.clone(), s("Budget.xlsx"), s("")).unwrap();
+    assert!(active.starts_with(b"%PDF-"));
+    let all = spreadsheet_pdf(xlsx.clone(), s("xlsx"), s(r#"{"allSheets": true, "charts": false}"#)).unwrap();
+    assert!(pdf_info(all).unwrap().pages >= pdf_info(active).unwrap().pages);
+    let csv = spreadsheet_pdf(b"a,b\n1,2\n".to_vec(), s("csv"), s("")).unwrap();
+    assert_eq!(pdf_info(csv).unwrap().pages, 1);
+    assert!(spreadsheet_pdf(xlsx.clone(), s("xlsx"), s(r#"{"sheet": 2}"#)).is_err(), "the workbook has two sheets");
+    // One chosen sheet, by position or by name: together the two sheets print what "allSheets" prints.
+    let charts_off = |o: &str| spreadsheet_pdf(xlsx.clone(), s("xlsx"), s(o)).map(|pdf| pdf_info(pdf).unwrap().pages);
+    let first = charts_off(r#"{"sheet": 0, "charts": false}"#).unwrap();
+    let second = charts_off(r#"{"sheet": "October", "charts": false}"#).unwrap();
+    assert_eq!(second, charts_off(r#"{"sheet": 1, "charts": false}"#).unwrap());
+    assert_eq!(first + second, charts_off(r#"{"allSheets": true, "charts": false}"#).unwrap());
+    assert!(charts_off(r#"{"sheet": "December"}"#).is_err());
+
+    let pptx = include_bytes!("../../../../web/test/fixtures/sample.pptx").to_vec();
+    let visible = presentation_outline(pptx.clone(), s("pptx")).unwrap().iter().filter(|s| !s.hidden).count() as u32;
+    let slides = presentation_pdf(pptx.clone(), s("Deck.pptx"), s("")).unwrap();
+    assert_eq!(pdf_info(slides).unwrap().pages, visible);
+    let handouts = presentation_pdf(pptx.clone(), s("pptx"), s(r#"{"layout": "handouts", "handouts": 9}"#)).unwrap();
+    assert_eq!(pdf_info(handouts).unwrap().pages, visible.div_ceil(9));
+    let notes = presentation_pdf(pptx.clone(), s("pptx"), s(r#"{"layout": "notes"}"#)).unwrap();
+    assert!(pdf_info(notes).unwrap().pages >= visible);
+    let odp = presentation_convert(pptx, s("pptx"), s("odp")).unwrap();
+    assert_eq!(pdf_info(presentation_pdf(odp, s("odp"), s("")).unwrap()).unwrap().pages, visible);
+}
+
+/// A font served to the engine table by table, as an iOS app serves CTFontCopyTable.
+struct BytesTables(&'static [u8]);
+
+impl FontTableSource for BytesTables {
+    fn table(&self, tag: String) -> Option<Vec<u8>> {
+        let count = usize::from(u16::from_be_bytes([self.0[4], self.0[5]]));
+        let record = (0..count).map(|k| &self.0[12 + 16 * k..28 + 16 * k]).find(|r| r[..4] == *tag.as_bytes())?;
+        let be = |i: usize| u32::from_be_bytes([record[i], record[i + 1], record[i + 2], record[i + 3]]) as usize;
+        Some(self.0[be(8)..be(8) + be(12)].to_vec())
+    }
+    fn table_range(&self, tag: String, offset: u64, length: u64) -> Option<Vec<u8>> {
+        let table = self.table(tag)?;
+        table.get(offset as usize..(offset + length) as usize).map(<[u8]>::to_vec)
+    }
+}
+
+/// Fonts registered by path (memory-mapped) or table by table; the test font's bitmap glyph (a Supplementary Private
+/// Use Area character, so other tests' text is unaffected) prints as a picture.
+#[test]
+fn fonts_register_by_path_and_by_tables_and_their_bitmaps_print() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../doc42-core/fixtures/sbix-test.ttf");
+    let by_path = register_font_file(s(path)).unwrap();
+    assert_eq!(register_font_file(s(path)).unwrap(), by_path);
+    assert!(register_font_file(s("/nonexistent/font.ttf")).is_err());
+    static FONT: &[u8] = include_bytes!("../../doc42-core/fixtures/sbix-test.ttf");
+    register_font_tables(std::sync::Arc::new(BytesTables(FONT))).unwrap();
+    assert!(doc42_core::rich::pdf::fonts::family_registered("Off42 Sbix Test"));
+    let pdf = document_pdf("Bitmap \u{F0000} glyph".as_bytes().to_vec(), s("md"), s("Emoji")).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/Subtype /Image") || text.contains("/Subtype/Image"), "the glyph prints as a picture");
+}

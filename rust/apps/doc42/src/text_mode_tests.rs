@@ -255,7 +255,10 @@ fn rich_documents_disable_text_commands() {
         assert!(!doc.command_state(id).enabled, "{id}");
         assert!(doc.action(id).is_err());
     }
-    assert!(doc.view_switch().is_none() && doc.source_editor().is_none() && doc.markup_blocks().is_none());
+    // Documents have Pages and Continuous, no Text view.
+    assert_eq!(doc.view_switch().unwrap().0, vec![(modes::VIEW_PAGES, "Pages"), (modes::VIEW_CONTINUOUS, "Continuous")]);
+    assert!(!doc.command_state(modes::VIEW_TEXT).enabled && doc.action(modes::VIEW_TEXT).is_err());
+    assert!(doc.source_editor().is_none() && doc.markup_blocks().is_none());
 }
 
 #[test]
@@ -279,7 +282,16 @@ fn windows_typing_with_caret_reports_between_keys_is_one_undo_step() {
 // ----- Round 2: line endings, Markup view folding, files without extension, Ctrl+L, Pages/print/PDF, Windows
 // tables and pictures ----------------------------------------------------------------------------------------
 
-use crate::modes::{EXPORT_PDF, PAGES, SOURCE_VIEW};
+use crate::modes::{PAGES, VIEW_CONTINUOUS, VIEW_PAGES, VIEW_TEXT};
+
+/// Save As PDF the way both hosts do it: the bytes are published, the window keeps its file and dirty state.
+fn save_pdf(doc: &mut Doc, path: &Path) -> Vec<u8> {
+    assert!(doc.save_formats().iter().any(|f| f.id == "pdf" && f.extensions == ["pdf"]), "Save As offers PDF");
+    assert!(doc.save_writes_copy("pdf"));
+    let (_, bundle) = doc.save_bundle_to("pdf", path, false).unwrap().unwrap();
+    std::fs::write(path, &bundle.main).unwrap();
+    bundle.main
+}
 
 /// In-place save the way both hosts pick the format (an empty extension stands for names without one).
 fn save_matching(doc: &mut Doc, path: &Path) -> Vec<u8> {
@@ -393,71 +405,98 @@ fn ctrl_l_is_go_to_line_in_the_text_editor_only() {
     assert_eq!(Doc::new().source_shortcut('L'), None);
 }
 
-fn page_texts(page: &suite42_app::PrintPage) -> Vec<(String, String)> {
-    page.scene
-        .items
+/// The words of a page as laid out for printing, with the face each is drawn in (its family, and whether it is
+/// monospaced). The Pages view draws exactly these: every word's glyph outlines as paths, no text left to the host.
+fn page_texts(doc: &Doc, index: usize) -> Vec<(String, String, bool)> {
+    let layout = doc.text_layout().unwrap();
+    let view = doc.page_view().expect("pages");
+    let scene = &view.pages[index].scene.items;
+    assert!(!scene.iter().any(|i| matches!(i, suite42_app::SceneItem::TextBox { .. })), "text is drawn from its glyphs");
+    let items = &layout.pages[index].items;
+    let words: Vec<(String, String, bool)> = items
         .iter()
         .filter_map(|i| match i {
-            suite42_app::SceneItem::TextBox { text, font, .. } => Some((text.clone(), font.family.clone())),
+            crate::text_pages::Item::Text { text, glyphs, .. } if !text.trim().is_empty() => {
+                let run = glyphs.as_ref().expect("shaped like the PDF");
+                Some((text.trim_end().to_owned(), i.face_family().unwrap().to_owned(), run.face.mono))
+            }
             _ => None,
         })
-        .collect()
+        .collect();
+    // One path per line of text: as many paths as lines, each over its line.
+    let mut lines: Vec<f64> = items
+        .iter()
+        .filter_map(|i| match i {
+            crate::text_pages::Item::Text { y, text, .. } if !text.trim().is_empty() => Some(*y),
+            _ => None,
+        })
+        .collect();
+    lines.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    let paths = scene.iter().filter(|i| matches!(i, suite42_app::SceneItem::VectorPath { fill: Some(_), .. })).count();
+    assert!(paths >= lines.len() && !words.is_empty(), "{paths} paths for {} lines", lines.len());
+    words
 }
 
 #[test]
 fn pages_view_print_and_pdf_of_text_and_source_files() {
     let body = (1..=150).map(|i| format!("Line number {i} of the notes.")).collect::<Vec<_>>().join("\n");
     let (mut doc, dir, _path) = open("notes.txt", body.as_bytes());
-    assert_eq!(doc.view_switch().unwrap(), (vec![(PAGES, "Pages"), (SOURCE_VIEW, "Text")], 1));
+    // Text files have only the Text view: no buttons, View > Pages and Continuous disabled.
+    assert!(doc.view_switch().is_none());
+    assert!(doc.command_state(VIEW_TEXT).enabled && doc.command_state(VIEW_TEXT).checked);
+    assert!(!doc.command_state(VIEW_PAGES).enabled && !doc.command_state(VIEW_CONTINUOUS).enabled);
     assert!(doc.page_view().is_none() && !doc.text_readonly());
-    doc.action(PAGES).unwrap();
-    assert_eq!(doc.view_switch().unwrap().1, 0);
+    // Print layout preview still lays the text out as printed pages.
+    doc.action(316).unwrap();
+    assert!(doc.view_switch().is_none() && !doc.command_state(VIEW_TEXT).checked);
     let view = doc.page_view().expect("pages");
     assert!(view.pages.len() >= 3, "150 lines take several pages: {}", view.pages.len());
     assert!(doc.text_readonly() && doc.command_state(PAGES).checked);
     assert!(!doc.command_state(GO_TO_LINE).enabled && !doc.command_state(SHIFT_RIGHT).enabled);
-    let first = page_texts(&view.pages[0]);
-    assert_eq!(first[0], ("Line".into(), "Noto Sans".into()), "text files are set in body type");
+    let first = page_texts(&doc, 0);
+    assert_eq!(first[0], ("Line".into(), "Noto Sans".into(), false), "text files are set in body type");
     assert!(doc.status().contains(&view.pages.len().to_string()), "{}", doc.status());
-    // Printing prints these pages; Export as PDF writes them.
+    // Printing prints these pages; Save As PDF writes them.
+    // Windows prints the pages as scenes; Linux prints the same pages' PDF through CUPS.
     match doc.print_job(315) {
-        Some(suite42_app::PrintJob::Scenes(pages)) => assert_eq!(pages.len(), view.pages.len()),
+        Some(suite42_app::PrintJob::Scenes(pages)) if cfg!(windows) => assert_eq!(pages.len(), view.pages.len()),
+        Some(suite42_app::PrintJob::ActualSizePdf(pdf)) if cfg!(not(windows)) => {
+            assert_eq!(lopdf::Document::load_mem(&pdf).unwrap().get_pages().len(), view.pages.len())
+        }
         _ => panic!("text files print their pages"),
     }
-    assert!(doc.enabled(EXPORT_PDF) && doc.command_state(EXPORT_PDF).enabled);
+    assert!(doc.file_actions().iter().all(|a| !a.save), "no Export commands");
     let pdf = dir.path().join("notes.pdf");
-    doc.file_action(EXPORT_PDF, &pdf).unwrap();
+    save_pdf(&mut doc, &pdf);
     let written = lopdf::Document::load(&pdf).unwrap();
     assert_eq!(written.get_pages().len(), view.pages.len());
     let words = written.extract_text(&[1]).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.starts_with("Line number 1 of the notes. Line number 2"), "{words}");
-    doc.file_action(EXPORT_PDF, &pdf).unwrap();
-    // Edits show in the pages; the Text segment returns to the editor.
-    doc.action(SOURCE_VIEW).unwrap();
+    save_pdf(&mut doc, &pdf);
+    // Edits show in the pages; View > Text returns to the editor.
+    doc.action(VIEW_TEXT).unwrap();
     assert!(doc.page_view().is_none() && doc.source_editor().is_some());
     doc.edit(format!("Changed\n{body}")).unwrap();
     doc.action(316).unwrap();
-    assert_eq!(page_texts(&doc.page_view().unwrap().pages[0])[0].0, "Changed", "Print layout preview shows the pages");
+    assert_eq!(page_texts(&doc, 0)[0].0, "Changed", "Print layout preview shows the pages");
 
-    // Source files are monospaced, without paragraph spacing; their switch says Code.
+    // Source files are monospaced, without paragraph spacing; they too have only the Text view.
     let (mut code, dir2, _p) = open("tool.py", b"def f():\n\treturn 1\n");
-    assert_eq!(code.view_switch().unwrap().0[1], (SOURCE_VIEW, "Code"));
-    code.action(PAGES).unwrap();
-    let pages = code.page_view().unwrap().pages;
-    let texts = page_texts(&pages[0]);
-    assert!(texts.iter().all(|(_, family)| family == "Courier New"), "{texts:?}");
-    assert!(texts.iter().any(|(t, _)| t == "return"), "tabs become spaces: {texts:?}");
+    assert!(code.view_switch().is_none());
+    code.action(316).unwrap();
+    let texts = page_texts(&code, 0);
+    assert!(texts.iter().all(|(_, _, mono)| *mono), "set in a monospaced face: {texts:?}");
+    assert!(texts.iter().any(|(t, _, _)| t == "return"), "tabs become spaces: {texts:?}");
     let pdf = dir2.path().join("tool.pdf");
-    code.file_action(EXPORT_PDF, &pdf).unwrap();
-    let bytes = std::fs::read(&pdf).unwrap();
+    let bytes = save_pdf(&mut code, &pdf);
     assert!(bytes.starts_with(b"%PDF"));
     let written = lopdf::Document::load_mem(&bytes).unwrap();
     let words = written.extract_text(&[1]).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.contains("def f(): return 1"), "{words}");
 
-    // Rich documents keep their own print path and no PDF export.
+    // Formatted documents keep their own Pages view; Save As PDF writes their print layout (see pdf_tests.rs).
     let rich = Doc::new();
-    assert!(!rich.enabled(EXPORT_PDF) && rich.page_view().is_none());
+    assert!(rich.save_formats().iter().any(|f| f.id == "pdf") && rich.save_writes_copy("pdf") && rich.page_view().is_none());
 }
 
 fn png(dir: &Path, name: &str) {
@@ -472,30 +511,33 @@ fn markdown_pages_hold_headings_tables_and_pictures() {
     std::fs::write(&path, "# Report\n\nIntro **bold** text.\n\n| A | B |\n|---|---|\n| one | two |\n\n![dot](dot.png)\n").unwrap();
     let mut doc = Doc::new();
     doc.open(&path).unwrap();
-    assert_eq!(doc.view_switch().unwrap().1, 0, "Formatted | Markup");
-    doc.action(PAGES).unwrap();
-    assert_eq!(doc.view_switch().unwrap().1, 2, "neither segment while the pages are shown");
+    assert_eq!(doc.view_switch().unwrap().1, 0, "Continuous | Text");
+    doc.action(316).unwrap();
+    assert_eq!(doc.view_switch().unwrap().1, 2, "neither view while Print layout preview shows the pages");
     assert!(doc.markup_blocks().is_none() && doc.text_readonly());
     let pages = doc.page_view().unwrap().pages;
     let items = &pages[0].scene.items;
-    let texts = page_texts(&pages[0]);
-    assert!(texts.iter().any(|(t, _)| t == "Report"));
-    assert!(texts.iter().any(|(t, _)| t == "one") && texts.iter().any(|(t, _)| t == "two"), "{texts:?}");
+    let texts = page_texts(&doc, 0);
+    assert!(texts.iter().any(|(t, _, _)| t == "Report"));
+    assert!(texts.iter().any(|(t, _, _)| t == "one") && texts.iter().any(|(t, _, _)| t == "two"), "{texts:?}");
     assert!(items.iter().any(|i| matches!(i, suite42_app::SceneItem::ImageScaled { pixel_width: 4, .. })), "the picture is on the page");
     assert!(items.iter().filter(|i| matches!(i, suite42_app::SceneItem::Rect { .. })).count() >= 8, "cell borders");
-    let heading = items.iter().find_map(|i| match i {
-        suite42_app::SceneItem::TextBox { text, font, .. } if text == "Report" => Some(font.clone()),
+    let layout = doc.text_layout().unwrap();
+    let heading = layout.pages[0].items.iter().find_map(|i| match i {
+        crate::text_pages::Item::Text { text, font, glyphs, .. } if text.trim_end() == "Report" => Some((*font, glyphs.clone())),
         _ => None,
     });
-    assert!(heading.as_ref().is_some_and(|f| f.bold && f.points > 14.0), "{heading:?}");
+    let (font, run) = heading.expect("the heading");
+    assert!(font.bold && font.size > 14.0, "{font:?}");
+    let run = run.expect("shaped");
+    assert!(run.face.bold || run.synthetic_bold, "drawn bold: {}", run.face.family);
     let pdf = dir.path().join("doc.pdf");
-    doc.file_action(EXPORT_PDF, &pdf).unwrap();
-    let bytes = std::fs::read(&pdf).unwrap();
+    let bytes = save_pdf(&mut doc, &pdf);
     let written = lopdf::Document::load_mem(&bytes).unwrap();
     assert!(written.objects.values().any(|o| o.as_stream().is_ok_and(|s| s.dict.get(b"Subtype").and_then(|v| v.as_name()).is_ok_and(|n| n == b"Image"))));
     assert!(written.extract_text(&[1]).unwrap().contains("Report"));
-    // Formatted returns to editing.
-    doc.action(FORMATTED).unwrap();
+    // Continuous returns to editing.
+    doc.action(VIEW_CONTINUOUS).unwrap();
     assert!(doc.page_view().is_none() && doc.markup_blocks().is_some());
 }
 
@@ -559,4 +601,178 @@ fn windows_formatted_view_has_real_tables_and_pictures_with_mapped_positions() {
 
 fn source_of(doc: &Doc) -> String {
     doc.markup().unwrap().session.source().to_owned()
+}
+
+/// Undo inside the Markup view below the point where it opened, then two separate edits: folding them used to
+/// record a step against the source from before the Undo, and the second Undo corrupted the file.
+#[test]
+fn markup_view_undo_below_its_start_keeps_history_consistent() {
+    let (mut doc, _dir, _path) = open("note.md", b"# Title\n\nBody text.\n");
+    doc.action(MARKUP).unwrap();
+    doc.edit("# Title!\n\nBody text.\n".into()).unwrap();
+    doc.action(FORMATTED).unwrap();
+    doc.action(MARKUP).unwrap();
+    doc.action(4).unwrap();
+    assert_eq!(doc.text(), "# Title\n\nBody text.\n");
+    doc.edit("# Title\n\nBody text, longer.\n".into()).unwrap();
+    doc.source_key(SourceKey::Newline, (7, 7)).unwrap();
+    let edited = doc.text();
+    doc.action(FORMATTED).unwrap();
+    assert_eq!(source(&doc), edited);
+    doc.action(4).unwrap();
+    assert_eq!(source(&doc), "# Title\n\nBody text.\n");
+    doc.action(4).unwrap();
+    assert_eq!(source(&doc), "# Title\n\nBody text.\n", "nothing older to undo");
+    doc.action(5).unwrap();
+    assert_eq!(source(&doc), edited);
+}
+
+// ----- Views adapt to the format; no Export; Save As converts ---------------------------------------------------
+
+/// The status-bar view buttons per format: documents Pages | Continuous, Markdown/HTML Continuous | Text, text
+/// and source files none (Text only).
+#[test]
+fn view_buttons_follow_the_format() {
+    let docx = {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.docx");
+        let mut doc = Doc::new();
+        let bytes = doc.doc.encode(Format::Docx).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        doc.open(&path).unwrap();
+        assert!(doc.is_rich());
+        doc.view_switch()
+    };
+    let titles = |switch: Option<(Vec<(u16, &'static str)>, usize)>| switch.map(|(views, selected)| (views.into_iter().map(|v| v.1).collect::<Vec<_>>(), selected));
+    assert_eq!(titles(docx), Some((vec!["Pages", "Continuous"], 0)), "docx opens in Pages");
+    assert_eq!(titles(Doc::new().view_switch()), Some((vec!["Pages", "Continuous"], 0)), "a new document");
+    let (rtf, _d, _p) = open("a.rtf", b"{\\rtf1\\ansi hello}");
+    assert_eq!(titles(rtf.view_switch()), Some((vec!["Pages", "Continuous"], 0)), "rtf has no Text view");
+    let (md, _d, _p) = open("a.md", b"# Hi\n");
+    assert_eq!(titles(md.view_switch()), Some((vec!["Continuous", "Text"], 0)), "md opens in Continuous");
+    let (html, _d, _p) = open("a.html", b"<p>Hi</p>");
+    assert_eq!(titles(html.view_switch()), Some((vec!["Continuous", "Text"], 0)), "html");
+    for name in ["a.txt", "a.rs", "Makefile"] {
+        let (doc, _d, _p) = open(name, b"x\n");
+        assert!(doc.view_switch().is_none(), "{name}: only the Text view, no buttons");
+        assert!(doc.source_editor().is_some() && doc.page_view().is_none(), "{name} opens straight in the text editor");
+    }
+    // EPUB is not a format this platform opens (doc42-core has no EPUB codec): it is refused, not shown.
+    let (dir, mut doc) = (tempfile::tempdir().unwrap(), Doc::new());
+    std::fs::write(dir.path().join("b.epub"), b"PK").unwrap();
+    assert!(doc.open(&dir.path().join("b.epub")).is_err());
+}
+
+#[test]
+fn view_menu_shortcuts_and_switching() {
+    let doc = Doc::new();
+    let specs = doc.command_specs();
+    for (id, title, key) in [(VIEW_PAGES, "Pages", "Ctrl+1"), (VIEW_CONTINUOUS, "Continuous", "Ctrl+2"), (VIEW_TEXT, "Text", "Ctrl+3")] {
+        let spec = specs.iter().find(|s| s.id == id).unwrap();
+        assert_eq!((spec.title, spec.accelerator, spec.group), (title, Some(key), "View"));
+        assert!(doc.view_actions().contains(&(id, title)), "View > {title}");
+        assert_eq!(specs.iter().filter(|s| s.accelerator == Some(key)).count(), 1, "{key} belongs only to {title}");
+    }
+    assert!(!doc.view_actions().iter().any(|(_, t)| *t == "Markup View"), "the old toggle is gone from the menu");
+
+    // Documents: Pages <-> Continuous, radio-checked, nothing converted.
+    let mut doc = Doc::new();
+    doc.edit("Hello".into()).unwrap();
+    assert_eq!(doc.continuous_layout(), Some(false));
+    assert!(doc.command_state(VIEW_PAGES).checked && !doc.command_state(VIEW_CONTINUOUS).checked);
+    doc.action(VIEW_CONTINUOUS).unwrap();
+    assert_eq!(doc.continuous_layout(), Some(true));
+    assert_eq!(doc.view_switch().unwrap().1, 1);
+    assert!(doc.command_state(VIEW_CONTINUOUS).checked && !doc.command_state(VIEW_PAGES).checked);
+    assert!(doc.is_rich() && doc.visible_text().contains("Hello"));
+    doc.set_continuous_layout(false);
+    assert!(doc.command_state(VIEW_PAGES).checked, "the Windows Print Layout item keeps the view in step");
+
+    // Markdown: Continuous <-> Text, edits flow both ways with one history.
+    let (mut md, _d, _p) = open("note.md", b"# Title\n");
+    assert_eq!(md.continuous_layout(), Some(true), "the formatted view is not paginated");
+    md.action(VIEW_TEXT).unwrap();
+    assert!(md.source_editor().is_some() && md.command_state(VIEW_TEXT).checked && md.continuous_layout().is_none());
+    md.edit("# Title!\n".into()).unwrap();
+    md.action(VIEW_CONTINUOUS).unwrap();
+    assert!(md.markup_blocks().is_some() && md.command_state(VIEW_CONTINUOUS).checked);
+    assert_eq!(source(&md), "# Title!\n");
+    md.action(4).unwrap();
+    assert_eq!(source(&md), "# Title\n");
+    assert!(md.action(VIEW_PAGES).is_err() && !md.command_state(VIEW_PAGES).enabled);
+}
+
+#[test]
+fn save_as_converts_and_the_window_follows_the_new_file() {
+    // Text -> Markdown: the window now edits the Markdown file (Continuous | Text).
+    let (mut doc, dir, _path) = open("notes.txt", b"Plain words\n");
+    assert!(doc.file_actions().iter().all(|a| !a.save), "no Export commands");
+    let ids: Vec<_> = doc.save_formats().iter().map(|f| f.id).collect();
+    for id in ["doc42", "docx", "rtf", "odt", "html", "md", "txt", "source", "pdf"] {
+        assert!(ids.contains(&id), "Save As offers {id}: {ids:?}");
+    }
+    let target = dir.path().join("notes.md");
+    let (revision, bundle) = doc.save_bundle_to("md", &target, false).unwrap().unwrap();
+    std::fs::write(&target, &bundle.main).unwrap();
+    doc.saved_snapshot(revision);
+    assert!(doc.markup().is_some_and(|m| m.kind() == doc42_core::markup::Kind::Markdown), "now a Markdown window");
+    assert!(doc.view_switch().is_some() && !doc.dirty());
+    assert!(source(&doc).contains("Plain words"));
+
+    // Document -> HTML: the window edits the HTML file.
+    let mut rich = Doc::new();
+    rich.edit("Rich body".into()).unwrap();
+    let html = dir.path().join("rich.html");
+    let (revision, bundle) = rich.save_bundle_to("html", &html, false).unwrap().unwrap();
+    rich.saved_snapshot(revision);
+    assert!(rich.markup().is_some_and(|m| m.kind() == doc42_core::markup::Kind::Html), "now an HTML window");
+    assert!(String::from_utf8(bundle.main).unwrap().contains("Rich body"));
+    assert!(!rich.dirty());
+
+    // Document -> docx stays a document.
+    let mut word = Doc::new();
+    word.edit("Word body".into()).unwrap();
+    let (revision, _) = word.save_bundle_to("docx", &dir.path().join("w.docx"), false).unwrap().unwrap();
+    word.saved_snapshot(revision);
+    assert!(word.is_rich() && !word.dirty());
+}
+
+#[test]
+fn save_as_pdf_keeps_the_window_on_its_file() {
+    let (mut doc, dir, _path) = open("note.md", b"# Title\n\nBody.\n");
+    doc.action(VIEW_TEXT).unwrap();
+    doc.edit("# Title\n\nBody changed.\n".into()).unwrap();
+    doc.action(VIEW_CONTINUOUS).unwrap();
+    assert!(doc.dirty());
+    let pdf = dir.path().join("note.pdf");
+    let bytes = save_pdf(&mut doc, &pdf);
+    assert!(bytes.starts_with(b"%PDF"));
+    // A host does not mark the copy saved: the Markdown window and its unsaved change stay.
+    assert!(doc.markup().is_some() && doc.dirty());
+    assert_eq!(source(&doc), "# Title\n\nBody changed.\n");
+}
+
+#[test]
+fn save_as_shows_what_the_format_drops() {
+    let here = Path::new("/docs/note.md");
+    let (md, _d, _p) = open("note.md", b"# Title\n");
+    assert_eq!(md.save_format_note("source", Some(here)), None, "md -> md keeps everything");
+    assert_eq!(md.save_format_note("md", Some(here)), None);
+    assert_eq!(md.save_format_note("docx", Some(here)), None);
+    assert_eq!(md.save_format_note("html", Some(here)), None);
+    assert_eq!(md.save_format_note("txt", Some(here)).unwrap(), "Plain text keeps only the text; all formatting is dropped.");
+    assert_eq!(
+        md.save_format_note("pdf", Some(here)).unwrap(),
+        "PDF can't be edited. This window stays with note.md; the PDF is saved alongside."
+    );
+    let (txt, _d, _p) = open("a.txt", b"x\n");
+    for format in ["md", "html", "docx", "txt", "source"] {
+        assert_eq!(txt.save_format_note(format, None), None, "txt -> {format}");
+    }
+    let (html, _d, _p) = open("a.html", b"<p>x</p>");
+    assert!(html.save_format_note("md", None).unwrap().starts_with("Markdown keeps headings"));
+    let rich = Doc::new();
+    assert!(rich.save_format_note("md", None).unwrap().ends_with("page setup are not saved."));
+    assert_eq!(rich.save_format_note("html", None).unwrap(), "HTML does not keep page setup, headers or footers.");
+    assert_eq!(rich.save_format_note("odt", None), None);
 }

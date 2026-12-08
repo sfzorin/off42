@@ -17,6 +17,9 @@ pub mod marks;
 pub mod note_pagination;
 pub mod pdf;
 pub mod pdf_print_layout;
+/// Print jobs as PDF for hosts that print through CUPS (`print_pdf::job_pdf`).
+#[cfg(feature = "slide-pdf")]
+pub mod print_pdf;
 pub mod platform;
 pub mod print_calibration;
 pub mod production;

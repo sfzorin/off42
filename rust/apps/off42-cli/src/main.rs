@@ -31,7 +31,8 @@ const USAGE: &str = "off42 — documents, spreadsheets, presentations, PDF, imag
 
 Usage:
   off42 convert IN OUT              convert within a family, PNG/JPEG to A4 PDF, slides to visual PDF
-                                    (visible slides), documents/sheets to plain-text PDF, or PDF to .txt/.rtf/.html/.docx
+                                    (visible slides), documents to PDF as printed, sheets to plain-text PDF, or PDF to
+                                    .txt/.rtf/.html/.docx
   off42 new OUT                     create a blank document, spreadsheet or presentation
   off42 field get IN INDEX [CELL]   read a paragraph, sheet cell or slide as JSON (zero-based INDEX)
   off42 field set IN OUT INDEX [CELL]   patch the field from a JSON object on stdin; e.g. {\"text\":\"New\"}
@@ -200,7 +201,7 @@ fn run(args: &[String]) -> Result<()> {
 }
 
 const FAMILIES: [(&str, &[&str]); 5] = [
-    ("document", &["doc42", "docx", "rtf", "odt", "html", "htm", "md", "markdown", "txt"]),
+    ("document", &["doc42", "docx", "doc", "rtf", "odt", "epub", "html", "htm", "md", "markdown", "txt"]),
     ("sheet", &["xls42", "xlsx", "xls", "ods", "csv"]),
     ("slides", &["pptx", "odp", "json"]),
     ("image", &["png", "jpg", "jpeg", "tif", "tiff", "gif", "webp", "bmp"]),
@@ -412,7 +413,12 @@ fn convert(input: &Path, output: &Path) -> Result<()> {
     }
     let mut loaded = load(input)?;
     let title = input.file_stem().and_then(|s| s.to_str()).unwrap_or("off42");
-    if ext == "pdf" && matches!(loaded, Loaded::Document(_) | Loaded::Sheet(_)) {
+    if let (Loaded::Document(doc), "pdf") = (&loaded, ext.as_str()) {
+        // The printed pages: page setup, headers and footers, formatting, tables and pictures (doc42-core rich::pdf).
+        let pdf = doc.pdf(&doc42_core::rich::PdfOptions::titled(title).with_now_local()).map_err(|e| e.to_string())?;
+        return write(output, &pdf);
+    }
+    if ext == "pdf" && matches!(loaded, Loaded::Sheet(_)) {
         return write(output, &suite42_pdf_text::plain_text_pdf(title, &text(&mut loaded)?, 10.5)?);
     }
     let bytes = match (&loaded, ext.as_str()) {
@@ -705,6 +711,12 @@ mod tests {
         run_ok(&["convert", &p("a.docx"), &p("a.odt")]);
         run_ok(&["convert", &p("a.odt"), &p("a.pdf")]);
         assert!(text(&mut load(Path::new(&p("a.pdf"))).unwrap()).unwrap().contains("Hello off42"));
+        // Documents print as laid out: the page setup of the document and its formatting.
+        let pdf = lopdf::Document::load(p("a.pdf")).unwrap();
+        let page = pdf.get_dictionary(pdf.get_pages()[&1]).unwrap();
+        let media: Vec<f32> = page.get(b"MediaBox").unwrap().as_array().unwrap().iter().map(|v| v.as_float().unwrap()).collect();
+        assert!((media[2] - 595.3).abs() < 0.1 && (media[3] - 841.9).abs() < 0.1, "A4 page setup: {media:?}");
+        assert!(pdf.objects.values().filter_map(|o| o.as_dict().ok()).any(|d| d.get(b"FontFile2").is_ok()), "embedded font");
         std::fs::write(p("s.csv"), "name,value\nx,=6*7\n").unwrap();
         run_ok(&["convert", &p("s.csv"), &p("s.xlsx")]);
         run_ok(&["convert", &p("s.xlsx"), &p("s.ods")]);

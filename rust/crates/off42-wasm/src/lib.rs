@@ -105,6 +105,83 @@ pub fn edit_image(id: u32, image: u64) -> Result<Vec<u8>> {
     })
 }
 
+/// The edited document of a session as a paginated PDF, laid out as DOC42 prints it (see `document_pdf`);
+/// `title` goes into the PDF's metadata. The session is not marked saved.
+pub fn edit_pdf(id: u32, title: &str) -> Result<Vec<u8>> {
+    with_session(id, |s| match s {
+        edit42::Session::Document(d) => {
+            d.document().pdf(&doc42_core::rich::PdfOptions::titled(title)).map_err(|e| e.to_string())
+        }
+        _ => Err("Not a document".into()),
+    })
+}
+
+// MARK: - Print fonts and pictures
+
+/// Pictures that Markdown and HTML documents use by relative path, supplied by the page before printing.
+fn pdf_resources() -> std::sync::MutexGuard<'static, HashMap<String, Vec<u8>>> {
+    static RESOURCES: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
+    RESOURCES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Adds a picture a Markdown or HTML document refers to by relative path (`images/a.png`) for the next PDFs.
+pub fn add_pdf_resource(path: &str, bytes: Vec<u8>) {
+    pdf_resources().insert(path.to_owned(), bytes);
+}
+
+/// Forgets the pictures added with [`add_pdf_resource`].
+pub fn clear_pdf_resources() {
+    pdf_resources().clear();
+}
+
+/// A document as a paginated PDF with options JSON (`title`, `author`, `fileName`, `date` "YYYY-MM-DD", `time`
+/// "HH:MM") and the pictures added with [`add_pdf_resource`].
+pub fn document_pdf_with_options(bytes: &[u8], from: &str, options: &str) -> Result<Vec<u8>> {
+    let resources = pdf_resources().clone();
+    document_pdf_with(bytes, from, options, &resources)
+}
+
+/// The edited document of a session as a paginated PDF with options JSON (see [`document_pdf_with_options`]); for
+/// a spreadsheet session, the workbook as XLS42 prints it with the options of [`spreadsheet_pdf`].
+pub fn edit_pdf_with(id: u32, options: &str) -> Result<Vec<u8>> {
+    let is_sheet = with_session(id, |s| Ok(matches!(s, edit42::Session::Spreadsheet(_))))?;
+    if is_sheet {
+        return with_session(id, |s| match s {
+            edit42::Session::Spreadsheet(sheet) => suite42_app::print_pdf::workbook_pdf(sheet.workbook_mut(), options),
+            _ => Err("Not a spreadsheet".into()),
+        });
+    }
+    let options = pdf_options(options)?;
+    with_session(id, |s| match s {
+        edit42::Session::Document(d) => d.document().pdf(&options).map_err(|e| e.to_string()),
+        _ => Err("Not a document".into()),
+    })
+}
+
+/// A workbook (xlsx, ods, xls, csv) as the PDF XLS42 prints: page setup, print area, repeated titles, fit-to-page
+/// scaling, headers/footers, then one page per chart. `options` is JSON, empty for the defaults:
+/// `{"allSheets": false, "sheet": 0 | "Name", "charts": true}` (`sheet`: one sheet by 0-based position or name, with
+/// its charts).
+pub fn spreadsheet_pdf(bytes: &[u8], from: &str, options: &str) -> Result<Vec<u8>> {
+    suite42_app::print_pdf::spreadsheet_pdf(bytes, from, options)
+}
+
+/// A presentation (pptx, odp) as a PDF: `options` JSON `{"layout": "slides" | "notes" | "handouts", "handouts":
+/// 1 | 2 | 3 | 4 | 6 | 9, "hidden": false}`, empty for one page per visible slide.
+pub fn presentation_pdf(bytes: &[u8], from: &str, options: &str) -> Result<Vec<u8>> {
+    suite42_app::print_pdf::presentation_pdf(bytes, from, options)
+}
+
+/// The fonts the edited document of a session needs to print (JSON as [`document_font_needs`]).
+pub fn edit_font_needs(id: u32) -> Result<String> {
+    with_session(id, |s| match s {
+        edit42::Session::Document(d) => {
+            serde_json::to_string(&doc42_core::rich::pdf::font_needs(d.document().state())).map_err(|e| e.to_string())
+        }
+        _ => Err("Not a document".into()),
+    })
+}
+
 pub fn edit_fork(id: u32) -> Result<u32> {
     let copy = with_session(id, |s| Ok(s.editing_copy()))?;
     keep(copy)

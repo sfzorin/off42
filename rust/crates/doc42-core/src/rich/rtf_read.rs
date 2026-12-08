@@ -7,6 +7,12 @@ enum Destination {
     Body,
     Header,
     Footer,
+    FirstHeader,
+    FirstFooter,
+    LeftHeader,
+    LeftFooter,
+    /// The text of a footnote or endnote (`{\footnote …}`).
+    Note,
 }
 #[derive(Clone, Default)]
 struct Group {
@@ -23,6 +29,13 @@ struct Group {
     skip: bool,
     optional_destination: bool,
     uc: usize,
+    /// `\super`: the group's text is a note's reference mark or superscript text.
+    superscript: bool,
+    /// Length of the paragraph's text when the group began.
+    text_start: usize,
+    /// `\sub`: subscript text from `sub_start` on.
+    subscript: bool,
+    sub_start: usize,
 }
 fn fail(s: &str) -> Error {
     Error::Invalid(s.into())
@@ -82,8 +95,131 @@ struct Reader {
     footer: Vec<Paragraph>,
     fields: Vec<Field>,
     pending_fields: Vec<(usize, FieldKind)>,
+    /// `\headerf`, `\footerf`, `\headerl` and `\footerl` (first-page and left-page headers and footers).
+    variants: [Option<Vec<Paragraph>>; 4],
+    title_page: bool,
+    facing_pages: bool,
+    list_levels: std::collections::BTreeMap<u64, std::collections::BTreeMap<u8, ListLevel>>,
+    /// The row being read is a header row (`\trhdr`), and how many rows at the top of the table are.
+    row_header: bool,
+    header_rows: u16,
+    layout: LayoutExtras,
+    /// Drawn shapes waiting for the paragraph they are anchored to.
+    pending_shapes: Vec<Shape>,
+    /// Pictures placed at a position in a table cell, header or footer, waiting for their paragraph.
+    pending_pictures: Vec<(Image, super::Anchor, super::Crop)>,
+    /// The document's page (`\paperw` …), which `\sectd` gives a section again.
+    doc_page: PageSettings,
+    /// How the current section begins (`\sbk…`) and its page-number restart (`\pgnrestart`, `\pgnstarts`).
+    section_start: super::SectionStart,
+    page_restart: bool,
+    page_number: u32,
+    /// The current section has a header or footer of its own: default header and footer, first-page header and
+    /// footer, left-page header and footer.
+    seen: [bool; 6],
+    /// The headers and footers a section without its own takes from the sections before it.
+    inherited: [Vec<Paragraph>; 6],
+    /// The first block of the current section.
+    section_first_block: usize,
+    /// Finished sections: their first block, page, headers and footers, title page and start.
+    sections: Vec<FinishedSection>,
+    /// Notes being read (innermost last), with the paragraph state of the text that holds their reference.
+    notes: Vec<OpenNote>,
+    /// Notes read, waiting for the paragraph that holds their reference (offset in it).
+    pending_notes: Vec<(usize, Footnote)>,
+    footnotes: Vec<Footnote>,
+    /// `\chftn` since the last text: the next note is numbered automatically.
+    chftn: bool,
+    /// Superscript text of the paragraph (byte ranges): a note's custom reference mark when a note follows it,
+    /// otherwise raised text.
+    super_text: Vec<(usize, usize)>,
+    /// Subscript text of the paragraph (byte ranges).
+    sub_text: Vec<(usize, usize)>,
+    /// The column `\colw` and `\colsr` describe (`\colno`, from 1), and the section's column widths and spaces.
+    col_no: usize,
+    col_widths: Vec<u32>,
+    col_spaces: Vec<Option<u32>>,
 }
+/// A note being read: the group depth it began at, its class, citation, reference offset, paragraphs, and the
+/// paragraph state of the text that holds it.
+struct OpenNote {
+    depth: usize,
+    endnote: bool,
+    citation: Option<String>,
+    offset: usize,
+    paragraphs: Vec<Paragraph>,
+    saved: SavedText,
+}
+#[derive(Default)]
+struct SavedText {
+    runs: Vec<Run>,
+    para: ParagraphStyle,
+    pending_fields: Vec<(usize, FieldKind)>,
+    pending_shapes: Vec<Shape>,
+    pending_pictures: Vec<(Image, super::Anchor, super::Crop)>,
+    list_index: Option<u64>,
+    list_level: u8,
+    marker_text: bool,
+    super_text: Vec<(usize, usize)>,
+    sub_text: Vec<(usize, usize)>,
+    /// Notes waiting for the paragraph that holds their reference (those of a note's text are its own).
+    pending_notes: Vec<(usize, Footnote)>,
+}
+/// A section read: its first block, page, headers and footers, title page and start.
+type FinishedSection = (usize, PageSettings, [Option<Vec<Paragraph>>; 6], bool, super::SectionStart);
 impl Reader {
+    /// Ends the current section (`\sect`, or the end of the document): its headers and footers (those it has none
+    /// of are copies of the previous section's, as in Word) and properties.
+    fn close_section(&mut self) -> Result<(), Error> {
+        let [first_header, first_footer, left_header, left_footer] = std::mem::take(&mut self.variants);
+        let raw = [
+            Some(std::mem::take(&mut self.header)),
+            Some(std::mem::take(&mut self.footer)),
+            first_header,
+            first_footer,
+            left_header,
+            left_footer,
+        ];
+        let mut resolved: [Option<Vec<Paragraph>>; 6] = Default::default();
+        for (i, paras) in raw.into_iter().enumerate() {
+            let paras = paras.unwrap_or_default();
+            if self.seen[i] {
+                self.inherited[i] = paras.clone();
+                resolved[i] = Some(paras).filter(|p| !p.is_empty());
+            } else if !self.inherited[i].is_empty() {
+                let mut copies = Vec::new();
+                for p in self.inherited[i].clone() {
+                    let id = self.next_id;
+                    self.next_id = self.next_id.checked_add(1).ok_or(Error::Limit)?;
+                    let fields: Vec<Field> = self.fields.iter().filter(|f| f.at.paragraph == p.id).cloned().collect();
+                    for mut field in fields {
+                        field.id = self.next_id;
+                        self.next_id = self.next_id.checked_add(1).ok_or(Error::Limit)?;
+                        field.at.paragraph = id;
+                        self.fields.push(field);
+                    }
+                    copies.push(Paragraph { id, ..p });
+                }
+                resolved[i] = Some(copies);
+            }
+        }
+        // Unequal columns when every column has its width (`\colw`); the space after each but the last is its
+        // `\colsr`, else the section's `\colsx`.
+        let n = usize::from(self.page.columns);
+        if n > 1 && self.col_widths.len() == n && self.col_widths.iter().all(|w| *w > 0) {
+            self.page.column_widths_twips = std::mem::take(&mut self.col_widths);
+            self.page.column_gaps_twips = (0..n - 1).map(|k| self.col_spaces.get(k).copied().flatten().unwrap_or(self.page.column_gap)).collect();
+        }
+        self.col_widths.clear();
+        self.col_spaces.clear();
+        self.col_no = 0;
+        let mut start = self.section_start;
+        start.page_number_start = self.page_restart.then_some(self.page_number);
+        self.sections.push((self.section_first_block, self.page.clone(), resolved, self.title_page, start));
+        self.section_first_block = self.blocks.len();
+        self.seen = [false; 6];
+        Ok(())
+    }
     fn flush(&mut self) -> Result<(), Error> {
         if !self.pending.is_empty() {
             let text =
@@ -100,6 +236,110 @@ impl Reader {
                 link: self.groups.last().and_then(|g| g.link.clone()),
             });
         }
+        Ok(())
+    }
+    /// Length in bytes of the current paragraph's text.
+    fn text_len(&self) -> usize {
+        self.runs.iter().map(|r| r.text.len()).sum::<usize>() + String::from_utf16_lossy(&self.pending).len()
+    }
+    /// Removes the paragraph's text from byte `start` on (after a flush) and returns it.
+    fn cut_text(&mut self, start: usize) -> String {
+        let mut text = String::new();
+        let mut at = 0;
+        for run in &mut self.runs {
+            let end = at + run.text.len();
+            if end > start {
+                let cut = start.saturating_sub(at);
+                text.push_str(&run.text[cut..]);
+                run.text.truncate(cut);
+            }
+            at = end;
+        }
+        self.runs.retain(|r| !r.text.is_empty());
+        text
+    }
+    fn save_text(&mut self) -> SavedText {
+        SavedText {
+            runs: std::mem::take(&mut self.runs),
+            para: std::mem::take(&mut self.para),
+            pending_fields: std::mem::take(&mut self.pending_fields),
+            pending_shapes: std::mem::take(&mut self.pending_shapes),
+            pending_pictures: std::mem::take(&mut self.pending_pictures),
+            list_index: self.list_index.take(),
+            list_level: std::mem::take(&mut self.list_level),
+            marker_text: std::mem::take(&mut self.marker_text),
+            super_text: std::mem::take(&mut self.super_text),
+            sub_text: std::mem::take(&mut self.sub_text),
+            pending_notes: std::mem::take(&mut self.pending_notes),
+        }
+    }
+    /// `\footnote`: the note's reference is where the text stands (an automatic number after `\chftn`, or the
+    /// superscript mark just before it as its citation).
+    fn begin_note(&mut self) -> Result<(), Error> {
+        self.flush()?;
+        // A note may be referenced from the body, a table cell, a header or footer, or another note's text.
+        if self.groups.len() < 2 {
+            return Err(Error::Unsupported("RTF note outside a group".into()));
+        }
+        let len = self.text_len();
+        let mut citation = None;
+        let mut offset = len;
+        if !self.chftn {
+            if let Some(k) = self.super_text.iter().position(|(_, end)| *end == len) {
+                let (start, _) = self.super_text.remove(k);
+                citation = Some(self.cut_text(start));
+                offset = start;
+            }
+        }
+        self.chftn = false;
+        let saved = self.save_text();
+        let depth = self.groups.len();
+        let g = self.groups.last_mut().unwrap();
+        g.destination = Destination::Note;
+        g.superscript = false;
+        g.text_start = 0;
+        self.notes.push(OpenNote { depth, endnote: false, citation, offset, paragraphs: Vec::new(), saved });
+        Ok(())
+    }
+    /// The end of a note's group: its last paragraph, then the text that holds its reference again.
+    fn end_note(&mut self) -> Result<(), Error> {
+        self.flush()?;
+        if !self.runs.is_empty() || !self.pending_fields.is_empty() || !self.pending_shapes.is_empty() || !self.pending_pictures.is_empty() {
+            // The last paragraph of a note may end with the group instead of `\par`.
+            let destination = self.groups.last().map(|g| g.destination);
+            if let Some(g) = self.groups.last_mut() {
+                g.destination = Destination::Note;
+            }
+            self.paragraph()?;
+            if let (Some(g), Some(d)) = (self.groups.last_mut(), destination) {
+                g.destination = d;
+            }
+        }
+        let note = self.notes.pop().ok_or_else(|| fail("note"))?;
+        if note.paragraphs.is_empty() {
+            return Err(Error::Unsupported("RTF empty note".into()));
+        }
+        let saved = note.saved;
+        self.runs = saved.runs;
+        self.para = saved.para;
+        self.pending_fields = saved.pending_fields;
+        self.pending_shapes = saved.pending_shapes;
+        self.pending_pictures = saved.pending_pictures;
+        self.list_index = saved.list_index;
+        self.list_level = saved.list_level;
+        self.marker_text = saved.marker_text;
+        self.chftn = false;
+        self.super_text = saved.super_text;
+        self.sub_text = saved.sub_text;
+        // Notes referenced inside this note's text were given its paragraphs; those still waiting belong to the
+        // text that holds this note.
+        self.pending_notes = saved.pending_notes;
+        let id = self.next_id;
+        self.next_id = self.next_id.checked_add(1).ok_or(Error::Limit)?;
+        self.pending_notes.push((
+            note.offset,
+            Footnote { id, at: Position { paragraph: 0, offset: note.offset }, paragraphs: note.paragraphs, endnote: note.endnote, citation: note.citation },
+        ));
         Ok(())
     }
     fn emit(&mut self, u: u16) -> Result<(), Error> {
@@ -139,6 +379,7 @@ impl Reader {
             }
         } else {
             self.pending.push(u);
+            self.chftn = false;
         }
         Ok(())
     }
@@ -155,6 +396,9 @@ impl Reader {
         }
         let id = self.next_id;
         self.next_id = self.next_id.checked_add(1).ok_or(Error::Limit)?;
+        if self.header_rows > 0 {
+            self.layout.header_rows.insert(id, std::mem::take(&mut self.header_rows));
+        }
         let widths = std::mem::take(&mut self.table_widths);
         let mut table = Table {
             column_widths_twips: if widths.iter().all(|w| *w == 1440) {
@@ -274,8 +518,23 @@ impl Reader {
             return Err(Error::Unsupported("RTF legacy list marker".into()));
         }
         self.marker_text = false;
+        // Superscript text that is no note's mark, and subscript text, are raised or lowered runs.
+        for (range, position) in std::mem::take(&mut self.super_text)
+            .into_iter()
+            .map(|r| (r, 1))
+            .chain(std::mem::take(&mut self.sub_text).into_iter().map(|r| (r, -1)))
+        {
+            position_runs(&mut self.runs, range, position);
+        }
+        self.chftn = false;
         let id = self.next_id;
         self.next_id += 1;
+        // Notes referenced in this paragraph (a note's own text keeps the notes referenced outside it aside, see
+        // `save_text`).
+        for (_, mut note) in std::mem::take(&mut self.pending_notes) {
+            note.at.paragraph = id;
+            self.footnotes.push(note);
+        }
         let paragraph = Paragraph {
             id,
             style: self.para.clone(),
@@ -293,6 +552,14 @@ impl Reader {
                 kind,
             });
         }
+        // Drawings anchored to the paragraph (in the body, a table cell, a header or a footer).
+        for mut shape in std::mem::take(&mut self.pending_shapes) {
+            shape.anchor = id;
+            self.layout.shapes.push(shape);
+        }
+        for (image, position, crop) in std::mem::take(&mut self.pending_pictures) {
+            self.layout.anchored_pictures.push(super::AnchoredPicture { anchor: id, image, position, crop });
+        }
         match self
             .groups
             .last()
@@ -301,6 +568,11 @@ impl Reader {
         {
             Destination::Header => self.header.push(paragraph),
             Destination::Footer => self.footer.push(paragraph),
+            Destination::FirstHeader => self.variants[0].get_or_insert_with(Vec::new).push(paragraph),
+            Destination::FirstFooter => self.variants[1].get_or_insert_with(Vec::new).push(paragraph),
+            Destination::LeftHeader => self.variants[2].get_or_insert_with(Vec::new).push(paragraph),
+            Destination::LeftFooter => self.variants[3].get_or_insert_with(Vec::new).push(paragraph),
+            Destination::Note => self.notes.last_mut().ok_or_else(|| fail("note"))?.paragraphs.push(paragraph),
             Destination::Body => {
                 if self.in_table {
                     self.cell_paragraphs.push(paragraph)
@@ -338,6 +610,11 @@ impl Reader {
             return Ok(());
         }
         if self.groups.last().unwrap().optional_destination {
+            if word == "shppict" {
+                // Word's picture of a shape: the `{\pict}` inside is the picture.
+                self.groups.last_mut().unwrap().optional_destination = false;
+                return Ok(());
+            }
             if matches!(word, "generator" | "info" | "xmlnstbl" | "fldinst") {
                 let g = self.groups.last_mut().unwrap();
                 g.skip = true;
@@ -348,7 +625,7 @@ impl Reader {
                 "RTF optional destination {word}"
             )));
         }
-        if matches!(word, "generator" | "info") {
+        if matches!(word, "generator" | "info" | "nonshppict") {
             self.groups.last_mut().unwrap().skip = true;
             return Ok(());
         }
@@ -403,9 +680,137 @@ impl Reader {
             return Ok(());
         }
         match word {
-            "header" => self.groups.last_mut().unwrap().destination = Destination::Header,
-            "footer" => self.groups.last_mut().unwrap().destination = Destination::Footer,
+            "header" | "headerr" | "footer" | "footerr" | "headerf" | "footerf" | "headerl" | "footerl" => {
+                let (destination, slot) = match word {
+                    "header" | "headerr" => (Destination::Header, 0),
+                    "footer" | "footerr" => (Destination::Footer, 1),
+                    "headerf" => (Destination::FirstHeader, 2),
+                    "footerf" => (Destination::FirstFooter, 3),
+                    "headerl" => (Destination::LeftHeader, 4),
+                    _ => (Destination::LeftFooter, 5),
+                };
+                self.groups.last_mut().unwrap().destination = destination;
+                self.seen[slot] = true;
+            }
+            "sect" => {
+                if !self.runs.is_empty() || !self.pending.is_empty() {
+                    self.paragraph()?;
+                }
+                if self.in_table {
+                    return Err(Error::Unsupported("RTF section break in a table".into()));
+                }
+                self.flush_table()?;
+                self.close_section()?;
+            }
+            "sectd" => {
+                self.page = self.doc_page.clone();
+                self.col_widths.clear();
+                self.col_spaces.clear();
+                self.col_no = 0;
+                self.section_start = Default::default();
+                self.page_restart = false;
+                self.page_number = 1;
+                self.title_page = false;
+            }
+            "sbknone" | "sbkcol" | "sbkpage" | "sbkeven" | "sbkodd" => {
+                use super::SectionBreakKind as Kind;
+                self.section_start.kind = match word {
+                    "sbknone" => Kind::Continuous,
+                    "sbkcol" => Kind::NextColumn,
+                    "sbkeven" => Kind::EvenPage,
+                    "sbkodd" => Kind::OddPage,
+                    _ => Kind::NextPage,
+                };
+            }
+            "pgnrestart" => self.page_restart = true,
+            "pgncont" => self.page_restart = false,
+            "pgnstarts" => {
+                self.page_number = u32::try_from(arg.ok_or_else(|| fail("page number"))?).map_err(|_| fail("page number"))?
+            }
+            "lndscpsxn" | "landscape" => {}
+            "pgndec" | "pgnlcrm" | "pgnucrm" | "pgnlcltr" | "pgnucltr" => {
+                self.page.page_number_format = match word {
+                    "pgnlcrm" => PageNumberFormat::LowerRoman,
+                    "pgnucrm" => PageNumberFormat::UpperRoman,
+                    "pgnlcltr" => PageNumberFormat::LowerLetter,
+                    "pgnucltr" => PageNumberFormat::UpperLetter,
+                    _ => PageNumberFormat::Decimal,
+                };
+            }
+            "cols" => {
+                let n = arg.unwrap_or(1);
+                if !(1..=12).contains(&n) {
+                    return Err(Error::Unsupported("RTF columns".into()));
+                }
+                self.page.columns = n as u8;
+            }
+            "linebetcol" => self.page.column_rule = arg.unwrap_or(1) != 0,
+            "colno" => {
+                let n = usize::try_from(arg.ok_or_else(|| fail("column number"))?).map_err(|_| fail("column number"))?;
+                if !(1..=12).contains(&n) {
+                    return Err(Error::Unsupported("RTF columns".into()));
+                }
+                self.col_no = n;
+            }
+            "colw" | "colsr" => {
+                let v = u32::try_from(arg.ok_or_else(|| fail("column width"))?).map_err(|_| fail("column width"))?;
+                let k = self.col_no.checked_sub(1).ok_or_else(|| fail("column width without \\colno"))?;
+                if word == "colw" {
+                    if self.col_widths.len() <= k {
+                        self.col_widths.resize(k + 1, 0);
+                    }
+                    self.col_widths[k] = v;
+                } else {
+                    if self.col_spaces.len() <= k {
+                        self.col_spaces.resize(k + 1, None);
+                    }
+                    self.col_spaces[k] = Some(v);
+                }
+            }
+            "colsx" => {
+                self.page.column_gap = u32::try_from(arg.ok_or_else(|| fail("column gap"))?).map_err(|_| fail("column gap"))?
+            }
+            "titlepg" => self.title_page = arg.unwrap_or(1) != 0,
+            "facingp" => self.facing_pages = arg.unwrap_or(1) != 0,
+            "trhdr" if self.in_table => self.row_header = true,
             "chpgn" => self.field(FieldKind::PageNumber)?,
+            "footnote" => self.begin_note()?,
+            "ftnalt" if self.groups.last().is_some_and(|g| g.destination == Destination::Note) => {
+                self.notes.last_mut().ok_or_else(|| fail("note"))?.endnote = true;
+            }
+            "chftn" => {
+                self.flush()?;
+                self.chftn = true;
+            }
+            "super" | "sub" | "nosupersub" => {
+                self.flush()?;
+                let on = arg.unwrap_or(1) != 0;
+                let len = self.text_len();
+                let g = self.groups.last_mut().unwrap();
+                // `\super` ends subscript and `\sub` superscript; `\super0`, `\sub0` and `\nosupersub` end them.
+                let (sup, sub) = match word {
+                    "super" => (on, g.subscript && !on),
+                    "sub" => (g.superscript && !on, on),
+                    _ => (false, false),
+                };
+                let mut ended = (None, None);
+                if g.superscript && !sup && len > g.text_start {
+                    ended.0 = Some((g.text_start, len));
+                }
+                if g.subscript && !sub && len > g.sub_start {
+                    ended.1 = Some((g.sub_start, len));
+                }
+                if sup && !g.superscript {
+                    g.text_start = len;
+                }
+                if sub && !g.subscript {
+                    g.sub_start = len;
+                }
+                g.superscript = sup;
+                g.subscript = sub;
+                self.super_text.extend(ended.0);
+                self.sub_text.extend(ended.1);
+            }
             "rtf" if arg == Some(1) => {}
             "ansi" => {}
             "field" | "fldrslt" | "flddirty" => {}
@@ -484,6 +889,7 @@ impl Reader {
                     return Err(fail("nested table"));
                 }
                 self.in_table = true;
+                self.row_header = false;
                 self.table_cells.clear();
                 self.row_widths.clear();
                 self.cell_boundary = 0;
@@ -654,6 +1060,9 @@ impl Reader {
                     .push(std::mem::take(&mut self.row_vertical_flags));
                 self.table_row_borders
                     .push(std::mem::take(&mut self.table_borders));
+                if self.row_header && usize::from(self.header_rows) == self.table_rows.len() {
+                    self.header_rows += 1;
+                }
                 self.table_rows.push(std::mem::take(&mut self.table_cells));
                 self.in_table = false;
             }
@@ -715,18 +1124,23 @@ impl Reader {
                 self.para.line_twips = 0;
             }
             "slmult" if arg == Some(0) => {}
-            "paperw" | "paperh" | "margl" | "margr" | "margt" | "margb" | "headery" | "footery" => {
+            "paperw" | "paperh" | "margl" | "margr" | "margt" | "margb" | "headery" | "footery" | "pgwsxn"
+            | "pghsxn" | "marglsxn" | "margrsxn" | "margtsxn" | "margbsxn" => {
                 let n = u32::try_from(arg.ok_or_else(|| fail("page geometry"))?)
                     .map_err(|_| fail("page geometry"))?;
-                match word {
-                    "paperw" => self.page.width_twips = n,
-                    "paperh" => self.page.height_twips = n,
-                    "margl" => self.page.margin_left = n,
-                    "margr" => self.page.margin_right = n,
-                    "margt" => self.page.margin_top = n,
-                    "margb" => self.page.margin_bottom = n,
-                    "headery" => self.page.header_distance_twips = n,
-                    _ => self.page.footer_distance_twips = n,
+                // Document-wide settings are also what `\sectd` gives a section.
+                let document = matches!(word, "paperw" | "paperh" | "margl" | "margr" | "margt" | "margb");
+                for page in [&mut self.page, &mut self.doc_page].into_iter().take(if document { 2 } else { 1 }) {
+                    match word {
+                        "paperw" | "pgwsxn" => page.width_twips = n,
+                        "paperh" | "pghsxn" => page.height_twips = n,
+                        "margl" | "marglsxn" => page.margin_left = n,
+                        "margr" | "margrsxn" => page.margin_right = n,
+                        "margt" | "margtsxn" => page.margin_top = n,
+                        "margb" | "margbsxn" => page.margin_bottom = n,
+                        "headery" => page.header_distance_twips = n,
+                        _ => page.footer_distance_twips = n,
+                    }
                 }
             }
             _ => return Err(Error::Unsupported(format!("RTF control {word}"))),
@@ -801,11 +1215,46 @@ impl Reader {
         Ok(())
     }
 }
+/// Raises (`position` 1) or lowers (-1) the text of `runs` in byte range `range`, splitting runs at its ends.
+fn position_runs(runs: &mut Vec<Run>, range: (usize, usize), position: i8) {
+    let (start, end) = range;
+    let mut out = Vec::with_capacity(runs.len() + 2);
+    let mut at = 0;
+    for run in runs.drain(..) {
+        let (a, b) = (at, at + run.text.len());
+        at = b;
+        if b <= start || a >= end {
+            out.push(run);
+            continue;
+        }
+        let cut = |x: usize| x.clamp(a, b) - a;
+        let (s, e) = (cut(start), cut(end));
+        if !run.text.is_char_boundary(s) || !run.text.is_char_boundary(e) {
+            out.push(run);
+            continue;
+        }
+        for (k, piece) in [&run.text[..s], &run.text[s..e], &run.text[e..]].into_iter().enumerate() {
+            if piece.is_empty() {
+                continue;
+            }
+            let mut style = run.style.clone();
+            if k == 1 {
+                super::extras::set_vertical_position(&mut style, position);
+            }
+            out.push(Run { text: piece.to_owned(), style, link: run.link.clone() });
+        }
+    }
+    *runs = out;
+}
 pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
-    decode_inner(bytes, false)
+    let mut state = decode_inner(bytes, false)?;
+    super::extras::settle_page_fields(&mut state);
+    Ok(state)
 }
 pub(super) fn decode_projection(bytes: &[u8]) -> Result<State, Error> {
-    decode_inner(bytes, true)
+    let mut state = decode_inner(bytes, true)?;
+    super::extras::settle_page_fields(&mut state);
+    Ok(state)
 }
 fn decode_inner(bytes: &[u8], projection: bool) -> Result<State, Error> {
     if !bytes.starts_with(b"{\\rtf1") {
@@ -858,6 +1307,32 @@ fn decode_inner(bytes: &[u8], projection: bool) -> Result<State, Error> {
         footer: vec![],
         fields: vec![],
         pending_fields: vec![],
+        variants: Default::default(),
+        title_page: false,
+        facing_pages: false,
+        list_levels: Default::default(),
+        row_header: false,
+        header_rows: 0,
+        layout: LayoutExtras::default(),
+        pending_shapes: vec![],
+        pending_pictures: vec![],
+        doc_page: PageSettings::default(),
+        section_start: Default::default(),
+        page_restart: false,
+        page_number: 1,
+        seen: [false; 6],
+        inherited: Default::default(),
+        section_first_block: 0,
+        sections: Vec::new(),
+        notes: Vec::new(),
+        pending_notes: Vec::new(),
+        footnotes: Vec::new(),
+        chftn: false,
+        super_text: Vec::new(),
+        sub_text: Vec::new(),
+        col_no: 0,
+        col_widths: Vec::new(),
+        col_spaces: Vec::new(),
     };
     let mut i = 0;
     while i < bytes.len() {
@@ -869,6 +1344,7 @@ fn decode_inner(bytes: &[u8], projection: bool) -> Result<State, Error> {
                     let start = i - 1;
                     let end = super::rtf_lists::group_end(bytes, start)?;
                     r.lists = super::rtf_lists::definitions(&bytes[start..end])?;
+                    r.list_levels = super::rtf_lists::levels(&bytes[start..end])?;
                     i = end;
                     continue;
                 }
@@ -888,6 +1364,22 @@ fn decode_inner(bytes: &[u8], projection: bool) -> Result<State, Error> {
                 }
                 if bytes[i..].starts_with(b"\\pict") {
                     r.flush()?;
+                    if r.groups.last().is_some_and(|g| g.destination == Destination::Note) {
+                        if r.projection {
+                            return Err(Error::Unsupported("RTF inline picture in a note".into()));
+                        }
+                        // A picture set in a note's text: notes hold paragraphs only, so it is kept as a picture
+                        // anchored to its paragraph, at the paragraph's start with the text below it.
+                        let start = i - 1;
+                        let end = super::rtf_picture::group_end(bytes, start)?;
+                        let image = super::rtf_picture::parse(&bytes[start..end], r.next_id)?;
+                        r.next_id = r.next_id.checked_add(1).ok_or(Error::Limit)?;
+                        let crop = super::rtf_picture::crop(&bytes[start..end]);
+                        let position = super::Anchor { wrap: super::extras::Wrap::TopBottom, ..Default::default() };
+                        r.pending_pictures.push((image, position, crop));
+                        i = end;
+                        continue;
+                    }
                     if !r.runs.is_empty() || r.image_pending {
                         return Err(Error::Unsupported("picture mixed with text".into()));
                     }
@@ -895,9 +1387,44 @@ fn decode_inner(bytes: &[u8], projection: bool) -> Result<State, Error> {
                     let start = i - 1;
                     let end = super::rtf_picture::group_end(bytes,start)?;
                     let image = if r.projection{super::rtf_picture::parse_projection(&bytes[start..end],r.next_id)?}else{super::rtf_picture::parse(&bytes[start..end], r.next_id)?};
+                    if !r.projection {
+                        let crop = super::rtf_picture::crop(&bytes[start..end]);
+                        if !crop.is_empty() {
+                            r.layout.crops.insert(image.id, crop);
+                        }
+                    }
                     r.next_id += 1;
                     r.blocks.push(Block::Image(image));
                     r.image_pending = true;
+                    i = end;
+                    continue;
+                }
+                if bytes[i..].starts_with(b"\\shp") && !bytes.get(i + 4).is_some_and(u8::is_ascii_alphabetic) {
+                    let start = i - 1;
+                    let end = super::rtf_lists::group_end(bytes, start)?;
+                    if r.projection {
+                        return Err(Error::Unsupported("RTF drawing in the editing projection".into()));
+                    }
+                    let nested = r.in_table || r.groups.last().is_some_and(|g| g.destination != Destination::Body);
+                    r.flush()?;
+                    let (drawing, (inner_shapes, inner_pictures)) = super::rtf_shape::parse_nested(&bytes[start..end], &bytes[..start], &mut r.next_id)?;
+                    // Drawings in a text box's paragraphs are anchored to them already.
+                    r.layout.shapes.extend(inner_shapes);
+                    r.layout.anchored_pictures.extend(inner_pictures);
+                    match drawing {
+                        super::rtf_shape::Drawing::Picture(image, anchor, crop) if nested => {
+                            r.pending_pictures.push((image, anchor, crop));
+                        }
+                        super::rtf_shape::Drawing::Picture(image, anchor, crop) => {
+                            r.flush_table()?;
+                            r.layout.floats.insert(image.id, anchor);
+                            if !crop.is_empty() {
+                                r.layout.crops.insert(image.id, crop);
+                            }
+                            r.blocks.push(Block::Image(image));
+                        }
+                        super::rtf_shape::Drawing::Shape(shape) => r.pending_shapes.push(shape),
+                    }
                     i = end;
                     continue;
                 }
@@ -908,6 +1435,7 @@ fn decode_inner(bytes: &[u8], projection: bool) -> Result<State, Error> {
                     uc: 1,
                     ..Group::default()
                 });
+                g.text_start = r.text_len();
                 if bytes[i..].starts_with(b"\\field") {
                     let start = i - 1;
                     let end = super::rtf_lists::group_end(bytes, start)?;
@@ -920,6 +1448,11 @@ fn decode_inner(bytes: &[u8], projection: bool) -> Result<State, Error> {
                         }
                         super::rtf_field::Parsed::PageCount => {
                             r.field(FieldKind::PageCount)?;
+                            i = end;
+                            continue;
+                        }
+                        super::rtf_field::Parsed::Other(kind) => {
+                            r.field(kind)?;
                             i = end;
                             continue;
                         }
@@ -936,6 +1469,27 @@ fn decode_inner(bytes: &[u8], projection: bool) -> Result<State, Error> {
                     r.paragraph()?;
                 }
                 let ended = r.groups.pop().ok_or_else(|| fail("unbalanced RTF"))?;
+                if ended.superscript && !r.groups.last().is_some_and(|g| g.superscript) {
+                    let end = r.text_len();
+                    let own_mark = ended.destination == Destination::Note
+                        && ended.text_start == 0
+                        && r.notes.last().is_some_and(|n| n.paragraphs.is_empty() && n.citation.as_deref().is_some_and(|c| c.len() == end));
+                    if own_mark {
+                        // A note's custom mark at the start of its text: the citation, not text.
+                        r.cut_text(0);
+                    } else if end > ended.text_start {
+                        r.super_text.push((ended.text_start, end));
+                    }
+                }
+                if ended.subscript && !r.groups.last().is_some_and(|g| g.subscript) {
+                    let end = r.text_len();
+                    if end > ended.sub_start {
+                        r.sub_text.push((ended.sub_start, end));
+                    }
+                }
+                if r.notes.last().is_some_and(|n| r.groups.len() < n.depth) {
+                    r.end_note()?;
+                }
                 if ended.font_table && r.groups.last().is_some_and(|g| !g.font_table) {
                     if let Some(font) = r.fonts.get(&r.default_font) {
                         r.groups.last_mut().unwrap().style.font = font.clone();
@@ -1051,16 +1605,53 @@ fn decode_inner(bytes: &[u8], projection: bool) -> Result<State, Error> {
     if r.blocks.is_empty() {
         return Err(fail("no paragraphs"));
     }
+    if !r.pending_shapes.is_empty() || !r.pending_pictures.is_empty() {
+        return Err(Error::Unsupported("RTF drawing after the last paragraph".into()));
+    }
+    if !r.pending_notes.is_empty() || !r.notes.is_empty() {
+        return Err(Error::Unsupported("RTF note after the last paragraph".into()));
+    }
+    r.close_section()?;
+    let mut layout = std::mem::take(&mut r.layout);
+    let mut sections = Vec::new();
+    for (start_block, page, slots, title_page, start) in std::mem::take(&mut r.sections) {
+        if start_block >= r.blocks.len() || sections.last().is_some_and(|s: &Section| s.start_block >= start_block) {
+            // A section without blocks of its own.
+            continue;
+        }
+        let index = sections.len();
+        let [header, footer, first_header, first_footer, even_header, even_footer] = slots;
+        let (first_header, first_footer) = if title_page { (first_header, first_footer) } else { (None, None) };
+        let variants = super::extras::HeaderVariants { title_page, first_header, first_footer, even_header, even_footer };
+        if !variants.is_empty() {
+            *layout.section(index) = variants;
+        }
+        let start = if index == 0 { super::SectionStart { kind: Default::default(), ..start } } else { start };
+        if !start.is_default() {
+            layout.section_starts.insert(index, start);
+        }
+        sections.push(Section { start_block, page, header: header.unwrap_or_default(), footer: footer.unwrap_or_default() });
+    }
+    if let Some(first) = sections.first_mut() {
+        first.start_block = 0;
+    }
+    layout.even_and_odd_headers = r.facing_pages;
+    for (id, levels) in r.list_levels {
+        let plain = levels.iter().all(|(level, l)| {
+            l.start == 1
+                && (l.format == "decimal" && l.text == format!("%{}.", level + 1) || l.format == "bullet" && l.text == "\u{2022}")
+        });
+        if !plain && r.lists.contains_key(&id) {
+            layout.list_styles.insert(id, ListStyle { name: None, levels, restart: false });
+        }
+    }
     Ok(State {
         blocks: r.blocks,
-        sections: vec![Section {
-            start_block: 0,
-            page: r.page,
-            header: r.header,
-            footer: r.footer,
-        }],
+        sections,
         next_id: r.next_id,
         fields: r.fields,
+        footnotes: r.footnotes,
+        layout,
         ..State::default()
     })
 }
@@ -1284,5 +1875,56 @@ mod tests {
         assert_eq!(a.runs, b.runs);
         assert_eq!(a.style, b.style);
         assert_eq!(s.sections[0].page, reopened.sections[0].page);
+    }
+}
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    fn text(p: &Paragraph) -> String {
+        p.runs.iter().map(|r| r.text.as_str()).collect()
+    }
+
+    #[test]
+    fn word_footnotes_and_endnotes_are_read() {
+        let rtf = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard Hello{\super\chftn}{\footnote\pard\plain{\super\chftn} Foot one\par\pard Second line}, world{\super *}{\footnote\ftnalt\pard{\super *}End note}.\par}";
+        let s = decode(rtf).unwrap();
+        let Block::Paragraph(body) = &s.blocks[0] else { panic!() };
+        assert_eq!(text(body), "Hello, world.");
+        assert_eq!(s.footnotes.len(), 2);
+        let (foot, end) = (&s.footnotes[0], &s.footnotes[1]);
+        assert_eq!((foot.at.paragraph, foot.at.offset, foot.endnote, foot.citation.as_deref()), (body.id, 5, false, None));
+        assert_eq!(foot.paragraphs.iter().map(text).collect::<Vec<_>>(), [" Foot one", "Second line"]);
+        assert_eq!((end.at.offset, end.endnote, end.citation.as_deref()), (12, true, Some("*")));
+        assert_eq!(text(&end.paragraphs[0]), "End note");
+        // Superscript text that is no note's mark is read as superscript text.
+        let s = decode(br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard x{\super 2}\par}").unwrap();
+        let Block::Paragraph(p) = &s.blocks[0] else { panic!("a paragraph") };
+        assert_eq!(text(p), "x2");
+        assert_eq!(p.runs.iter().map(|r| super::super::extras::vertical_position(&r.style)).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn notes_round_trip_through_doc42_rtf() {
+        let rtf = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard Hello{\super\chftn}{\footnote\pard\plain{\super\chftn}Foot {\b bold}\par}, world{\super \u8224?}{\footnote\ftnalt\pard{\super \u8224?}End {\field{\*\fldinst PAGE}{\fldrslt 1}}\par}.\par\trowd\cellx3000\pard\intbl Cell{\super\chftn}{\footnote\pard Cell note\par}\cell\row\pard End\par}";
+        let s = decode(rtf).unwrap();
+        assert_eq!(s.footnotes.len(), 3);
+        let bytes = super::super::rtf::rtf_export(&s).unwrap();
+        let written = String::from_utf8(bytes.clone()).unwrap();
+        assert!(written.contains("{\\footnote") && written.contains("\\ftnalt") && written.contains("\\chftn"), "{written}");
+        let again = decode(&bytes).unwrap();
+        let shape = |s: &State| -> Vec<(usize, bool, Option<String>, Vec<String>)> {
+            s.footnotes.iter().map(|n| (n.at.offset, n.endnote, n.citation.clone(), n.paragraphs.iter().map(text).collect())).collect()
+        };
+        assert_eq!(shape(&again), shape(&s));
+        assert_eq!(shape(&s)[1].2.as_deref(), Some("\u{2020}"));
+        // The endnote's page field and the bold run survive inside the notes.
+        let end_paragraph = again.footnotes[1].paragraphs[0].id;
+        assert!(again.fields.iter().any(|f| f.at.paragraph == end_paragraph && f.kind == FieldKind::PageNumber));
+        assert!(again.footnotes[0].paragraphs[0].runs.iter().any(|r| r.style.bold && r.text == "bold"));
+        // The third note is referenced from the table cell.
+        let cell = again.blocks.iter().find_map(|b| if let Block::Table(t) = b { Some(t.rows[0][0].paragraphs[0].id) } else { None }).unwrap();
+        assert_eq!(again.footnotes[2].at.paragraph, cell);
+        assert_eq!(super::super::rtf::rtf_export(&again).unwrap(), bytes, "written again unchanged");
     }
 }

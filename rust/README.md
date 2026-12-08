@@ -63,7 +63,7 @@ or glyph positions. The reader follows nested PDF forms when a third-party page 
 
 | Command | What it does |
 | --- | --- |
-| `off42 convert IN OUT` | Documents doc42/DOCX/RTF/ODT/HTML/Markdown/TXT; sheets XLSX/ODS/CSV/xls42 (XLS read-only); slides PPTX/ODP/JSON; images PNG/JPEG/TIFF/GIF/WebP/BMP. Documents and sheets export to `.pdf` as plain text on A4 pages. Each visible slide becomes a page at its original size, with pictures, shapes and selectable text. Export reports unsupported drawing elements or an unknown ODP page size. Package parts a target cannot hold are left out with a note. |
+| `off42 convert IN OUT` | Documents doc42/DOCX/RTF/ODT/EPUB/HTML/Markdown/TXT, and Word 97 .doc as input only; sheets XLSX/ODS/CSV/xls42 (XLS read-only); slides PPTX/ODP/JSON; images PNG/JPEG/TIFF/GIF/WebP/BMP. Documents export to `.pdf` as DOC42 prints them (doc42-core `rich::pdf`: page setup, headers and footers with page numbers, styled text in embedded Noto Sans, lists, tables, pictures, notes); sheets export as plain text on A4 pages. Each visible slide becomes a page at its original size, with pictures, shapes and selectable text. Export reports unsupported drawing elements or an unknown ODP page size. Package parts a target cannot hold are left out with a note. |
 | `off42 markup IN` | Markdown/HTML formatted view as JSON blocks; each rendered character maps to its exact source range (UTF-16). |
 | `off42 markup edit IN OUT` | Apply formatted-view commands from stdin (`replace`, `toggle`, `style`, `list`, `source`, `replaceAll`); only edited text changes in the file, and its encoding and byte order mark are kept. |
 | `off42 text IN` / `off42 info IN` | Text of documents, all sheets (calculated values, tab-separated), slide titles and bodies, PDF text; summary counts. |
@@ -84,7 +84,7 @@ Use `off42 pdf ocr scan.pdf searchable.pdf --pages 1,3-5` to recognize pages 1 a
 
 PDF merge, image-to-PDF, PDF OCR, page export and text export require a new output file. OCR in the CLI uses the system frameworks on macOS.
 Remaining CLI work includes scanning, printing, PDF rendering to images, PDF signing and verification, form filling,
-watermarks/numbering, image editing, faithful (laid-out) document and sheet PDF. `cargo test -p off42-cli` covers
+watermarks/numbering, image editing, laid-out sheet PDF. `cargo test -p off42-cli` covers
 the conversions, PDF merge/extract/split, text export and comparison, codes, labels (text and artwork), marks,
 signatures and stamps. The Windows ZIP includes `off42.exe`.
 
@@ -116,7 +116,8 @@ each app runs in `crates/egui42`, an egui window (X11 or Wayland) laid out like 
 - **Document window**: file name, format badge and save state; a menu bar (File with New, Open, Open recent, Save,
   Save as ▸ formats and exports, Import, Close; Edit; View with zoom, Appearance and Language; one menu per command
   group; Help); one toolbar strip with Undo/Redo, zoom and the app's commands as icon buttons (label in the
-  tooltip); a Save button; one snackbar; a status chip with the word count, page/slide position or picture size.
+  tooltip); a Save button; one snackbar; a status bar along the bottom edge with the status (DOC42: the file format first,
+  e.g. "Word · 120 words"), DOC42's view buttons and DOC42's zoom control (moved there from the toolbar).
 - **DOC42** shows headings, styled runs, lists, tables and embedded pictures. Click a paragraph in the body or a
   table cell to edit its text while preserving surrounding formatting. Paragraphs protected by revision tracking
   remain readable. Markdown and HTML open as their own text (see below); text and source files open in the text
@@ -132,7 +133,7 @@ each app runs in `crates/egui42`, an egui window (X11 or Wayland) laid out like 
   one page. The document feeder adds pages in order and offers duplex when its driver lists a duplex source.
 
 App options: `--convert`, `--text`, `--items`, `--table`, `--export ID`, `--formats`, `--commands`. WYSIWYG rich text,
-rulers, slide shows, canvas editing with the mouse, printing, PDF search/text
+rulers, slide shows, canvas editing with the mouse, printing (except DOC42, below), PDF search/text
 extraction/editing, system-certificate signing, clipboard reads, recovery and the remaining settings dialogs are
 missing; such commands are disabled in menus ("Not available on Linux yet") or report it. Shared stores
 (`suite42_app::storage::local_data`) use `$XDG_DATA_HOME/off42` or `~/.local/share/off42` on Linux and
@@ -159,7 +160,7 @@ and adds menu entries and `~/.local/bin` links without root.
 
 | App | Current implementation | Important limits |
 | --- | --- | --- |
-| DOC42 | Rich text, lists, images and tables with merge/split, sizing and formatting; comments, notes, links, range bookmarks and linked TOC; DOCX, RTF, ODT subsets; ruler, preview and print. Markdown/HTML edited as their own text (formatted view and Markup view); text and source files in a text editor (see below) | Office adapters are bounded; individual table-edge styles and revisions are incomplete. TOC requires explicit refresh, which invalidates cached page numbers; unsupported annotation or TOC exports refuse fidelity loss. Print Layout shows separate sheets for single-section documents; multi-section documents keep the continuous editor. Markdown image sidecar saves (Save As Markdown from another format) are not OS-atomic. |
+| DOC42 | Rich text, lists, images and tables with merge/split, sizing and formatting; comments, notes, links, range bookmarks and linked TOC; DOCX, RTF, ODT subsets; EPUB 3 read/write (EPUB 2 read); Word 97–2003 .doc read only; ruler, preview and print. Markdown/HTML edited as their own text (formatted view and Markup view); text and source files in a text editor (see below) | Office adapters are bounded; individual table-edge styles and revisions are incomplete. TOC requires explicit refresh, which invalidates cached page numbers; unsupported annotation or TOC exports refuse fidelity loss. Print Layout shows separate sheets for single-section documents; multi-section documents keep the continuous editor. Markdown image sidecar saves (Save As Markdown from another format) are not OS-atomic. |
 | XLS42 | Native grid with sizing, frozen/hidden rows and columns, merged cells, selection, typed clipboard and inline editing; sheets, formulas, tables, styles, validation, charts, filters and paginated print; XLSX and ODS adapters | Pivot summaries are materialized, not interactive Excel pivots. Dynamic arrays, complex imported tables and structured references are incomplete; complex ODS changes, external filter reconfiguration and ODS print export are guarded. |
 | PPT42 | Mixed-run in-place text editing, 187 preset shapes with adjustment handles, native objects, multi-selection, grouping and rotation, slides, timed cut/fade/push-left slideshow transitions and printing; PPTX/ODP adapters | Complex source text and existing source-group structural edits are guarded. Complex source transforms and rotated source groups may be preserved without rendering. ODP transition duration is limited to 250/500/1000 ms. Charts, themes and object-animation playback are on the development branch (after preview 4); master/layout editing, SmartArt text editing and media playback are incomplete. |
 | PDF42 | WinRT rendering; PDFium search, selection and supported top-level text-object edits; annotations, forms, nested bookmarks, attachments, password-prompted PDF open and AES-128 copy, compression, printing, image export and raster redaction | Complex text, forms and navigation remain guarded. Protected files use conservative permissions; new AES-128 passwords require 1–32 printable ASCII characters, and original permissions and encryption are not preserved. Encrypted interoperability is unverified. Redaction removes metadata, attachments, forms and navigation. Detached CMS integrity and Windows cached certificate-chain trust can be inspected. A first detached approval signature can be created in a separate copy. Trusted timestamps and PDF/A conformance remain open. |
@@ -513,19 +514,169 @@ pictures). **File → Print…** prints these pages and **File → Save As → E
 (embedded Noto Sans for text, Courier for code).
 
 Linux (egui): the formatted view edits one paragraph or table cell at a click and commits it as one replacement;
-the Formatted | Markup switch leads the status chip. Windows (Win32): the Rich Edit control shows an RTF projection
+the view buttons and zoom sit at the right end of the status bar. Windows (Win32): the Rich Edit control shows an RTF projection
 of the formatted view with Rich Edit tables (rows and cells) and embedded pictures (PNG/JPEG from the file's folder
 or a `file:` URL); its positions map to the rendered text through a table of row and cell marks. Typing inside
 cells maps to one markup edit; deleting a row or cell mark, or inserting one, is refused with a message (use the
 table commands or the Markup view). The text editor has a line-number gutter with the caret's line marked, and the
 status bar has the same segmented switch as Linux and the Mac.
 
-Limits: Linux has no printing for any app yet (Export as PDF works); the Windows Pages view scrolls with the wheel
+Limits: the Windows Pages view scrolls with the wheel
 and keys but has no scroll bar; the caret-line tint is drawn in the gutter only; the Pages layout uses portable
 font metrics, so line breaks can differ slightly from the Mac. If the Windows Rich Edit control holds a table or
 picture differently than expected, the formatted view falls back to one cell per paragraph and then to a stand-in
 character for pictures. Verified by unit tests and headless egui (kittest) tests only; the Windows path is
 compile-checked (`x86_64-pc-windows-gnu`) and has not been run.
+
+### DOC42: EPUB, Word 97 and printing (Windows and Linux)
+
+- **EPUB** (doc42-core `rich::epub`): opens EPUB 3 and EPUB 2 (OPF + NCX): spine chapters, title/language/identifier/
+  author, headings, emphasis, lists, tables, links, PNG/JPEG pictures, footnotes (EPUB 3 `noteref`), inline styles and
+  simple stylesheet rules. Each chapter after the first starts with a page break. An EPUB shows only the Continuous view
+  (no view buttons) and **Save** writes EPUB 3 (nav document, NCX for older readers, one XHTML file per chapter,
+  pictures, `style.css`; deterministic bytes). Save As EPUB from another format shows "EPUB does not keep page setup,
+  headers or footers." and leaves out Word/OpenDocument package parts. DRM-protected books are refused. Not
+  validated with epubcheck.
+- **Word 97–2003 .doc** (doc42-core `rich::doc`, read only): text through the piece table (Cyrillic included), bold/italic/
+  underline/strike, size, font, colour, paragraph alignment, indents and spacing, headings, list markers, hyperlink
+  fields, single-level tables with column widths and repeated header rows (sprmTTableHeader), inline PNG/JPEG pictures;
+  every section with its own page setup, and each section's default, first-page (sprmSFTitlePage) and even-page
+  headers and footers (a section without its own takes the previous section's; even pages use theirs when the DOP sets
+  facing pages) with PAGE/NUMPAGES fields; DATE, TIME, TITLE, SUBJECT, AUTHOR and FILENAME fields in the body and
+  headers; footnotes and endnotes (automatic or custom marks); comments with author, initials and their bookmarked
+  range; text boxes as text-box shapes (as a framed one-cell table after their paragraph when the file has no drawing
+  for them); inline EMF/WMF pictures passed
+  through as `image/emf`/`image/wmf` (WMF gets a placeable header) and saved into .docx as such; floating pictures
+  and drawn rectangles, ellipses, lines and text boxes (OfficeArt: the BLIP store, PlcSpaMom/PlcSpaHdr anchors,
+  groups, fill/gradient/no fill, line colour, width, dash and arrowheads) in the body, table cells and headers; each
+  section's start (sprmSBkc), page-number restart, page-number format (sprmSNfcPgn), orientation, up to 12 columns with
+  unequal widths and spacings and the line between them; WordArt as a text box with its styled text (font, size,
+  bold/italic, fill colour and warp), embedded OLE objects as their preview picture from the ObjectPool
+  (`\x03PIC`, `\x02OlePres000` metafile/DIB/EMF, `\x03META`, `\x03EPRINT`; an object without a preview shows
+  nothing), pattern fills as patterns, texture and picture fills as their average colour, preset geometries (rounded rectangle,
+  triangles, diamond, parallelogram, trapezoid, pentagon, hexagon, octagon, plus, star, block arrows), arrowhead sizes,
+  and linked text boxes split at their break descriptors (PlcfTxbxBkd; without them the story stays in the first box).
+  Comment dates are left out; Word 6/95 and encrypted files are refused. WordArt, OLE and linked-box import is
+  verified with a generated fixture (`fixtures/word97-shapes.doc`), not with files written by Word. Several sections save to .docx, .odt and .rtf
+  with their own pages and headers. It opens with Pages | Continuous; **Save** never overwrites the .doc: it opens
+  Save As on Word
+  (.docx) with "Word 97 files are saved as .docx", and the window then edits the .docx.
+- **Layout details from Word, OpenDocument and RTF files** (doc42-core `rich::extras`, `State::layout`): first-page
+  and even-page headers and footers (DOCX `titlePg`, `first`/`even` references and `evenAndOddHeaders`; ODT
+  `header-first`/`header-left`; RTF `\titlepg`, `\facingp`, `\headerf`/`\headerl`), pictures placed at a position with
+  square, top-and-bottom, in-front or behind wrapping (DOCX `wp:anchor`, ODT anchored `draw:frame`, RTF `{\shp}`),
+  cropping (`a:srcRect`, `fo:clip`, `\piccrop*`/`cropFrom*`), repeated table header rows (`w:tblHeader`,
+  `table:table-header-rows`, `\trhdr`), DATE/TIME/TITLE/SUBJECT/AUTHOR/FILENAME fields, ODT and RTF list formats
+  (number format, prefix/suffix or `\leveltext`, start value, display levels) and drawn rectangles, ellipses, lines and
+  text boxes (DOCX `wps:wsp`, also inside `mc:AlternateContent`; ODT `draw:rect`/`ellipse`/`line`/`custom-shape`/
+  text-box frames; RTF shape types 1, 3, 20 and 202), preset geometries (rounded rectangle, triangles, diamond,
+  parallelogram, trapezoid, pentagon, hexagon, octagon, plus, star, block arrows: DOCX `a:prstGeom`, ODT
+  `draw:enhanced-geometry draw:type`, RTF `shapeType`), with two-colour linear gradients, no fill, dash patterns and
+  arrowheads with their small/medium/large width and length (DOCX `a:headEnd`/`a:tailEnd` `w`/`len`, ODT marker
+  width, RTF `lineStart/EndArrowWidth/Length`), anchored in body paragraphs, table cells, headers and footers, notes
+  and text boxes. The print layout and PDF draw them, wrapping body, header/footer and table-cell text around square
+  and top-and-bottom wrapped drawings; a body text box prints as a frame with its fill, gradient, outline and dash and
+  its text and drawings inside. DOCX and RTF write drawings inside text boxes nested and read them back; DOCX, ODT
+  and RTF save them back (a DOCX floating picture goes into the paragraph that follows it; pictures in
+  headers and notes get relationships of their own part). Multi-section documents (DOCX `w:sectPr` in paragraphs,
+  ODT master pages and `text:section`, RTF `\sect`/`\sectd`) keep each section's page size, orientation, margins,
+  up to 12 columns with equal or unequal widths and gaps and the rule between them (DOCX `w:cols`/`w:col`/`w:sep`,
+  ODT `style:columns`/`style:column`/`style:column-sep`, RTF `\cols`/`\colno\colw\colsr`/`\linebetcol`), start
+  (new page, continuous, next column, even or odd page), page-number restart and page-number format (decimal, lower/
+  upper roman, lower/upper letters: DOCX `w:pgNumType w:fmt`, ODT `style:num-format`, RTF `\pgndec`/`\pgnlcrm`/
+  `\pgnucrm`/`\pgnlcltr`/`\pgnucltr`) and default/first/even headers and footers; a section without its own header
+  takes the previous section's. The print layout places unequal columns at their widths, draws column rules (0.5 pt,
+  as tall as the text in the columns) and prints page numbers in the section's format. RTF footnotes and endnotes are
+  read and written (`\footnote`, `\ftnalt`, `\chftn` and custom marks), with fields and drawings inside notes. List
+  formats go between Word numbering (`abstractNum`/`num`), ODT list styles and the RTF `\listtable`. The ODT writer
+  keeps the first section's page-number restart (`style:page-number` on its first paragraph). Page fields carry their
+  own number format (`PAGE \* roman`, `\* ROMAN`, `\* alphabetic`, `\* ALPHABETIC`, `\* Arabic`, also on NUMPAGES):
+  read from DOCX, RTF and .doc field instructions and ODT `text:page-number`/`text:page-count` `style:num-format`,
+  printed in that format and written back (other field switches are refused). RTF notes referenced from headers,
+  footers or other notes are read and written (a note in a note is numbered after its parent, a header note prints with
+  the endnotes; DOCX and ODT refuse such notes on save); an inline `{\pict}` in a note is kept as a picture anchored to
+  the note's paragraph; superscript and subscript text that is not a note mark is read as raised or lowered text (RTF
+  `\super`/`\sub`, DOCX `w:vertAlign`, HTML `vertical-align`). ODT text boxes holding drawings (in their paragraphs
+  or directly in `draw:text-box`) are read, written and drawn. Pattern fills are kept as 8x8 two-colour patterns and
+  printed cell by cell (0.75 pt cells): .doc and RTF pattern bitmaps (fillType 1 with fillBlip), DOCX `a:pattFill`
+  presets (DOC42's own bitmaps of the presets, which approximate Word's; a .doc bitmap that is no preset is saved to
+  DOCX as the nearest one) and ODT hatches (`draw:hatch`, snapped to 45 degrees and 2, 4 or 8 cells) or small
+  two-colour bitmap fills; readers without patterns see the average colour. WordArt warps (arch up/down, wave, double
+  wave, slant up/down, inflate, deflate: DOCX `a:prstTxWarp`, .doc/RTF geometry text shape types, ODT fontwork
+  `draw:enhanced-geometry`) are kept and printed best effort: the text's glyph outlines are stretched to the box and
+  bent along the warp (colour glyphs are left out of warped text); WordArt has no box fill or outline of its own (its
+  fill is its text colour). A paragraph that keep-with-next moves into a narrower column is laid out again for that
+  column. The HTML preview (Continuous view on web and mobile) shows every section in order and multi-column
+  sections as CSS columns (`column-count`, `column-gap`, `column-rule`), unequal widths as a grid; page setup is
+  ignored there, and HTML saving still refuses several sections, page setup and notes. Limits: in ODT a
+  continuous or next-column section with headers different from the section before starts a new page (it needs a
+  master page); ODT unequal columns keep each gap but no separate base gap; in ODT text boxes, headers and notes a
+  drawing anchored as a character is placed at its paragraph's start with top-and-bottom wrapping; rotation is not
+  kept; `emjc` images whose colours never exceed their alpha are taken as premultiplied (the format is decoded from
+  public descriptions and checked with generated samples, not with Apple's fonts); RichEdit (Windows
+  Continuous view) shows floating pictures in line and no shapes or
+  alternate headers, and keeps them on save.
+- **Printing** uses the shared doc42-core layout (`rich::pdf`), so the printed sheets are the PDF's and the Pages view's.
+  The Pages view and print preview draw each line's text from the layout's shaped glyphs (`rich::pdf::drawing`:
+  outlines of the face the PDF embeds, at the PDF's glyph positions, right-to-left runs in visual order, synthetic
+  bold/italic as in the PDF, colour emoji as pictures: sbix (PNG, JPEG and Apple's LZFSE-compressed `emjc` images of iOS 27's Apple Color Emoji), CBDT and COLR glyphs), not with a host font. Font family names come from Unicode name records, or Mac Roman ones when a font has no others (Apple Color Emoji, Menlo). Glyph outlines are filled with the
+  even-odd rule (the PDF uses the font itself); on Windows the path points are rounded to device pixels.
+  Windows prints that PDF through PDFium (A4 documents at actual size, other sizes fitted to the paper); **Print layout
+  preview…** shows the same layout's pages read-only (no longer Rich Edit's own pagination) until the next command,
+  for documents and text files alike. Linux prints through CUPS: File → Print… (Ctrl+P) shows printer (`lpstat`), copies
+  and pages, and hands the PDF to `lp`; text and Markdown/HTML files print their laid-out pages the same way. Print
+  Layout Preview on Linux switches to the Pages view.
+- **Colour glyphs and fonts for printing** (doc42-core `rich::pdf::{fonts, colr}`): colour emoji print as pictures
+  over invisible text (copied text keeps them) in the PDF and the Pages view: `sbix` bitmaps (Apple Color Emoji,
+  including its `dupe` and mirrored `flip` glyphs), CBDT bitmaps, and `COLR` colour glyphs — version 0 layers and
+  version 1 paint graphs (Android's Noto Color Emoji) with solid colours, linear, radial and sweep gradients (pad,
+  repeat, reflect), transforms, clip boxes and composite modes, drawn at 4 pixels per point (32–256 per em). Hue,
+  saturation, colour and luminosity composites are drawn as source-over, and variable COLR fonts at their default
+  instance. Font files are memory-mapped (system font folders and `fonts::register_font_file`), so Apple Color Emoji
+  (about 190 MB) is offered for emoji on macOS and costs only the glyphs a document prints. Hosts that cannot read a
+  font's file supply it table by table (`fonts::register_font_tables` with a `FontTables` implementation: whole tables,
+  and `sbix` read a glyph at a time); `register_font(bytes)` is unchanged (64 MB). Mobile (UniFFI):
+  `register_font_file(path)` and `register_font_tables(source: FontTableSource)` besides `register_font(bytes)`;
+  the iOS app can pass CoreText's font URLs (or `CTFontCopyTable`) for Apple Color Emoji instead of rasterising emoji
+  into a font of its own. iOS also scans `/System/Library/Fonts` where the sandbox allows it. Verified with generated
+  test fonts (`fixtures/colr-test.ttf`, `fixtures/sbix-test.ttf`, scripts beside them) and the macOS Apple Color
+  Emoji; Noto Color Emoji itself was not available to the tests.
+- **Save As HTML, Markdown or plain text from any document** (doc42-core `rich::convert`): an opened .docx/.odt/.doc/
+  .epub no longer fails on the package parts it keeps for its own format. The conversion drops what the target cannot
+  hold (the Save As loss line says what): page setup, headers/footers, comments, fields, bookmarks, tracked changes
+  (accepted), package parts, and for Markdown fonts, sizes, colours, underline and paragraph formatting. Kept: text,
+  headings, lists (nested levels indented in HTML), links, emphasis, tables and PNG/JPEG pictures — HTML embeds them as
+  `data:` URIs, Markdown writes them as files in a `<name>.assets/` folder next to the .md (the existing sidecar format
+  the Markdown reader resolves again; chosen over data URIs in Markdown, which most viewers do not show). Footnotes and
+  endnotes become superscript links to a notes list in HTML and `[n]` marks with the notes at the end in Markdown and
+  text; text writes a table row per line (cells separated by tabs) and pictures as `[description]`. Pictures a browser
+  cannot show (EMF/WMF) become `[description]`. The window then edits the saved file, as for other Save As
+  conversions. `RichDocument::encode` and `document_convert` keep their strict refusals.
+- **PDF of spreadsheets and presentations on the web and mobile** (`suite42_app::print_pdf::{spreadsheet_pdf,
+  presentation_pdf, workbook_pdf, workbook_pages, slide_pdf_options}`, `slides::pdf::{export_with, SlidePdfOptions,
+  SlidePdfLayout}`): wasm `spreadsheetPdf(bytes, from, options)`, `presentationPdf(bytes, from, options)`,
+  `deckPdf(id, options)` and `editPdfWith` for spreadsheet edit sessions; mobile `spreadsheet_pdf` and
+  `presentation_pdf`. Sheets print as the desktop prints them (print area, page setup, repeated titles, headers and
+  footers, charts; `{"allSheets":true}` for every sheet, `{"sheet":1}` or `{"sheet":"Name"}` for one sheet by
+  0-based position or name, with that sheet's charts); slides at their size, or A4 notes pages (notes continue on
+  further pages) or handouts of 1, 2, 3, 4, 6 or 9 slides (`{"layout":"notes"}`, `{"layout":"handouts","handouts":6}`,
+  `"hidden":true` to include hidden slides). The slide PDF brings cosmic-text and the bundled Noto Sans into the wasm
+  and mobile libraries. DATE/TIME fields of documents print the local date and time: native hosts use the operating
+  system's clock and zone (`PdfOptions::with_now_local`, chrono `Local`); the web passes `"utcOffset"` (minutes, as
+  `-new Date().getTimezoneOffset()`) in `documentPdfWith`/`editPdfWith` options, otherwise UTC.
+- **HTML preview with notes**: `documentHtml`/`html_preview` (web and mobile Continuous view) now shows footnotes and
+  endnotes: a superscript link at each reference and the notes after the body (footnotes, then endnotes, each with a
+  link back); the HTML reader accepts that markup. Saving as HTML through the strict exporter still refuses notes.
+- **Windows Save As**: the one-line note about what the chosen format will not keep is shown inside the Save dialog
+  (Common Item Dialog, `IFileDialogCustomize` text updated on file-type change); the extension follows the chosen
+  type. The old message box remains only if the Common Item Dialog cannot be created.
+- **Printing in the other apps on Linux**: XLS42, PPT42, PDF42, IMG42, SCN42 and LBL42 print through the same CUPS
+  dialog. Scene print jobs (sheets, slides, images, scans) become a PDF (`suite42_app::print_pdf`, reusing the slide
+  PDF drawer; pages at paper size, scenes drawn from the margin corner and clipped to the content box); PDF42 prints
+  the open document's PDF; IMG42/SCN42 jobs prepared in the background open the dialog when ready. PPT42 handout and
+  notes layouts remain Windows-only (Linux prints the slides).
+- Verified by unit tests and headless egui tests on macOS (with fake `lp`/`lpstat`); the Windows code is compile-checked
+  only, and no physical printer was used.
 
 ## DOC42 Print Layout (development branch)
 

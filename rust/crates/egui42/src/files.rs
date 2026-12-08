@@ -16,6 +16,14 @@ pub enum Purpose {
     Action { id: u16, save: bool, values: Option<Vec<String>> },
 }
 
+/// A format offered by Save As: its title, extension and the line about what it does not keep.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveChoice {
+    pub title: String,
+    pub extension: String,
+    pub note: Option<String>,
+}
+
 pub struct FileDialog {
     pub purpose: Purpose,
     pub title: String,
@@ -29,6 +37,9 @@ pub struct FileDialog {
     pub(crate) error: Option<String>,
     pub(crate) filename_prefix: bool,
     replace: Option<(PathBuf, FileIdentity)>,
+    /// Save As: every format the app writes, with the chosen one; choosing another changes the name's extension.
+    pub(crate) formats: Vec<SaveChoice>,
+    pub(crate) format: usize,
 }
 
 pub enum Outcome {
@@ -57,9 +68,37 @@ impl FileDialog {
             error: None,
             filename_prefix: false,
             replace: None,
+            formats: Vec::new(),
+            format: 0,
         };
         dialog.refresh();
         dialog
+    }
+
+    /// Offer `formats` with the one at `chosen` selected.
+    pub fn with_formats(mut self, formats: Vec<SaveChoice>, chosen: usize) -> Self {
+        self.format = chosen.min(formats.len().saturating_sub(1));
+        self.formats = formats;
+        self
+    }
+
+    /// Choose the format at `index`: the list shows its files and the name takes its extension.
+    pub fn choose_format(&mut self, index: usize) {
+        let Some(choice) = self.formats.get(index) else { return };
+        self.format = index;
+        let ext = choice.extension.to_ascii_lowercase();
+        let name = self.name.trim();
+        if !name.is_empty() {
+            self.name = Path::new(name).with_extension(&ext).to_string_lossy().into_owned();
+        }
+        self.extensions = vec![ext];
+        self.selected = None;
+        self.refresh();
+    }
+
+    /// The chosen format's line about what it does not keep.
+    pub fn note(&self) -> Option<&str> {
+        self.formats.get(self.format).and_then(|f| f.note.as_deref())
     }
 
     pub fn saving(&self) -> bool {
@@ -222,6 +261,30 @@ impl FileDialog {
                         let label = ui.label(tr("File Name"));
                         ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY)).labelled_by(label.id);
                     });
+                    if !self.formats.is_empty() {
+                        ui.add_space(6.0);
+                        let mut pick = None;
+                        ui.horizontal(|ui| {
+                            let label = ui.label(tr("Format"));
+                            let current = self.formats[self.format].title.clone();
+                            let combo = egui::ComboBox::from_id_salt("off42-save-format").selected_text(current).width(320.0).show_ui(ui, |ui| {
+                                for (i, choice) in self.formats.iter().enumerate() {
+                                    let text = format!("{} (.{})", choice.title, choice.extension);
+                                    if ui.selectable_label(i == self.format, text).clicked() {
+                                        pick = Some(i);
+                                    }
+                                }
+                            });
+                            combo.response.labelled_by(label.id);
+                        });
+                        if let Some(i) = pick.filter(|i| *i != self.format) {
+                            self.choose_format(i);
+                        }
+                        if let Some(note) = self.note() {
+                            ui.add_space(4.0);
+                            ui.add(egui::Label::new(RichText::new(note).size(12.5).color(p.muted)).wrap());
+                        }
+                    }
                 }
                 ui.add_space(12.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -310,5 +373,34 @@ mod tests {
             let folder = window.get_by_role_and_label(egui::Role::TextInput, &folder_label);
             assert_eq!(folder.accesskit_node().value().as_deref(), parent.to_str());
         }
+    }
+
+    /// Save As offers every format; choosing one renames the file's extension and shows what it drops, inside
+    /// the dialog before saving.
+    #[test]
+    fn save_as_format_choice_changes_extension_and_shows_the_loss_line() {
+        let start = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let choice = |title: &str, extension: &str, note: Option<&str>| SaveChoice { title: title.into(), extension: extension.into(), note: note.map(str::to_owned) };
+        let formats = vec![
+            choice("Markdown", "md", None),
+            choice("UTF-8 text", "txt", Some("Plain text keeps only the text; all formatting is dropped.")),
+            choice("PDF", "pdf", Some("PDF can't be edited.")),
+        ];
+        let mut dialog = FileDialog::new(Purpose::SaveAs, String::new(), Some(&start), "note.md".into(), vec!["md".into()]).with_formats(formats, 0);
+        assert_eq!(dialog.note(), None, "the current format keeps everything");
+        dialog.choose_format(1);
+        assert_eq!((dialog.name.as_str(), dialog.extensions.as_slice(), dialog.note()), ("note.txt", &["txt".to_string()][..], Some("Plain text keeps only the text; all formatting is dropped.")));
+        assert_eq!(dialog.target(), Some(start.join("note.txt")));
+        let mut icons = Icons::default();
+        let mut window = Harness::builder()
+            .with_size([900.0, 700.0])
+            .with_context_setup(crate::theme::install)
+            .build_ui(|ui| {
+                icons.load(ui.ctx());
+                dialog.show(ui.ctx(), &icons, &crate::theme::palette(ui.ctx()));
+            });
+        window.run_steps(3);
+        window.get_by_label("Plain text keeps only the text; all formatting is dropped.");
+        window.get_by_label(&tr("Format"));
     }
 }

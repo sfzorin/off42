@@ -101,3 +101,20 @@ fn markdown_space_typed_at_paragraph_end_stays() {
     assert_eq!(s.text(), "Hello ab c\nNext.", "{:?}", s.source());
     assert_eq!(s.source(), "Hello ab c\n\nNext.\n");
 }
+
+/// A table or picture inserted after a heading whose paragraph follows on the next line must not swallow that line
+/// (the paragraph became a table row, or joined the picture's paragraph).
+#[test]
+fn inserted_blocks_keep_the_next_line_apart() {
+    let mut s = Session::new(Kind::Markdown, "# Title\nBody text.\n");
+    s.apply(&Command::Table { at: 0, rows: 2, columns: 2, header: vec![] }).unwrap();
+    assert_eq!(s.source(), "# Title\n\n|   |   |\n| --- | --- |\n|   |   |\n\nBody text.\n");
+    assert!(s.blocks().iter().any(|b| b.style == Style::Paragraph && b.text == "Body text."), "{:?}", s.source());
+    let mut s = Session::new(Kind::Markdown, "# Title\nBody text.\n");
+    s.apply(&Command::Image { at: 0, src: "a.png".into(), alt: "x".into() }).unwrap();
+    assert_eq!(s.source(), "# Title\n\n![x](a.png)\n\nBody text.\n");
+    // At the end of the file nothing is added after the block.
+    let mut s = Session::new(Kind::Markdown, "Intro.\n");
+    s.apply(&Command::Image { at: 0, src: "a.png".into(), alt: "".into() }).unwrap();
+    assert_eq!(s.source(), "Intro.\n\n![](a.png)\n");
+}

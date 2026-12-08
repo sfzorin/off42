@@ -3732,3 +3732,21 @@ mod linux_window {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// The Linux host prints through CUPS: every slide becomes a PDF page of the slide's proportions.
+#[cfg(all(test, not(windows)))]
+mod linux_print {
+    use super::*;
+    use suite42_app::App;
+    #[test]
+    fn slides_print_as_a_pdf() {
+        let app = Ppt::new(Presentation::new());
+        let job = app.print_job(app.default_print_command().unwrap()).unwrap();
+        let suite42_app::PrintJob::Scenes(pages) = &job else { panic!("slides print as scenes") };
+        let (pdf, fit) = suite42_app::print_pdf::job_pdf(job.clone()).unwrap();
+        assert!(fit);
+        let doc = lopdf::Document::load_mem(&pdf).unwrap();
+        assert_eq!(doc.get_pages().len(), pages.len());
+        assert!(!pages.is_empty());
+    }
+}

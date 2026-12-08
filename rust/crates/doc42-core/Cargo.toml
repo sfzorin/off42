@@ -16,8 +16,29 @@ pulldown-cmark = "0.13"
 html5ever = "0.35"
 markup5ever_rcdom = "0.35"
 base64 = "0.23"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 unicode-segmentation = "1"
+# Paginated PDF output (rich::pdf): the bundled Noto Sans, its metrics and the PDF object writer.
+lopdf = "0.47"
+suite42-pdf-text = { path = "../suite42-pdf-text" }
+ttf-parser = "0.21"
+# Apple's `emjc` sbix glyph images (Apple Color Emoji on iOS 27 and later) are LZFSE-compressed; pure Rust, so it
+# builds for every target.
+lzfse_rust = "0.2"
+# Print layout: shaping and kerning, bidirectional text, line breaking, scripts, and the font library's substitutes.
+rustybuzz = "0.14"
+unicode-bidi = "0.3"
+unicode-linebreak = "0.1"
+unicode-script = "0.5"
+fonts42 = { path = "../fonts42" }
+# The local date, time and time zone of DATE/TIME fields on desktop and mobile (PdfOptions::with_now_local); already
+# in every app's dependency graph through xls42-core and suite42-app.
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 
 [features]
 mac-bridge = []
+
+# Font files are memory-mapped (rich::pdf::fonts), so a large collection such as Apple Color Emoji is read only
+# where a document needs it; already in the desktop apps' dependency graph through fontdb.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+memmap2 = "0.9"

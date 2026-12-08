@@ -3,9 +3,12 @@ use super::*;
 mod comments;
 mod headers;
 mod images;
+mod layout;
 mod links;
+mod nested;
 mod notes;
 mod numbering;
+mod sections;
 mod styles;
 mod toc;
 use std::io::{Cursor, Read, Write};
@@ -22,6 +25,8 @@ struct ParagraphRevisions {
 }
 thread_local! {
     static READ_REVISIONS: std::cell::RefCell<Vec<RevisionMark>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The paragraph being read had its anchored drawings read already (body paragraphs only).
+    static ANCHORS_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static WRITE_REVISIONS: std::cell::RefCell<(std::collections::HashMap<u64, ParagraphRevisions>, u64)> =
         std::cell::RefCell::new(Default::default());
 }
@@ -93,12 +98,33 @@ fn write_tracked(
 }
 /// Keep word/settings.xml w:trackRevisions in step with the document.
 fn track_setting(parts: &mut std::collections::BTreeMap<String, Vec<u8>>, on: bool) -> Result<(), Error> {
+    const BEFORE: &[&str] = &[
+        "writeProtection", "view", "zoom", "removePersonalInformation", "removeDateAndTime",
+        "doNotDisplayPageBoundaries", "displayBackgroundShape", "printPostScriptOverText",
+        "printFractionalCharacterWidth", "printFormsData", "embedTrueTypeFonts",
+        "embedSystemFonts", "saveSubsetFonts", "saveFormsData", "mirrorMargins",
+        "alignBordersAndEdges", "bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter",
+        "gutterAtTop", "hideSpellingErrors", "hideGrammaticalErrors", "activeWritingStyle",
+        "proofState", "formsDesign", "attachedTemplate", "linkStyles",
+        "stylePaneFormatFilter", "stylePaneSortMethod", "documentType", "mailMerge",
+        "revisionView",
+    ];
+    flag_setting(parts, "trackRevisions", BEFORE, on)
+}
+/// Keep an on/off element of word/settings.xml in step with the document; `before` names the settings that
+/// precede it in the schema's order.
+fn flag_setting(
+    parts: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    name: &str,
+    before: &[&str],
+    on: bool,
+) -> Result<(), Error> {
     const PATH: &str = "word/settings.xml";
     let Some(bytes) = parts.get(PATH) else {
         if !on {
             return Ok(());
         }
-        parts.insert(PATH.into(), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:settings xmlns:w=\"{W}\"><w:trackRevisions/></w:settings>").into_bytes());
+        parts.insert(PATH.into(), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:settings xmlns:w=\"{W}\"><w:{name}/></w:settings>").into_bytes());
         let rels = "word/_rels/document.xml.rels";
         let mut xml = String::from_utf8(parts.get(rels).cloned().unwrap_or_else(|| b"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>".to_vec())).map_err(bad)?;
         let close = xml.rfind("</").ok_or_else(|| bad("DOCX relationships"))?;
@@ -117,27 +143,16 @@ fn track_setting(parts: &mut std::collections::BTreeMap<String, Vec<u8>>, on: bo
     let xml = String::from_utf8(bytes.clone()).map_err(bad)?;
     let doc = roxmltree::Document::parse(&xml).map_err(bad)?;
     let root = doc.root_element();
-    let existing = root.children().find(|n| n.has_tag_name((W, "trackRevisions")));
+    let existing = root.children().find(|n| n.has_tag_name((W, name)));
     let edited = match (existing, on) {
         (Some(node), false) => {
             let range = node.range();
             format!("{}{}", &xml[..range.start], &xml[range.end..])
         }
         (None, true) => {
-            const BEFORE: &[&str] = &[
-                "writeProtection", "view", "zoom", "removePersonalInformation", "removeDateAndTime",
-                "doNotDisplayPageBoundaries", "displayBackgroundShape", "printPostScriptOverText",
-                "printFractionalCharacterWidth", "printFormsData", "embedTrueTypeFonts",
-                "embedSystemFonts", "saveSubsetFonts", "saveFormsData", "mirrorMargins",
-                "alignBordersAndEdges", "bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter",
-                "gutterAtTop", "hideSpellingErrors", "hideGrammaticalErrors", "activeWritingStyle",
-                "proofState", "formsDesign", "attachedTemplate", "linkStyles",
-                "stylePaneFormatFilter", "stylePaneSortMethod", "documentType", "mailMerge",
-                "revisionView",
-            ];
             let at = root
                 .children()
-                .filter(|n| n.is_element() && BEFORE.iter().any(|name| n.has_tag_name((W, *name))))
+                .filter(|n| n.is_element() && before.iter().any(|name| n.has_tag_name((W, *name))))
                 .last()
                 .map(|n| n.range().end)
                 .or_else(|| {
@@ -148,7 +163,7 @@ fn track_setting(parts: &mut std::collections::BTreeMap<String, Vec<u8>>, on: bo
             if xml[..at].ends_with("/>") && at == root.range().end {
                 return Err(bad("DOCX settings"));
             }
-            format!("{}<w:trackRevisions/>{}", &xml[..at], &xml[at..])
+            format!("{}<w:{name}/>{}", &xml[..at], &xml[at..])
         }
         _ => return Ok(()),
     };
@@ -178,27 +193,44 @@ fn package(files: &std::collections::BTreeMap<String, Vec<u8>>) -> Result<Vec<u8
     Ok(out.finish().map_err(bad)?.into_inner())
 }
 pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
+    // Page fields with a number format of their own are written with their switch (`PAGE \* roman`).
+    let with_switches;
+    let s = if s.layout.field_formats.is_empty() {
+        s
+    } else {
+        with_switches = extras::unsettle_page_fields(s);
+        &with_switches
+    };
     let media_slots = images::media_slots(s)?;
-    if s.sections.len() != 1
-        || s.blocks
-            .iter()
-            .any(|b| !matches!(b, Block::Paragraph(_) | Block::Table(_) | Block::Image(_)))
-    {
-        return Err(Error::Unsupported(
-            "DOCX tables, images, section breaks and annotations".into(),
-        ));
+    // A section break block is written only where a section begins after it (the section's w:sectPr ends it).
+    if s.blocks.iter().enumerate().any(|(index, b)| {
+        matches!(b, Block::SectionBreak) && !s.sections.iter().any(|sec| sec.start_block == index + 1)
+    }) {
+        return Err(Error::Unsupported("DOCX section break".into()));
     }
-    let header_ids: std::collections::HashSet<_> = s.sections[0]
-        .header
+    let extras = &s.layout;
+    if extras.section_headers.keys().any(|k| *k >= s.sections.len()) {
+        return Err(Error::Unsupported("DOCX section headers".into()));
+    }
+    let header_ids: std::collections::HashSet<_> = s
+        .sections
         .iter()
-        .chain(&s.sections[0].footer)
+        .flat_map(|sec| sec.header.iter().chain(&sec.footer))
+        .chain(extras.paragraphs())
         .map(|p| p.id)
         .collect();
-    if s.fields.iter().any(|f| {
-        !header_ids.contains(&f.at.paragraph)
-            || !matches!(f.kind, FieldKind::PageNumber | FieldKind::PageCount)
-    }) {
-        return Err(Error::Unsupported("DOCX body or custom field".into()));
+    let written_ids: std::collections::HashSet<u64> = s
+        .blocks
+        .iter()
+        .flat_map(|b| match b {
+            Block::Paragraph(p) => vec![p.id],
+            Block::Table(t) => t.rows.iter().flatten().flat_map(|c| c.paragraphs.iter().map(|p| p.id)).collect(),
+            _ => vec![],
+        })
+        .chain(header_ids.iter().copied())
+        .collect();
+    if s.fields.iter().any(|f| !written_ids.contains(&f.at.paragraph) || layout::instruction(&f.kind).is_none()) {
+        return Err(Error::Unsupported("DOCX fields other than page, date, time and document fields".into()));
     }
     let body_ids: std::collections::HashSet<_> = s
         .blocks
@@ -284,9 +316,40 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
         }
     }
     let _clear = ClearRevisions;
+    // Drawings anchored in table cells, headers, footers and notes, which write_paragraph puts in place.
+    let _drawings = nested::prepare(s, |out, p| write_paragraph(out, p, &s.fields, &[], &[], &[]))?;
     let mut body = String::new();
-    for b in &s.blocks {
+    let mut parts = s.docx_parts.clone();
+    // Floating pictures go into the paragraph that follows them (Word anchors them to a paragraph).
+    let mut floating = String::new();
+    // Where the properties of the last body paragraph end, while nothing follows it: a section that ends there
+    // keeps its w:sectPr in that paragraph.
+    let mut last_properties: Option<usize> = None;
+    for (index, b) in s.blocks.iter().enumerate() {
+        // The last block of a section other than the last: its w:sectPr goes into the last paragraph.
+        if let Some(ending) = s.sections.iter().position(|sec| sec.start_block == index).filter(|k| *k > 0).map(|k| k - 1) {
+            let properties = sections::write(&mut parts, s, ending)?;
+            if !floating.is_empty() {
+                body.push_str(&format!("<w:p><w:pPr>{properties}</w:pPr>{}</w:p>", std::mem::take(&mut floating)));
+            } else if let Some(at) = last_properties.take() {
+                body.insert_str(at, &properties);
+            } else {
+                body.push_str(&format!("<w:p><w:pPr>{properties}</w:pPr></w:p>"));
+            }
+        }
+        if !floating.is_empty() && !matches!(b, Block::Paragraph(_) | Block::Image(_) | Block::SectionBreak) {
+            body.push_str(&format!("<w:p>{}</w:p>", std::mem::take(&mut floating)));
+        }
+        let block_start = body.len();
         match b {
+            Block::Image(image) if extras.floats.contains_key(&image.id) => {
+                floating.push_str(&layout::picture_run(
+                    image,
+                    media_slots[&image.id],
+                    &extras.floats[&image.id],
+                    extras.crops.get(&image.id),
+                )?);
+            }
             Block::Paragraph(p) => {
                 if super::cached_toc_paragraph(s, p.id)
                     && (s
@@ -306,6 +369,7 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                     toc.docx_cached.as_ref()?.get(index)
                 }) {
                     body.push_str(raw);
+                    last_properties = None;
                     continue;
                 }
                 let entry = s
@@ -360,6 +424,9 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                     );
                     let close = xml.rfind("</w:p>").ok_or_else(|| bad("DOCX paragraph"))?;
                     xml.insert_str(close, "</w:hyperlink>");
+                    if !floating.is_empty() || extras.shapes.iter().any(|shape| shape.anchor == p.id) {
+                        return Err(Error::Unsupported("DOCX drawing on a table of contents entry".into()));
+                    }
                     if let Some(toc) = s
                         .tables_of_contents
                         .iter()
@@ -378,10 +445,20 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                         xml.insert_str(close, "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>");
                     }
                 }
+                let mut drawings = std::mem::take(&mut floating);
+                for shape in extras.shapes.iter().filter(|shape| shape.anchor == p.id) {
+                    drawings.push_str(&layout::shape_run(shape, |out, text| {
+                        write_paragraph(out, text, &s.fields, &[], &[], &[])
+                    })?);
+                }
+                if !drawings.is_empty() {
+                    xml.insert_str(pos, &drawings);
+                }
                 body.push_str(&xml);
             }
             Block::Table(t) => {
                 body.push_str("<w:tbl>");
+                let header_rows = usize::from(extras.header_rows.get(&t.id).copied().unwrap_or(0));
                 if !t.column_widths_twips.is_empty() {
                     body.push_str("<w:tblGrid>");
                     for width in &t.column_widths_twips {
@@ -392,6 +469,9 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                 let layout = super::table_edit::table_layout(t)?;
                 for (row_index, row) in t.rows.iter().enumerate() {
                     body.push_str("<w:tr>");
+                    if row_index < header_rows {
+                        body.push_str("<w:trPr><w:tblHeader/></w:trPr>");
+                    }
                     for (index, cell) in row.iter().enumerate() {
                         let (owner_row, owner_col) = layout[row_index][index];
                         if index != owner_col {
@@ -472,25 +552,21 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
                 }
                 body.push_str("</w:tbl>");
             }
-            Block::Image(image) => body.push_str(&images::paragraph(image, media_slots[&image.id])?),
-            _ => return Err(Error::Unsupported("DOCX section break".into())),
+            Block::Image(image) => body.push_str(&images::paragraph(image, media_slots[&image.id], extras.crops.get(&image.id))?),
+            Block::SectionBreak => {}
+        }
+        if body.len() > block_start {
+            last_properties = match b {
+                Block::Paragraph(_) => body[block_start..].find("</w:pPr>").map(|at| block_start + at),
+                _ => None,
+            };
         }
     }
-    let p = &s.sections[0].page;
-    if p.columns != 1 {
-        return Err(Error::Unsupported("DOCX columns".into()));
+    if !floating.is_empty() {
+        body.push_str(&format!("<w:p>{floating}</w:p>"));
     }
-    let mut parts = s.docx_parts.clone();
-    let refs = headers::write(&mut parts, &s.sections[0], &s.fields)?;
-    body.push_str(&format!("<w:sectPr>{refs}<w:pgSz w:w=\"{}\" w:h=\"{}\"/><w:pgMar w:left=\"{}\" w:right=\"{}\" w:top=\"{}\" w:bottom=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"0\"/>",p.width_twips,p.height_twips,p.margin_left,p.margin_right,p.margin_top,p.margin_bottom,p.header_distance_twips,p.footer_distance_twips));
-    if p.docx_explicit_columns || p.column_gap != PageSettings::default().column_gap {
-        body.push_str(&format!("<w:cols w:space=\"{}\"/>", p.column_gap));
-    }
-    if let Some(pitch) = p.docx_inactive_grid_pitch {
-        body.push_str(&format!("<w:docGrid w:linePitch=\"{pitch}\"/>"));
-    }
-    body.push_str("</w:sectPr>");
-    let doc=format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"{W}\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>{body}</w:body></w:document>");
+    body.push_str(&sections::write(&mut parts, s, s.sections.len() - 1)?);
+    let doc=format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"{W}\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\" xmlns:wps=\"{}\"><w:body>{body}</w:body></w:document>", layout::SHAPE_NAMESPACE);
     let ct="<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>".to_owned();
     let rel="<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>".to_owned();
     for name in parts.keys() {
@@ -504,15 +580,18 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
     parts
         .entry("_rels/.rels".into())
         .or_insert_with(|| rel.into_bytes());
-    numbering::add_parts(&mut parts, &s.blocks)?;
+    numbering::add_parts(&mut parts, s)?;
     images::add_parts(&mut parts, &s.blocks, &media_slots)?;
     links::write_rels(&mut parts, s)?;
     comments::write(&mut parts, &s.comments)?;
     notes::write(&mut parts, &s.footnotes)?;
     track_setting(&mut parts, s.track_changes)?;
+    flag_setting(&mut parts, "evenAndOddHeaders", layout::BEFORE_EVEN_AND_ODD, extras.even_and_odd_headers)?;
     parts.insert("word/document.xml".into(), doc.into_bytes());
+    nested::add_relationships(&mut parts, s)?;
     package(&parts)
 }
+/// Writes a paragraph, with the drawings anchored to it when it is outside the body (see [`nested`]).
 fn write_paragraph(
     body: &mut String,
     p: &Paragraph,
@@ -521,7 +600,23 @@ fn write_paragraph(
     notes: &[Footnote],
     bookmarks: &[Bookmark],
 ) -> Result<(), Error> {
-    if !p.style.odt_extra.is_empty() || p.runs.iter().any(|r| !r.style.odt_extra.is_empty()) {
+    let start = body.len();
+    write_paragraph_text(body, p, fields, comments, notes, bookmarks)?;
+    if let Some(runs) = nested::runs(p.id) {
+        let at = body[start..].find("</w:pPr>").ok_or_else(|| bad("DOCX paragraph properties"))? + start + "</w:pPr>".len();
+        body.insert_str(at, &runs);
+    }
+    Ok(())
+}
+fn write_paragraph_text(
+    body: &mut String,
+    p: &Paragraph,
+    fields: &[Field],
+    comments: &[Annotation],
+    notes: &[Footnote],
+    bookmarks: &[Bookmark],
+) -> Result<(), Error> {
+    if !p.style.odt_extra.is_empty() || p.runs.iter().any(|r| !extras::only_text_position(&r.style)) {
         return Err(Error::Unsupported(
             "DOCX cannot preserve OpenDocument style attributes".into(),
         ));
@@ -693,14 +788,28 @@ fn write_paragraph(
     Ok(())
 }
 fn write_field(body: &mut String, kind: &FieldKind) -> Result<(), Error> {
-    let instruction = match kind {
-        FieldKind::PageNumber => "PAGE",
-        FieldKind::PageCount => "NUMPAGES",
-        _ => return Err(Error::Unsupported("DOCX field".into())),
+    // A page field with a number format of its own is written with its instruction (see `encode`).
+    let page = match kind {
+        FieldKind::Custom(instruction) => extras::page_field_instruction(instruction).map(|(count, format)| (instruction.clone(), count, format)),
+        _ => None,
     };
-    body.push_str(&format!(
-        "<w:fldSimple w:instr=\"{instruction}\"><w:r><w:t>1</w:t></w:r></w:fldSimple>"
-    ));
+    if let Some((instruction, _, format)) = page {
+        let shown = format.unwrap_or_default().format(1);
+        body.push_str(&format!(
+            "<w:fldSimple w:instr=\"{}\"><w:r><w:t>{shown}</w:t></w:r></w:fldSimple>",
+            esc(&instruction)
+        ));
+        return Ok(());
+    }
+    let instruction = layout::instruction(kind).ok_or_else(|| Error::Unsupported("DOCX field".into()))?;
+    if matches!(kind, FieldKind::PageNumber | FieldKind::PageCount) {
+        body.push_str(&format!(
+            "<w:fldSimple w:instr=\"{instruction}\"><w:r><w:t>1</w:t></w:r></w:fldSimple>"
+        ));
+    } else {
+        // Word fills in the date, time and document properties when it opens or prints the document.
+        body.push_str(&format!("<w:fldSimple w:instr=\"{instruction}\"/>"));
+    }
     Ok(())
 }
 fn write_run(body: &mut String, r: &Run, text: &str) -> Result<(), Error> {
@@ -748,7 +857,7 @@ fn write_run(body: &mut String, r: &Run, text: &str) -> Result<(), Error> {
     } else {
         String::new()
     };
-    body.push_str(&format!("<w:r><w:rPr>{style_ref}<w:rFonts w:ascii=\"{}\" w:hAnsi=\"{}\"/><w:sz w:val=\"{}\"/><w:b w:val=\"{}\"/><w:i w:val=\"{}\"/><w:u w:val=\"{}\"/><w:strike w:val=\"{}\"/>{color}{}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",esc(&t.font),esc(&t.font),t.size_half_points,u8::from(t.bold),u8::from(t.italic),if t.underline {"single"} else {"none"},u8::from(t.strike),highlight_xml(t.highlight),esc(text)));
+    body.push_str(&format!("<w:r><w:rPr>{style_ref}<w:rFonts w:ascii=\"{}\" w:hAnsi=\"{}\"/><w:sz w:val=\"{}\"/><w:b w:val=\"{}\"/><w:i w:val=\"{}\"/><w:u w:val=\"{}\"/><w:strike w:val=\"{}\"/>{color}{}{}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",esc(&t.font),esc(&t.font),t.size_half_points,u8::from(t.bold),u8::from(t.italic),if t.underline {"single"} else {"none"},u8::from(t.strike),highlight_xml(t.highlight),match extras::vertical_position(t) { 1 => "<w:vertAlign w:val=\"superscript\"/>", -1 => "<w:vertAlign w:val=\"subscript\"/>", _ => "" },esc(text)));
     if r.link.is_some() {
         body.push_str("</w:hyperlink>");
     }
@@ -835,7 +944,13 @@ fn safe_part_name(name: &str) -> bool {
                 && !name[5..].contains('/'))
             || ((name.starts_with("word/header") || name.starts_with("word/footer"))
                 && name.ends_with(".xml")
-                && !name[5..].contains('/')))
+                && !name[5..].contains('/'))
+            // Relationships of headers, footers and notes (their pictures).
+            || name.strip_prefix("word/_rels/").is_some_and(|rest| {
+                ["header", "footer", "footnotes", "endnotes"].iter().any(|p| rest.starts_with(p))
+                    && rest.ends_with(".xml.rels")
+                    && !rest.contains('/')
+            }))
 }
 pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
     let mut z = ZipArchive::new(Cursor::new(bytes)).map_err(bad)?;
@@ -920,6 +1035,12 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
         if n.has_tag_name((W, "drawing")) || n.ancestors().any(|a| a.has_tag_name((W, "drawing"))) {
             continue;
         }
+        // Anchored drawings in mc:AlternateContent are read with their paragraph (`layout::anchored`); any other
+        // use of it is refused there.
+        const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+        if n.tag_name().namespace() == Some(MC) || n.ancestors().any(|a| a.tag_name().namespace() == Some(MC)) {
+            continue;
+        }
         let accepted: &[&str] = match n.tag_name().name() {
             "document" | "body" | "p" | "pPr" | "r" | "rPr" | "sectPr" | "tbl" | "tr" | "tc"
             | "numPr" | "tabs" | "tcPr" | "tcBorders" | "tblGrid" => &[],
@@ -932,18 +1053,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
             "fldChar" => &["fldCharType", "dirty", "fldLock"],
             "instrText" => &["space"],
             "jc" | "sz" | "szCs" | "b" | "bCs" | "i" | "iCs" | "u" | "strike" | "pStyle" | "rStyle" | "ilvl" | "numId"
-            | "keepNext" | "keepLines" | "pageBreakBefore" | "outlineLvl" | "gridSpan" => &["val"],
+            | "keepNext" | "keepLines" | "pageBreakBefore" | "outlineLvl" | "gridSpan" | "titlePg" | "tblHeader" => &["val"],
+            "trPr" => &[],
             "tab" => &["val", "pos"],
             "shd" => &["val", "color", "fill"],
-            "highlight" => &["val"],
+            "highlight" | "vertAlign" => &["val"],
             "top" | "left" | "bottom" | "right" => &["val", "sz", "space", "color"],
             "color" => &["val", "themeColor", "themeTint", "themeShade"],
             "ind" => &["left", "right", "firstLine", "hanging"],
             "spacing" => &["before", "after", "line", "lineRule"],
             "rFonts" => &["ascii", "hAnsi", "eastAsia", "cs", "asciiTheme", "hAnsiTheme"],
-            "pgSz" => &["w", "h"],
+            "pgSz" => &["w", "h", "orient"],
+            "type" => &["val"],
+            "pgNumType" => &["start", "fmt", "chapStyle"],
             "pgMar" => &["left", "right", "top", "bottom", "header", "footer", "gutter"],
-            "cols" => &["num", "space", "equalWidth"],
+            "cols" => &["num", "space", "equalWidth", "sep"],
+            "col" => &["w", "space"],
             "docGrid" => &["type", "linePitch"],
             "t" | "delText" => &["space"],
             "ins" | "del" => &["id", "author", "date"],
@@ -1018,6 +1143,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
         .ok_or_else(|| bad("missing body"))?;
     allowed(body, &["p", "tbl", "sectPr"])?;
     READ_REVISIONS.with(|r| r.borrow_mut().clear());
+    nested::start_reading();
     let mut s = State {
         docx_parts: parts,
         ..State::default()
@@ -1028,11 +1154,67 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
     let mut note_marks: Vec<(u64, usize, u64, bool)> = Vec::new();
     let mut body_ids = std::collections::BTreeMap::new();
     let mut paragraph_positions = std::collections::BTreeMap::new();
+    let mut section_ends: Vec<(roxmltree::Node<'_, '_>, usize)> = Vec::new();
     for (body_index, node) in body.children().filter(|n| n.is_element()).enumerate() {
         if node.has_tag_name((W, "p")) {
             body_ids.insert(body_index, s.next_id);
         }
         match node.tag_name().name() {
+            "p" if !layout::anchored(node).is_empty() => {
+                // Pictures and shapes placed at a position: the pictures become image blocks before the
+                // paragraph, the shapes are anchored to it.
+                let pid = s.next_id;
+                s.next_id += 1;
+                let mut shapes = Vec::new();
+                for anchor in layout::anchored(node) {
+                    let id = s.next_id;
+                    s.next_id += 1;
+                    if layout::is_picture(anchor) {
+                        let image = images::read_container(anchor, id, &s.docx_parts)?;
+                        s.layout.floats.insert(id, layout::position(anchor)?);
+                        let crop = layout::crop(anchor);
+                        if !crop.is_empty() {
+                            s.layout.crops.insert(id, crop);
+                        }
+                        s.blocks.push(Block::Image(image));
+                    } else {
+                        let next_id = &mut s.next_id;
+                        let shape = layout::shape(anchor, id, pid, |content| {
+                            allowed(content, &["p"])?;
+                            // Pictures and shapes in the text box are read with the other nested drawings.
+                            let _part = nested::Part::new("word/_rels/document.xml.rels");
+                            let mut paragraphs = Vec::new();
+                            for p in content.children().filter(|n| n.is_element()) {
+                                let text_id = *next_id;
+                                *next_id += 1;
+                                let (mut comments, mut notes) = (Vec::new(), Vec::new());
+                                paragraphs.push(read_paragraph(p, text_id, &styles, &numbering, &mut markers, &mut comments, &mut notes)?);
+                                if !comments.is_empty() || !notes.is_empty() {
+                                    return Err(Error::Unsupported("DOCX comments or notes in a text box".into()));
+                                }
+                            }
+                            Ok(paragraphs)
+                        })?;
+                        shapes.push(shape);
+                    }
+                }
+                if layout::has_content(node) || !shapes.is_empty() {
+                    paragraph_positions.insert(node.range().start, pid);
+                    ANCHORS_READ.with(|a| a.set(true));
+                    let paragraph = read_paragraph(
+                        node,
+                        pid,
+                        &styles,
+                        &numbering,
+                        &mut markers,
+                        &mut comment_marks,
+                        &mut note_marks,
+                    );
+                    ANCHORS_READ.with(|a| a.set(false));
+                    s.blocks.push(Block::Paragraph(paragraph?));
+                }
+                s.layout.shapes.extend(shapes);
+            }
             "p" if node.descendants().any(|n| n.has_tag_name((W, "drawing"))) => {
                 let id = s.next_id;
                 s.next_id += 1;
@@ -1071,12 +1253,23 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
                 let mut rows = Vec::new();
                 let mut vertical = Vec::new();
                 let mut border_rows = Vec::new();
+                let mut header_rows = 0u16;
                 for row in node.children().filter(|n| n.has_tag_name((W, "tr"))) {
-                    allowed(row, &["tc"])?;
+                    allowed(row, &["tc", "trPr"])?;
+                    if let Some(properties) = row.children().find(|n| n.has_tag_name((W, "trPr"))) {
+                        allowed(properties, &["tblHeader"])?;
+                        let repeated = properties
+                            .children()
+                            .find(|n| n.has_tag_name((W, "tblHeader")))
+                            .is_some_and(|n| !matches!(val(n, "val"), Some("0" | "false" | "off")));
+                        if repeated && usize::from(header_rows) == rows.len() {
+                            header_rows += 1;
+                        }
+                    }
                     let mut cells = Vec::new();
                     let mut vertical_row = Vec::new();
                     let mut border_row = Vec::new();
-                    for cell in row.children().filter(|n| n.is_element()) {
+                    for cell in row.children().filter(|n| n.has_tag_name((W, "tc"))) {
                         allowed(cell, &["p", "tcPr"])?;
                         let properties = cell.children().find(|n| n.has_tag_name((W, "tcPr")));
                         if let Some(p) = properties {
@@ -1167,6 +1360,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
                             return Err(bad("invalid table cell span"));
                         }
                         let mut paragraphs = Vec::new();
+                        let _part = nested::Part::new("word/_rels/document.xml.rels");
                         for p in cell.children().filter(|n| n.has_tag_name((W, "p"))) {
                             paragraph_positions.insert(p.range().start, s.next_id);
                             let pid = s.next_id;
@@ -1240,109 +1434,35 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
                 };
                 super::table_edit::resolve_vertical(&mut table, &vertical)?;
                 super::table_edit::apply_perimeter_borders(&mut table, &border_rows)?;
+                if header_rows > 0 {
+                    s.layout.header_rows.insert(id, header_rows);
+                }
                 s.blocks.push(Block::Table(table));
             }
             "sectPr" => {}
             _ => unreachable!(),
         }
+        // A paragraph whose properties hold a w:sectPr ends a section.
+        if let Some(properties) = node
+            .children()
+            .find(|n| n.has_tag_name((W, "pPr")))
+            .and_then(|p| p.children().find(|n| n.has_tag_name((W, "sectPr"))))
+        {
+            section_ends.push((properties, s.blocks.len()));
+        }
     }
     if s.blocks.is_empty() {
         return Err(bad("empty body"));
     }
-    let mut sections = body.children().filter(|n| n.has_tag_name((W, "sectPr")));
-    if let Some(sec) = sections.next() {
-        if sections.next().is_some() {
+    let mut finals = body.children().filter(|n| n.has_tag_name((W, "sectPr")));
+    if let Some(last) = finals.next() {
+        if finals.next().is_some() {
             return Err(Error::Unsupported("DOCX section break".into()));
         }
-        allowed(
-            sec,
-            &["pgSz", "pgMar", "cols", "docGrid", "headerReference", "footerReference"],
-        )?;
-        for x in sec.children().filter(|n| n.is_element()) {
-            let p = &mut s.sections[0].page;
-            match x.tag_name().name() {
-                "pgSz" => {
-                    p.width_twips = num(x, "w", p.width_twips)?;
-                    p.height_twips = num(x, "h", p.height_twips)?
-                }
-                "pgMar" => {
-                    p.margin_left = num(x, "left", p.margin_left)?;
-                    p.margin_right = num(x, "right", p.margin_right)?;
-                    p.margin_top = num(x, "top", p.margin_top)?;
-                    p.margin_bottom = num(x, "bottom", p.margin_bottom)?;
-                    p.header_distance_twips = num(x, "header", p.header_distance_twips)?;
-                    p.footer_distance_twips = num(x, "footer", p.footer_distance_twips)?
-                }
-                "cols" => {
-                    allowed(x, &[])?;
-                    if num(x, "num", 1u32)? != 1
-                        || !matches!(val(x, "equalWidth"), None | Some("1" | "true" | "on"))
-                    {
-                        return Err(Error::Unsupported("DOCX columns".into()));
-                    }
-                    p.docx_explicit_columns = true;
-                    p.column_gap = num(x, "space", p.column_gap)?;
-                }
-                "docGrid" => {
-                    allowed(x, &[])?;
-                    if !matches!(val(x, "type"), None | Some("default")) {
-                        return Err(Error::Unsupported("DOCX document grid".into()));
-                    }
-                    p.docx_inactive_grid_pitch = val(x, "linePitch")
-                        .map(str::parse).transpose().map_err(bad)?;
-                }
-                "headerReference" | "footerReference" => {}
-                _ => unreachable!(),
-            }
-        }
-        for reference in sec.children().filter(|n| {
-            n.has_tag_name((W, "headerReference")) || n.has_tag_name((W, "footerReference"))
-        }) {
-            if val(reference, "type") != Some("default") {
-                return Err(Error::Unsupported("DOCX alternate header/footer".into()));
-            }
-            let rid = reference
-                .attribute((
-                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-                    "id",
-                ))
-                .ok_or_else(|| bad("missing header relation"))?;
-            let footer = reference.has_tag_name((W, "footerReference"));
-            let bytes = headers::read(&s.docx_parts, rid, footer)?;
-            let text = std::str::from_utf8(&bytes).map_err(bad)?;
-            let hdr = roxmltree::Document::parse(text).map_err(bad)?;
-            let root = hdr.root_element();
-            let name = if footer { "ftr" } else { "hdr" };
-            if !root.has_tag_name((W, name)) {
-                return Err(bad("invalid header/footer part"));
-            }
-            allowed(root, &["p"])?;
-            let mut paras = Vec::new();
-            for p in root.children().filter(|n| n.is_element()) {
-                let id = s.next_id;
-                s.next_id += 1;
-                let mut header_comments = Vec::new();
-                let mut header_notes = Vec::new();
-                paras.push(read_paragraph(
-                    p,
-                    id,
-                    &styles,
-                    &numbering,
-                    &mut markers,
-                    &mut header_comments,
-                    &mut header_notes,
-                )?);
-                if !header_comments.is_empty() || !header_notes.is_empty() {
-                    return Err(Error::Unsupported("DOCX header comments or notes".into()));
-                }
-            }
-            if footer {
-                s.sections[0].footer = paras
-            } else {
-                s.sections[0].header = paras
-            }
-        }
+        section_ends.push((last, s.blocks.len()));
     }
+    sections::read_all(&mut s, &section_ends, &styles, &numbering, &mut markers)?;
+    s.layout.even_and_odd_headers = layout::even_and_odd_headers(&s.docx_parts)?;
     let mut note_data = notes::read(&s.docx_parts, &styles, &numbering, &mut s.next_id)?;
     for (paragraph, offset, external, endnote) in note_marks {
         let paragraphs = note_data
@@ -1361,6 +1481,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
     if !note_data.is_empty() {
         return Err(Error::Unsupported("unanchored DOCX notes".into()));
     }
+    nested::finish(&mut s, &styles, &numbering, &mut markers)?;
     let mut data = comments::read(&s.docx_parts)?;
     let mut grouped: std::collections::BTreeMap<
         u64,
@@ -1474,7 +1595,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
             });
         }
     }
+    numbering.fill_list_styles(&mut s);
     read_revisions(&mut s)?;
+    extras::settle_page_fields(&mut s);
     Ok(s)
 }
 /// Turn collected w:ins / w:del marks into merged revision ranges.
@@ -1547,23 +1670,22 @@ fn read_revisions(s: &mut State) -> Result<(), Error> {
 }
 
 fn page_field(instruction: &str) -> Result<FieldKind, Error> {
-    let mut words = instruction.split_whitespace();
-    let kind = match words.next().unwrap_or("").to_ascii_uppercase().as_str() {
-        "PAGE" => FieldKind::PageNumber,
-        "NUMPAGES" => FieldKind::PageCount,
-        _ => return Err(Error::Unsupported("DOCX field instruction".into())),
-    };
-    while let Some(switch) = words.next() {
-        let value = words
-            .next()
-            .ok_or_else(|| Error::Unsupported("DOCX field switches".into()))?;
-        if switch != "\\*"
-            || !(value.eq_ignore_ascii_case("MERGEFORMAT") || value.eq_ignore_ascii_case("ARABIC"))
-        {
-            return Err(Error::Unsupported("DOCX field switches".into()));
-        }
+    if let Some(kind) = layout::field(instruction) {
+        return Ok(kind);
     }
-    Ok(kind)
+    if !matches!(instruction.split_whitespace().next().unwrap_or("").to_ascii_uppercase().as_str(), "PAGE" | "NUMPAGES") {
+        return Err(Error::Unsupported("DOCX field instruction".into()));
+    }
+    // A number format switch (`\* roman`, `\* ALPHABETIC`, `\* Arabic`) stays with the field: the instruction is
+    // kept until the document is read, then the field becomes a page field with its format
+    // (`extras::settle_page_fields`).
+    let (count, format) =
+        extras::page_field_instruction(instruction).ok_or_else(|| Error::Unsupported("DOCX field switches".into()))?;
+    Ok(match format {
+        Some(format) => FieldKind::Custom(extras::page_instruction(count, Some(format))),
+        None if count => FieldKind::PageCount,
+        None => FieldKind::PageNumber,
+    })
 }
 fn read_paragraph(
     p: roxmltree::Node<'_, '_>,
@@ -1617,6 +1739,7 @@ fn read_paragraph(
                 "outlineLvl",
                 "tabs",
                 "rPr",
+                "sectPr",
             ],
         )?;
     }
@@ -1660,6 +1783,16 @@ fn read_paragraph(
         }
     }
     for (r, change) in items {
+        if r.has_tag_name((W, "r")) && layout::anchored_run(r) {
+            if ANCHORS_READ.with(|a| a.get()) && change.is_none() {
+                continue;
+            }
+            // In a table cell, header, footer or note: read once the document's ids are given out.
+            if change.is_none() && nested::capture(r, id) {
+                continue;
+            }
+            return Err(Error::Unsupported("DOCX floating drawing outside the body text".into()));
+        }
         let change_start: usize = runs.iter().map(|r: &Run| r.text.len()).sum();
         if r.has_tag_name((W, "commentRangeStart")) || r.has_tag_name((W, "commentRangeEnd")) {
             allowed(r, &[])?;
@@ -1690,7 +1823,7 @@ fn read_paragraph(
                 if let Some(properties) = cached.children().find(|n| n.has_tag_name((W, "rPr"))) {
                     allowed(
                         properties,
-                        &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color", "highlight", "shd"],
+                        &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color", "highlight", "shd", "vertAlign"],
                     )?;
                 }
             }
@@ -1719,7 +1852,7 @@ fn read_paragraph(
         if let Some(n) = rp {
             allowed(
                 n,
-                &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color", "highlight", "shd"],
+                &["rStyle", "rFonts", "sz", "szCs", "b", "bCs", "i", "iCs", "u", "strike", "color", "highlight", "shd", "vertAlign"],
             )?;
         }
         let reference_only = r
@@ -1876,7 +2009,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_single_column_but_rejects_multicolumn_and_active_grid_layouts() {
+    fn accepts_equal_and_unequal_columns_but_rejects_active_grid_layouts() {
         let open = |section: &str| {
             let xml = format!(r#"<w:document xmlns:w="{W}"><w:body><w:p/><w:sectPr>{section}</w:sectPr></w:body></w:document>"#);
             let parts = [("word/document.xml".into(), xml.into_bytes())].into_iter().collect();
@@ -1885,11 +2018,31 @@ mod tests {
         let single = open(r#"<w:cols w:num="1" w:equalWidth="true" w:space="480"/>"#).unwrap();
         let reopened = decode(&encode(&single).unwrap()).unwrap();
         assert_eq!(reopened.sections[0].page.column_gap, 480);
+        // Equal columns are read and written again (multi-section support; this case was refused).
+        let two = open(r#"<w:cols w:num="2" w:space="360"/>"#).unwrap();
+        assert_eq!((two.sections[0].page.columns, two.sections[0].page.column_gap), (2, 360));
+        let reopened = decode(&encode(&two).unwrap()).unwrap();
+        assert_eq!(reopened.sections[0].page, two.sections[0].page);
+        // Four columns, unequal columns and the rule between columns were refused; they are kept now.
+        let four = open(r#"<w:cols w:num="4" w:sep="1"/>"#).unwrap();
+        let page = &four.sections[0].page;
+        assert_eq!((page.columns, page.column_rule), (4, true));
+        assert_eq!(decode(&encode(&four).unwrap()).unwrap().sections[0].page, *page);
+        let unequal = open(r#"<w:cols w:equalWidth="0" w:space="720"><w:col w:w="2400" w:space="360"/><w:col w:w="3200"/></w:cols>"#).unwrap();
+        let page = &unequal.sections[0].page;
+        assert_eq!((page.columns, page.column_widths_twips.clone(), page.column_gaps_twips.clone()), (2, vec![2400, 3200], vec![360]));
+        let xml = {
+            use std::io::Read;
+            let mut text = String::new();
+            ZipArchive::new(Cursor::new(encode(&unequal).unwrap())).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut text).unwrap();
+            text
+        };
+        assert!(xml.contains(r#"w:equalWidth="0"><w:col w:w="2400" w:space="360"/><w:col w:w="3200"/></w:cols>"#), "{xml}");
+        assert_eq!(decode(&encode(&unequal).unwrap()).unwrap().sections[0].page, *page);
         for unsupported in [
-            r#"<w:cols w:num="2"/>"#,
-            r#"<w:cols w:equalWidth="0"><w:col w:w="2400"/><w:col w:w="3200"/></w:cols>"#,
+            r#"<w:cols w:num="13"/>"#,
             r#"<w:cols w:equalWidth="false"/>"#,
-            r#"<w:cols w:sep="1"/>"#,
+            r#"<w:cols w:num="2"><w:col w:w="2400"/><w:col w:w="3200"/></w:cols>"#,
             r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#,
             r#"<w:docGrid w:type="linesAndChars"/>"#,
         ] {
@@ -1897,8 +2050,12 @@ mod tests {
         }
         let mut multi = single;
         multi.sections[0].page.columns = 2;
-        assert!(matches!(encode(&multi), Err(Error::Unsupported(_))));
-        assert!(matches!(html::body_preview(&multi), Err(Error::Unsupported(_))));
+        assert_eq!(decode(&encode(&multi).unwrap()).unwrap().sections[0].page.columns, 2);
+        // Adapted: the HTML preview refused columns; it now flows the section through CSS columns. Saving HTML
+        // still refuses them.
+        let preview = String::from_utf8(html::body_preview(&multi).unwrap()).unwrap();
+        assert!(preview.contains("column-count:2"), "{preview}");
+        assert!(matches!(html::encode(&multi), Err(Error::Unsupported(_))));
     }
 
     #[test]
@@ -2079,7 +2236,9 @@ mod tests {
         let roundtrip = decode(&encode(&decoded).unwrap()).unwrap();
         assert_eq!(roundtrip.fields.len(), 1);
         assert!(page_field("PAGE \\* ARABIC \\* MERGEFORMAT").is_ok());
-        assert!(page_field("PAGE \\* ROMAN").is_err());
+        // Adapted: `\* ROMAN` was refused; it is now read as the field's own number format.
+        assert_eq!(page_field("PAGE \\* ROMAN").unwrap(), FieldKind::Custom("PAGE \\* ROMAN \\* MERGEFORMAT".into()));
+        assert!(page_field("PAGE \\* Ordinal").is_err());
     }
     #[test]
     fn independently_authored_word_xml_with_metadata_opens() {

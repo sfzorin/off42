@@ -422,6 +422,12 @@ pub fn deck_save(id: u32, format: &str) -> Result<Vec<u8>> {
     with(id, |d| d.save(format))
 }
 
+/// The open deck as a PDF with the options of `crate::presentation_pdf` (slides, notes pages or handouts).
+pub fn deck_pdf(id: u32, options: &str) -> Result<Vec<u8>> {
+    let options = suite42_app::print_pdf::slide_pdf_options(options)?;
+    with(id, |d| suite42_app::slides::pdf::export_with(&d.deck, d.source.as_ref(), options))
+}
+
 pub fn deck_mark_saved(id: u32) -> Result<()> {
     with(id, |d| {
         d.mark_saved();
@@ -491,6 +497,13 @@ mod js {
     #[wasm_bindgen(js_name = deckSave)]
     pub fn deck_save(id: u32, format: &str) -> JsResult<Vec<u8>> {
         js(super::deck_save(id, format))
+    }
+
+    /// The open deck as a PDF: `options` JSON `{"layout": "slides" | "notes" | "handouts", "handouts": n,
+    /// "hidden": bool}` or empty.
+    #[wasm_bindgen(js_name = deckPdf)]
+    pub fn deck_pdf(id: u32, options: &str) -> JsResult<Vec<u8>> {
+        js(super::deck_pdf(id, options))
     }
 
     #[wasm_bindgen(js_name = deckMarkSaved)]

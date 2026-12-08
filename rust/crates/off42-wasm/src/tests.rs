@@ -206,3 +206,97 @@ fn source_files_open_edit_and_save() {
     assert_eq!(languages[0]["id"], "text");
     assert!(languages.as_array().unwrap().iter().any(|l| l["id"] == "css" && l["blockComment"] == serde_json::json!(["/*", "*/"])));
 }
+
+#[test]
+fn documents_and_edit_sessions_print_to_pdf() {
+    let docx = document_convert(MARKDOWN, "md", "docx", false).unwrap();
+    let odt = document_convert(MARKDOWN, "md", "odt", false).unwrap();
+    let rtf = document_convert(&odt, "odt", "rtf", true).unwrap();
+    for (bytes, from) in [(&docx, "docx"), (&odt, "odt"), (&rtf, "rtf"), (&MARKDOWN.to_vec(), "md")] {
+        let pdf = lopdf::Document::load_mem(&document_pdf(bytes, from, "Report").unwrap()).unwrap();
+        assert_eq!(pdf.get_pages().len(), 1, "{from}");
+        let text: String = pdf.extract_text(&[1]).unwrap().split_whitespace().collect();
+        assert!(text.contains("Report") && text.contains("Helloworldfromoff42."), "{from}: {text}");
+    }
+    assert!(document_pdf(b"x", "pdf", "").is_err());
+    // The edited state of a session, without saving it.
+    let doc = edit_new("document").unwrap();
+    let snap: Value = serde_json::from_str(&edit_snapshot(doc, "{}").unwrap()).unwrap();
+    let first = snap["blocks"][0]["id"].as_u64().unwrap();
+    edit_apply(doc, &json!({ "command": "insert_text", "at": { "id": first, "offset": 0 }, "text": "Привет из сессии" }).to_string()).unwrap();
+    let pdf = lopdf::Document::load_mem(&edit_pdf(doc, "Черновик").unwrap()).unwrap();
+    let text: String = pdf.extract_text(&[1]).unwrap().split_whitespace().collect();
+    assert!(text.contains("Приветизсессии"), "{text}");
+    let status: Value = serde_json::from_str(&edit_snapshot(doc, "{}").unwrap()).unwrap();
+    assert_eq!(status["dirty"], true, "printing does not mark the session saved");
+    let book = edit_new("spreadsheet").unwrap();
+    assert!(edit_pdf(book, "").is_err());
+    edit_close(doc);
+    edit_close(book);
+}
+
+#[test]
+fn epub_and_word97_documents_open_convert_and_edit() {
+    let word97 = include_bytes!("../../doc42-core/fixtures/word97-basic.doc");
+    let epub = include_bytes!("../../doc42-core/fixtures/epub3-sample.epub");
+    assert!(DOCUMENT_OPEN_FORMATS.contains(&"doc") && DOCUMENT_OPEN_FORMATS.contains(&"epub"));
+    assert!(DOCUMENT_SAVE_FORMATS.contains(&"epub") && !DOCUMENT_SAVE_FORMATS.contains(&"doc"));
+    assert!(!document_writable("doc") && document_writable(".EPUB"));
+    assert!(document_html(word97, "doc").unwrap().contains("Привет, мир"));
+    let docx = document_convert(word97, "doc", "docx", false).unwrap();
+    assert!(document_convert(word97, "doc", "doc", false).is_err(), "Word 97 is read only");
+    assert!(document_pdf(word97, "doc", "Old").unwrap().starts_with(b"%PDF"));
+    // An EPUB opens in an edit session and saves back as EPUB; a Word 97 session saves as .docx.
+    let id = edit_open(epub, "epub").unwrap();
+    let saved = edit_save(id, "epub", false).unwrap();
+    assert_eq!(document_info(&saved, "epub").unwrap(), document_info(epub, "epub").unwrap());
+    edit_close(id);
+    let id = edit_open(word97, "doc").unwrap();
+    assert!(edit_save(id, "doc", false).is_err());
+    let saved = edit_save(id, "docx", false).unwrap();
+    assert_eq!(document_html(&saved, "docx").unwrap(), document_html(&docx, "docx").unwrap());
+    edit_close(id);
+    let book = document_convert(MARKDOWN, "md", "epub", false).unwrap();
+    assert!(document_html(&book, "epub").unwrap().contains("world"));
+}
+
+#[test]
+fn spreadsheets_and_presentations_print_to_pdf() {
+    let pages = |pdf: &[u8]| lopdf::Document::load_mem(pdf).unwrap().get_pages().len();
+    let xlsx = include_bytes!("../../../../web/test/fixtures/sheets.xlsx");
+    let active = spreadsheet_pdf(xlsx, "xlsx", "").unwrap();
+    let all = spreadsheet_pdf(xlsx, "xlsx", r#"{"allSheets": true}"#).unwrap();
+    assert!(pages(&all) >= pages(&active) && pages(&active) >= 1);
+    assert!(spreadsheet_pdf(xlsx, "xlsx", r#"{"area": "A1"}"#).is_err());
+    // One chosen sheet by position or name (the fixture's sheets are November and October).
+    let one = |o: &str| spreadsheet_pdf(xlsx, "xlsx", o).map(|pdf| pages(&pdf));
+    let october = one(r#"{"sheet": "October", "charts": false}"#).unwrap();
+    assert_eq!(october, one(r#"{"sheet": 1, "charts": false}"#).unwrap());
+    assert_eq!(one(r#"{"sheet": 0, "charts": false}"#).unwrap() + october, one(r#"{"allSheets": true, "charts": false}"#).unwrap());
+    assert!(one(r#"{"sheet": 2}"#).is_err());
+    // An edit session prints its unsaved workbook.
+    let book = edit_new("spreadsheet").unwrap();
+    edit_apply(book, &json!({ "command": "set_cells", "range": "A1", "values": [["Unsaved total"]] }).to_string()).unwrap();
+    let pdf = edit_pdf_with(book, "").unwrap();
+    let doc = lopdf::Document::load_mem(&pdf).unwrap();
+    assert!(doc.extract_text(&[1]).unwrap().contains("Unsaved total"));
+    edit_close(book);
+
+    let pptx = include_bytes!("../../../../web/test/fixtures/sample.pptx");
+    let slides = pages(&presentation_pdf(pptx, "pptx", "").unwrap());
+    assert!(slides >= 1);
+    assert_eq!(pages(&presentation_pdf(pptx, "pptx", r#"{"layout": "handouts", "handouts": 9}"#).unwrap()), slides.div_ceil(9));
+    assert!(pages(&presentation_pdf(pptx, "pptx", r#"{"layout": "notes"}"#).unwrap()) >= slides);
+    // An open deck prints its edited slides.
+    let id = presentation::deck_open(pptx, "pptx").unwrap();
+    assert_eq!(pages(&presentation::deck_pdf(id, "").unwrap()), slides);
+    assert_eq!(pages(&presentation::deck_pdf(id, r#"{"layout": "handouts", "handouts": 1}"#).unwrap()), slides);
+    presentation::deck_close(id);
+}
+
+#[test]
+fn font_needs_ignore_markdown_pictures() {
+    let md = b"# Report\n\n![Chart](images/chart.png)\n\nText.\n";
+    let needs: Value = serde_json::from_str(&document_font_needs(md, "md").unwrap()).unwrap();
+    assert!(needs["scripts"].is_array());
+}

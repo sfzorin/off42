@@ -1,7 +1,22 @@
 //! Structured document state. Text positions are UTF-8 byte offsets.
 mod annotations;
+mod convert;
 pub use annotations::ProjectedNote;
+mod doc;
 mod docx;
+mod epub;
+pub mod extras;
+#[cfg(test)]
+mod layout_import_tests;
+#[cfg(test)]
+mod nested_drawing_tests;
+#[cfg(test)]
+mod columns_tests;
+pub use extras::{
+    Anchor, AnchorFrom, AnchoredPicture, Arrowhead, ArrowSize, Crop, Gradient, HeaderVariants, LayoutExtras, LineDash, ListLevel, ListStyle,
+    SectionBreakKind, SectionStart, Shape, ShapeKind, FillPattern, TextWarp,
+};
+mod fill;
 mod html;
 mod links;
 mod markdown;
@@ -12,11 +27,14 @@ mod rtf_lists;
 mod rtf_picture;
 mod projection_pictures;
 mod rtf_read;
+mod rtf_shape;
 mod revisions;
 pub use revisions::{now_iso8601, Removal};
 mod search;
 mod word_edit;
 pub mod ops;
+pub mod pdf;
+pub use pdf::{document_pdf, PdfOptions};
 pub use word_edit::PreparedWordEdit;
 mod statistics;
 pub use statistics::TextStatistics;
@@ -53,6 +71,10 @@ pub enum Format {
     Odt,
     Html,
     Markdown,
+    /// EPUB 3 e-book (reads EPUB 2 with an NCX too): reflowable XHTML chapters, images and basic CSS.
+    Epub,
+    /// Word 97–2003 binary document: read only. `encode` refuses it; save as `Docx` instead.
+    Doc,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -214,9 +236,71 @@ pub struct PageSettings {
     pub header_distance_twips: u32,
     #[serde(default = "default_header_distance")]
     pub footer_distance_twips: u32,
+    /// Widths of unequal columns, one per column (Word's `w:equalWidth="0"`, OpenDocument's `style:column`, RTF's
+    /// `\colw`); empty for equal columns. The layout scales them to the text area.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub column_widths_twips: Vec<u32>,
+    /// With unequal columns, the space after each column but the last (empty: `column_gap`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub column_gaps_twips: Vec<u32>,
+    /// A vertical rule between columns (`w:sep`, `style:column-sep`, `\linebetcol`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub column_rule: bool,
+    /// How the section's page numbers are written.
+    #[serde(default, skip_serializing_if = "PageNumberFormat::is_decimal")]
+    pub page_number_format: PageNumberFormat,
 }
 fn default_header_distance() -> u32 {
     720
+}
+/// How page numbers are written (Word's `w:pgNumType w:fmt`, OpenDocument's `style:num-format`, RTF's `\pgn…`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PageNumberFormat {
+    #[default]
+    Decimal,
+    /// i, ii, iii …
+    LowerRoman,
+    /// I, II, III …
+    UpperRoman,
+    /// a, b, … z, aa, bb …
+    LowerLetter,
+    /// A, B, … Z, AA, BB …
+    UpperLetter,
+}
+impl PageNumberFormat {
+    pub fn is_decimal(&self) -> bool {
+        *self == PageNumberFormat::Decimal
+    }
+    /// A page number written in this format (roman numerals above 3999 and zero are decimal).
+    pub fn format(&self, n: usize) -> String {
+        match self {
+            PageNumberFormat::Decimal => n.to_string(),
+            PageNumberFormat::LowerRoman | PageNumberFormat::UpperRoman => {
+                if n == 0 || n > 3999 {
+                    return n.to_string();
+                }
+                let mut out = String::new();
+                let mut rest = n;
+                for (value, numeral) in
+                    [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")]
+                {
+                    while rest >= value {
+                        out.push_str(numeral);
+                        rest -= value;
+                    }
+                }
+                if *self == PageNumberFormat::UpperRoman { out.to_uppercase() } else { out }
+            }
+            PageNumberFormat::LowerLetter | PageNumberFormat::UpperLetter => {
+                if n == 0 {
+                    return n.to_string();
+                }
+                let letter = (b'a' + ((n - 1) % 26) as u8) as char;
+                let out: String = std::iter::repeat_n(letter, (n - 1) / 26 + 1).take(64).collect();
+                if *self == PageNumberFormat::UpperLetter { out.to_uppercase() } else { out }
+            }
+        }
+    }
 }
 impl Default for PageSettings {
     fn default() -> Self {
@@ -233,6 +317,10 @@ impl Default for PageSettings {
             docx_inactive_grid_pitch: None,
             header_distance_twips: 720,
             footer_distance_twips: 720,
+            column_widths_twips: Vec::new(),
+            column_gaps_twips: Vec::new(),
+            column_rule: false,
+            page_number_format: PageNumberFormat::Decimal,
         }
     }
 }
@@ -381,6 +469,23 @@ pub struct State {
     pub odt_source_headers: Option<(Vec<Paragraph>, Vec<Paragraph>)>,
     #[serde(default)]
     pub odt_source_header_fields: Option<Vec<Field>>,
+    /// Package metadata of an opened EPUB, written back when it is saved as EPUB again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epub_metadata: Option<EpubMetadata>,
+    /// First-page and even headers, floating and cropped pictures, repeated table rows, list formats and drawn
+    /// shapes (see [`extras`]).
+    #[serde(default, skip_serializing_if = "LayoutExtras::is_empty")]
+    pub layout: LayoutExtras,
+}
+/// Title, language, identifier and author of an EPUB publication (Dublin Core in its package document).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EpubMetadata {
+    pub title: String,
+    pub language: String,
+    pub identifier: String,
+    #[serde(default)]
+    pub creator: Option<String>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -415,6 +520,8 @@ impl Default for State {
             odt_source_page: None,
             odt_source_headers: None,
             odt_source_header_fields: None,
+            epub_metadata: None,
+            layout: LayoutExtras::default(),
         }
     }
 }
@@ -556,6 +663,8 @@ impl RichDocument {
             Format::Html => html::decode(bytes)?,
             Format::Markdown => markdown::decode(bytes)?,
             Format::Rtf => rtf_read::decode(bytes)?,
+            Format::Epub => epub::decode(bytes)?,
+            Format::Doc => doc::decode(bytes)?,
             Format::Text => {
                 let text = std::str::from_utf8(bytes).map_err(|e| Error::Invalid(e.to_string()))?;
                 let mut s = State {
@@ -609,12 +718,7 @@ impl RichDocument {
     /// Renders the visible body without applying the fidelity rules for exporting a file.
     /// Like the HTML export, the preview shows tracked changes as accepted.
     pub fn html_preview(&self) -> Result<Vec<u8>, Error> {
-        let state = self.state();
-        if state.track_changes || !state.revisions.is_empty() {
-            html::body_preview(&revisions::accepted(state)?)
-        } else {
-            html::body_preview(state)
-        }
+        convert::preview(self.state())
     }
 
     pub fn encode(&self, format: Format) -> Result<Vec<u8>, Error> {
@@ -689,6 +793,10 @@ impl RichDocument {
             Format::Odt => odt::encode(self.state())?,
             Format::Html => html::encode(self.state())?,
             Format::Markdown => markdown::encode(self.state())?,
+            Format::Epub => epub::encode(self.state())?,
+            Format::Doc => {
+                return Err(Error::Unsupported("Word 97 files are saved as .docx".into()))
+            }
         };
         if bytes.len() > MAX_BYTES {
             return Err(Error::Limit);
@@ -731,7 +839,12 @@ fn validate(s: &State) -> Result<(), Error> {
         if sec.start_block >= s.blocks.len()
             || previous.is_some_and(|n| n >= sec.start_block)
             || p.columns == 0
-            || p.columns > 3
+            || p.columns > 12
+            || !(p.column_widths_twips.is_empty()
+                || p.column_widths_twips.len() == usize::from(p.columns)
+                    && p.column_widths_twips.iter().all(|w| *w > 0)
+                    && (p.column_gaps_twips.is_empty() || p.column_gaps_twips.len() + 1 == usize::from(p.columns)))
+            || !p.column_widths_twips.is_empty() && p.column_widths_twips.iter().chain(&p.column_gaps_twips).map(|w| u64::from(*w)).sum::<u64>() > 20_000_000
             || p.margin_left.saturating_add(p.margin_right) >= p.width_twips
             || p.margin_top.saturating_add(p.margin_bottom) >= p.height_twips
         {
@@ -819,6 +932,20 @@ fn validate(s: &State) -> Result<(), Error> {
     for note in &s.footnotes {
         for p in &note.paragraphs {
             check_paragraph(p, &mut ids, &mut paragraphs)?;
+        }
+    }
+    for p in s.layout.paragraphs() {
+        check_paragraph(p, &mut ids, &mut paragraphs)?;
+    }
+    for shape in &s.layout.shapes {
+        if shape.id == 0 || !ids.insert(shape.id) || shape.width_twips > 2_000_000 || shape.height_twips > 2_000_000 {
+            return Err(Error::Invalid("invalid shape".into()));
+        }
+    }
+    for picture in &s.layout.anchored_pictures {
+        let i = &picture.image;
+        if i.id == 0 || !ids.insert(i.id) || i.width_twips == 0 || i.height_twips == 0 {
+            return Err(Error::Invalid("invalid anchored picture".into()));
         }
     }
     for id in s
@@ -1437,6 +1564,7 @@ impl RichDocument {
             .sections
             .iter()
             .flat_map(|s| s.header.iter().chain(&s.footer))
+            .chain(self.state().layout.section_headers.values().flat_map(|v| v.paragraphs()))
             .map(|p| p.id)
             .collect()
     }
@@ -1451,6 +1579,8 @@ impl RichDocument {
         view.comments.clear();
         view.footnotes.clear();
         view.bookmarks.clear();
+        // RichEdit shows pictures in line and has no headers or drawings; list number formats it keeps.
+        view.layout = LayoutExtras { list_styles: std::mem::take(&mut view.layout.list_styles), ..LayoutExtras::default() };
         let header_ids = self.header_field_ids();
         view.fields
             .retain(|f| !header_ids.contains(&f.at.paragraph));
@@ -1697,6 +1827,31 @@ impl RichDocument {
         parsed.odt_source_page = old.odt_source_page.clone();
         parsed.odt_source_headers = old.odt_source_headers.clone();
         parsed.odt_source_header_fields = old.odt_source_header_fields.clone();
+        parsed.layout = old.layout.clone();
+        {
+            let mut paragraphs = std::collections::HashSet::new();
+            let mut images = std::collections::HashSet::new();
+            let mut tables = std::collections::HashSet::new();
+            for block in &parsed.blocks {
+                match block {
+                    Block::Paragraph(p) => {
+                        paragraphs.insert(p.id);
+                    }
+                    Block::Image(i) => {
+                        images.insert(i.id);
+                    }
+                    Block::Table(t) => {
+                        tables.insert(t.id);
+                    }
+                    _ => {}
+                }
+            }
+            let layout = &mut parsed.layout;
+            layout.shapes.retain(|shape| paragraphs.contains(&shape.anchor));
+            layout.floats.retain(|id, _| images.contains(id));
+            layout.crops.retain(|id, _| images.contains(id));
+            layout.header_rows.retain(|id, _| tables.contains(id));
+        }
         let mut anchor_source = old.clone();
         for bookmark in &old.bookmarks {
             anchor_source.comments.push(Annotation {
