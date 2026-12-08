@@ -1,30 +1,34 @@
 import SwiftUI
 
 /// A deck as the engine reads it: every slide's title, text, tables and pictures, shown as 16:9 slides with a
-/// slide strip (at the side on iPad, along the bottom on iPhone) and the speaker notes below the slide.
+/// slide strip that follows the width of the editor and the speaker notes below the slide.
 struct PresentationView: View {
     let file: OpenedFile
     let slides: [Slide]
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @Binding var current: Int
 
     var body: some View {
         Group {
             if slides.isEmpty {
                 ContentUnavailableView(tr("slides_untitled"), systemImage: "rectangle.on.rectangle")
-            } else if sizeClass == .regular {
-                HStack(spacing: 0) {
-                    SlideStrip(slides: slides, current: $current, axis: .vertical)
-                        .frame(width: 196)
-                    Divider()
-                    stage
-                }
             } else {
-                VStack(spacing: 0) {
-                    stage
-                    Divider()
-                    SlideStrip(slides: slides, current: $current, axis: .horizontal)
-                        .frame(height: 118)
+                GeometryReader { area in
+                    // Split View can leave a narrow editor even on a large iPad.
+                    if area.size.width >= 600 {
+                        HStack(spacing: 0) {
+                            SlideStrip(slides: slides, current: $current, axis: .vertical)
+                                .frame(width: 152)
+                            Divider()
+                            stage
+                        }
+                    } else {
+                        VStack(spacing: 0) {
+                            stage
+                            Divider()
+                            SlideStrip(slides: slides, current: $current, axis: .horizontal)
+                                .frame(height: 118)
+                        }
+                    }
                 }
             }
         }
@@ -71,36 +75,41 @@ private struct SlideStrip: View {
     var body: some View {
         ScrollViewReader { reader in
             ScrollView(axis == .vertical ? .vertical : .horizontal) {
-                let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
-                layout {
-                    ForEach(slides.indices, id: \.self) { index in
-                        Button {
-                            current = index
-                        } label: {
-                            VStack(spacing: 4) {
-                                SlideCanvas(slide: slides[index], index: index, width: axis == .vertical ? 156 : 128, thumbnail: true)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .stroke(index == current ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 3)
-                                    )
-                                Text(index + 1, format: .number)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .id(index)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(tr("slide_n", index + 1) + ", " + SlideCanvas.title(of: slides[index]))
-                        .accessibilityAddTraits(index == current ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityIdentifier("slide-\(index)")
-                    }
+                if axis == .vertical {
+                    LazyVStack(spacing: 12) { thumbnails }.padding(12)
+                } else {
+                    LazyHStack(spacing: 12) { thumbnails }.padding(12)
                 }
-                .padding(12)
             }
+            .onAppear { reader.scrollTo(current) }
             .onChange(of: current) { _, index in withAnimation { reader.scrollTo(index) } }
         }
         .background(Color(.secondarySystemBackground))
+    }
+
+    private var thumbnails: some View {
+        ForEach(slides.indices, id: \.self) { index in
+            Button {
+                current = index
+            } label: {
+                VStack(spacing: 4) {
+                    SlideCanvas(slide: slides[index], index: index, width: 128, thumbnail: true)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(index == current ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 3)
+                        )
+                    Text(index + 1, format: .number)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            .id(index)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tr("slide_n", index + 1) + ", " + SlideCanvas.title(of: slides[index]))
+            .accessibilityAddTraits(index == current ? [.isButton, .isSelected] : .isButton)
+            .accessibilityIdentifier("slide-\(index)")
+        }
     }
 }
 

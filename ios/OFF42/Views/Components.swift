@@ -178,7 +178,7 @@ struct EmptyDetail: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(section.title, systemImage: section.symbol)
+            Label { Text(section.title) } icon: { ProductIcon(section, size: 60) }
         } description: {
             VStack(spacing: 8) {
                 Text(text)

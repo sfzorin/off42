@@ -39,6 +39,19 @@ enum FileContent {
     case presentation([Slide])
     case pdf(PdfInfo)
     case image(Data)
+    /// Markdown or HTML edited as its own text (formatted view and markup).
+    case markup(MarkupSession)
+    /// Plain text or source code in the text editor.
+    case text(TextSession)
+
+    /// The bytes of an edited text file, or nil for other content (whose bytes are the file's).
+    func editedBytes() throws -> Data? {
+        switch self {
+        case let .markup(session): return session.bytes()
+        case let .text(session): return try session.bytes()
+        default: return nil
+        }
+    }
 }
 
 /// A file opened in this session. Bytes stay in memory; nothing is written unless the user saves or shares.
@@ -50,6 +63,8 @@ struct OpenedFile: Identifiable {
     let bytes: Data
     let content: FileContent?
     let error: String?
+    /// The folder the file was opened from (Files), for pictures referenced by relative paths.
+    var folder: URL? = nil
 
     var stem: String {
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return name }
@@ -57,10 +72,14 @@ struct OpenedFile: Identifiable {
     }
 
     /// Reads a file with the engine. Call through `Engine.run`. Engine errors become the file's error text.
-    static func load(id: Int, name: String, ext: String, kind: FileKind, bytes: Data) -> OpenedFile {
+    static func load(id: Int, name: String, ext: String, kind: FileKind, bytes: Data, folder: URL? = nil) -> OpenedFile {
         do {
             let content: FileContent
             switch kind {
+            case .document where TextFiles.isMarkup(ext: ext):
+                content = .markup(try MarkupSession(bytes: bytes, kind: ext, folder: folder))
+            case .document where TextFiles.isText(name: name, ext: ext):
+                content = .text(TextSession(bytes: bytes, name: name))
             case .document:
                 let preview = try documentPreview(bytes: bytes, from: ext)
                 content = .document(html: preview.html, info: preview.info)
@@ -72,11 +91,25 @@ struct OpenedFile: Identifiable {
             case .image:
                 content = .image(try imageOutput(bytes: bytes, action: "info", format: "png"))
             case .pdf:
-                content = .pdf(try pdfInfo(bytes: bytes))
+                content = .pdf(try AppleProtectedPDF.documentInfo(bytes))
             }
-            return OpenedFile(id: id, name: name, ext: ext, kind: kind, bytes: bytes, content: content, error: nil)
+            return OpenedFile(id: id, name: name, ext: ext, kind: kind, bytes: bytes, content: content, error: nil, folder: folder)
         } catch {
-            return OpenedFile(id: id, name: name, ext: ext, kind: kind, bytes: bytes, content: nil, error: error.engineMessage)
+            return OpenedFile(id: id, name: name, ext: ext, kind: kind, bytes: bytes, content: nil, error: error.engineMessage,
+                              folder: folder)
+        }
+    }
+
+    /// The same file with other bytes (an edited text file synchronised before saving or closing).
+    func with(bytes: Data) -> OpenedFile {
+        OpenedFile(id: id, name: name, ext: ext, kind: kind, bytes: bytes, content: content, error: error, folder: folder)
+    }
+
+    /// Text and markup files are edited in place; the paragraph sheet is for Office documents.
+    var isTextEditor: Bool {
+        switch content {
+        case .markup?, .text?: return true
+        default: return false
         }
     }
 }
@@ -88,7 +121,8 @@ enum Files {
         if name.contains("."), fileKind(name: fromName) != nil { return fromName }
         guard let type else { return fromName }
         // Exact type first, then the most specific supertype (CSV, Markdown and HTML are plain text too).
-        let known = ["docx", "odt", "rtf", "md", "html", "csv", "xlsx", "ods", "xls", "pptx", "odp", "pdf", "png", "jpeg", "bmp", "webp", "gif", "txt"]
+        let known = ["docx", "odt", "rtf", "md", "html", "csv", "xlsx", "ods", "xls", "pptx", "odp", "pdf", "png", "jpeg", "bmp", "webp", "gif",
+                     "json", "xml", "yaml", "py", "sh", "js", "swift", "c", "log", "txt"]
         let candidates = known.compactMap { ext in UTType(filenameExtension: ext).map { (ext, $0) } }
         if let exact = candidates.first(where: { $0.1 == type }) { return exact.0 }
         return candidates.first { type.conforms(to: $0.1) }?.0 ?? fromName
@@ -109,7 +143,7 @@ enum Files {
     static func pickerTypes(_ kind: FileKind) -> [UTType] {
         let extensions: [String]
         switch kind {
-        case .document: extensions = ["docx", "odt", "rtf", "md", "markdown", "html", "htm", "txt"]
+        case .document: extensions = ["docx", "odt", "rtf", "md", "markdown", "html", "htm", "txt", "log", "json", "xml", "yaml", "yml"]
         case .spreadsheet: extensions = ["xlsx", "ods", "xls", "csv"]
         case .presentation: extensions = ["pptx", "odp"]
         case .pdf: extensions = ["pdf"]
@@ -119,7 +153,9 @@ enum Files {
         for ext in extensions {
             if let type = UTType(filenameExtension: ext), !types.contains(type) { types.append(type) }
         }
-        if kind == .document { types += [.plainText, .html, .rtf].filter { !types.contains($0) } }
+        if kind == .document {
+            types += [.plainText, .html, .rtf, .sourceCode, .json, .xml, .yaml, .script, .log].filter { !types.contains($0) }
+        }
         return types
     }
 
@@ -176,8 +212,9 @@ enum DocumentPage {
         <style>html{background:transparent;padding:16px 12px 24px}body{background:#fff;color:#1d1d1f;\
         max-width:760px;min-height:calc(100vh - 40px);box-sizing:border-box;margin:0 auto;padding:36px 32px;\
         box-shadow:0 1px 4px rgba(0,0,0,.18);font:15px/1.5 -apple-system,system-ui,sans-serif;\
-        overflow-wrap:break-word}img{max-width:100%;height:auto}\
-        table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #c7c7cc;padding:4px 6px}</style>
+        overflow-wrap:anywhere}img{max-width:100%;height:auto}\
+        table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #c7c7cc;padding:4px 6px}\
+        @media (max-width:520px){html{padding:8px 4px 16px}body{padding:20px 14px}}</style>
         """
         if let range = html.range(of: "<head>", options: .caseInsensitive) {
             var result = html

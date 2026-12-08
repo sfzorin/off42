@@ -6,6 +6,24 @@ import XCTest
 /// The app's engine layer against the real off42 engine (the same fixtures as the Android tests,
 /// android/app/src/androidTest/assets/fixtures).
 final class EngineTests: XCTestCase {
+    func testNavigationLoadsEveryProductIconFromTheApp() throws {
+        let expected: [AppSection: String] = [.documents: "ProductDOC42", .spreadsheets: "ProductXLS42",
+            .presentations: "ProductPPT42", .images: "ProductIMG42", .pdf: "ProductPDF42", .labels: "ProductLBL42"]
+        XCTAssertEqual(Set(expected.keys), Set(AppSection.allCases))
+        for (section, name) in expected {
+            XCTAssertEqual(section.productIconName(edition: "OFF42"), name)
+        }
+        XCTAssertEqual(AppSection.pdf.productIconName(edition: "SCN42"), "ProductSCN42")
+        var images = Set<Data>()
+        for name in Array(expected.values) + ["ProductSCN42"] {
+            let image = try XCTUnwrap(UIImage(named: name, in: Bundle.main, compatibleWith: nil), name)
+            let cgImage = try XCTUnwrap(image.cgImage, name)
+            XCTAssertEqual(cgImage.width, 128, name)
+            XCTAssertEqual(cgImage.height, 128, name)
+            XCTAssertTrue(images.insert(try XCTUnwrap(image.pngData())).inserted, name)
+        }
+    }
+
     private func fixture(_ name: String) throws -> Data {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: nil, subdirectory: "fixtures"),
                                 "fixture \(name)")
@@ -19,13 +37,25 @@ final class EngineTests: XCTestCase {
     }
 
     func testEveryFixtureOpensInItsViewer() throws {
-        for name in ["sample.docx", "sample.odt", "sample.rtf", "sample.md", "sample.html", "sample.txt"] {
+        for name in ["sample.docx", "sample.odt", "sample.rtf"] {
             let file = try load(name)
             XCTAssertNil(file.error, name)
             guard case let .document(html, info)? = file.content else { return XCTFail("\(name): not a document") }
             XCTAssertGreaterThan(info.words, 3, name)
-            XCTAssertTrue(html.contains(name == "sample.txt" ? "Plain text notes" : "Quarterly"), name)
+            XCTAssertTrue(html.contains("Quarterly"), name)
         }
+        // Markdown and HTML open as their own text (formatted view and markup), plain text in the text editor.
+        for name in ["sample.md", "sample.html"] {
+            let file = try load(name)
+            guard case let .markup(session)? = file.content else { return XCTFail("\(name): \(file.error ?? "not markup")") }
+            XCTAssertTrue(session.renderedText.contains("Quarterly notes"), name)
+            XCTAssertGreaterThan(session.counts.words, 3, name)
+            XCTAssertTrue(file.isTextEditor, name)
+        }
+        let text = try load("sample.txt")
+        guard case let .text(session)? = text.content else { return XCTFail("sample.txt: \(text.error ?? "not text")") }
+        XCTAssertTrue(session.text.contains("Plain text notes"))
+        XCTAssertEqual(session.language, "text")
         for name in ["sample.xlsx", "sample.ods", "sample.csv", "sample.xls"] {
             let file = try load(name)
             guard case let .spreadsheet(book)? = file.content else { return XCTFail("\(name): \(file.error ?? "")") }
@@ -44,6 +74,33 @@ final class EngineTests: XCTestCase {
         XCTAssertGreaterThan(info.pages, 0)
         // PDFKit, which draws the pages, agrees with the engine.
         XCTAssertEqual(PDFDocument(data: pdf.bytes)?.pageCount, Int(info.pages))
+    }
+
+    func testScanPDFHasOnePagePerImage() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 80)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 60, height: 80))
+        }
+        let bytes = try ScanPDF.make(count: 2) { _ in image }
+        XCTAssertEqual(PDFDocument(data: bytes)?.pageCount, 2)
+    }
+
+    func testScanPDFKeepsPageOrderAndRejectsUnreadableImages() throws {
+        let sizes = [CGSize(width: 160, height: 240), CGSize(width: 320, height: 160)]
+        let bytes = try ScanPDF.make(count: sizes.count) { index in
+            UIGraphicsImageRenderer(size: sizes[index]).image { context in
+                UIColor.blue.setFill()
+                context.fill(CGRect(origin: .zero, size: sizes[index]))
+            }
+        }
+        let pdf = try XCTUnwrap(PDFDocument(data: bytes))
+        XCTAssertEqual(pdf.pageCount, 2)
+        let first = try XCTUnwrap(pdf.page(at: 0)).bounds(for: .mediaBox)
+        let second = try XCTUnwrap(pdf.page(at: 1)).bounds(for: .mediaBox)
+        XCTAssertGreaterThan(first.height, first.width)
+        XCTAssertLessThan(second.height, second.width)
+        XCTAssertThrowsError(try ScanPDF.make(count: 0) { _ in nil })
+        XCTAssertThrowsError(try ScanPDF.make(count: 1) { _ in nil })
     }
 
     func testRotatedPageSurvivesExtraction() throws {

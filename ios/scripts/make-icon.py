@@ -2,9 +2,12 @@
 """Draws the 1024 × 1024 App Store / home screen icon from the site's "42" mark (web/public/favicon.svg):
 the same strokes and colours on a full square, since iOS applies its own corner mask. Needs Pillow.
 
-    python3 ios/scripts/make-icon.py      (writes ios/OFF42/Assets.xcassets/AppIcon.appiconset/icon-1024.png)
+    python3 ios/scripts/make-icon.py      (combined editor icon)
+    python3 ios/scripts/make-icon.py --editors  (the seven store icons from Resources/<App>/AppIcon.icns)
 """
 import pathlib
+import shutil
+import sys
 
 from PIL import Image, ImageDraw
 
@@ -39,6 +42,21 @@ def stroke(draw, points, colour):
 
 
 def main():
+    if sys.argv[1:] == ["--editors"]:
+        for app in ("DOC42", "XLS42", "PPT42", "PDF42", "IMG42", "SCN42", "LBL42"):
+            folder = OUT.parent.parent / f"{app}.appiconset"
+            folder.mkdir(exist_ok=True)
+            with Image.open(ROOT / "Resources" / app / "AppIcon.icns") as original:
+                image = original.convert("RGBA")
+            # iOS supplies its own corner mask. Keep the instrument and its gradient, inside the Mac icon's margins.
+            left, top = round(.147 * image.width), round(.147 * image.height)
+            right, bottom = round(.853 * image.width), round(.853 * image.height)
+            image = image.crop((left, top, right, bottom)).resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+            tile = Image.new("RGB", image.size, image.convert("RGB").getpixel((SIZE // 2, 0)))
+            tile.paste(image, mask=image.getchannel("A"))
+            tile.save(folder / "icon-1024.png", optimize=True)
+            shutil.copyfile(OUT.parent / "Contents.json", folder / "Contents.json")
+        return
     image = Image.new("RGB", (SIZE * SUPER, SIZE * SUPER), BACKGROUND)
     draw = ImageDraw.Draw(image)
     # "4": M23 16 10 35h19 and m-6-19v32

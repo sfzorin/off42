@@ -21,6 +21,8 @@ struct FileDetailView: View {
             case let .presentation(slides)?: PresentationView(file: file, slides: slides, current: $selectedIndex)
             case let .image(data)?: RasterImageView(file: file, preview: data)
             case let .pdf(info)?: PDFDocumentView(file: file, info: info)
+            case let .markup(session)?: MarkupDocumentView(file: file, session: session).id(file.id)
+            case let .text(session)?: TextDocumentView(file: file, session: session).id(file.id)
             case nil:
                 ScrollView {
                     ErrorText(text: file.error ?? "").padding()
@@ -36,7 +38,7 @@ struct FileDetailView: View {
                     if model.following[file.id] != nil {
                         Button { model.history(file, undo: false) } label: { Label(tr("editor_redo"), systemImage: "arrow.uturn.forward") }
                     }
-                    if file.kind != .image && file.kind != .pdf {
+                    if file.kind != .image && file.kind != .pdf && !file.isTextEditor {
                         Button { model.beginEdit(file, index: selectedIndex) } label: { Label(tr("edit_office"), systemImage: "pencil") }
                         .accessibilityIdentifier("edit-file")
                     }
@@ -63,6 +65,7 @@ private struct RasterImageView: View {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFit()
                     .accessibilityLabel(file.name)
+                    .accessibilityIdentifier("image-preview")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else { ProgressView() }
             ViewThatFits(in: .horizontal) {
@@ -184,6 +187,10 @@ struct WebPage: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         var loaded: String?
 
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            if let loaded { webView.loadHTMLString(loaded, baseURL: nil) }
+        }
+
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let scheme = action.request.url?.scheme ?? "about"
@@ -245,9 +252,10 @@ struct SpreadsheetView: View {
 struct SheetGrid: View {
     let grid: [[String]]
     var select: ((Int, Int) -> Void)? = nil
-    @ScaledMetric(relativeTo: .footnote) private var rowHeight: CGFloat = 30
+    @ScaledMetric(relativeTo: .footnote) private var scaledRowHeight: CGFloat = 36
     @ScaledMetric(relativeTo: .footnote) private var cellWidth: CGFloat = 104
     @ScaledMetric(relativeTo: .footnote) private var headerWidth: CGFloat = 46
+    private var rowHeight: CGFloat { max(44, scaledRowHeight) }
 
     var body: some View {
         let columns = grid.first?.count ?? 0
@@ -324,10 +332,11 @@ struct SheetTabs: View {
                         Text(names[index])
                             .font(.subheadline.weight(selected ? .semibold : .regular))
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
+                            .frame(minHeight: 44)
                             .background(selected ? Color(.systemBackground) : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])

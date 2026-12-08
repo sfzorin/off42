@@ -1,31 +1,33 @@
 # OFF42 for iPad and iPhone
 
-A native SwiftUI app for iPadOS and iOS (ARCHITECTURE.md, decision D11) over the shared Rust engine, called through
-the UniFFI crate [`rust/crates/off42-mobile`](../rust/crates/off42-mobile) — the same crate and calls as the Android
-app and the web app. Bundle id **`cc.off42.office`** (the same id as on Android; the Mac App Store variants use
-`cc.off42.<app>`, see [appstore/README.md](../appstore/README.md)), name **OFF42**, iOS/iPadOS 17 or later, universal
-(iPad and iPhone).
+The iPhone and iPad editions run on iOS/iPadOS 17 or later. They share the SwiftUI editors and the [Rust engine](../rust/crates/off42-mobile). Each store app has its own home-screen icon, file associations, bundle ID and signing profile. The same ID identifies its Mac counterpart in App Store Connect.
 
-It is offline: the app makes no network connections, asks for no permission, keeps no preferences, has no account,
-analytics or tracking. Its privacy manifest declares no collected data and one required-reason category (file
-timestamp APIs, referenced by the engine's Rust standard library; see appstore/ios/README.md). Files are read only when the user opens them (document picker, "Open in"/Share from another
-app) and written only where the user saves them (system save dialog) or hands them to another app (Share).
+| Xcode scheme | Bundle ID | iPhone and iPad edition |
+| --- | --- | --- |
+| DOC42 | cc.off42.doc42 | Documents |
+| XLS42 | cc.off42.xls42 | Spreadsheets |
+| PPT42 | cc.off42.ppt42 | Presentations |
+| PDF42 | cc.off42.pdf42 | PDF pages, signatures and stamp images |
+| IMG42 | cc.off42.img42 | Images |
+| SCN42 | cc.off42.scn42 | Scan pages with the system document camera or create a PDF from images chosen in Files |
+| LBL42 | cc.off42.lbl42 | Label sheets, barcodes and marks |
+
+The OFF42 scheme and its bundle ID `cc.off42.office` remain available for integration tests and development. Its six sections are described below. It has no document camera. On a supported iPhone or iPad, SCN42 requests camera access when the user starts a scan. Pages stay on the device. SCN42 can also open a PDF, rotate a page or save a selected page separately.
 
 ## Screens
 
-Seven sections, as on Android. On iPad a three-column `NavigationSplitView`: sections | open files (or a section's
-generators) | the open file. On iPhone the same split view collapses into a stack: sections → files → file. iPhone
-Pro Max in landscape shows the three columns too.
+On iPhone, sections, the file list and the editor open one screen at a time in both orientations.
+On iPad, the sidebar, list and editor share the window when space permits. Narrow iPad windows use the stacked navigation.
+The six sections are Documents, Spreadsheets, Presentations, PDF, Images and Labels & codes. The sidebar, file rows and empty editor use the same product icons as the desktop and web apps.
 
 | Section | What it does |
 | --- | --- |
-| Documents | Create a DOCX or edit a paragraph in an opened document. DOCX, ODT, RTF, Markdown, HTML and TXT: the engine's HTML as a white page on a grey canvas in a `WKWebView` with JavaScript off, a non-persistent data store, every navigation but the initial page cancelled and a Content-Security-Policy that allows no network, frame or script (only inline styles and `data:` images/fonts); word, character and paragraph counts; **Save as** DOCX/ODT/RTF/MD/HTML/TXT. When a conversion would drop opaque Word/OpenDocument package parts, the app asks first. |
+| Documents | Create a DOCX or edit a paragraph in an opened document. Markdown and HTML open as their own text with a **Formatted \| Markup** switch: the formatted view is drawn natively from the engine's blocks (headings, lists, quotes, code, rules, tables as tab-aligned rows, pictures from `data:` URLs or the file's folder when readable, links and inline styles) and edited in place through the engine's commands (typing, Return, paste, Bold/Italic/Strikethrough, Underline for HTML only, Code, Body/Heading 1–3/Quote, bulleted and numbered lists, Insert/Edit/Remove Link, Insert Image, Insert Table, Find, Replace All, Undo/Redo with typing runs as one step; ⌘B/⌘I/⌘U/⌘K on a hardware keyboard); the Markup view and plain-text/source files (TXT, LOG, JSON, XML, YAML, Python, Swift, ... as listed by the engine) use a code editor with line numbers, the caret line tinted, colouring by language, Return/Tab indentation in the file's own unit, an accessory row (shift, tab, comment, go to line, symbols), ⌘/ ⌘L ⌘] ⌘[ ⇧Tab ⌘+ ⌘−, Wrap Lines and text size (remembered), system find and replace, and a status line with Line/Column, language, encoding and line ending. Saving in the file's own format writes the source in its encoding, BOM and line ending (byte-exact when unedited); other formats convert through the rich path. DOCX, ODT and RTF: the engine's HTML as a white page on a grey canvas in a `WKWebView` with JavaScript off, a non-persistent data store, every navigation but the initial page cancelled and a Content-Security-Policy that allows no network, frame or script (only inline styles and `data:` images/fonts); word, character and paragraph counts; **Save as** DOCX/ODT/RTF/MD/HTML/TXT. When a conversion would drop opaque Word/OpenDocument package parts, the app asks first. |
 | Spreadsheets | Create a workbook, tap a cell to edit its value or formula, or enter another address. XLSX, ODS, CSV and XLS (read-only): grid with lazy rows and pinned column letters, numbers right-aligned, sheet tabs along the bottom, first 1000 rows × 100 columns. Save as XLSX/ODS/CSV; "Sheet values as CSV" (the only export for XLS). |
-| Presentations | Create a deck, edit a slide title, body and notes, or add a slide. PPTX and ODP as the engine reads them: each slide's title, bullets, tables and embedded raster pictures on a white 16:9 slide, a slide strip (left on iPad, bottom on iPhone), speaker notes under the slide, hidden slides dimmed. Save as PPTX/ODP. |
+| Presentations | Create a deck, edit a slide title, body and notes, or add a slide. PPTX and ODP show each slide's title, bullets, tables and embedded raster pictures, with speaker notes below and hidden slides dimmed. Thumbnails move below the slide when the editor is narrower than 600 points and sit beside it in wider editors. Save as PPTX/ODP. |
 | Images | View and export PNG, JPEG, BMP, still GIF and still WebP. Rotate in either direction, flip horizontally or vertically, undo and redo. |
-| PDF | Pages rendered by PDFKit (`PDFView`, continuous, with a page indicator); the engine's page count, metadata, bookmarks, attachments and form fields in an info sheet; rotate the current page with undo and redo, extract a page as a separate PDF, save a copy or share. Password-protected PDFs show a notice. |
+| PDF | Pages rendered by PDFKit (`PDFView`, continuous, with a page indicator); the engine's page count, metadata, bookmarks, attachments and form fields in an info sheet; rotate the current page with undo and redo, extract a page as a separate PDF, save a copy or share. In an open editable PDF, the page menu opens **Handwritten signature** and **Stamp**. Each tool displays the current PDF filename and saves or shares its artwork as a transparent PNG. Password-protected PDFs show a notice. |
 | Labels & codes | Codes: QR, Data Matrix, Code 128, Aztec with a live preview; save PNG or SVG, share. Label sheets: A4 sheets from `text \| code \| copies` lines on a built-in stock (searchable) or a custom size, with a preview of the first page; save or share the PDF. Product marks: the 97 marks with search, category filter and a detail sheet (purpose, warnings, licence notes); save SVG or PNG at any width. |
-| Signatures & stamps | Six signature variants per name, form, pen and ink, each with "New impression", save and share as transparent PNG. Stamps from the built-in templates with editable fields (dates default to today), ink, live preview, new impression, save or share at 2× scale. |
 
 Engine calls are synchronous; the app runs them in detached tasks (`Engine.run`) and keeps the UI on the main actor.
 Open files live in memory in `AppModel` for the session, so rotation, size-class changes and dark mode keep them.
@@ -35,9 +37,9 @@ when a destination asks for them.
 
 Style: native iOS idioms (inset grouped lists, toolbar menus, sheets, searchable lists), the accent colours of the
 approved redesign per section (documents `#2f6fde`, spreadsheets `#1e8e4f`, presentations `#e0891b`, PDF `#d23f31`,
-labels `#0b8a8a`, signatures `#7b4fc4`), light and dark mode from the system, Dynamic Type for all UI text (slides are
+labels `#0b8a8a`), light and dark mode from the system, Dynamic Type for all UI text (slides are
 drawn at the slide's own scale), VoiceOver labels (grid cells read their address and value, slides their number and
-title, images their content). The app icon is the site's "42" mark (`scripts/make-icon.py`).
+title, images their content). The store icons use the corresponding Mac app artwork. The combined app uses the site’s "42" mark (`scripts/make-icon.py`).
 
 ### Languages
 
@@ -51,7 +53,9 @@ messages are in English, and stamp template titles exist in English, Russian and
 
 ### Limits
 
-Office edits cover paragraph text, cell input and slide text and notes. Adding pictures or tables, arranging slide
+Office edits cover paragraph text, cell input and slide text and notes. Markdown/HTML pictures in other folders
+are not readable by path on iOS: they show a placeholder, and Insert Image embeds a picture from another folder as a
+`data:` URL. The text editor has no page view (Pages | Text) on iPhone and iPad. Adding pictures or tables, arranging slide
 objects, exporting Office files to PDF, annotating PDFs and OCR remain outside the tablet editor. The signature
 tool exports a drawn image. Large files are read into memory. There is no share extension: OFF42 appears in the share sheet's
 app row and in "Open in" through its document types. Printing is not offered.
@@ -64,7 +68,7 @@ toolchain with `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
 
 ```sh
 sh rust/scripts/build-mobile-apple.sh     # rust/build/apple: Off42MobileFFI.xcframework, swift/Off42Mobile.swift
-cd ios && xcodegen generate               # OFF42.xcodeproj (targets OFF42, OFF42Tests, OFF42UITests)
+cd ios && xcodegen generate               # seven store editions and the OFF42 integration scheme
 xcodebuild -project OFF42.xcodeproj -scheme OFF42 -destination 'platform=iOS Simulator,name=iPhone 16 Pro Max' test
 ```
 
@@ -73,8 +77,14 @@ The app target compiles the generated `Off42Mobile.swift` and links the static e
 exports. Strings, listing texts and the icon are regenerated with `python3 ios/scripts/generate-strings.py`,
 `python3 appstore/ios/make_listings.py` and `python3 ios/scripts/make-icon.py` (Pillow).
 
-For this project the tests and builds run only in GitHub Actions (the owner's Mac is not used for simulators or GUI
-builds).
+The iOS build prepares an isolated copy of the locked Rust workspace. Its ZIP readers accept unencrypted Office
+entries. Core Graphics and PDFKit handle protected PDFs on the device. Files that require a password show the lock
+notice. For a protected PDF readable without typing a password, the editor can display the pages and document info,
+and Save a Copy preserves the original bytes. The page editor requires an unprotected document for rotation and extraction.
+The dependency patches and their ZIP regression checks are in [apple-store-deps](../rust/scripts/apple-store-deps/).
+
+GitHub Actions runs the device build and simulator tests. The same tests run locally on a Mac with Xcode and an
+installed iOS Simulator runtime. Use an iPhone or iPad listed by `xcrun simctl list devices available` as the destination.
 
 ## Tests
 
@@ -84,14 +94,19 @@ builds).
   viewer's content (document HTML text, spreadsheet A1, slide titles, PDF pages, with PDFKit's page count equal to the
   engine's); conversions MD→DOCX, DOCX→ODT (package-parts error, then with consent), CSV→ODS, PPTX→ODP, XLS values →
   CSV; the model's Save as flow including the question and the bytes handed to the save dialog; file names and types;
-  grid helpers; the page's Content-Security-Policy; codes, label sheets, marks, signatures (deterministic per seed)
+  grid helpers; Markdown/HTML and text files (`TextFileTests`: routing, byte-exact saving, formatted-view commands,
+  typing coalesced into one Undo step, the Markup view applied as one step, BOM/CRLF/UTF-16 kept, code editor
+  helpers, the model's Save as and close question); the seven product icons in the compiled asset catalog; the page's Content-Security-Policy; codes, label sheets, marks, signatures (deterministic per seed)
   and stamps; language codes; and the compiled String Catalog: all keys in all 20 languages with the same format
   arguments as English.
 - `OFF42UITests` (XCUITest, iPhone and iPad simulators): opens every fixture format in its viewer and checks what is
   shown (web page text, cell values, slides, PDF pages and info); converts MD→DOCX, DOCX→ODT (answering the
   package-parts alert), CSV→ODS, PPTX→ODP and XLS→CSV values through the toolbar Save as menu and checks the written
-  files with the engine; generates and saves a QR code, a label sheet, a product mark, a signature and a stamp and
-  checks the PNG/PDF bytes; rotates with a file open; switches the system to dark mode with a file open and checks the
+  files with the engine. Markdown: typing in the formatted view, the Markup view, Undo/Redo, Bold and Save as
+  MD (byte-exact when unedited)/DOCX; HTML: Insert Link; a Python file with CRLF: status line, Go to Line, Toggle
+  Comment, Undo/Redo and Save in its own line ending. The workbook test also attaches the XLSX containing the value entered in B2. The suite generates and saves a QR code, a label sheet, a product mark, a signature and a stamp and
+  checks the PNG/PDF bytes; rotates a two-colour image and checks the saved PNG after Undo and Redo; rotates with a
+  slide selected and checks its title, thumbnail layout and editor; switches the system to dark mode with a file open and checks the
   screen pixels; launches in Arabic and checks the right-to-left layout; and checks that the real document picker and
   save dialog appear. Files are opened through the same `AppModel.open(url:)` as "Open in" (launch environment
   `OFF42_UITEST_OPEN`); the system save dialog is replaced by writing into a test folder (`OFF42_UITEST_EXPORT_DIR`),
@@ -103,28 +118,35 @@ builds).
 
 1. **engine**: String Catalog and App Store listing checks, `build-mobile-apple.sh` (device and simulator libraries,
    Swift bindings, XCFramework), type-check of the bindings.
-2. **build**: XcodeGen, a Release archive for devices, [`scripts/check-app-bundle.sh`](scripts/check-app-bundle.sh)
+2. **build**: XcodeGen, separate Release archives for the seven editions and the combined development target, [`scripts/check-app-bundle.sh`](scripts/check-app-bundle.sh)
    (privacy manifest, document types, every required-reason C API the binary references declared in the manifest, no
    networking API), the IPA as
-   artifact `off42-ios-ipa` and sizes in the job summary. Unsigned unless the signing secrets below exist.
+   artifacts `<APP>-ios-ipa` for the editions and `off42-ios-ipa` for the combined target. See the job summary for sizes and signing status.
 3. **test** (iPhone and iPad): a fresh simulator of the newest 6.9-inch iPhone ("Pro Max") and 13-inch iPad Pro with
    the newest iOS runtime ([`scripts/create-simulator.py`](scripts/create-simulator.py)), status bar at 9:41, unit
-   and UI tests. The App Store screenshots are artifacts `ios-screenshots-iphone-6.9` and `ios-screenshots-ipad-13`
-   (`iphone-*.png` portrait, `ipad-*.png` landscape; 1–7 light, 8 dark, 9 Arabic); the result bundle is kept on
-   failure.
+   and UI tests. The store galleries are `store-editors-iphone` and `store-editors-ipad`, with two captures from each installed edition. The combined target's regression screenshots are `ios-screenshots-iphone-6.9` and `ios-screenshots-ipad-13`. CI retains the result bundle after a failure.
 
 ## Signing and release
 
-CI builds unsigned without secrets. With these repository secrets it signs the archive and exports an App Store IPA
-(`ExportOptions.plist`: method `app-store-connect`, manual signing, the profile for `cc.off42.office`):
+For a local export, install the team’s Apple Distribution identity and place the seven current App Store provisioning profiles in one directory, named `DOC42.mobileprovision`, `XLS42.mobileprovision`, `PPT42.mobileprovision`, `PDF42.mobileprovision`, `IMG42.mobileprovision`, `SCN42.mobileprovision` and `LBL42.mobileprovision`. Replace `YOUR_TEAM_ID` with the identifier shown under **Membership details** in Apple Developer. Set `IOS_PROFILES_DIR` to the folder holding those files. Run the command at the repository root after generating the Xcode project.
+
+```sh
+IOS_TEAM_ID=YOUR_TEAM_ID IOS_PROFILES_DIR="$HOME/off42-profiles/ios" \
+IOS_STORE_OUTPUT=build/store-ios/signed ios/scripts/archive-store.sh
+```
+
+Each edition gets an XCArchive under `archives/<APP>.xcarchive` and a verified IPA under `ipa/<APP>/<APP>.ipa` in the output directory. To rebuild one edition, append its scheme name to the command. Set `IOS_BUILD_NUMBER` when incrementing the version's build number. An isolated Xcode project using a reviewed engine snapshot can be selected with `IOS_XCODE_PROJECT`.
+
+CI can sign the archive and export an App Store IPA with `app-store-connect` and the manual signing profile for the selected edition. Without signing credentials the workflow produces inspection archives.
 
 | Secret | Content |
 | --- | --- |
 | `IOS_TEAM_ID` | The Apple Developer Team ID |
 | `IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64` | base64 of the "Apple Distribution" certificate with its private key (.p12) |
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | the .p12 password |
-| `IOS_APP_STORE_PROFILE_BASE64` | base64 of the App Store provisioning profile for `cc.off42.office` |
+| `IOS_<APP>_APP_STORE_PROFILE_BASE64` | base64 of the corresponding edition's App Store provisioning profile, such as `IOS_DOC42_APP_STORE_PROFILE_BASE64` |
+| `IOS_APP_STORE_PROFILE_BASE64` | optional App Store provisioning profile for the combined development target `cc.off42.office`, encoded as base64 |
 | `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_BASE64` | an App Store Connect API key (base64 of the .p8); used only when the workflow is started by hand with "upload" |
 
-The build number is the workflow run number. The signed path has not run yet (no account); the listing, privacy
+The build number is the workflow run number. A manual upload applies to the selected signed store editions. The listing, privacy
 answers and the owner's steps are in [appstore/ios/README.md](../appstore/ios/README.md).

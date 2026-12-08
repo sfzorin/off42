@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The six sections of the app, as on Android and the web.
+/// Editors in the combined iPhone and iPad library. SCN42 opens its own capture interface.
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case documents, spreadsheets, presentations, pdf, images, labels, signatures
+    case documents, spreadsheets, presentations, pdf, images, labels
 
     var id: String { rawValue }
 
@@ -14,19 +14,17 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .images: return tr("section_images")
         case .pdf: return "PDF"
         case .labels: return tr("section_labels")
-        case .signatures: return tr("section_marks")
         }
     }
 
-    var symbol: String {
+    func productIconName(edition: String) -> String {
         switch self {
-        case .documents: return "doc.text"
-        case .spreadsheets: return "tablecells"
-        case .presentations: return "rectangle.on.rectangle"
-        case .images: return "photo"
-        case .pdf: return "doc.richtext"
-        case .labels: return "qrcode"
-        case .signatures: return "signature"
+        case .documents: return "ProductDOC42"
+        case .spreadsheets: return "ProductXLS42"
+        case .presentations: return "ProductPPT42"
+        case .images: return "ProductIMG42"
+        case .pdf: return edition == "SCN42" ? "ProductSCN42" : "ProductPDF42"
+        case .labels: return "ProductLBL42"
         }
     }
 
@@ -39,7 +37,6 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .images: return Color(rgb: 0xB94C82)
         case .pdf: return Color(rgb: 0xD23F31)
         case .labels: return Color(rgb: 0x0B8A8A)
-        case .signatures: return Color(rgb: 0x7B4FC4)
         }
     }
 
@@ -59,14 +56,13 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .presentations: return .presentation
         case .pdf: return .pdf
         case .images: return .image
-        case .labels, .signatures: return nil
+        case .labels: return nil
         }
     }
 
     var tools: [Tool] {
         switch self {
         case .labels: return [.codes, .labelSheet, .marks]
-        case .signatures: return [.signature, .stamp]
         default: return []
         }
     }
@@ -93,9 +89,9 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// The generators of the two tool sections.
+/// Tools in Labels & codes.
 enum Tool: String, CaseIterable, Identifiable, Hashable {
-    case codes, labelSheet, marks, signature, stamp
+    case codes, labelSheet, marks
 
     var id: String { rawValue }
 
@@ -104,8 +100,6 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .codes: return tr("tab_codes")
         case .labelSheet: return tr("labels_title")
         case .marks: return tr("marks_title")
-        case .signature: return tr("sig_title")
-        case .stamp: return tr("stamp_title")
         }
     }
 
@@ -114,8 +108,6 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .codes: return "qrcode"
         case .labelSheet: return "square.grid.3x3"
         case .marks: return "checkmark.seal"
-        case .signature: return "signature"
-        case .stamp: return "seal"
         }
     }
 }
@@ -126,8 +118,29 @@ extension Color {
     }
 }
 
-/// The section's icon as in Settings: a white symbol on a rounded square in the section's colour.
-struct SectionIcon: View {
+/// The same product artwork used by the desktop and web editors.
+struct ProductIcon: View {
+    @Environment(AppModel.self) private var model
+    let section: AppSection
+    @ScaledMetric private var size: CGFloat
+
+    init(_ section: AppSection, size: CGFloat = 34) {
+        self.section = section
+        _size = ScaledMetric(wrappedValue: size, relativeTo: .body)
+    }
+
+    var body: some View {
+        Image(decorative: section.productIconName(edition: model.productName))
+            .renderingMode(.original)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A symbol for an action inside a product, such as generating a label sheet.
+struct ToolIcon: View {
     let symbol: String
     let color: Color
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 29

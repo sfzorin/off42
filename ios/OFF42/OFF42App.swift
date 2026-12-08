@@ -27,6 +27,11 @@ enum UITestHooks {
                 model.show(section, tool: parts.count > 1 ? Tool(rawValue: parts[1]) : nil)
             }
         }
+        #if DEBUG && targetEnvironment(simulator) && SCANNER_EDITION
+        if model.productName == "SCN42", let paths = environment["OFF42_UITEST_SCAN_IMAGES"] {
+            await model.importScanPages(paths.split(separator: "\n").map { URL(fileURLWithPath: String($0)) })
+        }
+        #endif
         if let paths = environment["OFF42_UITEST_OPEN"] {
             for path in paths.split(separator: "\n") where !path.isEmpty {
                 await model.open(url: URL(fileURLWithPath: String(path)))

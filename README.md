@@ -12,18 +12,22 @@ OFF42 is an open-source office toolkit for documents, spreadsheets, presentation
 
 | Platform | Edition | Get it |
 | --- | --- | --- |
-| **Android 8+** | Native offline app for phones and tablets. To install, sign in to GitHub, open a successful build and unzip the `off42-android-debug-apk` artifact. | [Android builds](https://github.com/sfzorin/off42/actions/workflows/android.yml) · [Source](android/) |
-| **iOS / iPadOS 17+** | Native offline app for iPhone and iPad. Run it in the Xcode simulator or sign a device build. The default CI artifact is an unsigned IPA for inspection. | [Xcode build guide](ios/README.md#build) · [iOS builds](https://github.com/sfzorin/off42/actions/workflows/ios.yml) |
-| **Browser** | Six editors for Office files, PDFs (with signing and stamps), images and labels. Editing runs locally once loaded. The optional online assistant asks before sending file context. | [Open editor](https://off42.cc/app/en/documents/) · [Web guide](web/README.md) |
-| **macOS 14+** | Seven native apps (LBL42 for labels included) for Apple Silicon. The preview DMG is ad hoc signed and unnotarized. | [Download DMG](https://github.com/sfzorin/off42/releases/download/v1.0.0-preview.4/off42-1.0.0-preview.4-arm64.dmg) |
+| **Android 8+** | Seven product flavors for phones and tablets. Each has its own package, file associations and launcher icon. The combined preview is also available from earlier builds. | [Android builds](https://github.com/sfzorin/off42/actions/workflows/android.yml) · [Build guide](android/) |
+| **iOS / iPadOS 17+** | Seven independent device and simulator targets. Choose the editor's scheme in Xcode. Device distribution requires the profile for that bundle ID. | [Xcode build guide](ios/README.md#build) · [iOS builds](https://github.com/sfzorin/off42/actions/workflows/ios.yml) |
+| **Browser** | Seven separately installable web editors for documents, spreadsheets, presentations, PDFs, images, scans and labels. Each opens in its own window and has a file assistant. In SCN42, ask it to count or move pages. | [Choose a web editor](https://off42.cc/en/download/#web) · [Web guide](web/README.md) |
+| **macOS 14+** | Seven native apps for Apple silicon, signed with Developer ID and notarized by Apple. Download one app as a ZIP or get all seven in the disk image. | [Individual apps](https://github.com/sfzorin/off42/releases/tag/v1.0.0-macos-notarized) · [Download DMG](https://github.com/sfzorin/off42/releases/download/v1.0.0-macos-notarized/off42-1.0-arm64-notarized.dmg) |
 | **Windows 10 / 11** | Seven native x64 apps. Extract the full preview ZIP to run the unsigned executables. | [Download ZIP](https://github.com/sfzorin/off42/releases/download/v1.0.0-windows-preview.8/off42-1.0.0-windows-preview.8-x64.zip) |
 | **Linux** | Experimental x86_64 desktop apps and command line. | [Download tar.gz](https://github.com/sfzorin/off42/releases/download/v1.0.0-linux-preview.3/off42-1.0.0-linux-preview.3-x86_64.tar.gz) |
 
-On Android, iPhone and iPad you can edit a paragraph, change a spreadsheet formula, update slide notes, extract a PDF page or rotate a photo. The same app also makes barcodes, label sheets, signatures and stamps. [Compare features across platforms](PARITY.md)
+On Android, iPhone and iPad, use DOC42 to edit a paragraph, XLS42 to change a formula, PPT42 to update slide notes, PDF42 to extract pages, IMG42 to rotate a photo, SCN42 to turn page images into a PDF and LBL42 to make codes and label sheets. To create a signature or stamp image, open a document in PDF42. [Store materials and product IDs](appstore/mobile/README.md) · [Compare features across platforms](PARITY.md)
+
+The Windows and Linux release workflows also build a download for each individual editor. A Windows ZIP contains the editor and the runtime files it uses. On Linux, extract one editor's archive and run `./install.sh` inside it to add just that editor to your applications menu. The preview links above are the existing suite downloads.
+
+On iPhone the editor uses the full width in either orientation. On iPad the file list can stay beside the editor, and slide thumbnails move below the slide when the editor is narrow. On Android a narrow editor groups export formats under **Save as**. A wide tablet window can show the file list and the editor together. [iPhone and iPad guide](ios/README.md#screens) · [Android guide](android/README.md#screens)
 
 ## Command line and Rust libraries
 
-**Automate file work.** Convert office files, extract text, merge or split PDFs, and generate labels or barcodes with `off42`. The Linux archive includes the CLI. To install the current CLI from this checkout on macOS, Windows or Linux, run `cargo install --locked --path rust/apps/off42-cli` from the repository root. [Command reference](rust/README.md#off42-command-line-and-the-linux-preview)
+**Automate file work.** Convert office files, extract text, merge or split PDFs, and generate labels or barcodes with `off42`. Download the [notarized CLI for Apple silicon](https://github.com/sfzorin/off42/releases/download/v1.0.0-macos-notarized/off42-cli-1.0-macos-arm64-notarized.tar.gz). The Linux archive includes the CLI. To install the current CLI from this checkout on macOS, Windows or Linux, run `cargo install --locked --path rust/apps/off42-cli` from the repository root. [Command reference](rust/README.md#off42-command-line-and-the-linux-preview)
 
 ```sh
 off42 convert notes.md notes.docx
@@ -54,6 +58,6 @@ loads each font only when a document uses it. On the desktop the library is an o
 DOC42 on macOS, Help ▸ Font Pack… on Linux); it is not yet published at its download address. The Windows apps draw
 with a pack installed in `%LOCALAPPDATA%\off42\fonts` (or `OFF42_FONTS_DIR`) but have no menu to install it yet.
 
-The desktop apps are DOC42 for documents, XLS42 for spreadsheets, PPT42 for slides, PDF42 for PDFs, IMG42 for images and SCN42 for scanning and OCR.
+The desktop apps are DOC42 for documents, XLS42 for spreadsheets, PPT42 for slides, PDF42 for PDFs, IMG42 for images, SCN42 for scanning and OCR, and LBL42 for labels.
 
 [macOS app and format guide](docs/macos.md) · [Mac build instructions](docs/macos.md#build-and-install-on-macos) · [Regression checks](docs/macos.md#regression-checks) · [Windows guide](rust/README.md#implemented-scope-and-limits) · [MIT license](LICENSE)

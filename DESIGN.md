@@ -155,7 +155,7 @@ paints them.
 ## Web editing (`web/`, `crates/edit42`)
 
 The document and spreadsheet editors follow the approved mockups. Their toolbars and the web assistant use the same
-editing commands. See [the assistant architecture](ARCHITECTURE.md#d13-ai-assistant-in-the-editors--agreed-2026-11-26).
+editing commands. In the web scanner, manual and assistant moves update the same ordered page list. Each change increments its revision so a delayed command cannot move a different page. The scanner obtains separate consent for its page count, list revision and busy state. See [the assistant architecture](ARCHITECTURE.md#d13-ai-assistant-in-the-editors--agreed-2026-11-26).
 
 - **Commands, not DOM edits.** Every change is an `edit42` command (JSON) applied to the open file's edit session in
   the engine; the page is redrawn from the session's snapshot. The document page is `contenteditable` only to get a
@@ -234,8 +234,7 @@ alike. Apps compose these pieces; they do not style their own controls.
   stamps at the engine scale). Apps place it — PDF as an image stamp, documents and images as pictures.
 - **App accents** follow the icons (`make_icon.swift`, darker end of each gradient): DOC `#1659D6`, XLS `#0E8A4A`,
   PPT `#E5671A`, PDF `#D81E35`, IMG `#6A2BD9`, LBL `#E2522C`; lighter variants in the dark theme.
-- **App icons** come from `scripts/make_icon.swift` everywhere: `scripts/export-app-icons.sh` writes the PNGs and
-  `.ico` files used by the web app, the website, Windows executables and windows, and Linux desktop entries.
+- **App icons** come from `scripts/make_icon.swift`. The web drawer, iPhone and iPad library, and Android navigation display the full-colour artwork for each editor. `scripts/export-app-icons.sh` copies the artwork to the platform resources and exports desktop icons. Run `sh scripts/export-app-icons.sh --check` to compare the seven mobile and web sets with the desktop PNGs.
 - **Start screen** (`buildFileApp`, approved 2026-12-04; the same structure on Mac, Windows, Linux and web): under a slim
   top bar (☰ drawer, wordmark, Help) a 280 px left column (`.home-side`, `--chrome` tint, border on its inner edge) with
   the 64 px app icon, name, one line (`home.about.<app>`), *New …* (`pill-button`, primary) and *Open…*
@@ -1478,3 +1477,21 @@ The document and presentation importers preserve the source when converting refl
 ## Browser tool entry pages
 
 Each tool opens at `/app/<language>/<tool>/`. The entry page explains the available operations beside the open and create controls. The drawer and browser history switch tools in the current tab. Document, spreadsheet and presentation editors offer a blank file. The image editor shows the opened image, its pixel dimensions, rotation, horizontal reflection and Undo/Redo.
+
+## Phone and tablet editors
+
+- On iPhone, section, file list and editor use successive screens in both orientations. iPad uses the system split view. The width of the slide editor itself determines whether thumbnails are beside the slide (600 pt or more) or below it. Spreadsheet rows and sheet tabs provide at least 44 pt of touch height.
+- Android uses bottom navigation in compact windows and a navigation rail in wider windows. The file list and editor share a row only when the window is expanded and has enough height. At less than 600 dp of editor width the export toolbar groups formats in the **Save as** menu. Changing the window layout preserves the selected worksheet and its pending edit.
+- In the browser, shrinking the window to 760 CSS pixels or less closes docked panels. Opening a panel at that width overlays it on the editor and dismisses the other panel. Returning to a wider window restores the user's docked panel settings. Touch toolbar controls and menu items are at least 44 CSS pixels high. Both slideshow modes provide touch controls for the previous slide, next slide and exit. In portrait windows up to 1024 CSS pixels wide the presenter sees the current slide above the next slide and notes.
+
+## Desktop notifications in egui
+
+A notification stays on screen for six seconds, or ten seconds for an error. Its timer starts with the first frame that shows it, so opening a large file leaves the full reading time.
+
+## Independently installed editors
+
+The launcher name, icon, file types and initial screen identify the editor the user installed. The seven mobile products use separate bundle or application IDs and independent private storage. PDF42 and SCN42 can both produce PDFs. PDF42 opens existing PDF documents, while SCN42 opens its page-capture workflow. LBL42 opens the tools for making codes and labels.
+
+Signatures and stamps are document tools. On phones and tablets the user opens them from the current PDF and returns to the same document when finished. Launcher icons and store galleries represent the seven products. LBL42 includes product markings such as CE alongside its barcodes and label sheets.
+
+The web build provides a separate manifest ID for each editor across all supported languages. Installing two editors creates two launcher entries. An installed editor opens on its own localized start URL. The existing shared navigation remains available when browsing the suite.

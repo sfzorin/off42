@@ -1,6 +1,10 @@
 import PDFKit
 import SwiftUI
 
+private enum PDFArtwork: Hashable {
+    case signature, stamp
+}
+
 /// Pages rendered on the device by PDFKit; the engine's page count, metadata, bookmarks, attachments and form fields
 /// in an info sheet; save a copy or share.
 struct PDFDocumentView: View {
@@ -11,6 +15,7 @@ struct PDFDocumentView: View {
     @State private var page = 1
     @State private var pageCount = 0
     @State private var working = false
+    @State private var artwork: PDFArtwork?
 
     var body: some View {
         Group {
@@ -40,6 +45,14 @@ struct PDFDocumentView: View {
                     Menu {
                         Button(tr("image_rotate")) { editPage(extract: false) }.accessibilityIdentifier("pdf-rotate")
                         Button(tr("pdf_extract_page")) { editPage(extract: true) }.accessibilityIdentifier("pdf-extract")
+                        if model.productName != "SCN42" {
+                            Section(tr("section_marks")) {
+                                Button { artwork = .signature } label: { Label(tr("sig_title"), systemImage: "signature") }
+                                    .accessibilityIdentifier("pdf-signature")
+                                Button { artwork = .stamp } label: { Label(tr("stamp_title"), systemImage: "seal") }
+                                    .accessibilityIdentifier("pdf-stamp")
+                            }
+                        }
                     } label: { Label(tr("pdf_page", page, pageCount), systemImage: "doc.badge.ellipsis") }
                     .disabled(working)
                     .accessibilityIdentifier("pdf-page-actions")
@@ -60,6 +73,23 @@ struct PDFDocumentView: View {
                 ShareButton(name: file.name, bytes: file.bytes).disabled(working)
             }
         }
+        .navigationDestination(item: $artwork) { tool in
+            Group {
+                switch tool {
+                case .signature: SignatureView()
+                case .stamp: StampView()
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Label(file.name, systemImage: "doc.richtext")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .background(.bar)
+                    .accessibilityIdentifier("pdf-artwork-document")
+            }
+        }
         .sheet(isPresented: $showInfo) {
             NavigationStack {
                 PDFInfoList(info: info)
@@ -77,7 +107,7 @@ struct PDFDocumentView: View {
             defer { working = false }
             do {
                 let output = try await Engine.run {
-                    try pdfPageOutput(bytes: file.bytes, index: UInt32(requested - 1), extract: extract)
+                    try AppleProtectedPDF.pageOutput(file.bytes, index: UInt32(requested - 1), extract: extract)
                 }
                 if extract {
                     model.output(name: "\(file.stem)-\(requested).pdf", bytes: output)

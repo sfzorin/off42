@@ -6,27 +6,16 @@ import UniformTypeIdentifiers
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    // Keep the editor full width on larger iPhones even when landscape reports a regular size class.
+    private var navigationSizeClass: UserInterfaceSizeClass? {
+        UIDevice.current.userInterfaceIdiom == .phone ? .compact : sizeClass
+    }
 
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView(columnVisibility: $model.columnVisibility, preferredCompactColumn: $model.compactColumn) {
-            Sidebar()
-        } content: {
-            if let section = model.section {
-                if section.fileKind != nil {
-                    FileListView(section: section)
-                } else {
-                    ToolListView(section: section)
-                }
-            } else {
-                EmptyDetail(section: .documents, text: "")
-            }
-        } detail: {
-            NavigationStack {
-                DetailColumn()
-            }
-        }
+        columns
         .navigationSplitViewStyle(.balanced)
+        .environment(\.horizontalSizeClass, navigationSizeClass)
         .overlay(alignment: .top) {
             if model.busy > 0 {
                 ProgressView()
@@ -72,15 +61,41 @@ struct RootView: View {
             Button(tr("discard_button"), role: .destructive) { model.close(file) }
             Button(tr("cancel"), role: .cancel) {}
         } message: { file in Text(tr("discard_edits", file.name)) }
-        .onAppear { applySizeClass(sizeClass) }
-        .onChange(of: sizeClass) { _, new in applySizeClass(new) }
+        .onChange(of: navigationSizeClass, initial: true) { _, new in applySizeClass(new) }
+    }
+
+    @ViewBuilder
+    private var columns: some View {
+        @Bindable var model = model
+        if model.sections.count == 1, let section = model.sections.first {
+            NavigationSplitView(columnVisibility: $model.columnVisibility, preferredCompactColumn: $model.compactColumn) {
+                sectionList(section)
+            } detail: {
+                NavigationStack { DetailColumn() }
+            }
+        } else {
+            NavigationSplitView(columnVisibility: $model.columnVisibility, preferredCompactColumn: $model.compactColumn) {
+                Sidebar()
+            } content: {
+                if let section = model.section { sectionList(section) }
+                else { EmptyDetail(section: .documents, text: "") }
+            } detail: {
+                NavigationStack { DetailColumn() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionList(_ section: AppSection) -> some View {
+        if section.fileKind != nil { FileListView(section: section) }
+        else { ToolListView(section: section) }
     }
 
     /// Side by side, every column shows something; in the stack only what the user navigated to.
     private func applySizeClass(_ sizeClass: UserInterfaceSizeClass?) {
         guard sizeClass == .regular else { return }
-        if model.section == nil { model.section = .documents }
-        for section in AppSection.allCases where !section.tools.isEmpty && model.selectedTool[section] == nil {
+        if model.section == nil { model.section = model.sections.first }
+        for section in model.sections where !section.tools.isEmpty && model.selectedTool[section] == nil {
             model.selectedTool[section] = section.tools.first
         }
     }
@@ -101,7 +116,7 @@ private struct Sidebar: View {
         })
         List(selection: selection) {
             Section {
-                ForEach(AppSection.allCases) { section in
+                ForEach(model.sections) { section in
                     NavigationLink(value: section) {
                         Label {
                             HStack {
@@ -113,17 +128,17 @@ private struct Sidebar: View {
                                 }
                             }
                         } icon: {
-                            SectionIcon(symbol: section.symbol, color: section.accent)
+                            ProductIcon(section)
                         }
                     }
                     .accessibilityIdentifier("section-\(section.rawValue)")
                 }
             } footer: {
-                Text(tr("privacy_note"))
+                Text(tr("privacy_note").replacingOccurrences(of: "OFF42", with: model.productName))
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("OFF42")
+        .navigationTitle(model.productName)
     }
 }
 
@@ -136,6 +151,9 @@ private struct FileListView: View {
         let files = model.files(of: section)
         List(selection: Binding(get: { model.selectedFile[section] }, set: { model.selectedFile[section] = $0 })) {
             Section {
+                #if SCANNER_EDITION
+                ScannerActions()
+                #endif
                 if let creation = section.creation {
                     Button { Task { await model.create(section) } } label: {
                         Label(tr(creation.label), systemImage: "plus")
@@ -152,9 +170,9 @@ private struct FileListView: View {
             }
             if files.isEmpty {
                 Section {
-                    Text(tr("no_files")).foregroundStyle(.secondary)
+                    Text(tr("no_files").replacingOccurrences(of: "OFF42", with: model.productName)).foregroundStyle(.secondary)
                 } footer: {
-                    Text(tr("privacy_note"))
+                    Text(tr("privacy_note").replacingOccurrences(of: "OFF42", with: model.productName))
                 }
             } else {
                 Section {
@@ -178,7 +196,7 @@ private struct FileListView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(section.title)
+        .navigationTitle(model.sections.count == 1 ? model.productName : section.title)
         .tint(section.accent)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -205,12 +223,12 @@ private struct FileRow: View {
                     .foregroundStyle(.secondary)
             }
         } icon: {
-            Image(systemName: section.symbol).foregroundStyle(section.accent)
+            ProductIcon(section)
         }
     }
 }
 
-/// The generators of the Labels & codes and Signatures & stamps sections.
+/// Barcode, label sheet and product mark tools.
 private struct ToolListView: View {
     @Environment(AppModel.self) private var model
     let section: AppSection
@@ -223,7 +241,7 @@ private struct ToolListView: View {
                         Label {
                             Text(tool.title)
                         } icon: {
-                            SectionIcon(symbol: tool.symbol, color: section.accent)
+                            ToolIcon(symbol: tool.symbol, color: section.accent)
                         }
                     }
                     .accessibilityIdentifier("tool-\(tool.rawValue)")
@@ -233,7 +251,7 @@ private struct ToolListView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(section.title)
+        .navigationTitle(model.sections.count == 1 ? model.productName : section.title)
     }
 }
 
@@ -245,7 +263,9 @@ private struct DetailColumn: View {
             Group {
                 if section.fileKind != nil {
                     if let file = model.file(in: section) {
-                        FileDetailView(file: file).id(file.id)
+                        // Reuse the document preview when switching text files. Other editors keep
+                        // their sheet, page or slide selection scoped to the individual file.
+                        FileDetailView(file: file).id(file.kind == .document ? nil : file.id)
                     } else {
                         EmptyDetail(section: section) { model.importing = section }
                     }
@@ -271,8 +291,6 @@ private struct ToolView: View {
         case .codes: CodesView()
         case .labelSheet: LabelSheetView(draft: model.labelSheet)
         case .marks: MarksView()
-        case .signature: SignatureView()
-        case .stamp: StampView()
         }
     }
 }

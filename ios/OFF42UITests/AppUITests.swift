@@ -36,15 +36,16 @@ final class AppUITests: XCTestCase {
         Bundle(for: Self.self).url(forResource: name, withExtension: nil, subdirectory: "fixtures")!
     }
 
-    private func launch(open files: [String] = [], start: String? = nil, language: String = "en", locale: String = "en_US",
+    private func launch(open files: [String] = [], additionalFiles: [URL] = [], start: String? = nil, language: String = "en", locale: String = "en_US",
                         exportStub: Bool = true) {
         app = XCUIApplication()
         if exportStub { app.launchEnvironment["OFF42_UITEST_EXPORT_DIR"] = exports.path }
-        if !files.isEmpty { app.launchEnvironment["OFF42_UITEST_OPEN"] = files.map { fixture($0).path }.joined(separator: "\n") }
+        let urls = files.map(fixture) + additionalFiles
+        if !urls.isEmpty { app.launchEnvironment["OFF42_UITEST_OPEN"] = urls.map(\.path).joined(separator: "\n") }
         if let start { app.launchEnvironment["OFF42_UITEST_START"] = start }
         app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", locale]
         app.launch()
-        if let last = files.last { waitForTitle(last) }
+        if let last = urls.last { waitForTitle(last.lastPathComponent) }
     }
 
     private func element(_ identifier: String) -> XCUIElement {
@@ -58,14 +59,14 @@ final class AppUITests: XCTestCase {
         return found
     }
 
-    private func waitUntil(_ timeout: TimeInterval = 30, _ message: String, _ condition: () -> Bool,
+    private func waitUntil(_ timeout: TimeInterval = 30, _ message: @autoclosure () -> String, _ condition: () -> Bool,
                            file: StaticString = #filePath, line: UInt = #line) {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if condition() { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
-        XCTFail(message, file: file, line: line)
+        XCTFail(message(), file: file, line: line)
     }
 
     /// The open file's name in the navigation bar.
@@ -85,7 +86,8 @@ final class AppUITests: XCTestCase {
     /// Taps a row of the file or tool list, going back on iPhone when the list is not shown.
     private func tapRow(_ identifier: String) {
         let row = element(identifier)
-        for _ in 0..<3 where !(row.exists && row.isHittable) {
+        for _ in 0..<3 {
+            if row.exists && row.isHittable { break }
             back()
             _ = row.waitForExistence(timeout: 3)
         }
@@ -96,7 +98,8 @@ final class AppUITests: XCTestCase {
     /// Shows a section's list: on iPhone back to the sections and into it, on iPad from the sidebar.
     private func showSection(_ section: String, file: StaticString = #filePath, line: UInt = #line) {
         let row = element("section-\(section)")
-        for _ in 0..<4 where !(row.exists && row.isHittable) {
+        for _ in 0..<4 {
+            if row.exists && row.isHittable { break }
             back()
             _ = row.waitForExistence(timeout: 3)
         }
@@ -127,6 +130,7 @@ final class AppUITests: XCTestCase {
     /// Scrolls until the element can be tapped (forms are lazy lists).
     /// Scrolls the form that holds `anchor` (an element visible now) until the element can be tapped. The drag is
     /// made at the anchor's column, so on iPad it scrolls the detail column, not the lists beside it.
+    @discardableResult
     private func reveal(_ identifier: String, from anchor: String? = nil, file: StaticString = #filePath,
                         line: UInt = #line) -> XCUIElement {
         let target = element(identifier)
@@ -137,7 +141,8 @@ final class AppUITests: XCTestCase {
             if !frame.isEmpty { x = frame.midX }
         }
         let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
-        for _ in 0..<12 where !(target.exists && target.isHittable) {
+        for _ in 0..<12 {
+            if target.exists && target.isHittable { break }
             let start = origin.withOffset(CGVector(dx: x, dy: window.midY + window.height * 0.2))
             let end = origin.withOffset(CGVector(dx: x, dy: window.midY - window.height * 0.2))
             start.press(forDuration: 0.05, thenDragTo: end)
@@ -154,12 +159,18 @@ final class AppUITests: XCTestCase {
 
     private func replaceText(_ identifier: String, with text: String) {
         let field = wait(identifier)
-        // Tap at the end of the text so the deletes remove all of it.
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
-        let current = (field.value as? String) ?? ""
-        if !current.isEmpty { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 2)) }
+        // The right edge of a multiline text view can hit the scroll bar. Focus its text and select the entire value.
+        field.tap()
+        if field.elementType == .textView {
+            field.typeKey("a", modifierFlags: .command)
+        } else {
+            // Triple-tap the occupied line to select its text using the on-screen keyboard.
+            field.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        }
         field.typeText(text)
-        waitUntil(10, "\(identifier) is not \(text)") { (field.value as? String) == text }
+        waitUntil(10, "\(identifier) expected \(text), found \(String(describing: field.value))") {
+            (field.value as? String) == text
+        }
     }
 
     /// The screen as the user sees it: XCUIScreen returns the portrait buffer, so landscape shots are turned upright.
@@ -230,6 +241,97 @@ final class AppUITests: XCTestCase {
         }
     }
 
+    /// Independent store apps are installed by capture-store.sh. Only real screens which have finished
+    /// loading are written. The combined editor continues to use its own test and screenshot path.
+    func testStoreDOC42() throws { try captureStore("DOC42") }
+    func testStoreXLS42() throws { try captureStore("XLS42") }
+    func testStorePPT42() throws { try captureStore("PPT42") }
+    func testStorePDF42() throws { try captureStore("PDF42") }
+    func testStoreIMG42() throws { try captureStore("IMG42") }
+    func testStoreSCN42() throws { try captureStore("SCN42") }
+    func testStoreLBL42() throws { try captureStore("LBL42") }
+
+    private func captureStore(_ product: String) throws {
+        guard let path = ProcessInfo.processInfo.environment["OFF42_STORE_GALLERY"] else {
+            throw XCTSkip("Independent editors are installed by capture-store.sh")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true)
+        let gallery = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "gallery", withExtension: nil))
+        let examples = [
+            ("DOC42", "Field notes.docx", "doc-stats"),
+            ("XLS42", "Materials.xlsx", "cell-0-0"),
+            ("PPT42", "Studio workshop.pptx", "slide-canvas"),
+            ("PDF42", "Field guide.pdf", "pdf-view"),
+            ("IMG42", "Studio materials.webp", "image-preview"),
+            ("SCN42", "", "scan-import-images"),
+            ("LBL42", "", "code-preview")
+        ]
+        for (name, example, ready) in examples where name == product {
+            app = XCUIApplication(bundleIdentifier: "cc.off42." + name.lowercased())
+            app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+            if !example.isEmpty { app.launchEnvironment["OFF42_UITEST_OPEN"] = gallery.appendingPathComponent(example).path }
+            if name == "LBL42" { app.launchEnvironment["OFF42_UITEST_START"] = "labels/codes" }
+            app.launch()
+            let screen = element(ready)
+            XCTAssertTrue(screen.waitForExistence(timeout: 40), "\(name) could not open its sample: \(app.debugDescription)")
+            if name == "DOC42" {
+                let paragraph = app.webViews["doc-preview"].staticTexts.matching(
+                    NSPredicate(format: "label CONTAINS %@", "Lay out the paper samples")
+                ).firstMatch
+                XCTAssertTrue(paragraph.waitForExistence(timeout: 45), "The document body has not rendered")
+            } else if name == "PPT42" {
+                XCTAssertTrue(app.images["Picture"].firstMatch.waitForExistence(timeout: 20))
+            }
+            func capture(_ number: String) throws {
+                // Allow navigation, page drawing and the native keyboard transition to settle.
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+                let folder = output.appendingPathComponent(name).appendingPathComponent(device)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let screenshot = upright(XCUIScreen.main.screenshot())
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = screenshot.scale
+                format.opaque = true
+                let image = UIGraphicsImageRenderer(size: screenshot.size, format: format).image { _ in
+                    screenshot.draw(at: .zero)
+                }
+                try XCTUnwrap(image.pngData()).write(to: folder.appendingPathComponent(number + ".png"))
+            }
+            try capture("01")
+            switch name {
+            case "DOC42":
+                wait("edit-file").tap()
+                replaceText("editor_body", with: "Studio field notes — December workshop")
+                XCTAssertTrue(wait("apply-edit").isEnabled)
+            case "XLS42": wait("cell-1-3").tap(); wait("editor_formula")
+            case "PPT42":
+                wait("slide-1").tap()
+                XCTAssertTrue(app.staticTexts["Recycled fiber"].firstMatch.waitForExistence(timeout: 15))
+            case "PDF42": wait("pdf-info-button").tap(); wait("pdf-info-pages")
+            case "IMG42":
+                let rotate = app.buttons["Rotate clockwise"].firstMatch
+                XCTAssertTrue(rotate.waitForExistence(timeout: 15))
+                rotate.tap()
+                waitForTitle("Studio materials.png")
+            case "SCN42":
+                app.terminate()
+                app.launchEnvironment["OFF42_UITEST_SCAN_IMAGES"] = ["scan-1.png", "scan-2.png"]
+                    .map { gallery.appendingPathComponent($0).path }.joined(separator: "\n")
+                app.launch()
+                wait("pdf-view")
+                XCTAssertTrue(wait("pdf-page-label").label.contains("2"))
+            default:
+                app.terminate()
+                app.launchEnvironment["OFF42_UITEST_START"] = "labels/labelSheet"
+                app.launch()
+                reveal("make-sheet", from: "stock-picker").tap()
+                wait("sheet-status")
+                reveal("sheet-preview", from: "make-sheet")
+            }
+            try capture("02")
+            app.terminate()
+        }
+    }
+
     private let png = Data([0x89, 0x50, 0x4E, 0x47])
 
     // MARK: - Tests
@@ -239,15 +341,136 @@ final class AppUITests: XCTestCase {
         launch(open: names)
         for name in names {
             select(file: name)
-            wait("doc-stats")
-            let page = app.webViews["doc-preview"]
-            XCTAssertTrue(page.waitForExistence(timeout: 20), name)
-            let expected = name == "sample.txt" ? "Plain text notes" : "Quarterly"
-            let text = page.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", expected)).firstMatch
-            XCTAssertTrue(text.waitForExistence(timeout: 20), "\(name): \(expected) not shown")
+            switch (name as NSString).pathExtension {
+            case "md", "html":
+                // Markdown and HTML open as their own text: the formatted view, editable in place.
+                let view = app.textViews["markup-formatted"]
+                XCTAssertTrue(view.waitForExistence(timeout: 20), name)
+                waitUntil(20, "\(name): Quarterly not shown") { textValue(view).contains("Quarterly notes") }
+                wait("markup-mode")
+                wait("doc-stats")
+            case "txt":
+                let editor = app.textViews["code-editor"]
+                XCTAssertTrue(editor.waitForExistence(timeout: 20), name)
+                waitUntil(20, "text not shown") { textValue(editor).contains("Plain text notes") }
+                XCTAssertTrue(wait("code-facts").label.contains("UTF-8"))
+            default:
+                wait("doc-stats")
+                let page = app.webViews["doc-preview"]
+                XCTAssertTrue(page.waitForExistence(timeout: 20), name)
+                let text = page.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Quarterly")).firstMatch
+                XCTAssertTrue(text.waitForExistence(timeout: 20), "\(name): Quarterly not shown")
+            }
         }
         XCTAssertTrue((element("doc-stats").label).contains("words"))
         screenshot("1-document")
+    }
+
+    private func textValue(_ element: XCUIElement) -> String { element.value as? String ?? "" }
+
+    /// A Markdown file: typing in the formatted view, the Markup view showing the edit, Bold through the formatting
+    /// bar, Undo back to the original bytes, then saving the source byte-exact and with the edit.
+    func testMarkdownFormattedAndMarkupViews() throws {
+        launch(open: ["sample.md"])
+        let formatted = app.textViews["markup-formatted"]
+        XCTAssertTrue(formatted.waitForExistence(timeout: 20))
+        waitUntil(20, "formatted text missing") { textValue(formatted).contains("Quarterly notes") }
+        XCTAssertFalse(element("edit-file").exists, "Markdown is edited in place, not in the paragraph sheet")
+
+        // Unedited: Save as MD writes the file's own bytes.
+        saveAs("md")
+        XCTAssertEqual(written("sample.md"), try Data(contentsOf: fixture("sample.md")))
+        try FileManager.default.removeItem(at: exports.appendingPathComponent("sample.md"))
+
+        formatted.tap()
+        formatted.typeText("Zebra ")
+        waitUntil(10, "typed text not shown") { textValue(formatted).contains("Zebra ") }
+        app.segmentedControls["markup-mode"].buttons["Markup"].tap()
+        let source = app.textViews["markup-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        XCTAssertTrue(textValue(source).contains("Zebra "), "the markup shows the edit")
+        XCTAssertTrue(wait("code-facts").label.contains("Markdown"))
+        app.segmentedControls["markup-mode"].buttons["Formatted"].tap()
+        XCTAssertTrue(formatted.waitForExistence(timeout: 10))
+
+        // One Undo step removes the whole typing run.
+        wait("markup-undo").tap()
+        waitUntil(10, "Undo did not remove the typing") { !textValue(formatted).contains("Zebra") }
+        wait("markup-redo").tap()
+        waitUntil(10, "Redo did not restore the typing") { textValue(formatted).contains("Zebra ") }
+
+        // Bold on a selected word writes ** in the markup.
+        formatted.doubleTap()
+        wait("markup-strong").tap()
+        app.segmentedControls["markup-mode"].buttons["Markup"].tap()
+        waitUntil(10, "Bold did not reach the markup") { textValue(app.textViews["markup-source"]).contains("**") }
+        app.segmentedControls["markup-mode"].buttons["Formatted"].tap()
+
+        saveAs("md")
+        let saved = String(decoding: written("sample.md"), as: UTF8.self)
+        // Double-tap selects the word under the caret, so the typed word may itself be the bold one ("**Zebra** ").
+        XCTAssertTrue(saved.hasPrefix("# ") && saved.contains("Zebra"), saved)
+        XCTAssertTrue(saved.contains("**"), saved)
+        saveAs("docx")
+        XCTAssertTrue(((try? documentHtml(bytes: written("sample.docx"), from: "docx")) ?? "").contains("Zebra"))
+        screenshot("markdown-formatted")
+    }
+
+    /// An HTML file: Underline is offered (HTML only) and Insert Link writes an anchor.
+    func testHTMLFormattingBarAndLink() throws {
+        launch(open: ["sample.html"])
+        let formatted = app.textViews["markup-formatted"]
+        XCTAssertTrue(formatted.waitForExistence(timeout: 20))
+        wait("markup-underline")
+        formatted.doubleTap()
+        wait("markup-link").tap()
+        let address = app.alerts.textFields.matching(NSPredicate(format: "placeholderValue == %@", "https://")).firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 10), app.debugDescription) // alert fields carry no identifier
+        address.tap()
+        address.typeText("https://off42.cc/test")
+        app.alerts.buttons["link-apply"].firstMatch.tap()
+        app.segmentedControls["markup-mode"].buttons["Markup"].tap()
+        waitUntil(10, "the link is not in the HTML") { textValue(app.textViews["markup-source"]).contains("href=\"https://off42.cc/test\"") }
+        saveAs("html")
+        XCTAssertTrue(String(decoding: written("sample.html"), as: UTF8.self).contains("https://off42.cc/test"))
+    }
+
+    /// A source file in the text editor: language, encoding and line ending in the status line, Go to Line,
+    /// Toggle Comment from the menu, Undo, and saving in the file's own line ending.
+    func testSourceFileInTheTextEditor() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("src-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("tool.py")
+        try Data("def f():\r\n    return 1\r\n".utf8).write(to: url)
+        launch(additionalFiles: [url])
+        let editor = app.textViews["code-editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        let facts = wait("code-facts").label
+        XCTAssertTrue(facts.contains("Python") && facts.contains("UTF-8") && facts.contains("CRLF"), facts)
+        XCTAssertFalse(element("edit-file").exists)
+
+        editor.tap()
+        wait("code-menu").tap()
+        menuItem("menu-go-to-line", label: "Go to Line…").tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("2")
+        app.alerts.buttons["Go"].firstMatch.tap()
+        waitUntil(10, "Go to Line did not move the caret") { self.element("code-status").label.hasPrefix("Line 2, Column 1") }
+
+        wait("code-menu").tap()
+        menuItem("menu-toggle-comment", label: "Toggle Comment").tap()
+        waitUntil(10, "line 2 not commented") { textValue(editor).contains("# return 1") || textValue(editor).contains("#     return 1") }
+        wait("text-undo").tap()
+        waitUntil(10, "Undo did not remove the comment") { !textValue(editor).contains("#") }
+        wait("text-redo").tap()
+        waitUntil(10, "Redo did not restore the comment") { textValue(editor).contains("#") }
+
+        saveAs("py")
+        let saved = String(decoding: written("tool.py"), as: UTF8.self)
+        XCTAssertTrue(saved.contains("#") && saved.contains("\r\n") && !saved.replacingOccurrences(of: "\r\n", with: "").contains("\n"), saved)
+        screenshot("source-editor")
     }
 
     func testSpreadsheetsShowTheirCells() {
@@ -273,6 +496,8 @@ final class AppUITests: XCTestCase {
         let cell = wait("cell-1-1")
         XCTAssertEqual(cell.label, "B2")
         XCTAssertEqual(cell.value as? String, "Empty")
+        XCTAssertGreaterThanOrEqual(cell.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(wait("sheet-tab-0").frame.height, 44)
         cell.tap()
         replaceText("editor_formula", with: "42")
         wait("apply-edit").tap()
@@ -280,6 +505,10 @@ final class AppUITests: XCTestCase {
         saveAs("xlsx")
         let (_, bytes) = written(prefix: "", ext: "xlsx")
         XCTAssertEqual(try officeRead(bytes: bytes, ext: "xlsx", index: 0, address: "B2").text, "42")
+        let workbook = XCTAttachment(data: bytes, uniformTypeIdentifier: "org.openxmlformats.spreadsheetml.sheet")
+        workbook.name = "\(device)-B2.xlsx"
+        workbook.lifetime = .keepAlways
+        add(workbook)
     }
 
     func testNewPresentationEditsAndSaves() throws {
@@ -357,6 +586,33 @@ final class AppUITests: XCTestCase {
         screenshot("3-presentation")
     }
 
+    func testSlideStripAdaptsToTheEditorAndKeepsSelection() {
+        launch(open: ["sample.pptx"])
+        let first = wait("slide-0")
+        let second = wait("slide-1")
+        second.tap()
+        waitUntil(10, "slide 2 was not selected") { second.isSelected }
+        let firstOrientation: UIDeviceOrientation = isPad ? .landscapeLeft : .portrait
+        for orientation: UIDeviceOrientation in [firstOrientation, isPad ? .portrait : .landscapeLeft, firstOrientation] {
+            XCUIDevice.shared.orientation = orientation
+            waitForTitle("sample.pptx")
+            let window = app.windows.firstMatch
+            waitUntil(10, "window did not rotate") { (window.frame.width > window.frame.height) == orientation.isLandscape }
+            XCTAssertTrue(second.isSelected)
+            if !isPad && orientation.isPortrait {
+                waitUntil(10, "portrait thumbnails did not run across the editor") { second.frame.minX > first.frame.maxX }
+            } else if orientation.isLandscape {
+                waitUntil(10, "landscape thumbnails did not run down the editor") { second.frame.minY > first.frame.maxY }
+                if !isPad {
+                    let fileListRow = element("file-sample.pptx")
+                    XCTAssertFalse(fileListRow.exists && fileListRow.isHittable)
+                }
+            }
+        }
+        wait("edit-file").tap()
+        XCTAssertEqual(wait("editor_title").value as? String, "Next steps")
+    }
+
     func testPdfPagesRenderWithTheEngineInfo() {
         launch(open: ["sample.pdf"])
         wait("pdf-view")
@@ -375,6 +631,31 @@ final class AppUITests: XCTestCase {
         let extracted = PDFDocument(data: written("sample-1.pdf"))
         XCTAssertEqual(extracted?.pageCount, 1)
         XCTAssertEqual(extracted?.page(at: 0)?.rotation, 90)
+    }
+
+    func testRotateUndoRedoAndSaveAnImage() throws {
+        let input = FileManager.default.temporaryDirectory.appendingPathComponent("colors-\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: input) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 12), format: format).pngData { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 12, y: 0, width: 12, height: 12))
+        }
+        try data.write(to: input)
+        launch(additionalFiles: [input])
+        wait("Rotate clockwise").tap()
+        wait("Undo").tap()
+        saveAs("png")
+        XCTAssertEqual(written(input.lastPathComponent), data)
+        try FileManager.default.removeItem(at: exports.appendingPathComponent(input.lastPathComponent))
+        wait("Redo").tap()
+        saveAs("png")
+        let rotated = written(input.lastPathComponent)
+        XCTAssertEqual(UIImage(data: rotated)?.size, CGSize(width: 12, height: 24))
+        XCTAssertEqual(rotated, try imageOutput(bytes: data, action: "rotate", format: "png"))
     }
 
     func testSaveAsConvertsThroughTheSaveFlow() {
@@ -470,8 +751,23 @@ final class AppUITests: XCTestCase {
         XCTAssertEqual(markPNG.prefix(4), png)
     }
 
-    func testSignaturesAndStamps() {
-        launch(start: "signatures/signature")
+    func testHomeShowsTheSixEditorSections() {
+        launch()
+        wait("section-documents")
+        let sections = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'section-'"))
+        XCTAssertEqual(Set(sections.allElementsBoundByAccessibilityElement.map(\.identifier)),
+                       ["section-documents", "section-spreadsheets", "section-presentations", "section-pdf",
+                        "section-images", "section-labels"])
+        screenshot("0-library")
+    }
+
+    func testPDFSignatureAndStampTools() {
+        launch(open: ["sample.pdf"])
+        wait("pdf-page-actions").tap()
+        let signatureAction = menuItem("pdf-signature", label: "Handwritten signature")
+        screenshot("6-pdf-page-tools")
+        signatureAction.tap()
+        XCTAssertEqual(wait("pdf-artwork-document").label, "sample.pdf")
         let name = wait("sig-name")
         name.tap()
         name.typeText("Anna Smith\n")
@@ -479,15 +775,16 @@ final class AppUITests: XCTestCase {
         // The variants follow the form: scroll to the first one.
         let save = reveal("signature-save-0", from: "sig-generate")
         wait("signature-image-0")
-        screenshot("6-signatures")
         save.tap()
         let signature = written("signature-Anna-Smith.png")
         XCTAssertEqual(signature.prefix(4), png)
         XCTAssertNotNil(UIImage(data: signature))
 
-        tapRow("tool-stamp")
+        app.navigationBars["Handwritten signature"].buttons.firstMatch.tap()
+        wait("pdf-page-actions").tap()
+        menuItem("pdf-stamp", label: "Stamp").tap()
+        XCTAssertEqual(wait("pdf-artwork-document").label, "sample.pdf")
         wait("stamp-preview")
-        screenshot("7-stamp")
         wait("stamp-save").tap()
         let (_, stamp) = written(prefix: "stamp-", ext: "png")
         XCTAssertEqual(stamp.prefix(4), png)

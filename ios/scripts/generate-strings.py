@@ -26,7 +26,8 @@ OUT = ROOT / "ios" / "OFF42" / "Localizable.xcstrings"
 # is offered as "pt" so that every Portuguese system language uses it.
 IOS_LOCALIZATION = {"zh-Hans": "zh-Hans", "zh-Hant": "zh-Hant"}
 
-IOS_ARGS = {"slide_n": [("number", "d")]}
+IOS_ARGS = {"slide_n": [("number", "d")], "text_line_number": [("count", "d")],
+            "text_line_column": [("line", "d"), ("column", "d")], "text_selected": [("count", "d")]}
 
 
 def android_module():

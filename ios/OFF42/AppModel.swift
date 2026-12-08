@@ -31,6 +31,8 @@ struct Notice: Identifiable, Equatable {
 @Observable
 final class AppModel {
     let labelSheet = LabelSheetDraft()
+    let productName: String
+    let sections: [AppSection]
     var section: AppSection?
     var files: [OpenedFile] = []
     var selectedFile: [AppSection: Int] = [:]
@@ -59,7 +61,23 @@ final class AppModel {
     }
 
     func requestClose(_ file: OpenedFile) {
+        let file = syncText(file)
         if savedBytes[file.id] != file.bytes { closing = file } else { close(file) }
+    }
+
+    /// Takes the current bytes of an edited text or markup file into the open file (before saving or closing).
+    @discardableResult
+    func syncText(_ file: OpenedFile) -> OpenedFile {
+        guard let i = files.firstIndex(where: { $0.id == file.id }) else { return file }
+        let current = files[i]
+        do {
+            guard let bytes = try current.content?.editedBytes(), bytes != current.bytes else { return current }
+            files[i] = current.with(bytes: bytes)
+            return files[i]
+        } catch {
+            notify(error.engineMessage, error: true)
+            return current
+        }
     }
 
     func create(_ section: AppSection) async {
@@ -72,9 +90,16 @@ final class AppModel {
         } catch { notify(error.engineMessage, error: true) }
     }
 
+    func addScan(_ bytes: Data) async {
+        if let file = await openBytes(name: tr("scan_name") + ".pdf", type: .pdf, bytes: bytes) {
+            savedBytes[file.id] = nil
+        }
+    }
+
     func replace(_ source: OpenedFile, with bytes: Data, asPNG: Bool = false) async throws {
         let edited = try await Engine.run {
-            OpenedFile.load(id: source.id, name: asPNG ? source.stem + ".png" : source.name, ext: asPNG ? "png" : source.ext, kind: source.kind, bytes: bytes)
+            OpenedFile.load(id: source.id, name: asPNG ? source.stem + ".png" : source.name, ext: asPNG ? "png" : source.ext, kind: source.kind,
+                            bytes: bytes, folder: source.folder)
         }
         if let error = edited.error { throw NSError(domain: "OFF42", code: 1, userInfo: [NSLocalizedDescriptionKey: error]) }
         guard let i = files.firstIndex(where: { $0.id == source.id && $0.bytes == source.bytes }) else {
@@ -98,8 +123,15 @@ final class AppModel {
     /// UI tests write saved files here instead of showing the system save dialog (OFF42_UITEST_EXPORT_DIR).
     let testExportDirectory: URL?
 
-    init(environment: [String: String] = ProcessInfo.processInfo.environment) {
+    init(environment: [String: String] = ProcessInfo.processInfo.environment, bundle: Bundle = .main) {
+        productName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "OFF42"
+        let names = bundle.object(forInfoDictionaryKey: "OFF42Sections") as? [String]
+        sections = names?.compactMap(AppSection.init(rawValue:)) ?? AppSection.allCases
         testExportDirectory = environment["OFF42_UITEST_EXPORT_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if names != nil {
+            section = sections.first
+            compactColumn = sections.count == 1 ? .sidebar : .content
+        }
     }
 
     func files(of section: AppSection) -> [OpenedFile] {
@@ -126,9 +158,10 @@ final class AppModel {
     }
 
     func show(_ section: AppSection, tool: Tool? = nil) {
+        guard sections.contains(section) else { return }
         self.section = section
         if let tool { selectedTool[section] = tool }
-        compactColumn = tool != nil ? .detail : .content
+        compactColumn = tool != nil ? .detail : (sections.count == 1 ? .sidebar : .content)
     }
 
     // MARK: - Opening
@@ -146,26 +179,29 @@ final class AppModel {
                 return (url.lastPathComponent.isEmpty ? (values?.localizedName ?? "file") : url.lastPathComponent,
                         values?.contentType, data)
             }
-            removeInboxCopy(url)
-            await openBytes(name: name, type: type, bytes: bytes)
+            let inbox = removeInboxCopy(url)
+            await openBytes(name: name, type: type, bytes: bytes, folder: inbox ? nil : url.deletingLastPathComponent())
         } catch {
             notify(tr("file_unreadable") + " " + error.localizedDescription, error: true)
         }
     }
 
     /// "Open in" from another app copies the file into Documents/Inbox; the bytes are kept in memory only.
-    private func removeInboxCopy(_ url: URL) {
+    @discardableResult
+    private func removeInboxCopy(_ url: URL) -> Bool {
         let inbox = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
             .appendingPathComponent("Inbox", isDirectory: true).standardizedFileURL.path
         if let inbox, url.standardizedFileURL.path.hasPrefix(inbox + "/") {
             try? FileManager.default.removeItem(at: url)
+            return true
         }
+        return false
     }
 
     @discardableResult
-    func openBytes(name: String, type: UTType?, bytes: Data) async -> OpenedFile? {
+    func openBytes(name: String, type: UTType?, bytes: Data, folder: URL? = nil) async -> OpenedFile? {
         let ext = Files.engineExtension(name: name, type: type)
-        guard let kind = fileKind(name: ext) else {
+        guard let kind = fileKind(name: ext), sections.contains(AppSection.of(kind)) else {
             notify(tr("file_unsupported", ext), error: true)
             return nil
         }
@@ -173,7 +209,7 @@ final class AppModel {
         defer { busy -= 1 }
         let id = nextID
         nextID += 1
-        guard let file = try? await Engine.run({ OpenedFile.load(id: id, name: name, ext: ext, kind: kind, bytes: bytes) }) else {
+        guard let file = try? await Engine.run({ OpenedFile.load(id: id, name: name, ext: ext, kind: kind, bytes: bytes, folder: folder) }) else {
             return nil
         }
         savedBytes[id] = bytes
@@ -191,12 +227,15 @@ final class AppModel {
     func saveAs(_ file: OpenedFile, to format: String, dropPackageParts: Bool = false) async {
         busy += 1
         defer { busy -= 1 }
+        // Markdown, HTML and text files save their edited source; other formats convert it through the rich path.
+        let file = syncText(file)
+        let from = file.isTextEditor && !TextFiles.richFormats.contains(file.ext) ? "txt" : file.ext
         do {
             let bytes = try await Engine.run { () -> Data in
                 if file.ext == format { return file.bytes }
                 switch file.kind {
                 case .document:
-                    return try documentConvert(bytes: file.bytes, from: file.ext, to: format, dropPackageParts: dropPackageParts)
+                    return try documentConvert(bytes: file.bytes, from: from, to: format, dropPackageParts: dropPackageParts)
                 case .spreadsheet: return try spreadsheetConvert(bytes: file.bytes, from: file.ext, to: format)
                 case .presentation: return try presentationConvert(bytes: file.bytes, from: file.ext, to: format)
                 case .image: return file.ext == format ? file.bytes : try imageOutput(bytes: file.bytes, action: "info", format: format)
