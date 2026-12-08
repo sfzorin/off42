@@ -10,6 +10,7 @@
   "app.engineFailed": "OFF42 引擎無法啟動：{error}",
   "app.engine": "OFF42 引擎 {version} · WebAssembly",
   "app.site": "關於 OFF42",
+  "app.developer": "開發者：Sergey Zorin",
   "tab.marks": "簽名與印章",
   "common.downloadPng": "下載 PNG",
   "common.newImpression": "重新用印",

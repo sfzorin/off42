@@ -10,6 +10,7 @@
   "app.engineFailed": "No se pudo iniciar el motor de OFF42: {error}",
   "app.engine": "Motor de OFF42 {version} · WebAssembly",
   "app.site": "Acerca de OFF42",
+  "app.developer": "Desarrollado por Sergey Zorin",
   "tab.marks": "Firmas y sellos",
   "common.downloadPng": "Descargar PNG",
   "common.newImpression": "Nueva impresión",

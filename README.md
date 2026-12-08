@@ -73,3 +73,7 @@ In LBL42 the toolbar switches between A4 sheets and a label printer, Print… (�
 In PDF42 the markup strip is shown by default; the status bar switches between one page, two pages and a page grid with rotate and delete on each thumbnail, counts markups (a click goes to the next) and shows the signature state with a popover of signer details. Sign ▾ places a stamp where you click and signs from a popover that lists only certificates able to sign documents. Markup › Find and Redact… opens an inspector that finds text or names, phone and card numbers, e-mail addresses and passport numbers and redacts the checked matches. Save As… writes a smaller PDF, a password-protected PDF, PDF/A, Word, RTF, plain text, HTML or page images beside the PDF; there is no Export menu. Double-clicking page text with the selection tool edits it, with a notice when the document's font is not installed.
 
 [macOS app and format guide](docs/macos.md) · [Mac build instructions](docs/macos.md#build-and-install-on-macos) · [Regression checks](docs/macos.md#regression-checks) · [Windows guide](rust/README.md#implemented-scope-and-limits) · [MIT license](LICENSE)
+
+## Developer and support
+
+OFF42 is Sergey Zorin’s personal project. For questions about the app, email [s.f.zorin@gmail.com](mailto:s.f.zorin@gmail.com). You can also find [Sergey Zorin on LinkedIn](https://www.linkedin.com/in/sfzorin/).

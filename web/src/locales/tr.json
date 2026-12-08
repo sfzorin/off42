@@ -10,6 +10,7 @@
   "app.engineFailed": "OFF42 motoru başlatılamadı: {error}",
   "app.engine": "OFF42 motoru {version} · WebAssembly",
   "app.site": "OFF42 hakkında",
+  "app.developer": "Geliştirici: Sergey Zorin",
   "tab.marks": "İmzalar ve kaşeler",
   "common.downloadPng": "PNG indir",
   "common.newImpression": "Yeni baskı",

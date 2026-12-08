@@ -3255,11 +3255,13 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
         ABOUT => {
             trace_command("about_begin", id, notify);
             let text = STATE.with(|s| {
-                format!(
-                    "{}\n\n{}",
-                    s.borrow().as_ref().unwrap().app.name(),
-                    s.borrow().as_ref().unwrap().app.status()
-                )
+                let state = s.borrow();
+                let app = &state.as_ref().unwrap().app;
+                let mut text = format!("{}\n\n{}", app.name(), app.status());
+                if let Some((name, email)) = suite42_app::desktop_developer(app.name()) {
+                    text.push_str(&format!("\n\n{} · {name}\n{email}", crate::localization::text("Author")));
+                }
+                text
             });
             msg(hwnd, &text, MB_OK | MB_ICONINFORMATION);
             trace_command("about_end", id, notify);

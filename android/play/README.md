@@ -2,6 +2,13 @@
 
 Each of the seven products in the [Android app list](../README.md) has a separate Google Play record, application ID, bundle and gallery. The [store materials](../../appstore/mobile/README.md) contain the product-specific listing copy. Prepared upload files are grouped under `build/store-publication/materials/<APP>/google-play/`. The older 20-language [combined listing](listing.json) describes the OFF42 preview.
 
+| Item | Where |
+| --- | --- |
+| Privacy policy | https://off42.cc/en/privacy/ (also in the other 19 language paths, for example https://off42.cc/ru/privacy/) |
+| Support page | https://off42.cc/en/support/ |
+| Developer | Sergey Zorin |
+| Contact email | [s.f.zorin@gmail.com](mailto:s.f.zorin@gmail.com) |
+
 ## Data safety
 
 The apps process documents, images and generated artwork on the device. The source manifest omits network permission, advertising, tracking, account and analytics services. For these builds the corresponding collection and sharing declarations are **no data collected** and **no data shared**. A user can choose a file provider or another app as a destination.

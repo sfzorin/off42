@@ -10,6 +10,7 @@
   "app.engineFailed": "Não foi possível iniciar o mecanismo do OFF42: {error}",
   "app.engine": "Mecanismo do OFF42 {version} · WebAssembly",
   "app.site": "Sobre o OFF42",
+  "app.developer": "Desenvolvido por Sergey Zorin",
   "tab.marks": "Assinaturas e carimbos",
   "common.downloadPng": "Baixar PNG",
   "common.newImpression": "Nova impressão",

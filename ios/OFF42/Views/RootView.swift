@@ -136,6 +136,10 @@ private struct Sidebar: View {
             } footer: {
                 Text(tr("privacy_note").replacingOccurrences(of: "OFF42", with: model.productName))
             }
+            DisclosureGroup(tr("about_off42")) {
+                Text(tr("developer_credit"))
+                Link("s.f.zorin@gmail.com", destination: URL(string: "mailto:s.f.zorin@gmail.com")!)
+            }
         }
         .listStyle(.insetGrouped)
         .navigationTitle(model.productName)

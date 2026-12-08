@@ -10,6 +10,7 @@
   "app.engineFailed": "Nie udało się uruchomić silnika OFF42: {error}",
   "app.engine": "Silnik OFF42 {version} · WebAssembly",
   "app.site": "O OFF42",
+  "app.developer": "Autor aplikacji: Sergey Zorin",
   "tab.marks": "Podpisy i pieczęcie",
   "common.downloadPng": "Pobierz PNG",
   "common.newImpression": "Nowy odcisk",

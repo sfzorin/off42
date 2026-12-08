@@ -2,6 +2,9 @@
 resolver = "2"
 members = ["crates/*", "apps/*"]
 
+[workspace.package]
+authors = ["Sergey Zorin <s.f.zorin@gmail.com>"]
+
 # Browser build of crates/off42-wasm (web/scripts/build-wasm.sh); native profiles are unaffected.
 [profile.wasm-release]
 inherits = "release"

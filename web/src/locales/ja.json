@@ -10,6 +10,7 @@
   "app.engineFailed": "OFF42 エンジンを起動できませんでした：{error}",
   "app.engine": "OFF42 エンジン {version} · WebAssembly",
   "app.site": "OFF42 について",
+  "app.developer": "開発者：Sergey Zorin",
   "tab.marks": "署名と印鑑",
   "common.downloadPng": "PNG をダウンロード",
   "common.newImpression": "押し直す",

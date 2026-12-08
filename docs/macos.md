@@ -1,6 +1,6 @@
 # OFF42 for macOS
 
-[Back to OFF42](../README.md) · [Build and install](#build-and-install-on-macos) · [Known limitations](#known-limitations) · [Regression checks](#regression-checks)
+[Back to OFF42](../README.md) · [Build and install](#build-and-install-on-macos) · [Known limitations](#known-limitations) · [Regression checks](#regression-checks) · [Contact the developer](../README.md#developer-and-support)
 
 The following format table and app guides describe the macOS source build. The apps are written in Swift and share the Shared module (`Sources/Shared`) for menus, toolbars, language selection, signatures and stamps. They use Apple's system frameworks and a bundled bwip-js barcode encoder. Remote signing, trusted timestamps and certificate validation-data retrieval require a connection. Optional GOST signing uses a separately installed CryptoPro CSP.
 

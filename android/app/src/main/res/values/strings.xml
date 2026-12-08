@@ -4,6 +4,10 @@
     <string name="app_name" translatable="false">OFF42</string>
     <string name="section_pdf" translatable="false">PDF</string>
     <string name="file_size" translatable="false">%1$s KB</string>
+    <string name="about_off42">About OFF42</string>
+    <string name="developer_credit">Developed by Sergey Zorin</string>
+    <string name="close">Close</string>
+    <string name="text_copied">Text copied</string>
     <string name="nav_more">More</string>
     <string name="image_rotate">Rotate clockwise</string>
     <string name="image_rotate_left">Rotate left</string>

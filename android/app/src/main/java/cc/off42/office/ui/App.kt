@@ -1,5 +1,8 @@
 package cc.off42.office.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -78,7 +81,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -327,6 +337,38 @@ private fun PhoneNavigation(current: Section, show: (Section) -> Unit) {
     }
 }
 
+/** About OFF42: the developer and a contact address (mail app, or copied when none is installed). */
+@Composable
+private fun AboutDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val email = "s.f.zorin@gmail.com"
+    val mailLink = LinkAnnotation.Url("mailto:$email", TextLinkStyles(
+        style = SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
+    )) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", email, null)))
+        } catch (_: ActivityNotFoundException) {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(email, email))
+            if (android.os.Build.VERSION.SDK_INT < 33) {
+                android.widget.Toast.makeText(context, R.string.text_copied, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.about_off42)) },
+        text = {
+            SelectionContainer {
+                Column {
+                    Text(stringResource(R.string.developer_credit))
+                    Text(buildAnnotatedString { withLink(mailLink) { append(email) } })
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
+}
+
 /** A file section: the opened files of one kind and the selected file's viewer (side by side on large screens). */
 @Composable
 private fun FileSection(
@@ -392,6 +434,11 @@ private fun FileList(
                 }
                 Text(stringResource(R.string.formats_hint, formatsOf(section)), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                var showAbout by rememberSaveable { mutableStateOf(false) }
+                TextButton(onClick = { showAbout = true }, modifier = Modifier.testTag("about")) {
+                    Text(stringResource(R.string.about_off42))
+                }
+                if (showAbout) AboutDialog { showAbout = false }
             }
             HorizontalDivider()
         }

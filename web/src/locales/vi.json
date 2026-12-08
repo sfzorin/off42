@@ -10,6 +10,7 @@
   "app.engineFailed": "Không thể khởi động lõi OFF42: {error}",
   "app.engine": "Lõi OFF42 {version} · WebAssembly",
   "app.site": "Giới thiệu OFF42",
+  "app.developer": "Nhà phát triển: Sergey Zorin",
   "tab.marks": "Chữ ký & con dấu",
   "common.downloadPng": "Tải xuống PNG",
   "common.newImpression": "Mẫu mới",

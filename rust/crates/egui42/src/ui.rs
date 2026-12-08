@@ -2961,6 +2961,11 @@ impl Host {
                 });
                 ui.add_space(12.0);
                 ui.label(RichText::new(tr("Documents are processed on this computer. Interface font: Inter (SIL Open Font License).")).color(p.muted));
+                if let Some((name, email)) = suite42_app::desktop_developer(self.app.name()) {
+                    ui.add_space(8.0);
+                    ui.label(format!("{} · {name}", tr("Author")));
+                    ui.add(egui::Label::new(email).selectable(true));
+                }
                 ui.add_space(16.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| primary_button(ui, &tr("Close"), p).clicked()).inner
             });
