@@ -20,7 +20,7 @@ struct PDFDocumentView: View {
     var body: some View {
         Group {
             if info.encrypted {
-                ContentUnavailableView(tr("pdf_encrypted"), systemImage: "lock.doc")
+                ContentUnavailableView { Label { Text(tr("pdf_encrypted")) } icon: { Image(suite: "lock.doc", side: 40) } }
                     .accessibilityIdentifier("pdf-encrypted")
             } else {
                 PDFKitView(data: file.bytes, page: $page, pageCount: $pageCount)
@@ -47,26 +47,26 @@ struct PDFDocumentView: View {
                         Button(tr("pdf_extract_page")) { editPage(extract: true) }.accessibilityIdentifier("pdf-extract")
                         if model.productName != "SCN42" {
                             Section(tr("section_marks")) {
-                                Button { artwork = .signature } label: { Label(tr("sig_title"), systemImage: "signature") }
+                                Button { artwork = .signature } label: { Label(tr("sig_title"), suite: "signature") }
                                     .accessibilityIdentifier("pdf-signature")
-                                Button { artwork = .stamp } label: { Label(tr("stamp_title"), systemImage: "seal") }
+                                Button { artwork = .stamp } label: { Label(tr("stamp_title"), suite: "seal") }
                                     .accessibilityIdentifier("pdf-stamp")
                             }
                         }
-                    } label: { Label(tr("pdf_page", page, pageCount), systemImage: "doc.badge.ellipsis") }
+                    } label: { Label(tr("pdf_page", page, pageCount), suite: "doc.badge.ellipsis") }
                     .disabled(working)
                     .accessibilityIdentifier("pdf-page-actions")
                 }
                 Button {
                     showInfo = true
                 } label: {
-                    Label(tr("pdf_info"), systemImage: "info.circle")
+                    Label(tr("pdf_info"), suite: "info.circle")
                 }
                 .accessibilityIdentifier("pdf-info-button")
                 Button {
                     model.output(name: file.name, bytes: file.bytes, source: file)
                 } label: {
-                    Label(tr("save_pdf"), systemImage: "square.and.arrow.down")
+                    Label(tr("save_pdf"), suite: "square.and.arrow.down")
                 }
                 .disabled(working)
                 .accessibilityIdentifier("save-pdf")
@@ -81,7 +81,7 @@ struct PDFDocumentView: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                Label(file.name, systemImage: "doc.richtext")
+                Label(file.name, suite: "doc.richtext")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)

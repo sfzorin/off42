@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 import WebKit
 
@@ -33,13 +34,14 @@ struct FileDetailView: View {
             if !readOnlyWorkbook && file.content != nil {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if model.previous[file.id] != nil {
-                        Button { model.history(file, undo: true) } label: { Label(tr("editor_undo"), systemImage: "arrow.uturn.backward") }
+                        Button { model.history(file, undo: true) } label: { Label(tr("editor_undo"), suite: "arrow.uturn.backward") }
                     }
                     if model.following[file.id] != nil {
-                        Button { model.history(file, undo: false) } label: { Label(tr("editor_redo"), systemImage: "arrow.uturn.forward") }
+                        Button { model.history(file, undo: false) } label: { Label(tr("editor_redo"), suite: "arrow.uturn.forward") }
                     }
-                    if file.kind != .image && file.kind != .pdf && !file.isTextEditor {
-                        Button { model.beginEdit(file, index: selectedIndex) } label: { Label(tr("edit_office"), systemImage: "pencil") }
+                    // Word 97 files are read only: they are edited after Save As .docx.
+                    if file.kind != .image && file.kind != .pdf && !file.isTextEditor && SaveAs.savesInOwnFormat(file.ext) {
+                        Button { model.beginEdit(file, index: selectedIndex) } label: { Label(tr("edit_office"), suite: "pencil") }
                         .accessibilityIdentifier("edit-file")
                     }
                 }
@@ -78,10 +80,10 @@ private struct RasterImageView: View {
     }
 
     @ViewBuilder private var controls: some View {
-        Button { transform("rotate") } label: { Label(tr("image_rotate"), systemImage: "rotate.right") }
-        Button { transform("rotate_left") } label: { Label(tr("image_rotate_left"), systemImage: "rotate.left") }
-        Button { transform("flip_vertical") } label: { Label(tr("image_flip_vertical"), systemImage: "arrow.up.and.down") }
-        Button { transform("flip") } label: { Label(tr("image_flip"), systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+        Button { transform("rotate") } label: { Label(tr("image_rotate"), suite: "rotate.right") }
+        Button { transform("rotate_left") } label: { Label(tr("image_rotate_left"), suite: "rotate.left") }
+        Button { transform("flip_vertical") } label: { Label(tr("image_flip_vertical"), suite: "arrow.up.and.down") }
+        Button { transform("flip") } label: { Label(tr("image_flip"), suite: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
     }
 
     private func transform(_ action: String) {
@@ -96,24 +98,25 @@ private struct RasterImageView: View {
     }
 }
 
-/// "Save as" with the formats a file converts to, plus optional extra actions.
+/// "Save as" with the formats a file converts to, plus optional extra actions. A workbook's PDF prints `sheet`.
 struct SaveMenu<Extra: View>: View {
     @Environment(AppModel.self) private var model
     let file: OpenedFile
     let formats: [String]
+    var sheet: Int? = nil
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
         Menu {
             ForEach(formats, id: \.self) { format in
                 Button(format.uppercased()) {
-                    Task { await model.saveAs(file, to: format) }
+                    Task { await model.saveAs(file, to: format, sheet: sheet) }
                 }
                 .accessibilityIdentifier("save-\(format)")
             }
             extra()
         } label: {
-            Label(tr("save_as"), systemImage: "square.and.arrow.down")
+            Label(tr("save_as"), suite: "square.and.arrow.down")
         }
         .accessibilityIdentifier("save-menu")
     }
@@ -127,30 +130,116 @@ extension SaveMenu where Extra == EmptyView {
 
 // MARK: - Documents
 
-/// The engine's HTML as a white page on a grey canvas, with the document's statistics.
+/// The document in the Pages view (the engine's paginated layout, page by page on a grey canvas) or the Continuous
+/// view (the engine's HTML, text to the screen width), with the format, the document's statistics and the view
+/// buttons in the status bar.
 struct DocumentView: View {
     let file: OpenedFile
     let html: String
     let info: DocumentInfo
+    @AppStorage("view-paged") private var remembered = ""
+    @State private var mode: DocumentViewMode?
 
     var body: some View {
-        WebPage(html: DocumentPage.html(html), label: tr("doc_preview"))
-            .background(Color(.systemGray5))
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Text(tr("doc_stats", String(info.words), String(info.characters), String(info.paragraphs)))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal)
-                    .background(.bar)
-                    .accessibilityIdentifier("doc-stats")
+        let views = DocumentViewMode.views(ext: file.ext)
+        let current = mode ?? DocumentViewMode.initial(ext: file.ext, remembered: remembered)
+        Group {
+            if current == .pages {
+                DocumentPagesView(file: file, html: html)
+            } else {
+                WebPage(html: DocumentPage.html(html, mode: current), label: tr("doc_preview"))
             }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    SaveMenu(file: file, formats: saveFormats(kind: file.kind))
-                }
+        }
+        .background(Color(.systemGray5))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            DocumentStatusBar(status: SaveAs.formatName(file.ext) + " · "
+                                + tr("doc_stats", String(info.words), String(info.characters), String(info.paragraphs)),
+                              statusIdentifier: "doc-stats", views: views, current: current) { view in
+                mode = view
+                remembered = view.rawValue
             }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { DocumentSaveMenu(file: file) }
+        }
+    }
+}
+
+/// The Pages view: the engine's paginated layout (the same pages as the desktop and Save As PDF) shown by PDFKit as
+/// separate sheets on a grey canvas, scrolled and zoomed with the usual gestures. The view is read-only, like the Word
+/// preview it replaces; Edit opens the document editor, and the pages are laid out again shortly after the document
+/// changes. When the engine cannot lay the document out, the page-wide HTML sheet is shown instead.
+struct DocumentPagesView: View {
+    let file: OpenedFile
+    let html: String
+    @State private var pdf: Data?
+    @State private var failed = false
+
+    /// How long the view waits after a change before laying the document out again.
+    static let relayoutDelay: Duration = .milliseconds(400)
+
+    var body: some View {
+        Group {
+            if let pdf {
+                PagedDocument(data: pdf, label: tr("doc_preview"))
+            } else if failed {
+                WebPage(html: DocumentPage.html(html, mode: .pages), label: tr("doc_preview"))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: file.bytes) {
+            // Debounced: the first layout starts at once, later ones after the changes have settled.
+            if pdf != nil {
+                try? await Task.sleep(for: Self.relayoutDelay)
+                if Task.isCancelled { return }
+            }
+            let job = PdfOutput.job(file)
+            do {
+                let laidOut = try await Engine.run { try PdfOutput.render(job) }
+                if Task.isCancelled { return }
+                pdf = laidOut
+                failed = false
+            } catch {
+                if !Task.isCancelled { failed = pdf == nil }
+            }
+        }
+    }
+}
+
+/// PDFKit showing laid-out pages as separate sheets (page breaks, shadows) on a grey canvas, fitted to the width.
+/// Its accessibility value is the page count. A new layout keeps the page being read.
+struct PagedDocument: UIViewRepresentable {
+    let data: Data
+    let label: String
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.displaysPageBreaks = true
+        view.pageBreakMargins = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        view.pageShadowsEnabled = true
+        view.autoScales = true
+        view.backgroundColor = .systemGray5
+        view.accessibilityIdentifier = "doc-pages"
+        view.accessibilityLabel = label
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        guard context.coordinator.loaded != data, let document = PDFDocument(data: data) else { return }
+        let index = view.currentPage.flatMap { view.document?.index(for: $0) } ?? 0
+        context.coordinator.loaded = data
+        view.document = document
+        if index > 0, let page = document.page(at: min(index, document.pageCount - 1)) { view.go(to: page) }
+        view.accessibilityValue = String(document.pageCount)
+    }
+
+    final class Coordinator {
+        var loaded: Data?
     }
 }
 
@@ -235,8 +324,13 @@ struct SpreadsheetView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                // Read-only workbooks (XLS) export their values as CSV only, as on Android and the web.
-                SaveMenu(file: file, formats: workbook.readOnly ? [] : saveFormats(kind: file.kind)) {
+                // Read-only workbooks (XLS) are saved as PDF or their values as CSV only, as on Android. PDF prints the
+                // sheet on screen; a workbook of several sheets can also be printed whole.
+                SaveMenu(file: file, formats: PdfOutput.officeFormats(workbook.readOnly ? [] : saveFormats(kind: file.kind)), sheet: current) {
+                    if workbook.sheets.count > 1 {
+                        Button(tr("sheet_pdf_all")) { Task { await model.saveAs(file, to: "pdf", sheet: nil) } }
+                            .accessibilityIdentifier("save-pdf-all")
+                    }
                     Divider()
                     Button(tr("sheet_values_csv")) {
                         Task { await model.saveSheetValues(file, sheet: current, sheetName: sheet?.name ?? "") }

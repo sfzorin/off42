@@ -7,8 +7,8 @@ IOS = Path(__file__).resolve().parents[1]
 TEMPLATE = plistlib.loads((IOS / "OFF42/Info.plist").read_bytes())
 # These names refer to the file associations declared by the combined app.
 EDITIONS = {
-    "DOC42": (["documents"], ["Word document", "OpenDocument text", "Rich text", "Markdown", "HTML", "Plain text",
-                         "Source code"]),
+    "DOC42": (["documents"], ["Word document", "OpenDocument text", "Rich text", "Word 97 document", "EPUB book",
+                         "Markdown", "HTML", "Plain text", "Source code"]),
     "XLS42": (["spreadsheets"], ["Excel workbook", "OpenDocument spreadsheet", "CSV"]),
     "PPT42": (["presentations"], ["PowerPoint presentation", "OpenDocument presentation"]),
     "PDF42": (["pdf"], ["PDF"]),

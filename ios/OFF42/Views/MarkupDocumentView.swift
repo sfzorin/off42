@@ -2,8 +2,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// A Markdown or HTML file edited as its own text, as DOC42 does on the Mac: a Formatted | Markup switch, the
-/// formatted view drawn from the engine's blocks and edited through its commands, and the markup in the code editor.
+/// A Markdown or HTML file edited as its own text, as DOC42 does on the Mac: the Continuous view drawn from the
+/// engine's blocks and edited through its commands, and the Text view (the markup in the code editor), switched by
+/// the view buttons at the right end of the status bar (⌘2 / ⌘3).
 struct MarkupDocumentView: View {
     @Environment(AppModel.self) private var model
     let file: OpenedFile
@@ -20,17 +21,18 @@ struct MarkupDocumentView: View {
     @State private var replaceText = ""
     @State private var pickingImage = false
     @State private var findRequest = 0
+    @AppStorage("view-markup") private var remembered = ""
+
+    private var views: [DocumentViewMode] { DocumentViewMode.views(ext: file.ext) }
+    private var mode: DocumentViewMode { session.showsMarkup ? .text : .continuous }
+
+    private func select(_ view: DocumentViewMode) {
+        session.setShowsMarkup(view == .text)
+        remembered = view.rawValue
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker(tr("text_markup"), selection: Binding(get: { session.showsMarkup }, set: { session.setShowsMarkup($0) })) {
-                Text(tr("text_formatted")).tag(false).accessibilityHint(tr("text_formatted_hint"))
-                Text(tr("text_markup")).tag(true).accessibilityHint(tr("text_markup_hint"))
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            .accessibilityIdentifier("markup-mode")
             if session.showsMarkup {
                 CodeEditor(initialText: session.markupDraft ?? session.source, language: session.language,
                            indentUnit: session.markupIndentUnit,
@@ -50,29 +52,31 @@ struct MarkupDocumentView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if session.showsMarkup {
-                CodeStatusLine(controller: code, facts: TextFiles.facts(language: session.language, settings: session.settings))
+                CodeStatusLine(controller: code, facts: TextFiles.facts(language: session.language, settings: session.settings)) {
+                    ViewSwitch(views: views, current: mode, select: select)
+                }
             } else {
                 let counts = session.counts
-                Text(tr("doc_stats", String(counts.words), String(counts.characters), String(counts.paragraphs)))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(.bar)
-                    .accessibilityIdentifier("doc-stats")
+                DocumentStatusBar(status: SaveAs.formatName(file.ext) + " · "
+                                    + tr("doc_stats", String(counts.words), String(counts.characters), String(counts.paragraphs)),
+                                  statusIdentifier: "doc-stats", views: views, current: mode, select: select)
             }
+        }
+        .onAppear {
+            // The last chosen view of Markdown/HTML files.
+            if DocumentViewMode.initial(ext: file.ext, remembered: remembered) == .text, !session.showsMarkup { session.setShowsMarkup(true) }
         }
         .modifier(GoToLineAlert(controller: code))
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { undo() } label: { Label(tr("editor_undo"), systemImage: "arrow.uturn.backward") }
+                Button { undo() } label: { Label(tr("editor_undo"), suite: "arrow.uturn.backward") }
                     .disabled(session.showsMarkup ? !(code.canUndo || session.canUndo) : !session.canUndo)
                     .accessibilityIdentifier("markup-undo")
-                Button { redo() } label: { Label(tr("editor_redo"), systemImage: "arrow.uturn.forward") }
+                Button { redo() } label: { Label(tr("editor_redo"), suite: "arrow.uturn.forward") }
                     .disabled(session.showsMarkup ? !(code.canRedo || session.canRedo) : !session.canRedo)
                     .accessibilityIdentifier("markup-redo")
                 if session.showsMarkup { CodeViewMenu(controller: code) }
-                SaveMenu(file: file, formats: saveFormats(kind: .document))
+                DocumentSaveMenu(file: file)
             }
         }
         .alert(session.linkAtSelection == nil ? tr("markup_insert_link") : tr("markup_edit_link"), isPresented: $linkDialog) {
@@ -270,7 +274,7 @@ private struct FormattingBar: View {
         let button = Button {
             run(full)
         } label: {
-            if session.currentStyle == style { Label(title, systemImage: "checkmark") } else { Text(title) }
+            if session.currentStyle == style { Label(title, suite: "checkmark") } else { Text(title) }
         }
         .accessibilityIdentifier("markup-style-\(style)")
         return Group {
@@ -287,7 +291,7 @@ private struct FormattingBar: View {
     }
 
     private func barLabel(_ title: String, symbol: String, active: Bool = false) -> some View {
-        Image(systemName: symbol)
+        Image(suite: symbol)
             .font(.body.weight(.medium))
             .frame(minWidth: 40, minHeight: 40)
             .background(active ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -688,8 +692,7 @@ struct MarkupRenderer {
             attachment.image = image
             attachment.bounds = CGRect(x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale)
         } else {
-            let config = UIImage.SymbolConfiguration(pointSize: 40, weight: .light)
-            attachment.image = UIImage(systemName: "photo", withConfiguration: config)?.withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
+            attachment.image = UIImage.suite("photo", side: 42)?.withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
             attachment.bounds = CGRect(x: 0, y: -6, width: 52, height: 42)
         }
         return attachment

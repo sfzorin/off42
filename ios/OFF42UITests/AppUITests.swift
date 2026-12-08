@@ -44,6 +44,8 @@ final class AppUITests: XCTestCase {
         if !urls.isEmpty { app.launchEnvironment["OFF42_UITEST_OPEN"] = urls.map(\.path).joined(separator: "\n") }
         if let start { app.launchEnvironment["OFF42_UITEST_START"] = start }
         app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", locale]
+        // Every run starts from the formats' default views (Pages for Word files, Continuous for Markdown/HTML).
+        app.launchArguments += ["-view-paged", "pages", "-view-markup", "continuous"]
         app.launch()
         if let last = urls.last { waitForTitle(last.lastPathComponent) }
     }
@@ -162,7 +164,12 @@ final class AppUITests: XCTestCase {
         // The right edge of a multiline text view can hit the scroll bar. Focus its text and select the entire value.
         field.tap()
         if field.elementType == .textView {
-            field.typeKey("a", modifierFlags: .command)
+            // A synthesized Command-A is not delivered to the text view while the simulator shows the on-screen
+            // keyboard, so the new text would be inserted at the caret. Use the edit menu's Select All instead.
+            field.press(forDuration: 1.0)
+            let selectAll = app.menuItems["Select All"]
+            XCTAssertTrue(selectAll.waitForExistence(timeout: 5), "\(identifier) shows no Select All menu item")
+            selectAll.tap()
         } else {
             // Triple-tap the occupied line to select its text using the on-screen keyboard.
             field.tap(withNumberOfTaps: 3, numberOfTouches: 1)
@@ -205,6 +212,16 @@ final class AppUITests: XCTestCase {
 
     private func saveAs(_ format: String) {
         wait("save-menu").tap()
+        // DOC42: Save As… opens a format list, then Save. Other editors list their formats in the menu.
+        let saveAs = app.buttons["save-as"].waitForExistence(timeout: 2) ? app.buttons["save-as"] : app.buttons["Save As…"]
+        if saveAs.waitForExistence(timeout: 1) {
+            saveAs.tap()
+            let row = app.buttons["save-\(format)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "save-\(format) not offered")
+            row.tap()
+            wait("save-confirm").tap()
+            return
+        }
         menuItem("save-\(format)", label: format.uppercased()).tap()
     }
 
@@ -275,10 +292,10 @@ final class AppUITests: XCTestCase {
             let screen = element(ready)
             XCTAssertTrue(screen.waitForExistence(timeout: 40), "\(name) could not open its sample: \(app.debugDescription)")
             if name == "DOC42" {
-                let paragraph = app.webViews["doc-preview"].staticTexts.matching(
-                    NSPredicate(format: "label CONTAINS %@", "Lay out the paper samples")
-                ).firstMatch
-                XCTAssertTrue(paragraph.waitForExistence(timeout: 45), "The document body has not rendered")
+                let pages = element("doc-pages").textViews.firstMatch
+                waitUntil(45, "The document body has not rendered") {
+                    (pages.value as? String ?? "").contains("Lay out the paper samples")
+                }
             } else if name == "PPT42" {
                 XCTAssertTrue(app.images["Picture"].firstMatch.waitForExistence(timeout: 20))
             }
@@ -347,7 +364,7 @@ final class AppUITests: XCTestCase {
                 let view = app.textViews["markup-formatted"]
                 XCTAssertTrue(view.waitForExistence(timeout: 20), name)
                 waitUntil(20, "\(name): Quarterly not shown") { textValue(view).contains("Quarterly notes") }
-                wait("markup-mode")
+                wait("view-continuous")
                 wait("doc-stats")
             case "txt":
                 let editor = app.textViews["code-editor"]
@@ -355,11 +372,11 @@ final class AppUITests: XCTestCase {
                 waitUntil(20, "text not shown") { textValue(editor).contains("Plain text notes") }
                 XCTAssertTrue(wait("code-facts").label.contains("UTF-8"))
             default:
+                // Word-like files open in Pages: the engine's laid-out pages in PDFKit, whose page text is readable.
                 wait("doc-stats")
-                let page = app.webViews["doc-preview"]
-                XCTAssertTrue(page.waitForExistence(timeout: 20), name)
-                let text = page.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Quarterly")).firstMatch
-                XCTAssertTrue(text.waitForExistence(timeout: 20), "\(name): Quarterly not shown")
+                let pages = wait("doc-pages")
+                XCTAssertTrue(element("view-pages").isSelected, name)
+                waitUntil(20, "\(name): Quarterly not shown") { textValue(pages.textViews.firstMatch).contains("Quarterly") }
             }
         }
         XCTAssertTrue((element("doc-stats").label).contains("words"))
@@ -385,12 +402,12 @@ final class AppUITests: XCTestCase {
         formatted.tap()
         formatted.typeText("Zebra ")
         waitUntil(10, "typed text not shown") { textValue(formatted).contains("Zebra ") }
-        app.segmentedControls["markup-mode"].buttons["Markup"].tap()
+        wait("view-text").tap()
         let source = app.textViews["markup-source"]
         XCTAssertTrue(source.waitForExistence(timeout: 10))
         XCTAssertTrue(textValue(source).contains("Zebra "), "the markup shows the edit")
         XCTAssertTrue(wait("code-facts").label.contains("Markdown"))
-        app.segmentedControls["markup-mode"].buttons["Formatted"].tap()
+        wait("view-continuous").tap()
         XCTAssertTrue(formatted.waitForExistence(timeout: 10))
 
         // One Undo step removes the whole typing run.
@@ -402,9 +419,9 @@ final class AppUITests: XCTestCase {
         // Bold on a selected word writes ** in the markup.
         formatted.doubleTap()
         wait("markup-strong").tap()
-        app.segmentedControls["markup-mode"].buttons["Markup"].tap()
+        wait("view-text").tap()
         waitUntil(10, "Bold did not reach the markup") { textValue(app.textViews["markup-source"]).contains("**") }
-        app.segmentedControls["markup-mode"].buttons["Formatted"].tap()
+        wait("view-continuous").tap()
 
         saveAs("md")
         let saved = String(decoding: written("sample.md"), as: UTF8.self)
@@ -429,7 +446,7 @@ final class AppUITests: XCTestCase {
         address.tap()
         address.typeText("https://off42.cc/test")
         app.alerts.buttons["link-apply"].firstMatch.tap()
-        app.segmentedControls["markup-mode"].buttons["Markup"].tap()
+        wait("view-text").tap()
         waitUntil(10, "the link is not in the HTML") { textValue(app.textViews["markup-source"]).contains("href=\"https://off42.cc/test\"") }
         saveAs("html")
         XCTAssertTrue(String(decoding: written("sample.html"), as: UTF8.self).contains("https://off42.cc/test"))
@@ -557,7 +574,7 @@ final class AppUITests: XCTestCase {
 
     func testBookmarkedDocumentOpensAndSaves() throws {
         launch(open: ["bookmarked.docx"])
-        wait("doc-preview")
+        wait("doc-pages")
         wait("edit-file").tap()
         XCTAssertEqual(wait("editor_body").value as? String, "Quarterly notes")
         replaceText("editor_body", with: "Quarterly notes updated")
@@ -658,15 +675,148 @@ final class AppUITests: XCTestCase {
         XCTAssertEqual(rotated, try imageOutput(bytes: data, action: "rotate", format: "png"))
     }
 
+    /// Pages | Continuous | Text per format, at the right end of the bottom status bar (spec 2026-12-08).
+    func testViewButtonsFollowTheFormatAtTheRightOfTheStatusBar() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("views-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rust = folder.appendingPathComponent("main.rs")
+        try Data("fn main() {}\n".utf8).write(to: rust)
+        launch(open: ["sample.docx", "sample.md", "sample.html", "sample.txt"], additionalFiles: [rust])
+        func views() -> [String] {
+            ["view-pages", "view-continuous", "view-text"].filter { element($0).exists }
+        }
+
+        select(file: "sample.docx")
+        wait("view-switch")
+        XCTAssertEqual(views(), ["view-pages", "view-continuous"])
+        XCTAssertTrue(element("view-pages").isSelected)
+        XCTAssertEqual(element("view-pages").label, "Pages")
+        XCTAssertEqual(element("view-continuous").label, "Continuous")
+        // The buttons sit at the right end of the status bar along the bottom of the document.
+        let bar = element("doc-status-bar").frame, buttons = element("view-switch").frame
+        XCTAssertTrue(bar.maxX - buttons.maxX < 24 && buttons.minY >= bar.minY - 1 && buttons.maxY <= bar.maxY + 1, "\(buttons) in \(bar)")
+        XCTAssertGreaterThan(bar.midY, app.frame.height * 0.7, "the status bar is at the bottom")
+        element("view-continuous").tap()
+        waitUntil(10, "Continuous not selected") { self.element("view-continuous").isSelected }
+        element("view-pages").tap()
+
+        for name in ["sample.md", "sample.html"] {
+            select(file: name)
+            wait("view-switch")
+            XCTAssertEqual(views(), ["view-continuous", "view-text"], name)
+            XCTAssertEqual(element("view-text").label, "Text")
+            XCTAssertTrue(element("view-continuous").isSelected, name)
+        }
+        element("view-text").tap()
+        XCTAssertTrue(app.textViews["markup-source"].waitForExistence(timeout: 10))
+        XCTAssertTrue(element("view-text").isSelected)
+        element("view-continuous").tap()
+        XCTAssertTrue(app.textViews["markup-formatted"].waitForExistence(timeout: 10))
+
+        // Plain text and source files: the text editor only, no view buttons.
+        for name in ["sample.txt", "main.rs"] {
+            select(file: name)
+            XCTAssertTrue(app.textViews["code-editor"].waitForExistence(timeout: 20), name)
+            XCTAssertEqual(views(), [], name)
+            XCTAssertFalse(element("view-switch").exists, name)
+        }
+    }
+
+    /// No Export: Save As… lists every format DOC42 writes, says what is lost, and the screen follows the new file.
+    func testSaveAsOffersFormatsWithTheLossLineAndOpensTheSavedFile() {
+        launch(open: ["sample.md"])
+        XCTAssertTrue(app.textViews["markup-formatted"].waitForExistence(timeout: 20))
+        wait("save-menu").tap()
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'export'")).firstMatch.exists)
+        menuItem("save-as", label: "Save As…").tap()
+        for format in ["md", "docx", "odt", "rtf", "html", "txt"] {
+            XCTAssertTrue(app.buttons["save-\(format)"].waitForExistence(timeout: 10), format)
+        }
+        XCTAssertTrue(app.buttons["save-pdf"].exists)
+        XCTAssertTrue(app.buttons["save-md"].isSelected)
+        XCTAssertFalse(element("save-loss").exists)
+        app.buttons["save-txt"].tap()
+        waitUntil(10, "no loss line for text") { self.element("save-loss").label.hasPrefix("Plain text keeps only the text") }
+        app.buttons["save-html"].tap()
+        waitUntil(10, "loss line for HTML") { !self.element("save-loss").exists }
+        // PDF: the note says the screen stays on this file.
+        app.buttons["save-pdf"].tap()
+        waitUntil(10, "no PDF note") { self.element("save-loss").label == "PDF can't be edited. sample.md stays open; the PDF is saved alongside." }
+        app.buttons["save-docx"].tap()
+        wait("save-confirm").tap()
+        XCTAssertTrue(((try? documentHtml(bytes: written("sample.docx"), from: "docx")) ?? "").contains("Quarterly"))
+        waitForTitle("sample.docx")
+        wait("view-pages")
+        XCTAssertTrue(element("view-pages").isSelected)
+        // A Word file saved as Markdown shows the Markdown loss line.
+        wait("save-menu").tap()
+        menuItem("save-as", label: "Save As…").tap()
+        let md = app.buttons["save-md"]
+        XCTAssertTrue(md.waitForExistence(timeout: 10))
+        md.tap()
+        waitUntil(10, "no Markdown loss line") { self.element("save-loss").label.hasPrefix("Markdown keeps headings") }
+    }
+
+    /// Save As PDF writes the edited text as a PDF copy; the screen stays on the original file, which is still unsaved.
+    func testSaveAsPdfWritesTheEditedTextAndStaysOnTheOriginal() throws {
+        launch(open: ["sample.md"])
+        let formatted = app.textViews["markup-formatted"]
+        XCTAssertTrue(formatted.waitForExistence(timeout: 20))
+        formatted.tap()
+        formatted.typeText("Zebra ")
+        waitUntil(10, "typed text not shown") { textValue(formatted).contains("Zebra ") }
+        saveAs("pdf")
+        let pdf = try XCTUnwrap(PDFDocument(data: written("sample.pdf")))
+        XCTAssertGreaterThanOrEqual(pdf.pageCount, 1)
+        XCTAssertTrue((pdf.string ?? "").contains("Zebra"), pdf.string ?? "")
+        XCTAssertTrue((pdf.string ?? "").contains("Quarterly"), pdf.string ?? "")
+        // Still on the Markdown file with its edit.
+        waitForTitle("sample.md")
+        XCTAssertTrue(textValue(formatted).contains("Zebra "))
+        XCTAssertFalse(element("file-sample.pdf").exists)
+        // Unsaved: closing it asks first.
+        back()
+        let row = wait("file-sample.md")
+        row.swipeLeft()
+        let close = app.buttons["Close file"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        close.tap()
+        let discard = app.alerts.buttons["Close without saving"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 10), "closing the edited file did not ask")
+        app.alerts.buttons["Cancel"].firstMatch.tap()
+    }
+
+    /// Pages shows the engine's paginated layout: the same pages as the PDF it saves, as separate sheets.
+    func testPagesViewShowsTheLaidOutPages() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pages-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let markdown = "# Long report\n\n" + (1...90).map { "Paragraph \($0): the quick brown fox jumps over the lazy dog, again and again.\n\n" }.joined()
+        let docx = try documentConvert(bytes: Data(markdown.utf8), from: "md", to: "docx", dropPackageParts: false)
+        let expected = try XCTUnwrap(PDFDocument(data: try documentPdf(bytes: docx, from: "docx", title: "long"))).pageCount
+        XCTAssertGreaterThan(expected, 1)
+        let url = folder.appendingPathComponent("long.docx")
+        try docx.write(to: url)
+        launch(additionalFiles: [url])
+        XCTAssertTrue(element("view-pages").isSelected)
+        let pages = wait("doc-pages")
+        waitUntil(20, "the pages were not laid out") { pages.value as? String == String(expected) }
+        XCTAssertEqual(pages.label, "Document preview")
+        waitUntil(20, "the first page's text is not shown") { textValue(pages.textViews.firstMatch).contains("Long report") }
+        // Continuous shows the flowing HTML instead of pages.
+        wait("view-continuous").tap()
+        XCTAssertTrue(app.webViews["doc-preview"].waitForExistence(timeout: 20))
+        XCTAssertFalse(element("doc-pages").exists)
+        wait("view-pages").tap()
+        waitUntil(20, "Pages did not come back") { self.element("doc-pages").value as? String == String(expected) }
+    }
+
     func testSaveAsConvertsThroughTheSaveFlow() {
         launch(open: ["sample.md", "sample.docx", "sample.csv", "sample.pptx", "sample.xls"])
 
-        select(file: "sample.md")
-        saveAs("docx")
-        let docx = written("sample.docx")
-        XCTAssertTrue(((try? documentHtml(bytes: docx, from: "docx")) ?? "").contains("Quarterly"))
-
-        // A Word file keeps package parts that ODT cannot carry: the app asks first.
+        // A Word file keeps package parts that ODT cannot carry: the app asks first. Save As converts: the screen
+        // then shows the saved ODT file.
         select(file: "sample.docx")
         saveAs("odt")
         let convert = app.alerts.buttons["Convert"].firstMatch
@@ -674,6 +824,14 @@ final class AppUITests: XCTestCase {
         convert.tap()
         let odt = written("sample.odt")
         XCTAssertTrue(((try? documentHtml(bytes: odt, from: "odt")) ?? "").contains("Quarterly"))
+        waitForTitle("sample.odt")
+
+        select(file: "sample.md")
+        saveAs("docx")
+        let docx = written("sample.docx")
+        XCTAssertTrue(((try? documentHtml(bytes: docx, from: "docx")) ?? "").contains("Quarterly"))
+        waitForTitle("sample.docx")
+        wait("view-pages")
 
         select(file: "sample.csv")
         saveAs("ods")
@@ -694,6 +852,57 @@ final class AppUITests: XCTestCase {
         let (name, csv) = written(prefix: "sample - ", ext: "csv")
         XCTAssertTrue(String(decoding: csv, as: UTF8.self).hasPrefix("Item,"), name)
         wait("notice")
+    }
+
+    /// EPUB opens in Continuous only and Save writes EPUB; a Word 97 file shows Pages and saves as .docx.
+    func testEpubAndWord97FilesOpenAndSave() {
+        launch(open: ["sample.epub", "sample.doc"])
+        wait("view-pages")
+        XCTAssertTrue(element("view-pages").isSelected)
+        XCTAssertTrue(element("view-continuous").exists)
+        XCTAssertFalse(element("edit-file").exists, "Word 97 files are not edited in place")
+        // Save goes to Save As with .docx chosen and the Word 97 line.
+        wait("save-menu").tap()
+        menuItem("doc-save", label: "Save").tap()
+        XCTAssertTrue(app.buttons["save-docx"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["save-doc"].exists)
+        XCTAssertTrue(app.buttons["save-docx"].isSelected)
+        XCTAssertTrue(app.buttons["save-epub"].exists)
+        waitUntil(10, "no Word 97 line") { self.element("save-loss").label == "Word 97 files are saved as .docx." }
+        wait("save-confirm").tap()
+        XCTAssertTrue(((try? documentHtml(bytes: written("sample.docx"), from: "docx")) ?? "").contains("Привет, мир"))
+        waitForTitle("sample.docx")
+
+        select(file: "sample.epub")
+        XCTAssertTrue(app.webViews["doc-preview"].waitForExistence(timeout: 20))
+        XCTAssertFalse(element("view-switch").exists, "EPUB has one view")
+        wait("save-menu").tap()
+        menuItem("doc-save", label: "Save").tap()
+        XCTAssertGreaterThan((try? documentInfo(bytes: written("sample.epub"), from: "epub"))?.words ?? 0, 10)
+    }
+
+    /// Workbooks and decks are saved as PDF from their Save As menu: a copy; the screen stays on the original. A
+    /// workbook's PDF prints the sheet on screen; "PDF, all sheets" prints every sheet.
+    func testSpreadsheetsAndPresentationsSaveAsPdf() throws {
+        launch(open: ["two-sheets.xlsx", "sample.pptx"])
+        saveAs("pdf")
+        let deck = try XCTUnwrap(PDFDocument(data: written("sample.pdf")))
+        let outline = try presentationOutline(bytes: Data(contentsOf: fixture("sample.pptx")), from: "pptx")
+        XCTAssertEqual(deck.pageCount, outline.filter { !$0.hidden }.count)
+        waitForTitle("sample.pptx")
+        select(file: "two-sheets.xlsx")
+        wait("sheet-tab-1").tap()
+        saveAs("pdf")
+        let shown = try XCTUnwrap(PDFDocument(data: written("two-sheets.pdf")))
+        XCTAssertTrue(shown.string?.contains("Second value") == true, shown.string ?? "")
+        XCTAssertFalse(shown.string?.contains("Tea") == true, "only the sheet on screen is printed")
+        try FileManager.default.removeItem(at: exports.appendingPathComponent("two-sheets.pdf"))
+        wait("save-menu").tap()
+        menuItem("save-pdf-all", label: "PDF, all sheets").tap()
+        let book = try XCTUnwrap(PDFDocument(data: written("two-sheets.pdf")))
+        XCTAssertGreaterThanOrEqual(book.pageCount, 2, "every sheet is printed")
+        XCTAssertTrue(book.string?.contains("Tea") == true && book.string?.contains("Second value") == true, book.string ?? "")
+        waitForTitle("two-sheets.xlsx")
     }
 
     func testChangingLabelInputsInvalidatesExport() throws {

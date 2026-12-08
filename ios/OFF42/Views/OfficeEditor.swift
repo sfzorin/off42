@@ -35,12 +35,12 @@ struct OfficeEditor: View {
                 Section {
                     if count > 1 || file.kind == .presentation {
                         HStack {
-                            Button { index -= 1 } label: { Image(systemName: "chevron.backward") }
+                            Button { index -= 1 } label: { Image(suite: "chevron.backward") }
                                 .disabled(index == 0 || changed || working)
                             Spacer()
                             Text(indexLabel)
                             Spacer()
-                            Button { index += 1 } label: { Image(systemName: "chevron.forward") }
+                            Button { index += 1 } label: { Image(suite: "chevron.forward") }
                                 .disabled(index + 1 >= count || changed || working)
                         }.buttonStyle(.borderless)
                     }
@@ -61,7 +61,7 @@ struct OfficeEditor: View {
                         if file.kind == .presentation { input("slides_notes_title", value.notes, \.notes) }
                     }
                     if file.kind == .presentation && index < count {
-                        Button { index = count } label: { Label(tr("editor_add_slide"), systemImage: "plus") }
+                        Button { index = count } label: { Label(tr("editor_add_slide"), suite: "plus") }
                             .disabled(changed || working)
                     }
                 }

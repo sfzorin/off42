@@ -280,15 +280,23 @@ final class TextFileTests: XCTestCase {
         XCTAssertTrue(saved.hasPrefix("# New Quarterly notes"), saved)
         XCTAssertEqual(model.files.first?.bytes, Data(saved.utf8), "the open file holds the saved bytes")
 
-        await model.saveAs(file, to: "docx")
-        let docx = try Data(contentsOf: folder.appendingPathComponent("sample.docx"))
-        XCTAssertTrue(try documentHtml(bytes: docx, from: "docx").contains("New Quarterly"))
-
         // Closing asks only when there are unsaved edits.
         try session.apply(["op": "replace", "from": 0, "to": 0, "text": "X"])
         model.requestClose(file)
         XCTAssertNotNil(model.closing)
         model.closing = nil
+
+        // Save As in another editable format converts: the open file becomes the saved Word file.
+        await model.saveAs(file, to: "docx")
+        let docx = try Data(contentsOf: folder.appendingPathComponent("sample.docx"))
+        XCTAssertTrue(try documentHtml(bytes: docx, from: "docx").contains("XNew Quarterly"))
+        let reopened = try XCTUnwrap(model.files.first { $0.id == file.id })
+        XCTAssertEqual(reopened.name, "sample.docx")
+        XCTAssertEqual(reopened.ext, "docx")
+        XCTAssertEqual(reopened.bytes, docx)
+        guard case .document? = reopened.content else { return XCTFail("not shown as a Word document") }
+        model.requestClose(reopened)
+        XCTAssertNil(model.closing, "the converted file is saved")
 
         let json = await model.openBytes(name: "config.json", type: nil, bytes: Data("{\"a\": 1}\n".utf8))
         let jsonFile = try XCTUnwrap(json)
@@ -299,6 +307,7 @@ final class TextFileTests: XCTestCase {
         await model.saveAs(jsonFile, to: "docx")
         let converted = try Data(contentsOf: folder.appendingPathComponent("config.docx"))
         XCTAssertTrue(try documentHtml(bytes: converted, from: "docx").contains("2"))
+        XCTAssertEqual(model.files.first { $0.id == jsonFile.id }?.name, "config.docx", "the screen follows the converted file")
         model.requestClose(jsonFile)
         XCTAssertNil(model.closing, "saved text closes without asking")
         XCTAssertFalse(model.files.contains { $0.id == jsonFile.id })

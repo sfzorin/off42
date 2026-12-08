@@ -158,6 +158,7 @@ final class EngineTests: XCTestCase {
         await model.answer(question, convert: true)
         let written = try Data(contentsOf: folder.appendingPathComponent("sample.odt"))
         XCTAssertTrue(try documentHtml(bytes: written, from: "odt").contains("Quarterly"))
+        XCTAssertEqual(model.files.first { $0.id == file.id }?.name, "sample.odt", "Save As converts the open file")
 
         // Without the test folder the bytes wait for the system save dialog.
         let dialog = AppModel(environment: [:])

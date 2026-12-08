@@ -73,11 +73,11 @@ struct ShareButton: View {
     var body: some View {
         if let item {
             ShareLink(item: item, preview: SharePreview(item.name)) {
-                Label(tr("share"), systemImage: "square.and.arrow.up")
+                Label(tr("share"), suite: "square.and.arrow.up")
             }
             .accessibilityIdentifier(identifier)
         } else {
-            Label(tr("share"), systemImage: "square.and.arrow.up").foregroundStyle(.secondary)
+            Label(tr("share"), suite: "square.and.arrow.up").foregroundStyle(.secondary)
         }
     }
 }
@@ -163,7 +163,7 @@ struct ErrorText: View {
     let text: String
 
     var body: some View {
-        Label(text, systemImage: "exclamationmark.triangle")
+        Label(text, suite: "exclamationmark.triangle")
             .foregroundStyle(.red)
             .font(.callout)
             .accessibilityIdentifier("error")

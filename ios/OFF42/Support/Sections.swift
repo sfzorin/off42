@@ -146,8 +146,7 @@ struct ToolIcon: View {
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 29
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.55, weight: .medium))
+        Image(suite: symbol, side: size * 0.62)
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(color, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))

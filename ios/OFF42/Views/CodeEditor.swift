@@ -480,7 +480,7 @@ final class CodeTextView: UITextView {
             var configuration = UIButton.Configuration.gray()
             configuration.cornerStyle = .medium
             configuration.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
-            if let symbol { configuration.image = UIImage(systemName: symbol) }
+            if let symbol { configuration.image = UIImage.suite(symbol) }
             if let title {
                 configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([
                     .font: UIFont.monospacedSystemFont(ofSize: 16, weight: .medium)]))
@@ -564,15 +564,18 @@ final class GutterView: UIView {
 
 /// The status line under a text editor: caret position on the leading side, language · encoding · line ending on
 /// the trailing side.
-struct CodeStatusLine: View {
+struct CodeStatusLine<Trailing: View>: View {
     let controller: CodeEditorController
     let facts: String
+    /// The view buttons at the right end (Markdown/HTML).
+    @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack {
             Text(controller.status).accessibilityIdentifier("code-status")
             Spacer(minLength: 12)
             Text(facts).lineLimit(1).truncationMode(.middle).accessibilityIdentifier("code-facts")
+            trailing()
         }
         .font(.footnote.monospacedDigit())
         .foregroundStyle(.secondary)
@@ -582,27 +585,33 @@ struct CodeStatusLine: View {
     }
 }
 
+extension CodeStatusLine where Trailing == EmptyView {
+    init(controller: CodeEditorController, facts: String) {
+        self.init(controller: controller, facts: facts) { EmptyView() }
+    }
+}
+
 /// Text view commands for a toolbar menu: wrap, text size, go to line, shift, comment, find.
 struct CodeViewMenu: View {
     @Bindable var controller: CodeEditorController
 
     var body: some View {
         Menu {
-            Toggle(isOn: $controller.wrapsLines) { Label(tr("text_wrap_lines"), systemImage: "text.word.spacing") }
+            Toggle(isOn: $controller.wrapsLines) { Label(tr("text_wrap_lines"), suite: "text.word.spacing") }
                 .accessibilityIdentifier("code-wrap")
-            Button { controller.zoom(1) } label: { Label(tr("text_zoom_in"), systemImage: "textformat.size.larger") }
-            Button { controller.zoom(-1) } label: { Label(tr("text_zoom_out"), systemImage: "textformat.size.smaller") }
+            Button { controller.zoom(1) } label: { Label(tr("text_zoom_in"), suite: "textformat.size.larger") }
+            Button { controller.zoom(-1) } label: { Label(tr("text_zoom_out"), suite: "textformat.size.smaller") }
             Divider()
-            Button { controller.goingToLine = true } label: { Label(tr("text_go_to_line"), systemImage: "number") }
+            Button { controller.goingToLine = true } label: { Label(tr("text_go_to_line"), suite: "number") }
                 .accessibilityIdentifier("menu-go-to-line")
-            Button { controller.find() } label: { Label(tr("text_find"), systemImage: "magnifyingglass") }
+            Button { controller.find() } label: { Label(tr("text_find"), suite: "magnifyingglass") }
             Divider()
-            Button { controller.shift(right: true) } label: { Label(tr("text_shift_right"), systemImage: "increase.indent") }
-            Button { controller.shift(right: false) } label: { Label(tr("text_shift_left"), systemImage: "decrease.indent") }
-            Button { controller.toggleComment() } label: { Label(tr("text_toggle_comment"), systemImage: "text.badge.minus") }
+            Button { controller.shift(right: true) } label: { Label(tr("text_shift_right"), suite: "increase.indent") }
+            Button { controller.shift(right: false) } label: { Label(tr("text_shift_left"), suite: "decrease.indent") }
+            Button { controller.toggleComment() } label: { Label(tr("text_toggle_comment"), suite: "text.badge.minus") }
                 .accessibilityIdentifier("menu-toggle-comment")
         } label: {
-            Label(tr("markup_format"), systemImage: "ellipsis.curlybraces")
+            Label(tr("markup_format"), suite: "ellipsis.curlybraces")
         }
         .accessibilityIdentifier("code-menu")
     }
@@ -646,20 +655,15 @@ struct TextDocumentView: View {
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button { controller.undo() } label: { Label(tr("editor_undo"), systemImage: "arrow.uturn.backward") }
+                    Button { controller.undo() } label: { Label(tr("editor_undo"), suite: "arrow.uturn.backward") }
                         .disabled(!controller.canUndo)
                         .accessibilityIdentifier("text-undo")
-                    Button { controller.redo() } label: { Label(tr("editor_redo"), systemImage: "arrow.uturn.forward") }
+                    Button { controller.redo() } label: { Label(tr("editor_redo"), suite: "arrow.uturn.forward") }
                         .disabled(!controller.canRedo)
                         .accessibilityIdentifier("text-redo")
                     CodeViewMenu(controller: controller)
-                    SaveMenu(file: file, formats: textSaveFormats(file))
+                    DocumentSaveMenu(file: file)
                 }
             }
     }
-}
-
-/// Its own format first (writes the edited text in the file's encoding), then the document conversions.
-func textSaveFormats(_ file: OpenedFile) -> [String] {
-    [file.ext] + saveFormats(kind: .document).filter { $0 != file.ext }
 }

@@ -156,13 +156,13 @@ private struct FileListView: View {
                 #endif
                 if let creation = section.creation {
                     Button { Task { await model.create(section) } } label: {
-                        Label(tr(creation.label), systemImage: "plus")
+                        Label(tr(creation.label), suite: "plus")
                     }.accessibilityIdentifier("new-file")
                 }
                 Button {
                     model.importing = section
                 } label: {
-                    Label(tr("open_file"), systemImage: "folder")
+                    Label(tr("open_file"), suite: "folder")
                 }
                 .accessibilityIdentifier("open-file")
             } footer: {
@@ -183,12 +183,12 @@ private struct FileListView: View {
                         .accessibilityIdentifier("file-\(file.name)")
                         .swipeActions {
                             Button(role: .destructive) { model.requestClose(file) } label: {
-                                Label(tr("close_file"), systemImage: "xmark")
+                                Label(tr("close_file"), suite: "xmark")
                             }
                         }
                         .contextMenu {
                             Button(role: .destructive) { model.requestClose(file) } label: {
-                                Label(tr("close_file"), systemImage: "xmark")
+                                Label(tr("close_file"), suite: "xmark")
                             }
                         }
                     }
@@ -203,7 +203,7 @@ private struct FileListView: View {
                 Button {
                     model.importing = section
                 } label: {
-                    Label(tr("open_file"), systemImage: "folder")
+                    Label(tr("open_file"), suite: "folder")
                 }
             }
         }
@@ -302,7 +302,7 @@ private struct NoticeView: View {
     var body: some View {
         Group {
             if let notice = model.notice {
-                Label(notice.text, systemImage: notice.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                Label(notice.text, suite: notice.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                     .font(.callout)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)

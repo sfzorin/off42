@@ -279,7 +279,7 @@ private struct TemplatePicker: View {
                             HStack {
                                 Text(template.title).foregroundStyle(Color.primary)
                                 Spacer()
-                                if template.id == selection { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                                if template.id == selection { Image(suite: "checkmark").foregroundStyle(.tint) }
                             }
                         }
                     }

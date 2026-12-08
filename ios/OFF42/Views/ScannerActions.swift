@@ -13,7 +13,7 @@ struct ScannerActions: View {
         Button {
             showingCamera = true
         } label: {
-            Label(tr("scan_pages"), systemImage: "document.viewfinder")
+            Label(tr("scan_pages"), suite: "document.viewfinder")
         }
         .disabled(!VNDocumentCameraViewController.isSupported)
         .accessibilityIdentifier("scan-pages")
@@ -32,7 +32,7 @@ struct ScannerActions: View {
         Button {
             importingImages = true
         } label: {
-            Label(tr("scan_import_images"), systemImage: "photo.stack")
+            Label(tr("scan_import_images"), suite: "photo.stack")
         }
         .accessibilityIdentifier("scan-import-images")
         .fileImporter(isPresented: $importingImages, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in

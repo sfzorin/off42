@@ -121,7 +121,7 @@ enum Files {
         if name.contains("."), fileKind(name: fromName) != nil { return fromName }
         guard let type else { return fromName }
         // Exact type first, then the most specific supertype (CSV, Markdown and HTML are plain text too).
-        let known = ["docx", "odt", "rtf", "md", "html", "csv", "xlsx", "ods", "xls", "pptx", "odp", "pdf", "png", "jpeg", "bmp", "webp", "gif",
+        let known = ["docx", "doc", "odt", "rtf", "epub", "md", "html", "csv", "xlsx", "ods", "xls", "pptx", "odp", "pdf", "png", "jpeg", "bmp", "webp", "gif",
                      "json", "xml", "yaml", "py", "sh", "js", "swift", "c", "log", "txt"]
         let candidates = known.compactMap { ext in UTType(filenameExtension: ext).map { (ext, $0) } }
         if let exact = candidates.first(where: { $0.1 == type }) { return exact.0 }
@@ -143,7 +143,7 @@ enum Files {
     static func pickerTypes(_ kind: FileKind) -> [UTType] {
         let extensions: [String]
         switch kind {
-        case .document: extensions = ["docx", "odt", "rtf", "md", "markdown", "html", "htm", "txt", "log", "json", "xml", "yaml", "yml"]
+        case .document: extensions = ["docx", "doc", "odt", "rtf", "epub", "md", "markdown", "html", "htm", "txt", "log", "json", "xml", "yaml", "yml"]
         case .spreadsheet: extensions = ["xlsx", "ods", "xls", "csv"]
         case .presentation: extensions = ["pptx", "odp"]
         case .pdf: extensions = ["pdf"]
@@ -202,19 +202,26 @@ enum Sheets {
 }
 
 enum DocumentPage {
-    /// The engine's standalone HTML, made safe and shown as a white page: a Content-Security-Policy that allows no
-    /// network, script or frame (only inline styles and data: images and fonts), a viewport and page styling.
-    static func html(_ html: String) -> String {
+    /// The engine's standalone HTML, made safe: a Content-Security-Policy that allows no network, script or frame
+    /// (only inline styles and data: images and fonts), a viewport and the view's layout. Continuous lets the text
+    /// flow to the screen width. The Pages view shows the engine's paginated layout (DocumentPagesView); this
+    /// page-wide sheet with print margins on the grey desk is its fallback when the engine cannot lay a document out.
+    static func html(_ html: String, mode: DocumentViewMode = .pages) -> String {
+        let layout = mode == .pages ? """
+        html{background:transparent;padding:16px 12px 24px}body{background:#fff;color:#1d1d1f;\
+        max-width:794px;min-height:calc(100vh - 40px);box-sizing:border-box;margin:0 auto;padding:72px 64px;\
+        box-shadow:0 1px 4px rgba(0,0,0,.18);font:15px/1.5 -apple-system,system-ui,sans-serif;\
+        overflow-wrap:anywhere}@media (max-width:600px){html{padding:8px 4px 16px}body{padding:28px 18px}}
+        """ : """
+        html{background:#fff}body{background:#fff;color:#1d1d1f;max-width:none;margin:0;padding:12px 16px 24px;\
+        font:15px/1.5 -apple-system,system-ui,sans-serif;overflow-wrap:anywhere}
+        """
         let head = """
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; \
         style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">\
         <meta name="viewport" content="width=device-width, initial-scale=1">\
-        <style>html{background:transparent;padding:16px 12px 24px}body{background:#fff;color:#1d1d1f;\
-        max-width:760px;min-height:calc(100vh - 40px);box-sizing:border-box;margin:0 auto;padding:36px 32px;\
-        box-shadow:0 1px 4px rgba(0,0,0,.18);font:15px/1.5 -apple-system,system-ui,sans-serif;\
-        overflow-wrap:anywhere}img{max-width:100%;height:auto}\
-        table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #c7c7cc;padding:4px 6px}\
-        @media (max-width:520px){html{padding:8px 4px 16px}body{padding:20px 14px}}</style>
+        <style data-off42-view="\(mode.rawValue)">\(layout)img{max-width:100%;height:auto}\
+        table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #c7c7cc;padding:4px 6px}</style>
         """
         if let range = html.range(of: "<head>", options: .caseInsensitive) {
             var result = html

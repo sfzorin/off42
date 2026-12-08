@@ -273,7 +273,7 @@ private struct StockPicker: View {
                         HStack {
                             Text(stockTitle(stock)).foregroundStyle(Color.primary)
                             Spacer()
-                            if stock.id == selection { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            if stock.id == selection { Image(suite: "checkmark").foregroundStyle(.tint) }
                         }
                     }
                 }
@@ -356,7 +356,7 @@ struct MarksView: View {
                         ForEach(Array(Set(marks.map(\.category))).sorted(), id: \.self) { Text($0).tag(Optional($0)) }
                     }
                 } label: {
-                    Label(tr("marks_category"), systemImage: category == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    Label(tr("marks_category"), suite: category == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                 }
                 .accessibilityIdentifier("marks-category")
             }

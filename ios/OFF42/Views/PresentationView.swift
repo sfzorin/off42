@@ -10,7 +10,7 @@ struct PresentationView: View {
     var body: some View {
         Group {
             if slides.isEmpty {
-                ContentUnavailableView(tr("slides_untitled"), systemImage: "rectangle.on.rectangle")
+                ContentUnavailableView { Label { Text(tr("slides_untitled")) } icon: { Image(suite: "rectangle.on.rectangle", side: 40) } }
             } else {
                 GeometryReader { area in
                     // Split View can leave a narrow editor even on a large iPad.
@@ -36,7 +36,7 @@ struct PresentationView: View {
         .background(Color(.systemGray5))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                SaveMenu(file: file, formats: saveFormats(kind: file.kind))
+                SaveMenu(file: file, formats: PdfOutput.officeFormats(saveFormats(kind: file.kind)))
             }
         }
     }
@@ -191,7 +191,7 @@ struct SlideCanvas: View {
                 .frame(maxWidth: .infinity, maxHeight: 320 * scale, alignment: .leading)
                 .accessibilityLabel(tr("slides_picture"))
         } else if object.kind == "Picture" {
-            Label(tr("slides_picture"), systemImage: "photo")
+            Label(tr("slides_picture"), suite: "photo")
                 .font(.system(size: 22 * scale))
                 .foregroundStyle(Color.gray)
                 .frame(maxWidth: .infinity, minHeight: 120 * scale)

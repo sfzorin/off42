@@ -8,6 +8,8 @@ struct PendingExport: Identifiable {
     let name: String
     let bytes: Data
     let source: OpenedFile?
+    /// Save As in another editable document format: the open `source` becomes the saved file.
+    var reopen = false
     var ext: String { (name as NSString).pathExtension.lowercased() }
 }
 
@@ -223,26 +225,41 @@ final class AppModel {
 
     // MARK: - Saving
 
-    /// Converts an opened file and asks for a destination.
-    func saveAs(_ file: OpenedFile, to format: String, dropPackageParts: Bool = false) async {
+    /// Converts an opened file and asks for a destination. `sheet` is the sheet a workbook's PDF prints (the one on
+    /// screen), or nil for every sheet.
+    func saveAs(_ file: OpenedFile, to format: String, dropPackageParts: Bool = false, sheet: Int? = nil) async {
         busy += 1
         defer { busy -= 1 }
         // Markdown, HTML and text files save their edited source; other formats convert it through the rich path.
         let file = syncText(file)
         let from = file.isTextEditor && !TextFiles.richFormats.contains(file.ext) ? "txt" : file.ext
+        // A document's PDF: its options, pictures and text (for its emoji) are gathered here, on the main thread.
+        let pdfJob = file.kind == .document && format == "pdf" ? PdfOutput.job(file) : nil
         do {
             let bytes = try await Engine.run { () -> Data in
                 if file.ext == format { return file.bytes }
                 switch file.kind {
+                // PDF is the engine's paginated layout of the current (edited) text, written as a copy.
+                case .document where format == "pdf":
+                    return try PdfOutput.render(pdfJob ?? PdfOutput.job(file))
                 case .document:
                     return try documentConvert(bytes: file.bytes, from: from, to: format, dropPackageParts: dropPackageParts)
+                // PDF of a workbook or deck: printed as XLS42/PPT42 print it, saved as a copy.
+                case .spreadsheet where format == "pdf":
+                    return try spreadsheetPdf(bytes: file.bytes, from: file.ext, options: PdfOutput.spreadsheetOptions(sheet: sheet))
                 case .spreadsheet: return try spreadsheetConvert(bytes: file.bytes, from: file.ext, to: format)
+                case .presentation where format == "pdf": return try presentationPdf(bytes: file.bytes, from: file.ext, options: "")
                 case .presentation: return try presentationConvert(bytes: file.bytes, from: file.ext, to: format)
                 case .image: return file.ext == format ? file.bytes : try imageOutput(bytes: file.bytes, action: "info", format: format)
                 case .pdf: return file.bytes
                 }
             }
-            output(name: "\(file.stem).\(format)", bytes: bytes, source: format == file.ext ? file : nil)
+            // Save As in another editable format converts: the screen then refers to the saved file (never PDF).
+            let reopen = file.kind == .document && SaveAs.reopens(from: file.ext, to: format)
+            let name = "\(file.stem).\(format)"
+            if let written = output(name: name, bytes: bytes, source: format == file.ext || reopen ? file : nil, reopen: reopen), reopen {
+                await self.reopen(file, as: written, suggested: Files.safeName(name), bytes: bytes)
+            }
         } catch let Off42Error.PackagePartsWouldBeLost(message) {
             question = ConversionQuestion(fileID: file.id, format: format, message: message)
         } catch {
@@ -268,29 +285,54 @@ final class AppModel {
     }
 
     /// Asks for a destination for bytes (the system save dialog through fileExporter).
-    func output(name: String, bytes: Data, source: OpenedFile? = nil) {
+    /// Returns the written file when UI tests replace the dialog (the caller then reopens a converted file).
+    @discardableResult
+    func output(name: String, bytes: Data, source: OpenedFile? = nil, reopen: Bool = false) -> URL? {
         let name = Files.safeName(name)
         if let directory = testExportDirectory {
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try bytes.write(to: directory.appendingPathComponent(name), options: .atomic)
-                if let source { savedBytes[source.id] = source.bytes }
+                let url = directory.appendingPathComponent(name)
+                try bytes.write(to: url, options: .atomic)
+                if let source, !reopen { savedBytes[source.id] = source.bytes }
                 notify(tr("saved", name))
+                return url
             } catch {
                 notify(tr("file_unwritable") + " " + error.localizedDescription, error: true)
             }
-            return
+            return nil
         }
-        let item = PendingExport(name: name, bytes: bytes, source: source)
+        let item = PendingExport(name: name, bytes: bytes, source: source, reopen: reopen && source != nil)
         exportInFlight = item
         pendingExport = item
+        return nil
+    }
+
+    /// Save As in another format: the open file, unchanged since, is replaced by the saved one (its name, format and
+    /// folder), saved and without Undo history. The saved name is the chosen one when it kept the format's extension.
+    func reopen(_ source: OpenedFile, as url: URL, suggested: String, bytes: Data) async {
+        guard let current = files.first(where: { $0.id == source.id }), syncText(current).bytes == source.bytes else { return }
+        let format = (suggested as NSString).pathExtension
+        let name = SaveAs.canonical(url.pathExtension) == SaveAs.canonical(format) ? url.lastPathComponent : suggested
+        let ext = Files.engineExtension(name: name, type: nil)
+        let folder = url.deletingLastPathComponent()
+        guard let reopened = try? await Engine.run({
+            OpenedFile.load(id: source.id, name: name, ext: ext, kind: .document, bytes: bytes, folder: folder)
+        }), let i = files.firstIndex(where: { $0.id == source.id }) else { return }
+        files[i] = reopened
+        savedBytes[source.id] = bytes
+        previous[source.id] = nil
+        following[source.id] = nil
+        if editingID == source.id { editingID = nil }
     }
 
     func exportFinished(_ result: Result<URL, Error>, name: String) {
         defer { exportInFlight = nil }
         switch result {
         case let .success(url):
-            if let source = exportInFlight?.source, files.contains(where: { $0.id == source.id }) { savedBytes[source.id] = source.bytes }
+            if let item = exportInFlight, let source = item.source, files.contains(where: { $0.id == source.id }) {
+                if item.reopen { Task { await reopen(source, as: url, suggested: item.name, bytes: item.bytes) } } else { savedBytes[source.id] = source.bytes }
+            }
             notify(tr("saved", url.lastPathComponent))
         case let .failure(error):
             if (error as NSError).code != NSUserCancelledError { notify(error.localizedDescription, error: true) }
