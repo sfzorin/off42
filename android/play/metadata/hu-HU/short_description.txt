@@ -1,1 +1,1 @@
-Dokumentumok, táblák, diák és PDF-ek megnyitása, átalakítása. Kódok, aláírások.
+Szerkessz dokumentumot, táblázatot és diát offline. Ments külön PDF-oldalakat.

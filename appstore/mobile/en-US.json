@@ -1,0 +1,65 @@
+{
+  "DOC42": {
+    "name": "DOC42 – Document Editor",
+    "subtitle": "Write and edit documents",
+    "short": "Open a document, revise a paragraph and save a copy in the format you need.",
+    "description": "Carry a letter, a draft or a set of field notes from first edit to finished document. Open a DOCX from your files, read it on screen and change the wording of a paragraph.\n\nStart with a blank document when an idea is new. When you're ready to share your work, save a copy in another supported format or pass it to another app. Your files are processed on your device.",
+    "keywords": "docx,writer,word processor,notes,letters,odt,rtf,markdown,text",
+    "headline": "Give your draft its final edit",
+    "color": "#184e9b"
+  },
+  "XLS42": {
+    "name": "XLS42 – Spreadsheets",
+    "subtitle": "Work with cells and formulas",
+    "short": "Update a budget, edit cell formulas and save your workbook on your device.",
+    "description": "Review a budget or count materials while you're on the move. Open a workbook, choose a sheet and select the cell you want to change. Update a quantity or edit a formula, then check the result in the grid.\n\nCreate a new workbook for a fresh list. Save your changes as a workbook, or use CSV when you need to exchange one table. Files stay on your device while you work.",
+    "keywords": "xlsx,ods,csv,workbook,budget,cells,tables,formula,inventory",
+    "headline": "Keep the numbers up to date",
+    "color": "#086649"
+  },
+  "PPT42": {
+    "name": "PPT42 – Presentations",
+    "subtitle": "Edit slides and speaker notes",
+    "short": "Review a deck slide by slide, change its text and prepare your speaking notes.",
+    "description": "Make the last changes to a presentation wherever you are. Open a deck, move to the slide you need and revise its title, text or speaker notes. Save a new copy to take to your next meeting.\n\nYou can also start a presentation on your device and work on it offline. Use the share sheet to send your finished file to another app.",
+    "keywords": "pptx,odp,slides,deck,speaker notes,slideshow,talk,meeting",
+    "headline": "Put the right words on each slide",
+    "color": "#934029"
+  },
+  "PDF42": {
+    "name": "PDF42 – PDF Pages",
+    "subtitle": "Read and extract PDF pages",
+    "short": "Read a PDF and save the pages you need as a separate file.",
+    "description": "Find the page you need in a manual, agreement or report. Browse the document and choose which pages to keep in a separate PDF. Share the excerpt without sending the rest of the file.\n\nPDF42 reads and processes the document on your device. Pick the destination when you save, or hand the result to another app.",
+    "keywords": "pdf,reader,pages,extract,excerpt,documents,split",
+    "headline": "Share just the pages you need",
+    "color": "#a3393b"
+  },
+  "IMG42": {
+    "name": "IMG42 – Image Tools",
+    "subtitle": "Rotate and convert pictures",
+    "short": "Open a picture, rotate or flip it and save a copy in another image format.",
+    "description": "Fix a sideways picture before adding it to your report. Open an image, rotate it or flip it and check the result on screen. Save a copy in a supported format, including PNG or JPEG.\n\nIMG42 also opens images shared from other apps. You can work on a picture offline and choose where to keep the finished file.",
+    "keywords": "photo,image,picture,rotate,flip,png,jpeg,convert",
+    "headline": "Get the picture the right way up",
+    "color": "#67467e"
+  },
+  "SCN42": {
+    "name": "SCN42 – Document Scanner",
+    "subtitle": "Capture pages and save a PDF",
+    "short": "Turn a stack of paper or a set of page photos into one PDF.",
+    "description": "Keep receipts, handouts or project notes together. Capture pages with a supported camera or add existing page images from your device. Check the pages you have added, then save them together as one PDF.\n\nSCN42 creates the PDF on your device. You can prepare a scan from saved images even when a camera is unavailable.",
+    "keywords": "scan,scanner,camera,documents,receipts,paper,photo,pdf",
+    "headline": "Turn paper pages into one PDF",
+    "color": "#246278"
+  },
+  "LBL42": {
+    "name": "LBL42 – Labels & Barcodes",
+    "subtitle": "Make codes and label sheets",
+    "short": "Generate a QR code or barcode, then make a PDF of labels for printing.",
+    "description": "Make scannable labels for shelves, product samples or a set of boxes. Enter a value, choose a code format and check the preview. Export an individual code or lay out labels on a sheet for printing.\n\nWork with QR, Data Matrix, Code 128 and Aztec. The artwork is generated on your device and can be saved or shared with another app.",
+    "keywords": "label,barcode,qr,data matrix,aztec,code 128,stickers,inventory,print",
+    "headline": "From a code to a sheet of labels",
+    "color": "#76542a"
+  }
+}

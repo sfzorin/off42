@@ -56,8 +56,11 @@ def listing(language, texts, play):
 def problems_of(language, entry):
     problems = []
     for field, limit in LIMITS.items():
-        if len(entry[field]) > limit:
-            problems.append(f"{language} {field}: {len(entry[field])} > {limit} characters")
+        value = entry[field]
+        size = len(value.encode("utf-8")) if field == "keywords" else len(value)
+        if size > limit:
+            unit = "UTF-8 bytes" if field == "keywords" else "characters"
+            problems.append(f"{language} {field}: {size} > {limit} {unit}")
     keywords = entry["keywords"].split(",")
     if any(k != k.strip() or not k for k in keywords):
         problems.append(f"{language} keywords: empty entries or spaces around commas")

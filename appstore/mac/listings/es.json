@@ -53,6 +53,14 @@
       "keywords": "escáner,escanear,ocr,reconocimiento de texto,pdf,documento,cámara,recibo",
       "description": "Escanea, limpia páginas y reconoce texto con OCR en el dispositivo.\n\nLleva el papel a tu oficina digital con SCN42. Captura páginas, enderézalas, límpialas y reconoce el texto en tu Mac.\n\n• Captura desde escáneres compatibles o importa imágenes y PDF.\n• Recorta, endereza y ajusta las páginas antes del reconocimiento.\n• Exporta PDF con búsqueda o el texto reconocido.\n\nLa compatibilidad con escáneres y Continuity depende del equipo. Los idiomas y la precisión del OCR dependen de Apple Vision y de la imagen original; los 20 idiomas de interfaz son una función aparte.\n\nLa edición principal se realiza localmente en tu ordenador, sin subir archivos. Las funciones opcionales en línea necesitan conexión; su disponibilidad depende de la plataforma.\n\nSin suscripción, sin periodo de prueba, sin anuncios. Con licencia MIT y gratis, hoy y mañana.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Diseña e imprime etiquetas",
+      "promotionalText": "Sin suscripción, sin periodo de prueba, sin anuncios. Con licencia MIT y gratis, hoy y mañana.",
+      "keywords": "etiquetas,pegatinas,código de barras,impresión,plantilla,csv,pdf",
+      "description": "Convierte una lista de productos en una hoja de etiquetas. Importa una hoja de cálculo o un CSV y coloca texto, códigos de barras e imágenes. Marca las etiquetas ya usadas, imprime las que quedan o guarda la hoja en PDF.",
+      "check": []
     }
   }
 }

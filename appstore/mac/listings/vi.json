@@ -53,6 +53,14 @@
       "keywords": "máy quét,quét,ocr,nhận dạng văn bản,pdf,tài liệu,camera,hóa đơn",
       "description": "Quét, làm sạch trang và nhận dạng văn bản bằng OCR ngay trên thiết bị.\n\nĐưa giấy vào văn phòng số với SCN42. Thu nhận trang, chỉnh thẳng, làm sạch rồi nhận dạng văn bản ngay trên Mac.\n\n• Thu nhận từ máy quét được hỗ trợ hoặc nhập hình ảnh và PDF.\n• Cắt, chỉnh nghiêng và điều chỉnh trang trước khi nhận dạng.\n• Xuất PDF có thể tìm kiếm hoặc văn bản đã nhận dạng.\n\nKhả năng hỗ trợ máy quét và tính năng Thông suốt phụ thuộc vào phần cứng. Ngôn ngữ và độ chính xác của OCR phụ thuộc vào Apple Vision và ảnh nguồn; 20 ngôn ngữ giao diện là tính năng riêng.\n\nCác thao tác chỉnh sửa chính chạy ngay trên máy tính của bạn, không tải tệp lên mạng. Tính năng trực tuyến tùy chọn cần kết nối; khả năng sử dụng khác nhau theo nền tảng.\n\nKhông thuê bao, không thời gian dùng thử, không quảng cáo. Giấy phép MIT và miễn phí, hôm nay và cả ngày mai.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Thiết kế và in nhãn",
+      "promotionalText": "Không thuê bao, không thời gian dùng thử, không quảng cáo. Giấy phép MIT và miễn phí, hôm nay và cả ngày mai.",
+      "keywords": "nhãn,nhãn dán,mã vạch,in,mẫu,csv,pdf",
+      "description": "Tạo một tờ nhãn từ danh sách sản phẩm. Nhập bảng tính hoặc tệp CSV rồi sắp xếp văn bản, mã vạch và hình ảnh trên nhãn. Đánh dấu các vị trí đã dùng, in các nhãn còn lại hoặc lưu cả tờ dưới dạng PDF.",
+      "check": []
     }
   }
 }

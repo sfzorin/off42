@@ -53,6 +53,14 @@
       "keywords": "scanner,scan,ocr,pagkilala ng teksto,pdf,dokumento,camera,resibo",
       "description": "Mag-scan, maglinis ng mga pahina, at kilalanin ang teksto gamit ang OCR sa device.\n\nDalhin ang papel sa iyong digital na opisina gamit ang SCN42. Kumuha ng mga pahina, ituwid at linisin ang mga ito, saka kilalanin ang teksto sa iyong Mac.\n\n• Kumuha mula sa mga suportadong scanner o mag-import ng mga larawan at PDF.\n• I-crop, ituwid, at ayusin ang mga pahina bago kilalanin ang teksto.\n• Mag-export ng nahahanap na PDF o ng nakilalang teksto.\n\nNakadepende sa hardware ang suporta sa scanner at Continuity. Nakadepende sa Apple Vision at orihinal na larawan ang mga wika at katumpakan ng OCR; hiwalay na tampok ang 20 wika ng interface.\n\nAng pangunahing pag-edit ay ginagawa sa iyong computer nang hindi ina-upload ang mga file. Kailangan ng koneksyon ang mga opsyonal na online feature; nag-iiba ang availability ayon sa platform.\n\nWalang subscription, walang trial period, walang ads. May lisensyang MIT at libre, ngayon at bukas.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Gumawa at mag-print ng label",
+      "promotionalText": "Walang subscription, walang trial period, walang ads. May lisensyang MIT at libre, ngayon at bukas.",
+      "keywords": "label,sticker,barcode,print,template,csv,pdf",
+      "description": "Gawing isang sheet ng mga label ang listahan ng produkto. Mag-import ng spreadsheet o CSV at ilagay ang teksto, barcode at mga larawan sa label. Markahan ang mga nagamit nang sticker, i-print ang natitira o i-save ang sheet bilang PDF.",
+      "check": []
     }
   }
 }

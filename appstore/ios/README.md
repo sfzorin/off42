@@ -1,13 +1,26 @@
-# App Store: OFF42 for iPad and iPhone
+# App Store preparation for iPad and iPhone
 
-Material for the App Store Connect record of the iOS/iPadOS app (`ios/`, bundle id `cc.off42.office`). Nothing here is
-uploaded automatically. The Mac apps' store variants are described in [../README.md](../README.md).
+The release consists of seven iOS app records, one each for DOC42, XLS42, PPT42, PDF42, IMG42, SCN42 and LBL42. Add the iOS and macOS versions as platforms on each matching record. A valid iOS distribution profile must match the app’s bundle ID. A profile for another product cannot sign an OFF42 editor. See [the edition table and archive instructions](../../ios/README.md).
+
+The separate listing texts and publisher kit are in [mobile store materials](../mobile/README.md). Each gallery belongs to its own installed edition. The capture workflow produces `store-editors-iphone` and `store-editors-ipad`, with two English screens per app. SCN42 uses camera permission for the system document camera and also imports page images from Files. All resulting PDF pages stay on the device until saved or shared. Answer the export questionnaire for each record after reviewing its actual dependencies, including the shared PDF engine and its cryptographic dependencies for document handling.
+
+## Seven store editions
+
+The publishing kit has one folder per edition under `build/store-publication/materials/<APP>/app-store`. Open its `en-US` folder for the primary copy and the `iphone` and `ipad` galleries. The other locale folders contain the same edition’s translated fields.
+
+In Chrome, open **App Store Connect → Apps** and select the matching product. Under **iOS App**, open the version page. Choose the language, enter its description and keywords, then add the images under **App Previews and Screenshots** for the corresponding display. Click **Save**. The version page shows the saved copy and thumbnails. After App Store Connect processes the matching build, select it under **Build**. The bundle ID and build number are recorded with each IPA in the delivery folder.
+
+Open **App Privacy**, **Age Ratings** and the export-compliance questions for the selected product. SCN42 can use the system camera and processes scans locally. The mobile engine includes third-party PDF cryptography. Keep the export-compliance response aligned with the dependencies and the owner's determination for that product.
+
+## Combined development app
+
+The following listing drafts and privacy notes describe the older combined OFF42 integration app (`cc.off42.office`). Its copy and combined-editor screenshots apply only to that app.
 
 | Item | Where |
 | --- | --- |
-| Name (≤30), subtitle (≤30), promotional text (≤170), description (≤4000), keywords (≤100), 20 languages | [listings/](listings) `<language>.json`, written by `python3 appstore/ios/make_listings.py` from [texts.json](texts.json) and the Play listing (`android/play/listing.json`); `--check` (run in CI) checks the limits and that the files are current. `appStoreLocale` names the App Store Connect localization; Filipino has none (`null`) |
+| Name (≤30), subtitle (≤30), promotional text (≤170), description (≤4000), keywords (≤100 UTF-8 bytes), 20 languages | [listings/](listings) `<language>.json`, written by `python3 appstore/ios/make_listings.py` from [texts.json](texts.json) and the Play listing (`android/play/listing.json`); `--check` (run in CI) checks the limits and that the files are current. `appStoreLocale` names the App Store Connect localization; Filipino has none (`null`) |
 | App icon 1024 × 1024 (no transparency) | `ios/OFF42/Assets.xcassets/AppIcon.appiconset/icon-1024.png` (the site's "42" mark, `ios/scripts/make-icon.py`) |
-| Screenshots, iPhone 6.9" (1320 × 2868) and iPad 13" (2752 × 2064 landscape) | CI artifacts `ios-screenshots-iphone-6.9` and `ios-screenshots-ipad-13` of the iOS workflow, taken by the UI tests on the newest "Pro Max" iPhone and 13-inch iPad Pro simulators: 1 document, 2 spreadsheet, 3 presentation, 4 PDF, 5 codes, 6 signatures, 7 stamp (light), 8 dark mode, 9 Arabic |
+| Screenshots, iPhone 6.9" (1320 × 2868) and iPad 13" (2752 × 2064 landscape) | CI artifacts `ios-screenshots-iphone-6.9` and `ios-screenshots-ipad-13` show the combined preview on the iPhone and iPad simulators. Use the product-specific captures above for the seven store listings. |
 | Support URL | https://off42.cc/en/support/ |
 | Marketing URL | https://off42.cc/ |
 | Privacy Policy URL | https://off42.cc/en/privacy/ |
@@ -55,27 +68,7 @@ user-generated content shared with others, no messaging, no contests. Expected r
 ## App Review notes (suggested)
 
 "No account is needed. OFF42 opens and converts office files on the device and makes no network connections. To try
-it: open a DOCX, XLSX, PPTX or PDF from Files (Open file in any section, or Share › OFF42 in Files), use Save as in
-the toolbar, or create a QR code in Labels & codes and a signature in Signatures & stamps. A drawn signature is an
-image, not a certificate-based digital signature."
+it, open a DOCX, XLSX, PPTX or PDF from Files using Open file or Share › OFF42. Use Save as in the toolbar.
+Open Labels & codes to create a QR code. To create a signature or stamp image, open a PDF and use its document tools."
 
-## Owner's steps
-
-1. **Apple Developer Program** membership (the same account as for the Mac App Store and DMG notarization, D12). Note
-   the **Team ID**.
-2. **Identifiers**: register the explicit App ID `cc.off42.office` (platform iOS, no capabilities needed).
-3. **Certificates**: an **Apple Distribution** certificate; export it with its private key as .p12.
-4. **Profiles**: an **App Store** distribution provisioning profile for `cc.off42.office`.
-5. **App Store Connect** → Apps → New App: platform iOS, name from `listings/en.json` (names are unique store-wide; if
-   it is taken, choose another, e.g. "OFF42 Office"), primary language English (U.S.), bundle id `cc.off42.office`,
-   SKU e.g. `off42-ios`. Fill App Information (category, content rights: no third-party content), Age Rating, App
-   Privacy ("Data Not Collected"), Pricing (Free), and per language the texts from `listings/`.
-6. **Repository secrets** for signed CI builds (see `ios/README.md`): `IOS_TEAM_ID`,
-   `IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64`, `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD`, `IOS_APP_STORE_PROFILE_BASE64`;
-   for uploads also an App Store Connect API key (Users and Access → Integrations): `APP_STORE_CONNECT_API_KEY_ID`,
-   `APP_STORE_CONNECT_API_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_BASE64`.
-7. Run the iOS workflow by hand with "upload" (or upload `off42-ios-ipa` with Transporter), test with TestFlight on an
-   iPad and an iPhone, add the screenshots from the CI artifacts, and submit for review.
-
-Not done or verified yet: a signed build, App Store Connect validation, TestFlight, runs on physical devices, and
-review of the translations by native speakers.
+The [iOS release instructions](../../ios/README.md#signing-and-release) cover the seven store schemes, local distribution archives and the CI profile names. Current verification and the status of App Store Connect, TestFlight and review are recorded in [STATUS.md](../../STATUS.md).

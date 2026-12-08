@@ -53,6 +53,14 @@
       "keywords": "skaner,skanowanie,ocr,rozpoznawanie tekstu,pdf,dokument,aparat,paragon",
       "description": "Skanuj, oczyszczaj strony i rozpoznawaj tekst dzięki OCR na urządzeniu.\n\nPrzenieś papier do cyfrowego biura z SCN42. Pozyskaj strony, wyprostuj je i oczyść, a następnie rozpoznaj tekst na Macu.\n\n• Pobieraj strony z obsługiwanych skanerów lub importuj obrazy i PDF-y.\n• Kadruj, prostuj i dostosowuj strony przed rozpoznaniem tekstu.\n• Eksportuj przeszukiwalne PDF-y lub rozpoznany tekst.\n\nObsługa skanerów i Continuity zależy od sprzętu. Języki i dokładność OCR zależą od Apple Vision oraz obrazu źródłowego; 20 języków interfejsu to osobna funkcja.\n\nPodstawowa edycja odbywa się lokalnie na komputerze, bez przesyłania plików. Opcjonalne funkcje sieciowe wymagają połączenia; ich dostępność zależy od platformy.\n\nBez subskrypcji, bez okresu próbnego, bez reklam. Licencja MIT i za darmo — dziś i jutro.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Projektuj i drukuj etykiety",
+      "promotionalText": "Bez subskrypcji, bez okresu próbnego, bez reklam. Licencja MIT i za darmo — dziś i jutro.",
+      "keywords": "etykiety,naklejki,kod kreskowy,druk,szablon,csv,pdf",
+      "description": "Przekształć listę produktów w arkusz etykiet. Zaimportuj arkusz kalkulacyjny lub plik CSV, a następnie rozmieść tekst, kody kreskowe i obrazy. Oznacz wykorzystane naklejki, wydrukuj pozostałe lub zapisz arkusz jako PDF.",
+      "check": []
     }
   }
 }

@@ -1,7 +1,6 @@
 # Mac App Store and notarized DMG
 
-Decision D12 (ARCHITECTURE.md): the six Mac apps are also published on the Mac App Store as a sandboxed build
-variant of the same Swift sources. The DMG stays, signed with Developer ID and notarized.
+The seven Mac apps have a sandboxed build variant for Mac App Store distribution. Direct downloads use a separate Developer ID signing and notarization process.
 
 | What | Where |
 | --- | --- |
@@ -22,7 +21,7 @@ Found by reading the code; nothing below was run inside the sandbox on a Mac yet
 | --- | --- | --- |
 | Opening, saving, Save As, drag and drop, Finder "Open With" | works | `files.user-selected.read-write` |
 | Open Recent menu, Welcome window recents | adapted | security-scoped bookmark per recent document, made while access is still held (menu refresh, app deactivation, quit) and resolved before opening |
-| Signatures and stamps library, signing-key records (`~/Library/Application Support/Suite42`) | adapted | App Group container `<TEAMID>.cc.off42` (`Library/Application Support/Suite42`), shared by the six apps |
+| Signatures and stamps library, signing-key records (`~/Library/Application Support/Suite42`) | adapted | App Group container `group.cc.off42` (`Library/Application Support/Suite42`), shared by the seven apps |
 | Shared preferences (language, label sheets, printer calibration; suite `com.sfzorin.suite42`) | adapted | `UserDefaults(suiteName: <App Group>)` |
 | Library of the DMG version | adapted | one-time offer at first launch (only if the old folder exists and the new library is empty), and app menu › Import Signatures and Stamps…: the user picks the old folder in an open panel and items are copied (never replaced, never deleted). The sandbox cannot read it without the user's choice |
 | Autosave/recovery journal (`~/Library/Autosave Information/<App>`) | works | the same API resolves to the app's container |
@@ -44,45 +43,51 @@ Found by reading the code; nothing below was run inside the sandbox on a Mac yet
 | SCN42 Continuity Camera | works (expected) | `device.camera` |
 | Opening URLs, Show in Finder, Share, Mail, "open with PDF42/IMG42" | works | NSWorkspace / sharing services |
 | Quick Look extensions | works | already sandboxed; App Store entitlements without exceptions |
-| Apple Events, downloads, LibreOffice | not used | no entitlements. The apps never start LibreOffice; only developer commands (`XLS42 --lo-compare`, audit scripts) do, and they are not part of the App Store use |
+| Apple Events, LibreOffice | not used | no entitlements. The apps never start LibreOffice; only developer commands (`XLS42 --lo-compare`, audit scripts) do, and they are not part of the App Store use |
 | Command-line modes (`PDF42 --sign …` etc.) | limited | run sandboxed too: files named on the command line are outside the container |
 | XLS42 `CELL("directory")` | changed | returns the container path |
 
 ## Identifiers
 
-Proposed bundle ids (separate from the DMG's `com.sfzorin.*`, so both versions can be installed side by side and
+Store bundle IDs (separate from the DMG's `com.sfzorin.*`, so both versions can be installed side by side and
 keep their own settings): `cc.off42.pdf42`, `cc.off42.doc42`, `cc.off42.xls42`, `cc.off42.img42`, `cc.off42.ppt42`,
-`cc.off42.scn42`, and for the Quick Look extensions `cc.off42.doc42.preview`, `cc.off42.doc42.thumbnail`,
+`cc.off42.scn42`, `cc.off42.lbl42`, and for the Quick Look extensions `cc.off42.doc42.preview`, `cc.off42.doc42.thumbnail`,
 `cc.off42.xls42.preview`, `cc.off42.xls42.thumbnail`. They must equal the ids registered in the account;
 `APP_STORE_BUNDLE_PREFIX` changes the prefix.
 
-App Group: `<TEAMID>.cc.off42` (macOS style, prefixed with the Team ID). The build script writes it into the
-entitlements and into Info.plist (`Suite42AppGroup`), where the code reads it.
+The Apple Developer App Group **OFF42 Shared Library** has identifier `group.cc.off42`. Each Mac editor declares it in its entitlements and reads the same name from `Suite42AppGroup` in Info.plist. The Quick Look extensions use their own sandbox containers.
+
+To bring signatures, stamps and signing-key records from a previous DMG installation into the shared App Store library, open one of the Mac App Store editors.
+
+1. Open the menu named after the app and choose **Import Signatures and Stamps…**. A folder picker opens.
+2. Press **Shift–Command–G**, enter `~/Library/Application Support/Suite42`, and press **Return**. To use a backup instead, select its **Suite42** folder in the picker.
+3. Click **Import**. When it adds items, the app reports how many it copied. It keeps the original folder and all matching entries in the shared library.
+
+The migration logic was verified by reviewing `Sources/Shared/AppStoreEdition.swift`.
+
 
 ## Export compliance (encryption)
 
-The App Store Info.plist sets `ITSAppUsesNonExemptEncryption` to `false`. Reasoning, from the code:
+Answer the encryption questionnaire for each platform and app version in App Store Connect. The seven new edition records leave the declaration to the owner. The following features help identify the components involved:
 
 - TLS for timestamps, revocation and CSC goes through `URLSession` (Apple's operating system).
 - PDF password protection uses PDFKit's own encryption (`PDFDocumentWriteOption.userPasswordOption`).
 - Signatures (PAdES, XAdES, CMS) use Security.framework / CryptoKit keys; signing and hashing serve authentication
-  and integrity, not confidentiality. The code has no cipher of its own (only SHA-1/SHA-256 hashes through CryptoKit).
+  and integrity, not confidentiality. The native signing path uses hashes provided by CryptoKit.
 - CryptoPro (GOST) is not used in this variant.
 
-This is a technical summary, not legal advice. **Owner:** confirm it when App Store Connect asks the encryption
-questions (uses encryption → only Apple's operating-system encryption / exempt). If the answers differ, remove the key
-from `scripts/build-app-store.sh` and answer per build, or provide the export documentation (for example the French
-declaration) App Store Connect asks for.
+The App Store build of LBL42 uses CommonCrypto to verify spreadsheet checksums. Its two ZIP readers omit legacy ZIP encryption. The direct-download build has a separate dependency configuration.
+
+Review the final binary, including bundled libraries, when answering the questionnaire. App Store Connect indicates whether it needs supporting documents.
 
 ## Privacy
 
-The optional assistant runs in all seven web editors, including the label designer and signature and stamp generator. The native store builds do not include its network integration. The website privacy policy describes its consent flow, data sent to OpenRouter and daily usage accounting.
+The optional assistant runs in all seven web editors, including LBL42. The website privacy policy describes its consent flow, data sent to OpenRouter and daily usage accounting. The native store builds run locally.
 
 - Privacy Policy URL: `https://off42.cc/en/privacy/` (localized at `/<lang>/privacy/`); Support URL:
   `https://off42.cc/en/support/`; contact: tr.zorin@gmail.com.
-- App Privacy ("nutrition label"): **Data Not Collected**. The only network features are PDF42's timestamps from the
-  chosen TSA (DigiCert by default), revocation data from the addresses in certificates, and CSC remote signing, which
-  sends only a hash to the user's provider; nothing reaches the developer.
+- Mac PDF42 enables trusted timestamps in the initial signing dialog. Its default timestamp server is DigiCert. Timestamp requests send a digest, and revocation requests contact the addresses in the certificate. Remote signing uses the provider chosen by the user. Depending on the provider, the CSC client sends hashes, a signing credential identifier, authentication tokens and a PIN or one-time code. The complete PDF stays on the device during these requests. Before filing the App Privacy answer, establish whether the publisher or its integrated partners retain any data beyond the time required to service the request. [Apple’s App Privacy definitions](https://developer.apple.com/app-store/app-privacy-details/)
+- SCN42 connects to a scanner selected by the user, including a device on their local network. Camera capture, OCR and PDF generation run on-device. The DOC42 font-pack panel refers to the website. This edition lacks the outgoing-network entitlement for that download, and the pack is pending publication.
 - Privacy manifests: no tracking, no collected data; required-reason APIs found in the code —
   UserDefaults `CA92.1` (own) and `1C8F.1` (App Group suite), file timestamps `C617.1` (stamp library in the App
   Group), `3B52.1` (documents the user opened), `DDA9.1` (dates shown in IMG42's Info panel and PDF42's lists),
@@ -93,14 +98,12 @@ The optional assistant runs in all seven web editors, including the label design
 ### 1. Apple Developer account (developer.apple.com)
 
 1. Note the Team ID (Membership details).
-2. Certificates, Identifiers & Profiles → Identifiers → App IDs: register the ten bundle ids above (explicit, macOS).
-   For the six apps enable **App Groups**; leave other capabilities off.
-3. Identifiers → App Groups: register `<TEAMID>.cc.off42` (on macOS the Team ID prefix is the usual form) and assign
-   it to the six app ids.
+2. In **Certificates, Identifiers & Profiles → Identifiers**, use the seven explicit editor IDs for the matching iOS and macOS app records. Register any missing editor IDs and the four macOS Quick Look extension IDs above. Check that the editor IDs support both intended platforms. Enable **App Groups** on the seven host IDs for their Mac builds. The iOS apps keep their files in their own containers.
+3. Under **Identifiers → App Groups**, select **OFF42 Shared Library** (`group.cc.off42`) and associate the seven host IDs. Their Mac App Store profiles must authorize that group.
 4. Certificates: create **Mac App Distribution** ("3rd Party Mac Developer Application" / "Apple Distribution"),
    **Mac Installer Distribution** ("3rd Party Mac Developer Installer") and **Developer ID Application** (for the
    DMG). Install them in the login Keychain (`security find-identity -v` lists them).
-5. Profiles: create a **Mac App Store** distribution profile for each of the ten ids. Save them as
+5. Profiles: create a **Mac App Store** distribution profile for each of the eleven ids. Save them as
    `PDF42.provisionprofile`, …, `DOC42.preview.provisionprofile`, `DOC42.thumbnail.provisionprofile`,
    `XLS42.preview.provisionprofile`, `XLS42.thumbnail.provisionprofile` in one folder.
 6. Notarization credentials for the DMG:
@@ -110,7 +113,7 @@ The optional assistant runs in all seven web editors, including the label design
 ### 2. App Store Connect (appstoreconnect.apple.com)
 
 1. Agreements, Tax and Banking: accept the Paid Apps agreement only if needed (free apps need just the standard one).
-2. Apps → New App, six times: platform macOS, name (see listings; names are unique store-wide — if "PDF42" is taken,
+2. Open the matching app record when the iOS version already exists and add the macOS platform. For a new record, select Apps → New App and choose macOS, name (see listings; names are unique store-wide — if "PDF42" is taken,
    use e.g. "PDF42 by OFF42"), primary language English (U.S.), the bundle id, SKU (e.g. `off42-pdf42`).
 3. App Information: category Productivity (IMG42 may use Graphics & Design), content rights, age rating
    questionnaire (no objectionable content). Privacy Policy URL and App Privacy → "Data Not Collected".
@@ -172,9 +175,9 @@ before submitting for review.
 ## Not verified at runtime
 
 These need the sandboxed apps launched on a Mac (with a real Team ID for the App Group), which was not done:
-App Group container creation and sharing between the six apps; the first-run import offer and the import panel;
+App Group container creation and sharing between the seven apps; the first-run import offer and the import panel;
 Open Recent across relaunches; SCN42 saving into `~/Downloads/Scans` and into a bookmarked folder after relaunch;
 PDF42 batch signing into a bookmarked folder; TSA/OCSP/CSC network calls; scanner discovery over USB and the
 network; Continuity Camera; printing; CryptoTokenKit smart cards; `openssl` for self-signed certificates and the
 language-switch relaunch inside the sandbox; Quick Look extensions with the App Store entitlements; App Store
-Connect validation; the notarized DMG (no Developer ID certificate yet).
+Connect validation; the notarized DMG.

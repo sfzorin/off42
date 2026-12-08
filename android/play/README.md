@@ -1,42 +1,25 @@
-# Google Play listing
+# Google Play materials
 
-Material for the Play Console entry of the Android app (application id `cc.off42.office`). Nothing here is uploaded
-automatically.
+Each of the seven products in the [Android app list](../README.md) has a separate Google Play record, application ID, bundle and gallery. The [store materials](../../appstore/mobile/README.md) contain the product-specific listing copy. Prepared upload files are grouped under `build/store-publication/materials/<APP>/google-play/`. The older 20-language [combined listing](listing.json) describes the OFF42 preview.
 
-| Item | Where |
-| --- | --- |
-| Title (≤30), short (≤80) and full description, 20 languages | [listing.json](listing.json); `python3 android/play/generate-metadata.py` writes `metadata/<locale>/*.txt` (the `fastlane supply` layout) and checks the limits |
-| App icon, 512 × 512 | [icon-512.png](icon-512.png) (OFF42 brand icon) |
-| Phone and 10-inch tablet screenshots | CI artifacts `android-screenshots-phone` and `android-screenshots-tablet` of the Android workflow (`phone-*.png`, `tablet-*.png`, light theme 1–7 and dark theme 8), taken by the instrumented tests on a Pixel 6 and a Pixel Tablet emulator, API 34 |
-| Privacy policy | https://off42.cc/en/privacy/ (also in the other 19 language paths, for example https://off42.cc/ru/privacy/) |
-| Support page | https://off42.cc/en/support/ |
-| Contact email | tr.zorin@gmail.com |
-| Category | Productivity (suggested) |
+## Data safety
 
-Locales use Play's codes: `en-US`, `ar`, `de-DE`, `es-ES`, `fil`, `fr-FR`, `hu-HU`, `id`, `it-IT`, `ja-JP`, `ko-KR`,
-`ms`, `pl-PL`, `pt-BR`, `ru-RU`, `th`, `tr-TR`, `vi`, `zh-CN`, `zh-TW` (the site's `pt`, `zh-Hans` and `zh-Hant` texts
-are Brazilian Portuguese, Simplified and Traditional Chinese).
+The apps process documents, images and generated artwork on the device. The source manifest omits network permission, advertising, tracking, account and analytics services. For these builds the corresponding collection and sharing declarations are **no data collected** and **no data shared**. A user can choose a file provider or another app as a destination.
 
-## Data safety answers
+- The file editors read files selected in the Android picker, opened through **Open with**, or sent through the share sheet. Current documents and their editing history use private working copies excluded from backup. Closing a file removes its working copy.
+- SCN42 can launch the system camera to capture a page into a temporary app cache file. It can also import existing images. Saving the scan writes a PDF to the location the user selects.
+- The apps stage exports in backup-excluded storage before opening the save dialog. Share attachments and PDF renderings use private cache files. The manifest disables backup and the extraction rules exclude documents from both cloud backup and device transfer.
+- Check the merged manifest for each release. AndroidX can add the app's signature-protected internal receiver permission. The release check rejects additional permissions.
 
-These follow from the code in this repository (checked in CI: the release manifest has no `uses-permission`):
+## Bundles and signing
 
-- **Data collected: none. Data shared: none.** The app has no `INTERNET` permission and no other permission, no
-  analytics, advertising, crash reporting or account. It contains no third-party SDK that sends data.
-- Files are read only when the user picks them in the system file picker (`ACTION_OPEN_DOCUMENT`), opens them with
-  OFF42 from another app (`ACTION_VIEW`) or shares them to it (`ACTION_SEND`). They are kept in memory while open.
-- Files are written only where the user chooses in the system save dialog (`ACTION_CREATE_DOCUMENT`) or handed to
-  another app through the share sheet; for sharing and PDF page rendering, a temporary copy is written to the app's
-  private cache.
-- Backups and device transfer are disabled (`allowBackup="false"`, `data_extraction_rules.xml` excludes everything).
-- Encryption in transit: not applicable (no network). Deletion requests: not applicable (no data kept).
+The seven release flavors use the same upload-key configuration documented in the [Android build instructions](../README.md). In Play Console, open the matching package and check **App integrity → App signing → Upload key certificate** before uploading an update. Compare its SHA-256 fingerprint with the output from `keytool -printcert -jarfile app-<product>-release.aab`.
 
-## Still needed from the owner
+To verify a received bundle with the public upload certificate, run the following from the repository root with bundletool and JDK 17 available. The final line confirms all entries matched the supplied certificate.
 
-- A Play developer account, the store entry and an upload key. CI signs the release bundle only when the repository
-  has the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
-  `ANDROID_KEY_PASSWORD`; otherwise the bundle artifact is unsigned. With Play App Signing, this key is the upload key.
-- A feature graphic (1024 × 500), which Play requires and this repository does not have.
-- The content rating questionnaire and the target audience form in the Play Console.
-- Review of the 19 translated listings by native speakers (they were written for this release, not taken from the
-  site).
+```sh
+bundletool dump manifest --bundle=DOC42-0.1.0.aab > doc42-manifest.xml
+python3 android/scripts/check-product.py doc42 doc42-manifest.xml DOC42-0.1.0.aab --certificate upload-certificate.pem
+```
+
+Google Play App Signing manages the signing key for the app users install. A signed local AAB is ready for upload when its application ID, version and upload certificate match the corresponding Play record. Content rating, target audience, testing and review status belong to that individual record.

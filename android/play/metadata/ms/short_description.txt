@@ -1,1 +1,1 @@
-Lihat dan tukar dokumen, hamparan, slaid dan PDF. Cipta kod dan tandatangan.
+Edit dokumen, hamparan dan slaid di luar talian. Ekstrak halaman PDF.

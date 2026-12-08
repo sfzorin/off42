@@ -53,6 +53,14 @@
       "keywords": "pemindai,pindai,ocr,pengenalan teks,pdf,dokumen,kamera,struk",
       "description": "Pindai, bersihkan halaman, dan kenali teks dengan OCR di perangkat.\n\nBawa kertas ke kantor digital Anda dengan SCN42. Ambil halaman, luruskan dan bersihkan, lalu kenali teks di Mac Anda.\n\n• Ambil halaman dari pemindai yang didukung atau impor gambar dan PDF.\n• Pangkas, luruskan, dan sesuaikan halaman sebelum pengenalan teks.\n• Ekspor PDF yang dapat dicari atau teks hasil pengenalan.\n\nDukungan pemindai dan Continuity bergantung pada perangkat keras Anda. Bahasa dan akurasi OCR bergantung pada Apple Vision serta gambar sumber; 20 bahasa antarmuka merupakan fitur terpisah.\n\nPenyuntingan utama berjalan secara lokal di komputer Anda tanpa mengunggah file. Fitur daring opsional memerlukan koneksi; ketersediaannya berbeda menurut platform.\n\nTanpa langganan, tanpa masa uji coba, tanpa iklan. Berlisensi MIT dan gratis, hari ini dan seterusnya.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Desain dan cetak label",
+      "promotionalText": "Tanpa langganan, tanpa masa uji coba, tanpa iklan. Berlisensi MIT dan gratis, hari ini dan seterusnya.",
+      "keywords": "label,stiker,kode batang,cetak,templat,csv,pdf",
+      "description": "Ubah daftar produk menjadi lembar label. Impor lembar kerja atau berkas CSV, lalu atur teks, kode batang, dan gambar. Tandai posisi stiker yang sudah digunakan, cetak sisanya, atau simpan lembar label sebagai PDF.",
+      "check": []
     }
   }
 }

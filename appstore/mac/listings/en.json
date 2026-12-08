@@ -53,6 +53,14 @@
       "keywords": "scanner,scan,ocr,document scanner,pdf,text recognition,continuity camera,deskew,receipt",
       "description": "Scan, clean up pages and recognise text with on-device OCR.\n\nBring paper into your digital office with SCN42. Acquire pages, straighten and clean them up, then recognise text on your Mac.\n\n• Acquire from supported scanners or import images and PDFs.\n• Crop, deskew and adjust pages before recognition.\n• Export searchable PDFs or recognised text.\n\nScanner and Continuity support depends on your hardware. OCR languages and accuracy depend on Apple Vision and the source image; the 20 interface languages are a separate feature.\n\nCore editing runs locally on your computer without uploading files. Optional online features need a connection; availability varies by platform.\n\nNo subscription, no trial period, no ads. MIT-licensed and free, today and tomorrow.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Design and print labels",
+      "promotionalText": "No subscription, no trial period, no ads. MIT-licensed and free, today and tomorrow.",
+      "keywords": "labels,stickers,barcode,qr code,printing,sheet,csv,template",
+      "description": "Turn a product list into a sheet of labels. Import a spreadsheet or CSV, then place text, barcodes and pictures on your label. Mark used stickers on a partly filled sheet, print the rest, or save a PDF for later.",
+      "check": []
     }
   }
 }

@@ -1,1 +1,1 @@
-View and convert documents, sheets, slides and PDFs. Make codes and signatures.
+Edit documents, sheets and slides offline. Rotate images and extract PDF pages.

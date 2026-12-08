@@ -53,6 +53,14 @@
       "keywords": "szkenner,szkennelés,ocr,szövegfelismerés,pdf,dokumentum,kamera,nyugta",
       "description": "Szkennelj, tisztítsd meg az oldalakat, és ismerd fel a szöveget helyben futó OCR-rel.\n\nVidd be a papírt a digitális irodádba az SCN42-vel. Olvasd be, egyenesítsd ki és tisztítsd meg az oldalakat, majd ismerd fel a szöveget a Maceden.\n\n• Olvass be oldalakat támogatott szkennerekről, vagy importálj képeket és PDF-eket.\n• Vágd, egyenesítsd ki és módosítsd az oldalakat a szövegfelismerés előtt.\n• Exportálj kereshető PDF-et vagy felismert szöveget.\n\nA szkenner- és Continuity-támogatás a hardveredtől függ. Az OCR nyelvei és pontossága az Apple Visiontől és a forrásképtől függ; a felület 20 nyelve ettől különálló funkció.\n\nAz alapvető szerkesztés helyben, a számítógépeden történik, fájlfeltöltés nélkül. Az opcionális online funkciókhoz kapcsolat kell; elérhetőségük platformonként eltér.\n\nNincs előfizetés, nincs próbaidőszak, nincsenek hirdetések. MIT-licenc és ingyenes – ma és holnap is.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Címketervezés és nyomtatás",
+      "promotionalText": "Nincs előfizetés, nincs próbaidőszak, nincsenek hirdetések. MIT-licenc és ingyenes – ma és holnap is.",
+      "keywords": "címke,matrica,vonalkód,nyomtatás,sablon,csv,pdf",
+      "description": "Készítsen címkeívet a terméklistájából. Importáljon táblázatot vagy CSV-fájlt, majd helyezzen szöveget, vonalkódot és képet a címkére. Jelölje meg az íven a felhasznált helyeket, nyomtassa ki a többi címkét, vagy mentse az ívet PDF-fájlként.",
+      "check": []
     }
   }
 }

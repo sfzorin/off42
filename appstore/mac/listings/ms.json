@@ -53,6 +53,14 @@
       "keywords": "pengimbas,imbas,ocr,pengecaman teks,pdf,dokumen,kamera,resit",
       "description": "Imbas, bersihkan halaman dan kenal pasti teks dengan OCR pada peranti.\n\nBawa kertas ke pejabat digital anda dengan SCN42. Dapatkan halaman, luruskan dan bersihkannya, kemudian kenal pasti teks pada Mac anda.\n\n• Dapatkan halaman daripada pengimbas yang disokong atau import imej dan PDF.\n• Pangkas, luruskan dan laraskan halaman sebelum pengecaman.\n• Eksport PDF yang boleh dicari atau teks yang dikenal pasti.\n\nSokongan pengimbas dan Continuity bergantung pada perkakasan anda. Bahasa dan ketepatan OCR bergantung pada Apple Vision serta imej sumber; 20 bahasa antara muka ialah ciri yang berasingan.\n\nPenyuntingan asas berjalan secara setempat pada komputer anda tanpa memuat naik fail. Ciri dalam talian pilihan memerlukan sambungan; ketersediaannya berbeza mengikut platform.\n\nTiada langganan, tiada tempoh percubaan, tiada iklan. Berlesen MIT dan percuma, hari ini dan esok.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Reka dan cetak label",
+      "promotionalText": "Tiada langganan, tiada tempoh percubaan, tiada iklan. Berlesen MIT dan percuma, hari ini dan esok.",
+      "keywords": "label,pelekat,kod bar,cetak,templat,csv,pdf",
+      "description": "Jadikan senarai produk sebagai helaian label. Import hamparan atau fail CSV, kemudian susun teks, kod bar dan gambar pada label. Tandakan kedudukan pelekat yang sudah digunakan, cetak yang selebihnya atau simpan helaian sebagai PDF.",
+      "check": []
     }
   }
 }

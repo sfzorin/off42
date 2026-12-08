@@ -25,6 +25,10 @@
       "SCN42": {
         "subtitle": "Paper, meet possibility.",
         "description": "Scan, clean up pages and recognise text with on-device OCR.\n\nBring paper into your digital office with SCN42. Acquire pages, straighten and clean them up, then recognise text on your Mac.\n\n• Acquire from supported scanners or import images and PDFs.\n• Crop, deskew and adjust pages before recognition.\n• Export searchable PDFs or recognised text.\n\nScanner and Continuity support depends on your hardware. OCR languages and accuracy depend on Apple Vision and the source image; the 20 interface languages are a separate feature.\n\nCore editing runs locally on your computer without uploading files. Optional online features need a connection; availability varies by platform.\n\nNo subscription, no trial period, no ads. MIT-licensed and free, today and tomorrow."
+      },
+      "LBL42": {
+        "subtitle": "Design and print labels",
+        "description": "Turn a product list into a sheet of labels. Import a spreadsheet or CSV, then place text, barcodes and pictures on your label. Mark used stickers on a partly filled sheet, print the rest, or save a PDF for later."
       }
     }
   },
@@ -54,6 +58,10 @@
       "SCN42": {
         "subtitle": "让纸张焕发新可能。",
         "description": "扫描、清理页面，并在设备上通过 OCR 识别文字。\n\n通过 SCN42 将纸张带入数字办公。采集页面、校正倾斜并清理图像，然后在 Mac 上识别文字。\n\n• 从受支持的扫描仪采集，或导入图像和 PDF。\n• 识别前裁剪、纠偏和调整页面。\n• 导出可搜索的 PDF 或识别出的文字。\n\n扫描仪和连续互通功能的支持取决于硬件。OCR 语言和准确度取决于 Apple Vision 及原始图像；20 种界面语言属于另一项功能。\n\n核心编辑操作在你的电脑本地完成，无需上传文件。可选的在线功能需要网络连接，支持情况因平台而异。\n\n没有订阅，没有试用期，没有广告。MIT 许可，今天免费，明天也免费。"
+      },
+      "LBL42": {
+        "subtitle": "设计和打印标签",
+        "description": "把商品清单变成整页标签。从电子表格或 CSV 文件导入数据，在标签上排放文字、条形码和图片。标记已用的贴纸位置，打印其余标签，或将整页保存为 PDF。"
       }
     }
   },
@@ -83,6 +91,10 @@
       "SCN42": {
         "subtitle": "讓紙張開啟新可能。",
         "description": "掃描、清理頁面，並在裝置上透過 OCR 辨識文字。\n\n透過 SCN42 將紙張帶入數位辦公。擷取頁面、校正傾斜並清理影像，再在 Mac 上辨識文字。\n\n• 從支援的掃描器擷取，或匯入影像和 PDF。\n• 辨識前裁切、校正歪斜和調整頁面。\n• 匯出可搜尋的 PDF 或辨識出的文字。\n\n掃描器與接續互通功能的支援取決於硬體。OCR 語言與準確度取決於 Apple Vision 和原始影像；20 種介面語言是另一項功能。\n\n核心編輯操作在你的電腦本機完成，無需上傳檔案。選用的線上功能需要網路連線，支援情況依平台而異。\n\n沒有訂閱、沒有試用期、沒有廣告。MIT 授權，今天免費，明天也免費。"
+      },
+      "LBL42": {
+        "subtitle": "設計與列印標籤",
+        "description": "將商品清單製成整頁標籤。從試算表或 CSV 檔匯入資料，在標籤上放置文字、條碼和圖片。標記已用的貼紙位置，列印其餘標籤，或將整頁儲存為 PDF。"
       }
     }
   },
@@ -112,6 +124,10 @@
       "SCN42": {
         "subtitle": "Nuevas posibilidades para el papel.",
         "description": "Escanea, limpia páginas y reconoce texto con OCR en el dispositivo.\n\nLleva el papel a tu oficina digital con SCN42. Captura páginas, enderézalas, límpialas y reconoce el texto en tu Mac.\n\n• Captura desde escáneres compatibles o importa imágenes y PDF.\n• Recorta, endereza y ajusta las páginas antes del reconocimiento.\n• Exporta PDF con búsqueda o el texto reconocido.\n\nLa compatibilidad con escáneres y Continuity depende del equipo. Los idiomas y la precisión del OCR dependen de Apple Vision y de la imagen original; los 20 idiomas de interfaz son una función aparte.\n\nLa edición principal se realiza localmente en tu ordenador, sin subir archivos. Las funciones opcionales en línea necesitan conexión; su disponibilidad depende de la plataforma.\n\nSin suscripción, sin periodo de prueba, sin anuncios. Con licencia MIT y gratis, hoy y mañana."
+      },
+      "LBL42": {
+        "subtitle": "Diseña e imprime etiquetas",
+        "description": "Convierte una lista de productos en una hoja de etiquetas. Importa una hoja de cálculo o un CSV y coloca texto, códigos de barras e imágenes. Marca las etiquetas ya usadas, imprime las que quedan o guarda la hoja en PDF."
       }
     }
   },
@@ -141,6 +157,10 @@
       "SCN42": {
         "subtitle": "من الورق إلى إمكانات جديدة.",
         "description": "امسح الصفحات ونقّها وتعرّف على النص باستخدام OCR على جهازك.\n\nأدخل الورق إلى مكتبك الرقمي باستخدام SCN42. التقط الصفحات وصحّح ميلها ونقّها، ثم تعرّف على النص على جهاز Mac.\n\n• التقط الصفحات من ماسحات مدعومة أو استورد الصور وملفات PDF.\n• اقتص الصفحات وصحّح ميلها واضبطها قبل التعرّف على النص.\n• صدّر ملفات PDF قابلة للبحث أو النص المستخرج.\n\nيعتمد دعم الماسحات وContinuity على أجهزتك. تعتمد لغات OCR ودقته على Apple Vision والصورة الأصلية؛ أما لغات الواجهة العشرون فهي ميزة منفصلة.\n\nيجري التحرير الأساسي محليًا على حاسوبك دون رفع الملفات. تحتاج الميزات الاختيارية عبر الإنترنت إلى اتصال، ويختلف توفرها حسب المنصة.\n\nلا اشتراك، ولا فترة تجريبية، ولا إعلانات. مجاني وبترخيص MIT، اليوم وغدًا."
+      },
+      "LBL42": {
+        "subtitle": "تصميم الملصقات وطباعتها",
+        "description": "حوّل قائمة المنتجات إلى ورقة ملصقات. استورد جدول بيانات أو ملف CSV، ثم أضف النصوص والرموز الشريطية والصور. حدّد المواضع المستخدمة على ورقة الملصقات واطبع الباقي، أو احفظ الورقة بصيغة PDF."
       }
     }
   },
@@ -170,6 +190,10 @@
       "SCN42": {
         "subtitle": "De nouvelles possibilités pour le papier.",
         "description": "Numérisez, nettoyez les pages et reconnaissez le texte avec l'OCR sur l'appareil.\n\nFaites entrer le papier dans votre bureau numérique avec SCN42. Numérisez les pages, redressez-les, nettoyez-les, puis reconnaissez le texte sur votre Mac.\n\n• Numérisez depuis un scanner compatible ou importez des images et PDF.\n• Recadrez, redressez et ajustez les pages avant la reconnaissance.\n• Exportez des PDF interrogeables ou le texte reconnu.\n\nLa prise en charge des scanners et de Continuity dépend de votre matériel. Les langues et la précision de l'OCR dépendent d'Apple Vision et de l'image source ; les 20 langues d'interface sont une fonction distincte.\n\nLa retouche et l’édition de base se font sur votre ordinateur, sans téléverser vos fichiers. Les fonctions en ligne facultatives nécessitent une connexion ; leur disponibilité dépend de la plateforme.\n\nPas d'abonnement, pas de période d'essai, pas de publicité. Sous licence MIT et gratuit, aujourd'hui comme demain."
+      },
+      "LBL42": {
+        "subtitle": "Planches d’étiquettes",
+        "description": "Transformez une liste de produits en planche d’étiquettes. Importez un tableau ou un fichier CSV, puis placez le texte, les codes-barres et les images. Marquez les étiquettes déjà utilisées, imprimez les autres ou enregistrez la planche en PDF."
       }
     }
   },
@@ -199,6 +223,10 @@
       "SCN42": {
         "subtitle": "Novas possibilidades para o papel.",
         "description": "Digitalize, limpe páginas e reconheça texto com OCR no dispositivo.\n\nLeve o papel para seu escritório digital com o SCN42. Capture páginas, endireite e limpe as imagens e reconheça o texto no seu Mac.\n\n• Capture de scanners compatíveis ou importe imagens e PDFs.\n• Recorte, corrija a inclinação e ajuste as páginas antes do reconhecimento.\n• Exporte PDFs pesquisáveis ou o texto reconhecido.\n\nO suporte a scanners e Continuity depende do seu equipamento. Os idiomas e a precisão do OCR dependem do Apple Vision e da imagem original; os 20 idiomas de interface são um recurso separado.\n\nA edição principal acontece localmente no seu computador, sem enviar arquivos. Recursos on-line opcionais precisam de conexão; a disponibilidade varia conforme a plataforma.\n\nSem assinatura, sem período de teste, sem anúncios. Licença MIT e grátis, hoje e amanhã."
+      },
+      "LBL42": {
+        "subtitle": "Crie e imprima etiquetas",
+        "description": "Transforme uma lista de produtos em uma folha de etiquetas. Importe uma planilha ou um arquivo CSV e posicione textos, códigos de barras e imagens. Marque os espaços já utilizados, imprima as etiquetas restantes ou salve a folha em PDF."
       }
     }
   },
@@ -228,6 +256,10 @@
       "SCN42": {
         "subtitle": "Buka kemungkinan baru dari kertas.",
         "description": "Pindai, bersihkan halaman, dan kenali teks dengan OCR di perangkat.\n\nBawa kertas ke kantor digital Anda dengan SCN42. Ambil halaman, luruskan dan bersihkan, lalu kenali teks di Mac Anda.\n\n• Ambil halaman dari pemindai yang didukung atau impor gambar dan PDF.\n• Pangkas, luruskan, dan sesuaikan halaman sebelum pengenalan teks.\n• Ekspor PDF yang dapat dicari atau teks hasil pengenalan.\n\nDukungan pemindai dan Continuity bergantung pada perangkat keras Anda. Bahasa dan akurasi OCR bergantung pada Apple Vision serta gambar sumber; 20 bahasa antarmuka merupakan fitur terpisah.\n\nPenyuntingan utama berjalan secara lokal di komputer Anda tanpa mengunggah file. Fitur daring opsional memerlukan koneksi; ketersediaannya berbeda menurut platform.\n\nTanpa langganan, tanpa masa uji coba, tanpa iklan. Berlisensi MIT dan gratis, hari ini dan seterusnya."
+      },
+      "LBL42": {
+        "subtitle": "Desain dan cetak label",
+        "description": "Ubah daftar produk menjadi lembar label. Impor lembar kerja atau berkas CSV, lalu atur teks, kode batang, dan gambar. Tandai posisi stiker yang sudah digunakan, cetak sisanya, atau simpan lembar label sebagai PDF."
       }
     }
   },
@@ -257,6 +289,10 @@
       "SCN42": {
         "subtitle": "Новые возможности для бумаги.",
         "description": "Сканируйте, улучшайте страницы и распознавайте текст прямо на устройстве.\n\nДобавьте бумажные документы в цифровой офис с SCN42. Получайте страницы, выравнивайте и очищайте их, а затем распознавайте текст на Mac.\n\n• Сканируйте с поддерживаемых устройств или импортируйте изображения и PDF.\n• Кадрируйте, выравнивайте и корректируйте страницы перед распознаванием.\n• Экспортируйте PDF с поиском или распознанный текст.\n\nПоддержка сканеров и Continuity зависит от оборудования. Языки и точность OCR зависят от Apple Vision и исходного изображения; 20 языков интерфейса — отдельная возможность.\n\nОсновное редактирование работает локально на вашем компьютере без загрузки файлов на сервер. Дополнительным сетевым функциям нужно подключение; их доступность зависит от платформы.\n\nНи подписки, ни пробного периода, ни рекламы. Лицензия MIT и бесплатно — сегодня и завтра."
+      },
+      "LBL42": {
+        "subtitle": "Редактор этикеток",
+        "description": "Подготовьте лист этикеток для товаров из таблицы или CSV. Разместите текст, штрихкод и изображение на макете. Если на листе остались свободные наклейки, отметьте использованные и распечатайте остальные. Готовый лист можно сохранить в PDF."
       }
     }
   },
@@ -286,6 +322,10 @@
       "SCN42": {
         "subtitle": "Neue Möglichkeiten für Papier.",
         "description": "Scanne, bereinige Seiten und erkenne Text mit OCR auf dem Gerät.\n\nHol Papier mit SCN42 in dein digitales Büro. Erfasse Seiten, richte sie aus, bereinige sie und erkenne den Text auf deinem Mac.\n\n• Erfasse Seiten mit unterstützten Scannern oder importiere Bilder und PDFs.\n• Beschneide, begradige und korrigiere Seiten vor der Texterkennung.\n• Exportiere durchsuchbare PDFs oder erkannten Text.\n\nScanner- und Continuity-Unterstützung hängen von deiner Hardware ab. OCR-Sprachen und Genauigkeit hängen von Apple Vision und dem Quellbild ab; die 20 Oberflächensprachen sind eine separate Funktion.\n\nDie grundlegende Bearbeitung läuft lokal auf deinem Computer, ohne Dateien hochzuladen. Optionale Onlinefunktionen benötigen eine Verbindung; ihre Verfügbarkeit hängt von der Plattform ab.\n\nKein Abo, keine Testphase, keine Werbung. MIT-Lizenz und kostenlos – heute und morgen."
+      },
+      "LBL42": {
+        "subtitle": "Etiketten gestalten & drucken",
+        "description": "Gestalte einen Etikettenbogen aus deiner Produktliste. Importiere eine Tabelle oder CSV-Datei und platziere Texte, Barcodes und Bilder. Markiere bereits genutzte Etiketten, drucke die übrigen oder speichere den Bogen als PDF."
       }
     }
   },
@@ -315,6 +355,10 @@
       "SCN42": {
         "subtitle": "紙の先に、広がる可能性。",
         "description": "スキャンしたページを整え、端末上の OCR で文字を認識。\n\nSCN42 で紙をデジタルオフィスへ。ページを取り込み、傾きや汚れを整え、Mac 上で文字を認識します。\n\n• 対応スキャナから取り込むか、画像や PDF を読み込み。\n• 認識前にページを切り抜き、傾きや画像を調整。\n• 検索可能な PDF や認識したテキストを書き出し。\n\nスキャナと連係機能への対応はハードウェアによります。OCR の言語と精度は Apple Vision と元の画像に依存し、20言語の画面表示とは別の機能です。\n\n基本的な編集はファイルをアップロードせず、お使いのコンピュータ上で行います。任意のオンライン機能には接続が必要です。利用できる機能はプラットフォームによって異なります。\n\nサブスクリプションも、試用期間も、広告もなし。MIT ライセンスで、今日も明日も無料です。"
+      },
+      "LBL42": {
+        "subtitle": "ラベルを作成して印刷",
+        "description": "商品リストからラベルシートを作成できます。表計算ファイルや CSV を読み込み、ラベルに文字、バーコード、画像を配置します。使用済みの位置を指定して残りのラベルに印刷したり、シートを PDF として保存したりできます。"
       }
     }
   },
@@ -344,6 +388,10 @@
       "SCN42": {
         "subtitle": "Mở thêm khả năng từ trang giấy.",
         "description": "Quét, làm sạch trang và nhận dạng văn bản bằng OCR ngay trên thiết bị.\n\nĐưa giấy vào văn phòng số với SCN42. Thu nhận trang, chỉnh thẳng, làm sạch rồi nhận dạng văn bản ngay trên Mac.\n\n• Thu nhận từ máy quét được hỗ trợ hoặc nhập hình ảnh và PDF.\n• Cắt, chỉnh nghiêng và điều chỉnh trang trước khi nhận dạng.\n• Xuất PDF có thể tìm kiếm hoặc văn bản đã nhận dạng.\n\nKhả năng hỗ trợ máy quét và tính năng Thông suốt phụ thuộc vào phần cứng. Ngôn ngữ và độ chính xác của OCR phụ thuộc vào Apple Vision và ảnh nguồn; 20 ngôn ngữ giao diện là tính năng riêng.\n\nCác thao tác chỉnh sửa chính chạy ngay trên máy tính của bạn, không tải tệp lên mạng. Tính năng trực tuyến tùy chọn cần kết nối; khả năng sử dụng khác nhau theo nền tảng.\n\nKhông thuê bao, không thời gian dùng thử, không quảng cáo. Giấy phép MIT và miễn phí, hôm nay và cả ngày mai."
+      },
+      "LBL42": {
+        "subtitle": "Thiết kế và in nhãn",
+        "description": "Tạo một tờ nhãn từ danh sách sản phẩm. Nhập bảng tính hoặc tệp CSV rồi sắp xếp văn bản, mã vạch và hình ảnh trên nhãn. Đánh dấu các vị trí đã dùng, in các nhãn còn lại hoặc lưu cả tờ dưới dạng PDF."
       }
     }
   },
@@ -373,6 +421,10 @@
       "SCN42": {
         "subtitle": "Kâğıda yeni olanaklar.",
         "description": "Tarayın, sayfaları temizleyin ve cihaz üzerinde OCR ile metni tanıyın.\n\nSCN42 ile kâğıdı dijital ofisinize taşıyın. Sayfaları alın, düzeltip temizleyin ve Mac'inizde metin tanıma uygulayın.\n\n• Desteklenen tarayıcılardan alın veya görsel ve PDF içe aktarın.\n• Tanımadan önce sayfaları kırpın, eğriliğini giderin ve ayarlayın.\n• Aranabilir PDF'leri veya tanınan metni dışa aktarın.\n\nTarayıcı ve Continuity desteği donanımınıza bağlıdır. OCR dilleri ve doğruluğu Apple Vision'a ve kaynak görsele bağlıdır; 20 arayüz dili ayrı bir özelliktir.\n\nTemel düzenleme, dosyalar yüklenmeden bilgisayarınızda yerel olarak yapılır. İsteğe bağlı çevrimiçi özellikler bağlantı gerektirir; kullanılabilirlik platforma göre değişir.\n\nAbonelik yok, deneme süresi yok, reklam yok. MIT lisanslı ve ücretsiz; bugün de, yarın da."
+      },
+      "LBL42": {
+        "subtitle": "Etiket tasarlayın ve yazdırın",
+        "description": "Ürün listenizi bir etiket sayfasına dönüştürün. Hesap tablosunu veya CSV dosyasını içe aktarın, ardından metinleri, barkodları ve görselleri yerleştirin. Kullanılmış etiketleri işaretleyip kalanları yazdırın veya sayfayı PDF olarak kaydedin."
       }
     }
   },
@@ -402,6 +454,10 @@
       "SCN42": {
         "subtitle": "Bagong posibilidad para sa papel.",
         "description": "Mag-scan, maglinis ng mga pahina, at kilalanin ang teksto gamit ang OCR sa device.\n\nDalhin ang papel sa iyong digital na opisina gamit ang SCN42. Kumuha ng mga pahina, ituwid at linisin ang mga ito, saka kilalanin ang teksto sa iyong Mac.\n\n• Kumuha mula sa mga suportadong scanner o mag-import ng mga larawan at PDF.\n• I-crop, ituwid, at ayusin ang mga pahina bago kilalanin ang teksto.\n• Mag-export ng nahahanap na PDF o ng nakilalang teksto.\n\nNakadepende sa hardware ang suporta sa scanner at Continuity. Nakadepende sa Apple Vision at orihinal na larawan ang mga wika at katumpakan ng OCR; hiwalay na tampok ang 20 wika ng interface.\n\nAng pangunahing pag-edit ay ginagawa sa iyong computer nang hindi ina-upload ang mga file. Kailangan ng koneksyon ang mga opsyonal na online feature; nag-iiba ang availability ayon sa platform.\n\nWalang subscription, walang trial period, walang ads. May lisensyang MIT at libre, ngayon at bukas."
+      },
+      "LBL42": {
+        "subtitle": "Gumawa at mag-print ng label",
+        "description": "Gawing isang sheet ng mga label ang listahan ng produkto. Mag-import ng spreadsheet o CSV at ilagay ang teksto, barcode at mga larawan sa label. Markahan ang mga nagamit nang sticker, i-print ang natitira o i-save ang sheet bilang PDF."
       }
     }
   },
@@ -431,6 +487,10 @@
       "SCN42": {
         "subtitle": "종이에서 새로운 가능성으로.",
         "description": "스캔한 페이지를 정리하고 기기 내 OCR로 텍스트를 인식하세요.\n\nSCN42로 종이를 디지털 오피스에 가져오세요. 페이지를 가져와 기울기를 바로잡고 정리한 뒤 Mac에서 텍스트를 인식할 수 있습니다.\n\n• 지원되는 스캐너에서 가져오거나 이미지와 PDF를 불러오세요.\n• 인식 전에 페이지를 자르고 기울기와 이미지를 조정하세요.\n• 검색 가능한 PDF 또는 인식된 텍스트로 내보내세요.\n\n스캐너와 연속성 기능 지원은 하드웨어에 따라 다릅니다. OCR 언어와 정확도는 Apple Vision 및 원본 이미지에 따라 달라지며, 20개 인터페이스 언어와는 별개입니다.\n\n기본 편집은 파일을 업로드하지 않고 사용자 컴퓨터에서 처리합니다. 선택적인 온라인 기능은 연결이 필요하며, 지원 여부는 플랫폼에 따라 다릅니다.\n\n구독도, 체험 기간도, 광고도 없습니다. MIT 라이선스로 오늘도 내일도 무료입니다."
+      },
+      "LBL42": {
+        "subtitle": "라벨 디자인 및 인쇄",
+        "description": "제품 목록으로 라벨 시트를 만드세요. 스프레드시트나 CSV 파일을 불러와 라벨에 텍스트, 바코드, 이미지를 배치할 수 있습니다. 이미 쓴 스티커의 위치를 표시하고 남은 라벨만 인쇄하거나 시트를 PDF로 저장하세요."
       }
     }
   },
@@ -460,6 +520,10 @@
       "SCN42": {
         "subtitle": "เปิดความเป็นไปได้จากกระดาษ",
         "description": "สแกน ทำความสะอาดหน้า และรู้จำข้อความด้วย OCR บนอุปกรณ์\n\nนำกระดาษเข้าสู่สำนักงานดิจิทัลด้วย SCN42 รับภาพหน้าเอกสาร ปรับให้ตรง ทำความสะอาด แล้วรู้จำข้อความบน Mac\n\n• รับภาพจากเครื่องสแกนที่รองรับ หรือนำเข้ารูปภาพและ PDF\n• ครอบตัด แก้ภาพเอียง และปรับหน้าก่อนรู้จำข้อความ\n• ส่งออกเป็น PDF ที่ค้นหาได้หรือข้อความที่รู้จำแล้ว\n\nการรองรับเครื่องสแกนและคุณสมบัติความต่อเนื่องขึ้นอยู่กับฮาร์ดแวร์ ภาษาและความแม่นยำของ OCR ขึ้นอยู่กับ Apple Vision และภาพต้นฉบับ โดยแยกจากคุณสมบัติส่วนติดต่อ 20 ภาษา\n\nการแก้ไขหลักทำงานในคอมพิวเตอร์ของคุณโดยไม่อัปโหลดไฟล์ ฟีเจอร์ออนไลน์ที่เลือกใช้ต้องเชื่อมต่อเครือข่าย และความพร้อมใช้งานแตกต่างกันตามแพลตฟอร์ม\n\nไม่มีค่าสมาชิก ไม่มีช่วงทดลองใช้ ไม่มีโฆษณา ใช้สัญญาอนุญาต MIT และฟรี ทั้งวันนี้และวันหน้า"
+      },
+      "LBL42": {
+        "subtitle": "ออกแบบและพิมพ์ฉลาก",
+        "description": "สร้างแผ่นฉลากจากรายการสินค้า นำเข้าตารางหรือไฟล์ CSV แล้วจัดวางข้อความ บาร์โค้ด และรูปภาพบนฉลาก ทำเครื่องหมายตำแหน่งสติกเกอร์ที่ใช้แล้ว จากนั้นพิมพ์เฉพาะตำแหน่งที่เหลือหรือบันทึกทั้งแผ่นเป็น PDF"
       }
     }
   },
@@ -489,6 +553,10 @@
       "SCN42": {
         "subtitle": "Nuove possibilità per la carta.",
         "description": "Scansiona, pulisci le pagine e riconosci il testo con l'OCR sul dispositivo.\n\nPorta la carta nel tuo ufficio digitale con SCN42. Acquisisci le pagine, raddrizzale, puliscile e riconosci il testo sul tuo Mac.\n\n• Acquisisci da scanner supportati o importa immagini e PDF.\n• Ritaglia, raddrizza e regola le pagine prima del riconoscimento.\n• Esporta PDF ricercabili o il testo riconosciuto.\n\nIl supporto a scanner e Continuity dipende dall'hardware. Le lingue e la precisione dell'OCR dipendono da Apple Vision e dall'immagine originale; le 20 lingue dell'interfaccia sono una funzione separata.\n\nLe modifiche principali avvengono sul tuo computer, senza caricare i file online. Le funzioni di rete facoltative richiedono una connessione; la disponibilità varia secondo la piattaforma.\n\nNessun abbonamento, nessun periodo di prova, nessuna pubblicità. Licenza MIT e gratis, oggi e domani."
+      },
+      "LBL42": {
+        "subtitle": "Crea e stampa etichette",
+        "description": "Trasforma un elenco di prodotti in un foglio di etichette. Importa un foglio di calcolo o un file CSV e posiziona testi, codici a barre e immagini. Segna le etichette già utilizzate, stampa quelle rimaste o salva il foglio in PDF."
       }
     }
   },
@@ -518,6 +586,10 @@
       "SCN42": {
         "subtitle": "Nowe możliwości dla papieru.",
         "description": "Skanuj, oczyszczaj strony i rozpoznawaj tekst dzięki OCR na urządzeniu.\n\nPrzenieś papier do cyfrowego biura z SCN42. Pozyskaj strony, wyprostuj je i oczyść, a następnie rozpoznaj tekst na Macu.\n\n• Pobieraj strony z obsługiwanych skanerów lub importuj obrazy i PDF-y.\n• Kadruj, prostuj i dostosowuj strony przed rozpoznaniem tekstu.\n• Eksportuj przeszukiwalne PDF-y lub rozpoznany tekst.\n\nObsługa skanerów i Continuity zależy od sprzętu. Języki i dokładność OCR zależą od Apple Vision oraz obrazu źródłowego; 20 języków interfejsu to osobna funkcja.\n\nPodstawowa edycja odbywa się lokalnie na komputerze, bez przesyłania plików. Opcjonalne funkcje sieciowe wymagają połączenia; ich dostępność zależy od platformy.\n\nBez subskrypcji, bez okresu próbnego, bez reklam. Licencja MIT i za darmo — dziś i jutro."
+      },
+      "LBL42": {
+        "subtitle": "Projektuj i drukuj etykiety",
+        "description": "Przekształć listę produktów w arkusz etykiet. Zaimportuj arkusz kalkulacyjny lub plik CSV, a następnie rozmieść tekst, kody kreskowe i obrazy. Oznacz wykorzystane naklejki, wydrukuj pozostałe lub zapisz arkusz jako PDF."
       }
     }
   },
@@ -547,6 +619,10 @@
       "SCN42": {
         "subtitle": "Kemungkinan baharu untuk kertas.",
         "description": "Imbas, bersihkan halaman dan kenal pasti teks dengan OCR pada peranti.\n\nBawa kertas ke pejabat digital anda dengan SCN42. Dapatkan halaman, luruskan dan bersihkannya, kemudian kenal pasti teks pada Mac anda.\n\n• Dapatkan halaman daripada pengimbas yang disokong atau import imej dan PDF.\n• Pangkas, luruskan dan laraskan halaman sebelum pengecaman.\n• Eksport PDF yang boleh dicari atau teks yang dikenal pasti.\n\nSokongan pengimbas dan Continuity bergantung pada perkakasan anda. Bahasa dan ketepatan OCR bergantung pada Apple Vision serta imej sumber; 20 bahasa antara muka ialah ciri yang berasingan.\n\nPenyuntingan asas berjalan secara setempat pada komputer anda tanpa memuat naik fail. Ciri dalam talian pilihan memerlukan sambungan; ketersediaannya berbeza mengikut platform.\n\nTiada langganan, tiada tempoh percubaan, tiada iklan. Berlesen MIT dan percuma, hari ini dan esok."
+      },
+      "LBL42": {
+        "subtitle": "Reka dan cetak label",
+        "description": "Jadikan senarai produk sebagai helaian label. Import hamparan atau fail CSV, kemudian susun teks, kod bar dan gambar pada label. Tandakan kedudukan pelekat yang sudah digunakan, cetak yang selebihnya atau simpan helaian sebagai PDF."
       }
     }
   },
@@ -576,6 +652,10 @@
       "SCN42": {
         "subtitle": "Új lehetőségek a papírnak.",
         "description": "Szkennelj, tisztítsd meg az oldalakat, és ismerd fel a szöveget helyben futó OCR-rel.\n\nVidd be a papírt a digitális irodádba az SCN42-vel. Olvasd be, egyenesítsd ki és tisztítsd meg az oldalakat, majd ismerd fel a szöveget a Maceden.\n\n• Olvass be oldalakat támogatott szkennerekről, vagy importálj képeket és PDF-eket.\n• Vágd, egyenesítsd ki és módosítsd az oldalakat a szövegfelismerés előtt.\n• Exportálj kereshető PDF-et vagy felismert szöveget.\n\nA szkenner- és Continuity-támogatás a hardveredtől függ. Az OCR nyelvei és pontossága az Apple Visiontől és a forrásképtől függ; a felület 20 nyelve ettől különálló funkció.\n\nAz alapvető szerkesztés helyben, a számítógépeden történik, fájlfeltöltés nélkül. Az opcionális online funkciókhoz kapcsolat kell; elérhetőségük platformonként eltér.\n\nNincs előfizetés, nincs próbaidőszak, nincsenek hirdetések. MIT-licenc és ingyenes – ma és holnap is."
+      },
+      "LBL42": {
+        "subtitle": "Címketervezés és nyomtatás",
+        "description": "Készítsen címkeívet a terméklistájából. Importáljon táblázatot vagy CSV-fájlt, majd helyezzen szöveget, vonalkódot és képet a címkére. Jelölje meg az íven a felhasznált helyeket, nyomtassa ki a többi címkét, vagy mentse az ívet PDF-fájlként."
       }
     }
   }

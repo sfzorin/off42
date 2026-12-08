@@ -1,14 +1,14 @@
 {
   "en": {
     "name": "OFF42 – Offline Office Tools",
-    "subtitle": "View and convert office files",
+    "subtitle": "Documents, sheets and slides",
     "keywords": "docx,xlsx,pptx,pdf,odt,ods,csv,markdown,converter,viewer,qr code,barcode,labels,signature,stamp",
     "intro": "OFF42 opens and converts office files on your iPhone and iPad. Everything happens on the device: OFF42 makes no network connections and opens or saves files only where you choose, through the Files app and sharing."
   },
   "ar": {
     "name": "OFF42 – مكتب بلا إنترنت",
     "subtitle": "عرض الملفات المكتبية وتحويلها",
-    "keywords": "docx,xlsx,pptx,pdf,odt,محول,عارض,مستندات,جداول,عروض,رمز qr,باركود,ملصقات,توقيع,ختم",
+    "keywords": "docx,xlsx,pptx,pdf,مستندات,جداول,عروض,باركود,ملصقات,توقيع",
     "intro": "يفتح OFF42 الملفات المكتبية ويحوّلها على iPhone وiPad. كل شيء يجري على الجهاز: لا يتصل OFF42 بالشبكة، ولا يفتح الملفات أو يحفظها إلا حيث تختار، عبر تطبيق الملفات والمشاركة."
   },
   "de": {
@@ -38,7 +38,7 @@
   "hu": {
     "name": "OFF42 – Offline irodai eszköz",
     "subtitle": "Irodai fájlok offline",
-    "keywords": "docx,xlsx,pptx,pdf,odt,átalakító,dokumentum,táblázat,dia,qr kód,vonalkód,címke,aláírás,bélyegző",
+    "keywords": "docx,xlsx,pptx,pdf,odt,táblázat,dia,qr kód,vonalkód,címke,aláírás,bélyegző",
     "intro": "Az OFF42 irodai fájlokat nyit meg és alakít át iPhone-on és iPaden. Minden az eszközön történik: az OFF42 nem létesít hálózati kapcsolatot, és csak ott nyit meg vagy ment fájlokat, ahol Ön választja – a Fájlok appban és a megosztással."
   },
   "id": {
@@ -56,13 +56,13 @@
   "ja": {
     "name": "OFF42 – オフラインのオフィスツール",
     "subtitle": "オフィスファイルを表示・変換",
-    "keywords": "docx,xlsx,pptx,pdf,odt,変換,ビューア,文書,表計算,スライド,QRコード,バーコード,ラベル,署名,印鑑",
+    "keywords": "docx,xlsx,pptx,pdf,文書,表計算,スライド,QRコード,ラベル,署名,印鑑",
     "intro": "OFF42 は iPhone と iPad でオフィスファイルを開き、変換します。処理はすべて端末上で行われます。OFF42 はネットワークに接続せず、ファイルの読み書きは「ファイル」App と共有を使い、あなたが選んだ場所だけで行います。"
   },
   "ko": {
     "name": "OFF42 – 오프라인 오피스 도구",
     "subtitle": "오피스 파일 보기와 변환",
-    "keywords": "docx,xlsx,pptx,pdf,odt,변환,뷰어,문서,스프레드시트,슬라이드,qr코드,바코드,라벨,서명,도장",
+    "keywords": "docx,xlsx,pptx,pdf,변환,문서,표,슬라이드,바코드,라벨,서명,도장",
     "intro": "OFF42는 iPhone과 iPad에서 오피스 파일을 열고 변환합니다. 모든 작업은 기기에서 이루어집니다. OFF42는 네트워크에 연결하지 않으며, 파일 앱과 공유를 통해 사용자가 선택한 곳에서만 파일을 열거나 저장합니다."
   },
   "ms": {
@@ -85,14 +85,14 @@
   },
   "ru": {
     "name": "OFF42 – офис без интернета",
-    "subtitle": "Офисные файлы без интернета",
-    "keywords": "docx,xlsx,pptx,pdf,odt,конвертер,документы,таблицы,слайды,qr код,штрихкод,этикетки,подпись,печать",
+    "subtitle": "Документы, таблицы и слайды",
+    "keywords": "docx,xlsx,pptx,pdf,таблицы,слайды,этикетки,подпись,печать",
     "intro": "OFF42 открывает и конвертирует офисные файлы на iPhone и iPad. Всё происходит на устройстве: OFF42 не подключается к сети и открывает или сохраняет файлы только там, где вы выберете, — через приложение «Файлы» и «Поделиться»."
   },
   "th": {
     "name": "OFF42 – ชุดสำนักงานออฟไลน์",
     "subtitle": "ดูและแปลงไฟล์สำนักงาน",
-    "keywords": "docx,xlsx,pptx,pdf,odt,แปลงไฟล์,เอกสาร,สเปรดชีต,สไลด์,คิวอาร์โค้ด,บาร์โค้ด,ฉลาก,ลายเซ็น,ตราประทับ",
+    "keywords": "docx,xlsx,pptx,pdf,เอกสาร,สไลด์,ฉลาก,ลายเซ็น",
     "intro": "OFF42 เปิดและแปลงไฟล์สำนักงานบน iPhone และ iPad ของคุณ ทุกอย่างเกิดขึ้นบนอุปกรณ์: OFF42 ไม่เชื่อมต่อเครือข่าย และเปิดหรือบันทึกไฟล์เฉพาะในที่ที่คุณเลือก ผ่านแอปไฟล์และการแชร์"
   },
   "tr": {
@@ -104,13 +104,13 @@
   "vi": {
     "name": "OFF42 – Văn phòng offline",
     "subtitle": "Xem, chuyển đổi tệp văn phòng",
-    "keywords": "docx,xlsx,pptx,pdf,odt,chuyển đổi,tài liệu,bảng tính,trang chiếu,mã qr,mã vạch,nhãn,chữ ký",
+    "keywords": "docx,xlsx,pptx,pdf,tài liệu,bảng tính,trang chiếu,mã qr,nhãn,chữ ký",
     "intro": "OFF42 mở và chuyển đổi tệp văn phòng trên iPhone và iPad. Mọi thứ diễn ra trên thiết bị: OFF42 không kết nối mạng và chỉ mở hoặc lưu tệp ở nơi bạn chọn, qua ứng dụng Tệp và tính năng chia sẻ."
   },
   "zh-Hans": {
     "name": "OFF42 – 离线办公工具",
     "subtitle": "查看和转换办公文件",
-    "keywords": "docx,xlsx,pptx,pdf,odt,转换,查看器,文档,表格,幻灯片,二维码,条码,标签,签名,印章",
+    "keywords": "docx,xlsx,pptx,pdf,转换,文档,表格,幻灯片,二维码,条码,标签,签名,印章",
     "intro": "OFF42 在 iPhone 和 iPad 上打开和转换办公文件。一切都在设备上完成：OFF42 不连接网络，只在你选择的位置，通过“文件”App 和共享来打开或保存文件。"
   },
   "zh-Hant": {

@@ -53,6 +53,14 @@
       "keywords": "scanner,numériser,ocr,reconnaissance de texte,pdf,document,caméra,reçu",
       "description": "Numérisez, nettoyez les pages et reconnaissez le texte avec l'OCR sur l'appareil.\n\nFaites entrer le papier dans votre bureau numérique avec SCN42. Numérisez les pages, redressez-les, nettoyez-les, puis reconnaissez le texte sur votre Mac.\n\n• Numérisez depuis un scanner compatible ou importez des images et PDF.\n• Recadrez, redressez et ajustez les pages avant la reconnaissance.\n• Exportez des PDF interrogeables ou le texte reconnu.\n\nLa prise en charge des scanners et de Continuity dépend de votre matériel. Les langues et la précision de l'OCR dépendent d'Apple Vision et de l'image source ; les 20 langues d'interface sont une fonction distincte.\n\nLa retouche et l’édition de base se font sur votre ordinateur, sans téléverser vos fichiers. Les fonctions en ligne facultatives nécessitent une connexion ; leur disponibilité dépend de la plateforme.\n\nPas d'abonnement, pas de période d'essai, pas de publicité. Sous licence MIT et gratuit, aujourd'hui comme demain.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Planches d’étiquettes",
+      "promotionalText": "Pas d'abonnement, pas de période d'essai, pas de publicité. Sous licence MIT et gratuit, aujourd'hui comme demain.",
+      "keywords": "étiquettes,autocollants,code-barres,impression,modèle,csv,pdf",
+      "description": "Transformez une liste de produits en planche d’étiquettes. Importez un tableau ou un fichier CSV, puis placez le texte, les codes-barres et les images. Marquez les étiquettes déjà utilisées, imprimez les autres ou enregistrez la planche en PDF.",
+      "check": []
     }
   }
 }

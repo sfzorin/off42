@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Drafts of the Mac App Store listings for the six apps in the 20 site languages.
+"""Drafts of the Mac App Store listings for the seven apps in the 20 site languages.
 
 Usage: python3 appstore/mac/make_listings.py      (writes appstore/mac/listings/<language>.json)
+       python3 appstore/mac/make_listings.py --check
 
 The localized editorial copy lives in copy.json. Keywords and subtitle overrides are maintained here.
 Every field is checked
 against the App Store Connect limits; anything over a limit is listed under "check" for the owner.
 """
+import argparse
 import json
 from pathlib import Path
 
@@ -24,7 +26,7 @@ STORE_LOCALE = {
     "ko": "ko", "th": "th", "it": "it", "pl": "pl", "ms": "ms", "hu": "hu",
 }
 
-APPS = ("PDF42", "DOC42", "XLS42", "PPT42", "IMG42", "SCN42")
+APPS = ("PDF42", "DOC42", "XLS42", "PPT42", "IMG42", "SCN42", "LBL42")
 
 LIMITS = {"name": 30, "subtitle": 30, "keywords": 100, "promotionalText": 170, "description": 4000}
 
@@ -37,14 +39,16 @@ KEYWORDS = {
         "PPT42": "presentation,slides,pptx,odp,slideshow,deck,speaker notes,pitch,office",
         "IMG42": "image editor,photo,crop,resize,annotate,markup,heic,jpeg,png,convert,viewer",
         "SCN42": "scanner,scan,ocr,document scanner,pdf,text recognition,continuity camera,deskew,receipt",
+        "LBL42": "labels,stickers,barcode,qr code,printing,sheet,csv,template",
     },
     "ru": {
-        "PDF42": "pdf,редактор,аннотации,подпись,эцп,печать,сжать,объединить,страницы,форма,просмотр",
-        "DOC42": "текстовый редактор,docx,odt,rtf,markdown,документ,письмо,текст,офис",
-        "XLS42": "таблица,электронная таблица,xlsx,ods,csv,формулы,диаграмма,бюджет,этикетки,qr код",
-        "PPT42": "презентация,слайды,pptx,odp,слайд-шоу,заметки докладчика,офис",
-        "IMG42": "редактор фото,изображение,обрезка,размер,разметка,heic,jpeg,png,конвертер",
-        "SCN42": "сканер,сканирование,ocr,распознавание текста,pdf,документ,камера,чек",
+        "PDF42": "pdf,редактор,подпись,эцп,печать,сжатие,формы,страницы",
+        "DOC42": "docx,odt,rtf,markdown,документ,текст,письмо,форматирование",
+        "XLS42": "xlsx,ods,csv,таблица,формула,диаграмма,бюджет,этикетка,qr",
+        "PPT42": "pptx,odp,слайды,презентация,доклад,заметки,показ",
+        "IMG42": "heic,jpeg,png,фото,обрезка,размер,разметка,конвертер",
+        "SCN42": "pdf,ocr,сканер,камера,чек,распознавание,документ",
+        "LBL42": "этикетки,наклейки,штрихкод,печать,QR,CSV,PDF",
     },
     "tr": {
         "PDF42": "pdf,düzenleyici,açıklama,imza,e-imza,mühür,sıkıştır,birleştir,sayfa,form,okuyucu",
@@ -53,6 +57,7 @@ KEYWORDS = {
         "PPT42": "sunum,slayt,pptx,odp,slayt gösterisi,konuşmacı notları,ofis",
         "IMG42": "resim düzenleyici,fotoğraf,kırp,boyutlandır,işaretleme,heic,jpeg,png,dönüştür",
         "SCN42": "tarayıcı,tarama,ocr,metin tanıma,pdf,belge tarayıcı,kamera,fiş",
+        "LBL42": "etiket,barkod,karekod,yazdırma,şablon,csv,pdf",
     },
     "de": {
         "PDF42": "pdf,editor,kommentieren,unterschreiben,signatur,stempel,komprimieren,zusammenfügen,formular",
@@ -61,6 +66,7 @@ KEYWORDS = {
         "PPT42": "präsentation,folien,pptx,odp,diashow,referentennotizen,büro",
         "IMG42": "bildbearbeitung,foto,zuschneiden,skalieren,markieren,heic,jpeg,png,konvertieren",
         "SCN42": "scanner,scannen,ocr,texterkennung,pdf,dokumentenscanner,kamera,beleg",
+        "LBL42": "etiketten,aufkleber,barcode,drucken,vorlage,csv,pdf",
     },
     "fr": {
         "PDF42": "pdf,éditeur,annoter,signer,signature,tampon,compresser,fusionner,pages,formulaire",
@@ -69,6 +75,7 @@ KEYWORDS = {
         "PPT42": "présentation,diapositives,pptx,odp,diaporama,notes,bureau",
         "IMG42": "retouche photo,image,recadrer,redimensionner,annoter,heic,jpeg,png,convertir",
         "SCN42": "scanner,numériser,ocr,reconnaissance de texte,pdf,document,caméra,reçu",
+        "LBL42": "étiquettes,autocollants,code-barres,impression,modèle,csv,pdf",
     },
     "es": {
         "PDF42": "pdf,editor,anotar,firmar,firma,sello,comprimir,combinar,páginas,formulario",
@@ -77,6 +84,7 @@ KEYWORDS = {
         "PPT42": "presentación,diapositivas,pptx,odp,notas del orador,oficina",
         "IMG42": "editor de fotos,imagen,recortar,redimensionar,anotar,heic,jpeg,png,convertir",
         "SCN42": "escáner,escanear,ocr,reconocimiento de texto,pdf,documento,cámara,recibo",
+        "LBL42": "etiquetas,pegatinas,código de barras,impresión,plantilla,csv,pdf",
     },
     "pt": {
         "PDF42": "pdf,editor,anotar,assinar,assinatura,carimbo,comprimir,juntar,páginas,formulário",
@@ -85,6 +93,7 @@ KEYWORDS = {
         "PPT42": "apresentação,slides,pptx,odp,notas do apresentador,escritório",
         "IMG42": "editor de fotos,imagem,recortar,redimensionar,anotar,heic,jpeg,png,converter",
         "SCN42": "scanner,digitalizar,ocr,reconhecimento de texto,pdf,documento,câmera,recibo",
+        "LBL42": "etiquetas,adesivos,código de barras,impressão,modelo,csv,pdf",
     },
     "it": {
         "PDF42": "pdf,editor,annotare,firmare,firma,timbro,comprimere,unire,pagine,modulo",
@@ -93,6 +102,7 @@ KEYWORDS = {
         "PPT42": "presentazione,diapositive,pptx,odp,note del relatore,ufficio",
         "IMG42": "editor foto,immagine,ritagliare,ridimensionare,annotare,heic,jpeg,png,convertire",
         "SCN42": "scanner,scansione,ocr,riconoscimento testo,pdf,documento,fotocamera,scontrino",
+        "LBL42": "etichette,adesivi,codice a barre,stampa,modello,csv,pdf",
     },
     "pl": {
         "PDF42": "pdf,edytor,adnotacje,podpis,podpisać,pieczęć,kompresja,scalanie,strony,formularz",
@@ -101,6 +111,7 @@ KEYWORDS = {
         "PPT42": "prezentacja,slajdy,pptx,odp,pokaz slajdów,notatki prelegenta,biuro",
         "IMG42": "edytor zdjęć,obraz,kadrowanie,zmiana rozmiaru,adnotacje,heic,jpeg,png,konwersja",
         "SCN42": "skaner,skanowanie,ocr,rozpoznawanie tekstu,pdf,dokument,aparat,paragon",
+        "LBL42": "etykiety,naklejki,kod kreskowy,druk,szablon,csv,pdf",
     },
     "hu": {
         "PDF42": "pdf,szerkesztő,jegyzetelés,aláírás,bélyegző,tömörítés,egyesítés,oldalak,űrlap",
@@ -109,6 +120,7 @@ KEYWORDS = {
         "PPT42": "prezentáció,diák,pptx,odp,diavetítés,előadói jegyzetek,iroda",
         "IMG42": "képszerkesztő,fotó,vágás,átméretezés,jelölés,heic,jpeg,png,konvertálás",
         "SCN42": "szkenner,szkennelés,ocr,szövegfelismerés,pdf,dokumentum,kamera,nyugta",
+        "LBL42": "címke,matrica,vonalkód,nyomtatás,sablon,csv,pdf",
     },
     "id": {
         "PDF42": "pdf,editor,anotasi,tanda tangan,cap,kompres,gabung,halaman,formulir,pembaca",
@@ -117,6 +129,7 @@ KEYWORDS = {
         "PPT42": "presentasi,slide,pptx,odp,tayangan slide,catatan pembicara,kantor",
         "IMG42": "editor foto,gambar,potong,ubah ukuran,anotasi,heic,jpeg,png,konversi",
         "SCN42": "pemindai,pindai,ocr,pengenalan teks,pdf,dokumen,kamera,struk",
+        "LBL42": "label,stiker,kode batang,cetak,templat,csv,pdf",
     },
     "ms": {
         "PDF42": "pdf,editor,anotasi,tandatangan,cop,mampat,gabung,halaman,borang,pembaca",
@@ -125,6 +138,7 @@ KEYWORDS = {
         "PPT42": "persembahan,slaid,pptx,odp,tayangan slaid,nota penceramah,pejabat",
         "IMG42": "editor foto,imej,pangkas,ubah saiz,anotasi,heic,jpeg,png,tukar",
         "SCN42": "pengimbas,imbas,ocr,pengecaman teks,pdf,dokumen,kamera,resit",
+        "LBL42": "label,pelekat,kod bar,cetak,templat,csv,pdf",
     },
     "vi": {
         "PDF42": "pdf,chỉnh sửa,chú thích,ký,chữ ký,con dấu,nén,ghép,trang,biểu mẫu",
@@ -133,6 +147,7 @@ KEYWORDS = {
         "PPT42": "trình chiếu,bản trình bày,slide,pptx,odp,ghi chú,văn phòng",
         "IMG42": "chỉnh sửa ảnh,ảnh,cắt,đổi kích thước,chú thích,heic,jpeg,png,chuyển đổi",
         "SCN42": "máy quét,quét,ocr,nhận dạng văn bản,pdf,tài liệu,camera,hóa đơn",
+        "LBL42": "nhãn,nhãn dán,mã vạch,in,mẫu,csv,pdf",
     },
     "fil": {
         "PDF42": "pdf,editor,anotasyon,pirma,lagda,selyo,compress,pagsamahin,pahina,form",
@@ -141,14 +156,16 @@ KEYWORDS = {
         "PPT42": "presentasyon,slide,pptx,odp,slideshow,tala ng tagapagsalita,opisina",
         "IMG42": "photo editor,larawan,crop,resize,anotasyon,heic,jpeg,png,convert",
         "SCN42": "scanner,scan,ocr,pagkilala ng teksto,pdf,dokumento,camera,resibo",
+        "LBL42": "label,sticker,barcode,print,template,csv,pdf",
     },
     "ja": {
         "PDF42": "pdf,編集,注釈,署名,電子署名,印影,圧縮,結合,ページ,フォーム,ビューア",
         "DOC42": "ワープロ,文書作成,docx,odt,rtf,markdown,文書,手紙,オフィス",
         "XLS42": "表計算,スプレッドシート,xlsx,ods,csv,数式,グラフ,予算,ラベル,qrコード",
-        "PPT42": "プレゼンテーション,スライド,pptx,odp,スライドショー,発表者ノート,オフィス",
+        "PPT42": "プレゼン,スライド,pptx,odp,スライドショー,ノート",
         "IMG42": "画像編集,写真,切り取り,サイズ変更,注釈,heic,jpeg,png,変換",
         "SCN42": "スキャナ,スキャン,ocr,文字認識,pdf,書類,カメラ,レシート",
+        "LBL42": "ラベル,シール,バーコード,印刷,テンプレート,CSV,PDF",
     },
     "ko": {
         "PDF42": "pdf,편집기,주석,서명,전자서명,도장,압축,병합,페이지,양식,뷰어",
@@ -157,14 +174,16 @@ KEYWORDS = {
         "PPT42": "프레젠테이션,슬라이드,pptx,odp,슬라이드쇼,발표자 노트,오피스",
         "IMG42": "이미지 편집,사진,자르기,크기 조절,주석,heic,jpeg,png,변환",
         "SCN42": "스캐너,스캔,ocr,문자 인식,pdf,문서,카메라,영수증",
+        "LBL42": "라벨,스티커,바코드,인쇄,서식,CSV,PDF",
     },
     "th": {
-        "PDF42": "pdf,แก้ไข,หมายเหตุ,ลายเซ็น,ลงนาม,ตราประทับ,บีบอัด,รวมไฟล์,แบบฟอร์ม",
-        "DOC42": "โปรแกรมพิมพ์เอกสาร,docx,odt,rtf,markdown,เอกสาร,จดหมาย,ข้อความ,สำนักงาน",
-        "XLS42": "สเปรดชีต,ตารางคำนวณ,xlsx,ods,csv,สูตร,แผนภูมิ,งบประมาณ,ฉลาก,คิวอาร์โค้ด",
-        "PPT42": "งานนำเสนอ,สไลด์,pptx,odp,สไลด์โชว์,บันทึกผู้บรรยาย,สำนักงาน",
-        "IMG42": "แต่งรูป,รูปภาพ,ครอบตัด,ปรับขนาด,หมายเหตุ,heic,jpeg,png,แปลงไฟล์",
-        "SCN42": "สแกนเนอร์,สแกน,ocr,รู้จำข้อความ,pdf,เอกสาร,กล้อง,ใบเสร็จ",
+        "PDF42": "pdf,แก้ไข,ลายเซ็น,ตราประทับ,แบบฟอร์ม",
+        "DOC42": "docx,odt,rtf,markdown,เอกสาร,ข้อความ,พิมพ์",
+        "XLS42": "xlsx,ods,csv,ตาราง,สูตร,กราฟ,ฉลาก,QR",
+        "PPT42": "pptx,odp,สไลด์,นำเสนอ,บันทึก",
+        "IMG42": "jpeg,heic,png,รูปภาพ,ตัดภาพ,ปรับขนาด",
+        "SCN42": "pdf,ocr,สแกน,เอกสาร,กล้อง",
+        "LBL42": "ฉลาก,สติกเกอร์,บาร์โค้ด,พิมพ์,CSV,PDF",
     },
     "zh-Hans": {
         "PDF42": "pdf,编辑器,批注,签名,电子签名,印章,压缩,合并,页面,表单,阅读器",
@@ -173,6 +192,7 @@ KEYWORDS = {
         "PPT42": "演示文稿,幻灯片,pptx,odp,放映,演讲者备注,办公",
         "IMG42": "图片编辑,照片,裁剪,调整大小,标注,heic,jpeg,png,转换",
         "SCN42": "扫描仪,扫描,ocr,文字识别,pdf,文档,相机,收据",
+        "LBL42": "标签,贴纸,条形码,二维码,打印,模板,CSV,PDF",
     },
     "zh-Hant": {
         "PDF42": "pdf,編輯器,註解,簽名,電子簽章,印章,壓縮,合併,頁面,表單,閱讀器",
@@ -181,14 +201,16 @@ KEYWORDS = {
         "PPT42": "簡報,投影片,pptx,odp,播放,講者備忘稿,辦公",
         "IMG42": "影像編輯,照片,裁切,調整大小,標示,heic,jpeg,png,轉換",
         "SCN42": "掃描器,掃描,ocr,文字辨識,pdf,文件,相機,收據",
+        "LBL42": "標籤,貼紙,條碼,QR碼,列印,範本,CSV,PDF",
     },
     "ar": {
-        "PDF42": "pdf,محرر,تعليقات,توقيع,توقيع رقمي,ختم,ضغط,دمج,صفحات,نموذج",
+        "PDF42": "pdf,محرر,تعليقات,توقيع,ختم,ضغط,دمج,صفحات,نموذج,قراءة",
         "DOC42": "معالج نصوص,docx,odt,rtf,markdown,مستند,رسالة,نص,مكتب",
         "XLS42": "جدول بيانات,xlsx,ods,csv,صيغة,مخطط,جدول,ميزانية,ملصقات,رمز qr",
         "PPT42": "عرض تقديمي,شرائح,pptx,odp,عرض الشرائح,ملاحظات المتحدث,مكتب",
         "IMG42": "محرر صور,صورة,قص,تغيير الحجم,تعليقات,heic,jpeg,png,تحويل",
         "SCN42": "ماسح ضوئي,مسح,ocr,التعرف على النص,pdf,مستند,كاميرا,إيصال",
+        "LBL42": "ملصقات,باركود,طباعة,قالب,QR,CSV,PDF",
     },
 }
 
@@ -216,6 +238,9 @@ SUBTITLES = {
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="check the committed listings without rewriting them")
+    args = parser.parse_args()
     OUT.mkdir(exist_ok=True)
     summary = []
     copy = json.loads((Path(__file__).parent / "copy.json").read_text(encoding="utf-8"))
@@ -230,7 +255,12 @@ def main():
                 "keywords": KEYWORDS[lang][app],
                 "description": t["apps"][app]["description"],
             }
-            check = [f"{k}: {len(v)} characters, limit {LIMITS[k]}" for k, v in entry.items() if len(v) > LIMITS[k]]
+            check = []
+            for field, value in entry.items():
+                size = len(value.encode("utf-8")) if field == "keywords" else len(value)
+                if size > LIMITS[field]:
+                    unit = "bytes" if field == "keywords" else "characters"
+                    check.append(f"{field}: {size} {unit}, limit {LIMITS[field]}")
             if any(" ," in k or ", " in k for k in [entry["keywords"]]):
                 check.append("keywords: remove spaces around commas")
             entry["check"] = check
@@ -245,10 +275,16 @@ def main():
             "marketingURL": MARKETING_URL.format(lang=lang),
             "apps": apps,
         }
-        (OUT / f"{lang}.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {len(STORE_LOCALE)} languages × {len(APPS)} apps to {OUT.relative_to(ROOT)}")
-    for line in summary:
-        print("check:", line)
+        path = OUT / f"{lang}.json"
+        output = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+        if args.check:
+            if not path.exists() or path.read_text(encoding="utf-8") != output:
+                summary.append(f"{path.relative_to(ROOT)} is out of date")
+        else:
+            path.write_text(output, encoding="utf-8")
+    if summary:
+        raise SystemExit("\n".join(summary))
+    print(f"{'Checked' if args.check else 'Wrote'} {len(STORE_LOCALE)} languages × {len(APPS)} apps")
 
 
 if __name__ == "__main__":

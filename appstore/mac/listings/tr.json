@@ -53,6 +53,14 @@
       "keywords": "tarayıcı,tarama,ocr,metin tanıma,pdf,belge tarayıcı,kamera,fiş",
       "description": "Tarayın, sayfaları temizleyin ve cihaz üzerinde OCR ile metni tanıyın.\n\nSCN42 ile kâğıdı dijital ofisinize taşıyın. Sayfaları alın, düzeltip temizleyin ve Mac'inizde metin tanıma uygulayın.\n\n• Desteklenen tarayıcılardan alın veya görsel ve PDF içe aktarın.\n• Tanımadan önce sayfaları kırpın, eğriliğini giderin ve ayarlayın.\n• Aranabilir PDF'leri veya tanınan metni dışa aktarın.\n\nTarayıcı ve Continuity desteği donanımınıza bağlıdır. OCR dilleri ve doğruluğu Apple Vision'a ve kaynak görsele bağlıdır; 20 arayüz dili ayrı bir özelliktir.\n\nTemel düzenleme, dosyalar yüklenmeden bilgisayarınızda yerel olarak yapılır. İsteğe bağlı çevrimiçi özellikler bağlantı gerektirir; kullanılabilirlik platforma göre değişir.\n\nAbonelik yok, deneme süresi yok, reklam yok. MIT lisanslı ve ücretsiz; bugün de, yarın da.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Etiket tasarlayın ve yazdırın",
+      "promotionalText": "Abonelik yok, deneme süresi yok, reklam yok. MIT lisanslı ve ücretsiz; bugün de, yarın da.",
+      "keywords": "etiket,barkod,karekod,yazdırma,şablon,csv,pdf",
+      "description": "Ürün listenizi bir etiket sayfasına dönüştürün. Hesap tablosunu veya CSV dosyasını içe aktarın, ardından metinleri, barkodları ve görselleri yerleştirin. Kullanılmış etiketleri işaretleyip kalanları yazdırın veya sayfayı PDF olarak kaydedin.",
+      "check": []
     }
   }
 }

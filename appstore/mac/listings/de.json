@@ -53,6 +53,14 @@
       "keywords": "scanner,scannen,ocr,texterkennung,pdf,dokumentenscanner,kamera,beleg",
       "description": "Scanne, bereinige Seiten und erkenne Text mit OCR auf dem Gerät.\n\nHol Papier mit SCN42 in dein digitales Büro. Erfasse Seiten, richte sie aus, bereinige sie und erkenne den Text auf deinem Mac.\n\n• Erfasse Seiten mit unterstützten Scannern oder importiere Bilder und PDFs.\n• Beschneide, begradige und korrigiere Seiten vor der Texterkennung.\n• Exportiere durchsuchbare PDFs oder erkannten Text.\n\nScanner- und Continuity-Unterstützung hängen von deiner Hardware ab. OCR-Sprachen und Genauigkeit hängen von Apple Vision und dem Quellbild ab; die 20 Oberflächensprachen sind eine separate Funktion.\n\nDie grundlegende Bearbeitung läuft lokal auf deinem Computer, ohne Dateien hochzuladen. Optionale Onlinefunktionen benötigen eine Verbindung; ihre Verfügbarkeit hängt von der Plattform ab.\n\nKein Abo, keine Testphase, keine Werbung. MIT-Lizenz und kostenlos – heute und morgen.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Etiketten gestalten & drucken",
+      "promotionalText": "Kein Abo, keine Testphase, keine Werbung. MIT-Lizenz und kostenlos – heute und morgen.",
+      "keywords": "etiketten,aufkleber,barcode,drucken,vorlage,csv,pdf",
+      "description": "Gestalte einen Etikettenbogen aus deiner Produktliste. Importiere eine Tabelle oder CSV-Datei und platziere Texte, Barcodes und Bilder. Markiere bereits genutzte Etiketten, drucke die übrigen oder speichere den Bogen als PDF.",
+      "check": []
     }
   }
 }

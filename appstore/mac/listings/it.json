@@ -53,6 +53,14 @@
       "keywords": "scanner,scansione,ocr,riconoscimento testo,pdf,documento,fotocamera,scontrino",
       "description": "Scansiona, pulisci le pagine e riconosci il testo con l'OCR sul dispositivo.\n\nPorta la carta nel tuo ufficio digitale con SCN42. Acquisisci le pagine, raddrizzale, puliscile e riconosci il testo sul tuo Mac.\n\n• Acquisisci da scanner supportati o importa immagini e PDF.\n• Ritaglia, raddrizza e regola le pagine prima del riconoscimento.\n• Esporta PDF ricercabili o il testo riconosciuto.\n\nIl supporto a scanner e Continuity dipende dall'hardware. Le lingue e la precisione dell'OCR dipendono da Apple Vision e dall'immagine originale; le 20 lingue dell'interfaccia sono una funzione separata.\n\nLe modifiche principali avvengono sul tuo computer, senza caricare i file online. Le funzioni di rete facoltative richiedono una connessione; la disponibilità varia secondo la piattaforma.\n\nNessun abbonamento, nessun periodo di prova, nessuna pubblicità. Licenza MIT e gratis, oggi e domani.",
       "check": []
+    },
+    "LBL42": {
+      "name": "LBL42",
+      "subtitle": "Crea e stampa etichette",
+      "promotionalText": "Nessun abbonamento, nessun periodo di prova, nessuna pubblicità. Licenza MIT e gratis, oggi e domani.",
+      "keywords": "etichette,adesivi,codice a barre,stampa,modello,csv,pdf",
+      "description": "Trasforma un elenco di prodotti in un foglio di etichette. Importa un foglio di calcolo o un file CSV e posiziona testi, codici a barre e immagini. Segna le etichette già utilizzate, stampa quelle rimaste o salva il foglio in PDF.",
+      "check": []
     }
   }
 }
