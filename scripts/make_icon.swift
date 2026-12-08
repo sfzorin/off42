@@ -6,8 +6,7 @@
 // Family look: a coloured squircle (Apple icon grid: 824/1024 body, 100 px margins, soft drop shadow). Each app
 // shows its tool rather than a generic file sheet: PDF42 a signed sheet with a seal, DOC42 a fountain-pen nib,
 // XLS42 a table with a chart, IMG42 a photograph, PPT42 a screen on a tripod, SCN42 a page leaving a scanner,
-// LBL42 a sheet of stickers with one barcode label peeling off, SIG42 (the web signatures and stamps tool) a rubber
-// stamp over its impression.
+// LBL42 a sheet of stickers with one barcode label peeling off.
 // Glyphs are drawn in a 100×100, y-down space (the design mockups' SVG coordinates) mapped onto the body.
 // Sizes ≤ 32 px keep only each object's silhouette with thicker marks.
 import AppKit
@@ -31,7 +30,6 @@ let palette: [String: (top: NSColor, bottom: NSColor)] = [
     "PPT42": (rgb(0xFFB547), rgb(0xE5671A)),
     "SCN42": (rgb(0x3FD8E0), rgb(0x0B8FA6)),
     "LBL42": (rgb(0xFF9470), rgb(0xF2603A)),
-    "SIG42": (rgb(0xF477B8), rgb(0xB21F78)),
 ]
 guard let colors = palette[app] else { fatalError("unknown app \(app)") }
 
@@ -276,21 +274,6 @@ func drawGlyph(small: Bool) {
         } else {
             fill(rr(9, 48, 82, 8, 4), rgb(0xE9FFFF))
         }
-
-    case "SIG42":
-        // A rubber stamp above the impression it left: a signature inside an inked frame.
-        let ink = rgb(0x8E145E)
-        lifted(rr(14, 62, 72, 24, 5), white)
-        if !small {
-            stroke(rr(18.5, 66.5, 63, 15, 3), ink.withAlphaComponent(0.55), 1.4)
-            stroke(path("M24 78 C28 66 32 80 37 72 C40 67 42 77 46 74 C49 72 50 70 53 73 C55 75 58 74 61 71"), ink, 2.4)
-            stroke(path("M63 76 L76 76"), ink.withAlphaComponent(0.55), 1.6)
-        }
-        fill(circle(50, 18, small ? 11 : 10), white)
-        fill(rr(44, 25, 12, 14, 3), white.withAlphaComponent(small ? 1 : 0.85))
-        lifted(rr(25, 37, 50, 15, 5), white)
-        fill(rr(27, 51, 46, small ? 6 : 4.5, 2), ink)
-        if !small { fill(rr(30, 41, 18, 3, 1.5), rgb(0xF7D3E7)) }
 
     case "LBL42":
         // A sticker sheet with one barcode label peeling off its corner.

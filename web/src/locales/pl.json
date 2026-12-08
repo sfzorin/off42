@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Skany",
+  "landing.scans": "Dodaj zdjęcia lub strony z pliku PDF, ustaw ich kolejność i zapisz jako jeden plik PDF.",
+  "ai.scanConsent": "OFF42 wysyła Twoją wiadomość, ostatnie wypowiedzi na czacie, liczbę stron, wersję listy i informację o trwającej operacji do OpenRouter i dostawców modeli. Obrazy skanów, nazwy plików i treść stron pozostają na urządzeniu. Cloudflare sprawdza żądania i mierzy dzienne zużycie za pomocą anonimowego identyfikatora i dziennego skrótu adresu IP.",
+  "scans.add": "Dodaj pliki",
+  "scans.photo": "Zrób zdjęcie",
+  "scans.save": "Zapisz PDF",
   "app.title": "Aplikacja webowa OFF42",
   "app.language": "Język",
   "app.engineFailed": "Nie udało się uruchomić silnika OFF42: {error}",

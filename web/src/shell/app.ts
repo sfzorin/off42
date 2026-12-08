@@ -7,18 +7,20 @@ import { searchCommands } from './command-search';
 import { call, json } from '../engine';
 import { LANGUAGES, language, switchLanguage, t } from '../i18n';
 import { appLogo, icon } from '../icons';
+import products from '../products.json';
 import { type MenuItem, type MenuSpec, SEP, ask, attempt, busy, button, closeMenus, dropdown, menubar, notify, setupDialog, showAbout, tool } from './ui';
 import { $, MAC, MIME, bytesText, download, extension, message, percent, rtl, shortcut, stem } from './util';
 
 // MARK: - Apps, drawer and routing
 
-export type AppId = 'documents' | 'spreadsheets' | 'presentations' | 'images' | 'pdf' | 'lbl42';
+export type AppId = keyof typeof products;
 export const APPS: { id: AppId; logo: string; name: () => string }[] = [
   { id: 'documents', logo: 'doc', name: () => t('nav.documents') },
   { id: 'spreadsheets', logo: 'xls', name: () => t('nav.spreadsheets') },
   { id: 'presentations', logo: 'ppt', name: () => t('nav.presentations') },
   { id: 'images', logo: 'img', name: () => t('nav.images') },
   { id: 'pdf', logo: 'pdf', name: () => 'PDF' },
+  { id: 'scans', logo: 'scan', name: () => t('nav.scans') },
   { id: 'lbl42', logo: 'labels', name: () => t('nav.labels') },
 ];
 export const appInfo = (id: AppId) => APPS.find((a) => a.id === id)!;
@@ -30,7 +32,9 @@ export const initialised = new Set<string>();
 export let current: AppId = 'documents';
 
 export function route() {
-  const segment = location.pathname.split('/')[3];
+  const root = location.pathname === '/app/' || location.pathname === '/';
+  // Early releases bookmarked tools as /app/#signatures and /app/#documents.
+  const segment = root ? location.hash.slice(1) : location.pathname.split('/')[3];
   const requested = (APP_ALIASES[segment] ?? segment) as AppId;
   const id = APPS.some((a) => a.id === requested) ? requested : 'documents';
   current = id;
@@ -41,8 +45,14 @@ export function route() {
     else a.removeAttribute('aria-current');
   });
   const path = toolPath(id);
-  if (location.pathname === '/app/' || location.pathname === '/' || segment in APP_ALIASES) history.replaceState(null, '', path);
+  if (root || segment in APP_ALIASES) history.replaceState(null, '', path);
   document.title = appInfo(id).name() + ' – OFF42';
+  const product = products[id].toLowerCase();
+  for (const [rel, href] of [['manifest', path + 'manifest.webmanifest'], ['apple-touch-icon', `/app/app-icons/${product}-192.png`]]) {
+    const link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`) ?? el('link', { rel });
+    link.href = href;
+    if (!link.isConnected) document.head.append(link);
+  }
   document.querySelector('meta[name="description"]')?.setAttribute('content', t('landing.' + id));
   document.querySelector('link[rel="canonical"]')?.setAttribute('href', location.origin + path);
   document.querySelectorAll<HTMLLinkElement>('link[hreflang]').forEach(link => {
@@ -70,6 +80,7 @@ export function setupDrawer() {
       el('span', { textContent: app.name() }));
     link.addEventListener('click', (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      if (matchMedia('(display-mode: standalone)').matches && current !== app.id) return;
       event.preventDefault();
       drawer.close();
       navigate(app.id);
@@ -202,6 +213,7 @@ export type Context = {
   print: () => void;
   /** Editors that edit report their state: shown as "Edited"/"Saved" next to the file name; menus are rebuilt. */
   changed: () => void;
+  showSidebar: (shown: boolean) => void;
 };
 export type Editor = {
   body: HTMLElement;
@@ -532,6 +544,11 @@ export async function openEditor(app: FileApp, file: OpenFile) {
     save: (data, ext) => download(data, ext ? `${ctx.stem()}.${ext}` : ctx.stem(), MIME[ext] ?? 'application/octet-stream'),
     print: () => printEditor(app),
     changed: () => render(),
+    showSidebar: shown => {
+      dockedPanels.sidebar = shown;
+      if (compact.matches && (shown || overlayPanel === 'sidebar')) overlayPanel = shown ? 'sidebar' : undefined;
+      syncPanels();
+    },
   };
   const downloadOriginal = () => ctx.save(file.bytes, kind);
   // Download in the file's own format: the edited content once the editor edits, otherwise the file as opened.
@@ -618,9 +635,9 @@ export async function openEditor(app: FileApp, file: OpenFile) {
     const groups: HTMLElement[] = [];
     let group: HTMLElement | null = null;
     const items: (HTMLElement | 'sep')[] = [
-      ...(editor?.sidebar ? [panelToggle('sidebar'), 'sep' as const] : []),
+      ...(editor?.sidebar ? [panelButtons.sidebar, 'sep' as const] : []),
       ...(editor?.toolbar ?? []),
-      ...(editor?.inspector ? ['sep' as const, el('span', { className: 'strip-spacer' }), panelToggle('inspector')] : []),
+      ...(editor?.inspector ? ['sep' as const, el('span', { className: 'strip-spacer' }), panelButtons.inspector] : []),
     ];
     for (const item of items) {
       if (item === 'sep') { group = null; continue; }
@@ -631,28 +648,39 @@ export async function openEditor(app: FileApp, file: OpenFile) {
     toolbar.replaceChildren(...groups);
     toolbar.hidden = !editor || items.length === 0;
   };
-  // Panels remember being hidden per app; on phones they start hidden and open over the canvas.
-  const panelKey = (side: 'sidebar' | 'inspector') => `off42.panel.${app.id}.${side}`;
-  const panelShown = (side: 'sidebar' | 'inspector') => {
-    try {
-      const stored = localStorage.getItem(panelKey(side));
-      if (stored !== null) return stored === '1';
-    } catch { /* storage unavailable */ }
-    return !matchMedia('(max-width: 760px)').matches;
+  // Docked panels remember the user's preference. A narrower workspace opens one overlay at a time.
+  type Panel = 'sidebar' | 'inspector';
+  const compact = matchMedia('(max-width: 760px)');
+  const panelKey = (side: Panel) => `off42.panel.${app.id}.${side}`;
+  const dockedByDefault = (side: Panel) => {
+    try { return localStorage.getItem(panelKey(side)) !== '0'; } catch { return true; }
   };
-  const panelToggle = (side: 'sidebar' | 'inspector') => {
+  const dockedPanels = { sidebar: dockedByDefault('sidebar'), inspector: dockedByDefault('inspector') };
+  let overlayPanel: Panel | undefined;
+  const workspace = el('div', { className: 'workspace' });
+  const panelToggle = (side: Panel) => {
     const label = t(side === 'sidebar' ? 'kit.sidebar' : 'kit.inspector');
-    const b = el('button', { type: 'button', className: `tool strip-panel-toggle ${side}`, title: label, aria: { label, pressed: String(panelShown(side)) } },
+    const b = el('button', { type: 'button', className: `tool strip-panel-toggle ${side}`, title: label, aria: { label, pressed: 'false' } },
       icon(side === 'sidebar' ? 'panel' : 'inspector'));
     b.addEventListener('click', () => {
-      const shown = !workspace.classList.contains(`with-${side}`);
-      workspace.classList.toggle(`with-${side}`, shown);
-      b.setAttribute('aria-pressed', String(shown));
-      try { localStorage.setItem(panelKey(side), shown ? '1' : '0'); } catch { /* storage unavailable */ }
+      if (compact.matches) overlayPanel = overlayPanel === side ? undefined : side;
+      else {
+        dockedPanels[side] = !dockedPanels[side];
+        try { localStorage.setItem(panelKey(side), dockedPanels[side] ? '1' : '0'); } catch { /* storage unavailable */ }
+      }
+      syncPanels();
     });
     return b;
   };
-  const workspace = el('div', { className: 'workspace' });
+  const panelButtons = { sidebar: panelToggle('sidebar'), inspector: panelToggle('inspector') };
+  const syncPanels = () => {
+    for (const side of ['sidebar', 'inspector'] as const) {
+      const shown = !!state.editor?.[side] && (compact.matches ? overlayPanel === side : dockedPanels[side]);
+      workspace.classList.toggle(`with-${side}`, shown);
+      panelButtons[side].setAttribute('aria-pressed', String(shown));
+    }
+  };
+  const layoutChanged = () => { overlayPanel = undefined; syncPanels(); };
 
   app.editorHost.replaceChildren(
     el('header', { className: 'editor-bar' }, back, home,
@@ -673,15 +701,19 @@ export async function openEditor(app: FileApp, file: OpenFile) {
         ...(editor.sidebar ? [el('aside', { className: 'workspace-sidebar', aria: { label: t('kit.sidebar') } }, editor.sidebar)] : []),
         center,
         ...(editor.inspector ? [el('aside', { className: 'workspace-inspector', aria: { label: t('kit.inspector') } }, editor.inspector)] : []));
-      workspace.classList.toggle('with-sidebar', !!editor.sidebar && panelShown('sidebar'));
-      workspace.classList.toggle('with-inspector', !!editor.inspector && panelShown('inspector'));
+      if (editor.sidebar || editor.inspector) {
+        syncPanels();
+        compact.addEventListener('change', layoutChanged);
+        const dispose = editor.dispose;
+        editor.dispose = () => { compact.removeEventListener('change', layoutChanged); dispose?.(); };
+      }
       body.replaceChildren(editor.sidebar || editor.inspector ? workspace : editor.body);
       if (!editor.assistant) {
         const kinds = {documents:'document_view', spreadsheets:'spreadsheet_view', presentations:'presentation', images:'image', pdf:'pdf'} as const;
         const kind = kinds[app.id as keyof typeof kinds];
         if (kind) {
           const panel = surfaceAssistant({kind, actions:ctx.assistantActions, snapshot:() => ({
-            filename:ctx.stem() + '.' + ctx.kind, view:editor.assistantState?.() ?? {badge:editor.badge?.text}
+            filename:ctx.stem() + (ctx.kind ? '.' + ctx.kind : ''), view:editor.assistantState?.() ?? {badge:editor.badge?.text}
           })});
           const dispose = editor.dispose;
           editor.dispose = () => { panel.dispose(); dispose?.(); };

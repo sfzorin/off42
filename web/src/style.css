@@ -288,7 +288,6 @@ dialog::backdrop { background: var(--scrim); }
 .drawer-app[data-app="presentations"] { --app-current: #e0891b; }
 .drawer-app[data-app="pdf"] { --app-current: #d23f31; }
 .drawer-app[data-app="lbl42"] { --app-current: #0b8a8a; }
-.drawer-app[data-app="signatures"] { --app-current: #7b4fc4; }
 .drawer-link { min-height: 44px; color: var(--text); }
 .drawer-link .icon { color: var(--icon); }
 .drawer-sep { height: 1px; background: var(--line); margin: 0 0 8px; }
@@ -1272,6 +1271,11 @@ body:has(#spreadsheets:not([hidden]) .sheet-bar) .snackbar { bottom: 64px; }
 }
 
 /* MARK: Phone */
+@media (pointer: coarse) {
+  .toolbar .tool, .menubar-item, .home-tabs button, .home-language { min-width: 44px; min-height: 44px; }
+  .menubar { height: auto; }
+  .menu-item { min-height: 44px; }
+}
 @media (max-width: 600px) {
   .topbar { height: 56px; padding-inline: 4px 4px; gap: 0; }
   .icon-button { width: 44px; height: 44px; }
@@ -1538,3 +1542,11 @@ body:has(#spreadsheets:not([hidden]) .sheet-bar) .snackbar { bottom: 64px; }
   .pdf-search { width: 7rem; }
 }
 
+
+.scan-workspace { overflow: auto; width: min(100%, 860px); margin-inline: auto; padding: clamp(16px, 4vw, 42px); }
+.scan-workspace h1, .scan-pages li { display: flex; align-items: center; gap: 12px; }
+.scan-workspace .actions { flex-wrap: wrap; }
+.scan-pages { padding: 0; }
+.scan-pages li { border-bottom: 1px solid var(--line); padding: 8px 0; }
+.scan-pages li span { flex: 1; overflow-wrap: anywhere; }
+.scan-pages li img { width: 54px; height: 54px; object-fit: contain; }

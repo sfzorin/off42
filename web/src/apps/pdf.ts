@@ -101,7 +101,7 @@ async function pngPixels(png: Uint8Array, maxWidth = Infinity, maxHeight = Infin
 
 // MARK: - PDFium worker
 
-class Renderer {
+export class Renderer {
   private worker = new Worker(new URL('../pdf.worker.ts', import.meta.url), { type: 'module' });
   private next = 1;
   private pending = new Map<number, { resolve: (v: never) => void; reject: (e: Error) => void }>();

@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Digitalizações",
+  "landing.scans": "Adicione fotos ou páginas de um PDF, organize-as e salve um único PDF.",
+  "ai.scanConsent": "O OFF42 envia sua mensagem, as conversas recentes, o número de páginas, a versão da lista e o estado de atividade para o OpenRouter e seus provedores de modelos. As imagens digitalizadas, os nomes de arquivos e o conteúdo das páginas permanecem no dispositivo. A Cloudflare verifica as solicitações e mede o uso diário com um ID anônimo e um hash diário do IP.",
+  "scans.add": "Adicionar arquivos",
+  "scans.photo": "Tirar foto",
+  "scans.save": "Salvar PDF",
   "app.title": "Aplicativo web OFF42",
   "app.language": "Idioma",
   "app.engineFailed": "Não foi possível iniciar o mecanismo do OFF42: {error}",

@@ -1,4 +1,10 @@
 {
+  "nav.scans": "扫描件",
+  "landing.scans": "添加照片或 PDF 页面，调整顺序后保存为一个 PDF 文件。",
+  "ai.scanConsent": "OFF42 会向 OpenRouter 及其模型提供商发送您的消息、近期对话、页数、列表版本和编辑器忙碌状态。扫描图像、文件名和页面内容保留在您的设备上。Cloudflare 会验证请求，并通过匿名标识和每日更新的 IP 哈希值统计每日用量。",
+  "scans.add": "添加文件",
+  "scans.photo": "拍照",
+  "scans.save": "保存 PDF",
   "app.title": "OFF42 网页版",
   "app.language": "语言",
   "app.engineFailed": "OFF42 引擎无法启动：{error}",

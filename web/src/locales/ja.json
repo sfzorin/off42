@@ -1,4 +1,10 @@
 {
+  "nav.scans": "スキャン",
+  "landing.scans": "写真や PDF のページを追加し、順番を並べ替えて 1 つの PDF として保存します。",
+  "ai.scanConsent": "OFF42 は、メッセージ、直近のチャット、ページ数、一覧の版番号、処理中かどうかを OpenRouter とそのモデル提供元に送信します。スキャン画像、ファイル名、ページの内容は端末内に残ります。Cloudflare はリクエストを検証し、匿名 ID と日替わりの IP ハッシュで日ごとの使用量を集計します。",
+  "scans.add": "ファイルを追加",
+  "scans.photo": "写真を撮る",
+  "scans.save": "PDF を保存",
   "app.title": "OFF42 Web アプリ",
   "app.language": "言語",
   "app.engineFailed": "OFF42 エンジンを起動できませんでした：{error}",

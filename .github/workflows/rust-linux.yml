@@ -72,6 +72,12 @@ jobs:
         run: for f in build/off42-linux/*42; do echo "== $f"; ldd "$f"; done
       - name: Package tar.gz
         run: tar -C build -czf build/off42-linux-x86_64.tar.gz off42-linux
+      - name: Package each Linux editor for independent installation
+        run: python3 scripts/package-individual.py linux build/off42-linux build/individual-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: individual-linux-x86_64
+          path: rust/build/individual-linux
       - uses: actions/upload-artifact@v4
         with:
           name: off42-linux-x86_64
@@ -151,6 +157,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: off42-linux-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: individual-linux-x86_64
+          path: individual
       - name: Publish the tested tar.gz
         env:
           GH_TOKEN: ${{ github.token }}
@@ -183,5 +193,6 @@ jobs:
 
           SHA-256 \`$digest\`
           EOF
-          gh release create "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+          (cd individual && sha256sum -c SHA256SUMS)
+          gh release create "$TAG" "$asset" individual/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "off42 ${TAG#v} (x86_64)" --notes-file release-notes.md

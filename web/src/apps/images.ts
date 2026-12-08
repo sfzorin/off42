@@ -49,14 +49,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
   let index = 0;
   let closed = false;
   const pic = () => pics[index];
-  // The shell redraws its strip on every change and shows the filmstrip toggle from the remembered preference; the
-  // filmstrip itself only opens once several pictures are open, so the toggle follows the panel actually shown.
-  const changed = () => {
-    ctx.changed();
-    const workspace = sidebar.closest('.workspace');
-    if (workspace) (workspace.closest('.editor') ?? document).querySelector('.strip-panel-toggle.sidebar')
-      ?.setAttribute('aria-pressed', String(workspace.classList.contains('with-sidebar')));
-  };
+  const changed = ctx.changed;
 
   // MARK: Canvas, overlay and layout
   const canvas = el('canvas', { className: 'image-canvas', aria: { label: ctx.file.name }, role: 'img' });
@@ -736,12 +729,6 @@ export async function viewImage(ctx: Context): Promise<Editor> {
     update();
     changed();
   });
-  const showFilmstrip = (shown: boolean) => {
-    const workspace = sidebar.closest('.workspace');
-    if (!workspace) return;
-    workspace.classList.toggle('with-sidebar', shown);
-    (workspace.closest('.editor') ?? document).querySelector('.strip-panel-toggle.sidebar')?.setAttribute('aria-pressed', String(shown));
-  };
   const addFiles = async (files: File[]) => {
     const images = files.filter((f) => ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif'].includes(extension(f.name)));
     if (!images.length) return;
@@ -756,7 +743,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
     }
     rail.refresh(pics.length);
     rail.select(index, false);
-    showFilmstrip(true);
+    ctx.showSidebar(true);
     update();
     await select(pics.length - 1);
   };
@@ -779,7 +766,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
     index = Math.min(index, pics.length - 1);
     rail.refresh(pics.length);
     rail.select(index);
-    if (pics.length < 2) showFilmstrip(false);
+    if (pics.length < 2) ctx.showSidebar(false);
     await paint();
     zoom = 0;
     layout();
@@ -899,7 +886,8 @@ export async function viewImage(ctx: Context): Promise<Editor> {
   adjustButtons();
   update();
   // The filmstrip appears once a second picture is added (Image ▸ Add images…, or dropping files).
-  queueMicrotask(() => requestAnimationFrame(() => { if (pics.length < 2) showFilmstrip(false); layout(); }));
+  ctx.showSidebar(false);
+  requestAnimationFrame(layout);
 
   return {
     assistantState: () => ({ dimensions: dimensions.textContent, zoom: zoom === 0 ? 'fit' : zoom, actualSize: zoom === 100, tool: current,

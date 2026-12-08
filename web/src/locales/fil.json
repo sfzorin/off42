@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Mga scan",
+  "landing.scans": "Magdagdag ng mga larawan o pahina mula sa PDF, ayusin ang pagkakasunod-sunod at i-save bilang isang PDF.",
+  "ai.scanConsent": "Ipinapadala ng OFF42 sa OpenRouter at sa mga provider ng modelo ang mensahe mo, mga kamakailang mensahe, bilang ng pahina, bersyon ng listahan at kung abala ang editor. Mananatili sa iyong device ang mga na-scan na larawan, pangalan ng file at nilalaman ng pahina. Bineberipika ng Cloudflare ang mga kahilingan at sinusukat ang arawang paggamit sa pamamagitan ng anonymous ID at arawang hash ng IP.",
+  "scans.add": "Magdagdag ng mga file",
+  "scans.photo": "Kumuha ng larawan",
+  "scans.save": "I-save ang PDF",
   "app.title": "OFF42 web app",
   "app.language": "Wika",
   "app.engineFailed": "Hindi masimulan ang OFF42 engine: {error}",

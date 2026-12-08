@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Beolvasások",
+  "landing.scans": "Adjon hozzá fényképeket vagy PDF-oldalakat, rendezze sorba őket, és mentse egyetlen PDF-fájlba.",
+  "ai.scanConsent": "Az OFF42 elküldi az üzenetedet, a legutóbbi üzeneteket, az oldalszámot, a lista verzióját és a foglaltsági állapotot az OpenRouternek és modellszolgáltatóinak. A szkennelt képek, fájlnevek és az oldalak tartalma az eszközödön maradnak. A Cloudflare ellenőrzi a kéréseket, és névtelen azonosítóval, valamint az IP-cím napi kivonatával méri a napi használatot.",
+  "scans.add": "Fájlok hozzáadása",
+  "scans.photo": "Fénykép készítése",
+  "scans.save": "PDF mentése",
   "app.title": "OFF42 webalkalmazás",
   "app.language": "Nyelv",
   "app.engineFailed": "Az OFF42 motor nem tudott elindulni: {error}",

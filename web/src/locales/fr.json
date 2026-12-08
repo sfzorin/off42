@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Numérisations",
+  "landing.scans": "Ajoutez des photos ou des pages PDF, classez-les et enregistrez un seul PDF.",
+  "ai.scanConsent": "OFF42 envoie votre message, les échanges récents, le nombre de pages, la version de la liste et son état d’activité à OpenRouter et à ses fournisseurs de modèles. Les images numérisées, les noms de fichiers et le contenu des pages restent sur votre appareil. Cloudflare vérifie les requêtes et mesure l’utilisation quotidienne avec un identifiant anonyme et une empreinte quotidienne de l’adresse IP.",
+  "scans.add": "Ajouter des fichiers",
+  "scans.photo": "Prendre une photo",
+  "scans.save": "Enregistrer le PDF",
   "app.title": "Application web OFF42",
   "app.language": "Langue",
   "app.engineFailed": "Le moteur OFF42 n'a pas pu démarrer : {error}",

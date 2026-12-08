@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Taramalar",
+  "landing.scans": "Fotoğrafları veya PDF sayfalarını ekleyin, sıralayın ve tek bir PDF olarak kaydedin.",
+  "ai.scanConsent": "OFF42 mesajınızı, son sohbet iletilerini, sayfa sayısını, liste sürümünü ve düzenleyicinin meşgul olup olmadığını OpenRouter ve model sağlayıcılarına gönderir. Tarama görüntüleri, dosya adları ve sayfa içerikleri cihazınızda kalır. Cloudflare istekleri doğrular ve günlük kullanımı anonim bir kimlik ve günlük IP karmasıyla ölçer.",
+  "scans.add": "Dosya ekle",
+  "scans.photo": "Fotoğraf çek",
+  "scans.save": "PDF olarak kaydet",
   "app.title": "OFF42 web uygulaması",
   "app.language": "Dil",
   "app.engineFailed": "OFF42 motoru başlatılamadı: {error}",

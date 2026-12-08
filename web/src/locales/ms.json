@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Imbasan",
+  "landing.scans": "Tambah foto atau halaman daripada PDF, susun mengikut urutan dan simpan sebagai satu PDF.",
+  "ai.scanConsent": "OFF42 menghantar mesej anda, perbualan terkini, bilangan halaman, versi senarai dan status kesibukan editor kepada OpenRouter dan penyedia modelnya. Imej imbasan, nama fail dan kandungan halaman kekal pada peranti anda. Cloudflare menyemak permintaan dan mengira penggunaan harian dengan ID tanpa nama dan cincangan IP harian.",
+  "scans.add": "Tambah fail",
+  "scans.photo": "Ambil foto",
+  "scans.save": "Simpan PDF",
   "app.title": "Aplikasi web OFF42",
   "app.language": "Bahasa",
   "app.engineFailed": "Enjin OFF42 tidak dapat dimulakan: {error}",

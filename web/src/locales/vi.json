@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Bản quét",
+  "landing.scans": "Thêm ảnh hoặc trang từ tệp PDF, sắp xếp thứ tự rồi lưu thành một tệp PDF.",
+  "ai.scanConsent": "OFF42 gửi tin nhắn, các trao đổi gần đây, số trang, phiên bản danh sách và trạng thái bận đến OpenRouter cùng các nhà cung cấp mô hình. Ảnh quét, tên tệp và nội dung trang vẫn ở trên thiết bị của bạn. Cloudflare xác minh yêu cầu và ghi nhận mức sử dụng hằng ngày bằng mã ẩn danh và mã băm IP thay đổi mỗi ngày.",
+  "scans.add": "Thêm tệp",
+  "scans.photo": "Chụp ảnh",
+  "scans.save": "Lưu PDF",
   "app.title": "Ứng dụng web OFF42",
   "app.language": "Ngôn ngữ",
   "app.engineFailed": "Không thể khởi động lõi OFF42: {error}",

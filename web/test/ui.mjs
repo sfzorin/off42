@@ -9,17 +9,18 @@
 // `--url <app URL>` to test an app served elsewhere (for example `npx wrangler dev` in the site checkout), and
 // `--screenshots <dir>` to save screenshots of the main screens.
 // CHROMIUM_PATH may point at an existing headless Chromium; otherwise Playwright's own build is used
-// (`npx playwright install chromium`).
+// (`npx playwright install chromium`). For the WebKit touch scenarios, see the --webkit --only command in README.md.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { serveApp } from './serve.mjs';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 import { checkDocumentSaveQueue } from './document-save.mjs';
 import { documentComposition, fullSheetPrint, printWorkbookLayout, pickBeforeEngine } from './editor-regressions.mjs';
 import { checkChatButton, checkDocumentChat } from './assistant-chat.mjs';
 import { checkUtilityChats } from './assistant-utilities.mjs';
+import { checkScanAssistant } from './scan-assistant.mjs';
 import { checkAssistantObjects } from './assistant-objects.mjs';
 import { checkImageChat, checkPdfChat, checkSlideChat } from './assistant-file-actions.mjs';
 import { checkImageEditor, checkImageFilmstrip, checkImagePhone } from './images-ui.mjs';
@@ -36,7 +37,9 @@ const server = arg('--url') ? { origin: new URL(arg('--url')).origin, close: asy
 const origin = server.origin;
 const app = arg('--url') ?? `${origin}/app/`;
 console.log(`testing ${app}${arg('--url') ? '' : ` (serving ${dir})`}`);
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || undefined });
+const browser = process.argv.includes('--webkit')
+  ? await webkit.launch({ headless: true })
+  : await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || undefined });
 let failed = false;
 const foreign = [];
 const errors = [];
@@ -320,7 +323,8 @@ try {
     const drawer = page.locator('#drawer');
     await page.click('#documents .menu-button');
     await page.waitForSelector('#drawer[open]');
-    assert.equal(await page.locator('#drawer .drawer-app').count(), 6, 'six editors; signatures and stamps live in PDF');
+    assert.deepEqual(await drawer.locator('.drawer-app').evaluateAll(links => links.map(a => a.dataset.app)),
+      ['documents', 'spreadsheets', 'presentations', 'images', 'pdf', 'scans', 'lbl42']);
     assert.equal(await page.getAttribute('#drawer .drawer-app[data-app="documents"]', 'aria-current'), 'page');
     assert.match(await page.getAttribute('#drawer-download', 'href'), /^\/en\/download\/$/);
     assert.match(await page.textContent('#drawer .engine-version'), /OFF42 engine \d+\.\d+\.\d+ · WebAssembly/);
@@ -1891,6 +1895,11 @@ try {
   });
 
   await step('PDF ▸ Sign: six handwritten variants, pen and ink, new variants, the live stamp editor; the old signatures path opens PDF', async () => {
+    await page.goto(`${app}#signatures`);
+    await ready(page);
+    assert.match(new URL(page.url()).pathname, /^\/app\/[^/]+\/pdf\/$/);
+    assert.equal(new URL(page.url()).hash, '');
+    assert.ok(await page.locator('#pdf').isVisible());
     await page.goto(`${app}en/signatures/`);
     await ready(page);
     assert.equal(new URL(page.url()).pathname, '/app/en/pdf/');
@@ -1931,6 +1940,12 @@ try {
     const saved = await downloadBytes(() => page.click('#pdf .download-pill'));
     assert.equal(subtypes(saved.bytes, 'Stamp'), 2);
     await menu('pdf', ['File', 'Close']);
+  });
+
+  await step('SCN42 assistant consent, private scan counts, validated page moves and reordered PDF export', async () => {
+    const scanner = await newPage({serviceWorkers:'block'});
+    try { await checkScanAssistant(scanner,{app, ready, driver, fixtures}); }
+    finally { await scanner.context().close(); }
   });
 
   await step('utility assistants configure and export LBL42 sheets, printer files and .lbl42 files; the PDF assistant signs and stamps', async () => {
@@ -1989,9 +2004,9 @@ try {
     await page.getByRole('button',{name:'File assistant',exact:true}).click();
     assert.equal(apiCalls,0,'no assistant requests before consent');
     await page.getByRole('button',{name:'Agree and continue'}).click();
-    await page.locator('.assistant-dialog textarea').fill('Fill A1 and calculate B1');
+    await page.locator('.assistant-dialog[open] textarea').fill('Fill A1 and calculate B1');
     await page.getByRole('button',{name:'Send',exact:true}).click();
-    await page.waitForSelector('.assistant-dialog [role="status"]:text-is("Completed.")');
+    await page.waitForSelector('.assistant-dialog[open] [role="status"]:text-is("Completed.")');
     assert.equal(modelTurns,3);
     await page.getByRole('button',{name:'Close assistant'}).click();
     await page.waitForSelector('#spreadsheets td:text-is("12")');
@@ -2001,7 +2016,7 @@ try {
     await page.waitForFunction(()=>![...document.querySelectorAll('#spreadsheets td')].some(c=>['4','12'].includes(c.textContent)));
     await page.getByRole('button',{name:'File assistant',exact:true}).click();
     await page.getByRole('button',{name:'Withdraw consent'}).click();
-    assert.equal(await page.locator('.assistant-dialog form').isHidden(),true);
+    assert.equal(await page.locator('.assistant-dialog[open] form').isHidden(),true);
     await page.getByRole('button',{name:'Close assistant'}).click();
     await page.unrouteAll();
   });
@@ -2027,9 +2042,9 @@ try {
         await tab.getByRole('button',{name:'File assistant',exact:true}).click();
       }
       async function submit(tab) {
-        await tab.locator('.assistant-dialog textarea').fill('Summarise the selection');
+        await tab.locator('.assistant-dialog[open] textarea').fill('Summarise the selection');
         await tab.getByRole('button',{name:'Send',exact:true}).click();
-        await tab.waitForSelector('.assistant-dialog [role="status"]:text-is("Completed.")');
+        await tab.waitForSelector('.assistant-dialog[open] [role="status"]:text-is("Completed.")');
       }
       await Promise.all([openEditor(doc,'documents'),openEditor(sheet,'spreadsheets')]);
       assert.equal(await doc.evaluate(() => localStorage.getItem('off42.assistant.id')),null);
@@ -2111,7 +2126,8 @@ try {
   });
 
   await step('German from ?lang=: no English before the catalog, translated shell; the language menu switches', async () => {
-    // Hold the German catalog: until it arrives the loading screen shows no text and the app stays hidden.
+    // First visit without a service-worker cache: the German catalog must actually wait for the held request.
+    const page = await newPage({serviceWorkers: 'block'});
     let release;
     const held = new Promise((resolve) => (release = resolve));
     await page.route(/\/assets\/de-[\w-]+\.js$/, async (route) => {
@@ -2141,8 +2157,9 @@ try {
     await ready(page);
     assert.equal(await page.getAttribute('html', 'lang'), 'fr');
     assert.match(page.url(), /\/pdf\/$/, 'the app survives a language change');
-    await open('documents', 'sample.md');
+    await driver(page).open('documents', 'sample.md');
     await page.waitForSelector('#documents .menubar-item:text-is("Fichier")');
+    await page.context().close();
   });
 
   await step('Arabic is right-to-left (drawer, bar, menus); the old labels path opens LBL42 with Russian templates; Russian stamp names come from the cores', async () => {
@@ -2214,6 +2231,67 @@ try {
     assert.equal(await dark.evaluate(() => getComputedStyle(document.querySelector('#presentations .editor')).backgroundColor), 'rgb(31, 32, 35)');
     await shoot(dark, '16-dark-presentation');
     await dark.context().close();
+  });
+
+  await step('touch workspace: resize an open tablet deck, switch overlay panels and restore the tablet layout', async () => {
+    const touch = await newPage({ viewport: { width: 1024, height: 768 }, isMobile: true, hasTouch: true });
+    const deck = touch.locator('#presentations');
+    await touch.goto(app + 'en/presentations/');
+    await ready(touch);
+    await driver(touch).open('presentations', 'sample.pptx');
+    await slideHeading(touch, 'Quarterly review');
+    const sidebar = deck.locator('.strip-panel-toggle.sidebar');
+    const inspector = deck.locator('.strip-panel-toggle.inspector');
+    await inspector.tap();
+    await touch.setViewportSize({ width: 375, height: 812 });
+    await deck.locator('.workspace:not(.with-sidebar):not(.with-inspector)').waitFor({timeout: 3000});
+    await sidebar.tap();
+    await deck.locator('.workspace-sidebar .kit-thumb').nth(1).tap();
+    await slideHeading(touch, 'Next steps');
+    await inspector.tap();
+    await deck.locator('.workspace.with-inspector:not(.with-sidebar)').waitFor();
+    assert.equal(await sidebar.getAttribute('aria-pressed'), 'false');
+    await touch.setViewportSize({ width: 1024, height: 768 });
+    await deck.locator('.workspace.with-sidebar:not(.with-inspector)').waitFor();
+    assert.equal(await inspector.getAttribute('aria-pressed'), 'false');
+    assert.equal(await sidebar.getAttribute('aria-pressed'), 'true');
+    assert.ok((await sidebar.boundingBox()).height >= 44, 'tablet toolbar supports touch');
+    await slideHeading(touch, 'Next steps');
+    await touch.context().close();
+  });
+
+  await step('touch slideshow: read slides and notes, navigate and exit on a phone and tablet', async () => {
+    for (const viewport of [{ width: 375, height: 812 }, { width: 820, height: 1180 }]) {
+      const touch = await newPage({ viewport, isMobile: true, hasTouch: true });
+      await touch.goto(app + 'en/presentations/');
+      await ready(touch);
+      await driver(touch).open('presentations', 'sample.pptx');
+      await slideHeading(touch, 'Quarterly review');
+      for (const mode of ['Play from the first slide', 'Presenter view']) {
+        const bar = touch.locator('#presentations .editor-bar');
+        if (await bar.locator('.overflow-button').isVisible()) await bar.locator('.overflow-button').tap();
+        else await bar.getByRole('menuitem', { name: 'Slide', exact: true }).tap();
+        await touch.getByRole('menuitem', { name: mode, exact: true }).tap();
+        const show = touch.locator('.slideshow');
+        await slideHeading(touch, 'Quarterly review', '.show-slide');
+        const drawing = await show.locator('.show-slide > svg').boundingBox();
+        assert.ok(drawing.width >= viewport.width * 0.8, 'the current slide uses the portrait width');
+        if (mode === 'Presenter view') {
+          await slideHeading(touch, 'Next steps', '.show-next');
+          assert.equal(await show.locator('.show-notes').textContent(), 'Thank the team.');
+        }
+        const previous = show.getByRole('button', { name: 'Previous slide' });
+        assert.ok(await previous.isDisabled());
+        await show.getByRole('button', { name: 'Next slide' }).tap();
+        await slideHeading(touch, 'Next steps', '.show-slide');
+        await previous.tap();
+        await slideHeading(touch, 'Quarterly review', '.show-slide');
+        await show.getByRole('button', { name: 'Close' }).tap();
+        await show.waitFor({ state: 'detached' });
+        await slideHeading(touch, 'Quarterly review');
+      }
+      await touch.context().close();
+    }
   });
 
   await step('phone width: compact bars, no menu bar but a ⋮ menu with the same commands, 44 px targets', async () => {

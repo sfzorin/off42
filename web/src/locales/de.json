@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Scans",
+  "landing.scans": "Fotos oder PDF-Seiten hinzufügen, sortieren und als eine PDF-Datei speichern.",
+  "ai.scanConsent": "OFF42 sendet deine Nachricht, den letzten Chatverlauf, die Seitenzahl, den Versionsstand der Liste und den Bearbeitungsstatus an OpenRouter und dessen Modellanbieter. Scanbilder, Dateinamen und Seiteninhalte bleiben auf deinem Gerät. Cloudflare prüft Anfragen und erfasst die tägliche Nutzung mit einer anonymen ID und einem täglichen IP-Hash.",
+  "scans.add": "Dateien hinzufügen",
+  "scans.photo": "Foto aufnehmen",
+  "scans.save": "PDF speichern",
   "app.title": "OFF42-Web-App",
   "app.language": "Sprache",
   "app.engineFailed": "Die OFF42-Engine konnte nicht starten: {error}",

@@ -44,7 +44,7 @@ export function sourceFiles() {
   }
   crate(join(rust,'crates/off42-wasm'));
   for (const path of [join(rust,'Cargo.toml'),join(rust,'Cargo.lock'),
-    ...['index.html','package.json','package-lock.json','tsconfig.json','vite.config.ts','scripts/build-wasm.sh','scripts/tool-pages.mjs','scripts/site-build.mjs'].map(f=>join(web,f)),
+    ...['index.html','package.json','package-lock.json','tsconfig.json','vite.config.ts','scripts/build-wasm.sh','scripts/tool-pages.mjs','scripts/site-build.mjs','scripts/service-worker.js'].map(f=>join(web,f)),
     ...walk(join(web,'src')).filter(f=>!posix(f).startsWith('web/src/wasm/')), ...walk(join(web,'public')),
     ...walk(join(repo,'assistant/tools')),join(repo,'assistant/eval/lib/schema.mjs'),join(repo,'assistant/prompt/system.md'),join(web,'scripts/package.sh')]) paths.add(path);
   return [...paths].map(posix).filter(f=>!f.endsWith('.DS_Store')).sort();

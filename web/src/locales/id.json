@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Pindaian",
+  "landing.scans": "Tambahkan foto atau halaman dari PDF, atur urutannya, lalu simpan sebagai satu PDF.",
+  "ai.scanConsent": "OFF42 mengirim pesan Anda, percakapan terbaru, jumlah halaman, versi daftar, dan status kesibukan editor ke OpenRouter serta penyedia modelnya. Gambar pindaian, nama berkas, dan isi halaman tetap di perangkat Anda. Cloudflare memeriksa permintaan dan mencatat pemakaian harian melalui ID anonim dan hash IP harian.",
+  "scans.add": "Tambahkan berkas",
+  "scans.photo": "Ambil foto",
+  "scans.save": "Simpan PDF",
   "app.title": "Aplikasi web OFF42",
   "app.language": "Bahasa",
   "app.engineFailed": "Mesin OFF42 tidak dapat dijalankan: {error}",

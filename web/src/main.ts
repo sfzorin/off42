@@ -11,6 +11,7 @@ import { setupLabelHome, viewLabel } from './apps/lbl42';
 import { blankPdf, viewPdf } from './apps/pdf';
 import { setupSlideThemes, viewPresentation } from './apps/presentations';
 import { viewSpreadsheet } from './apps/spreadsheets';
+import { buildScans } from './apps/scans';
 import { type Progress, startEngine } from './engine';
 import { chooseLanguage, loadLanguage, t, translatePage } from './i18n';
 import { placeIcons } from './icons';
@@ -20,7 +21,7 @@ import { $, MAC, bytesText, message } from './shell/util';
 
 // MARK: - Start
 
-function setupDrop() {
+function setupDrop(addScans: (files: File[]) => Promise<void>) {
   const overlay = $('drop-overlay');
   let depth = 0;
   const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files');
@@ -39,6 +40,7 @@ function setupDrop() {
     e.preventDefault();
     depth = 0;
     overlay.hidden = true;
+    if (current === 'scans') return addScans(Array.from(e.dataTransfer?.files ?? []));
     const dropped = e.dataTransfer?.files[0];
     if (!dropped) return;
     const app = fileApps.find((a) => a.id === current);
@@ -127,6 +129,9 @@ async function loadEngine(attempt = fetchEngine()) {
   splash.classList.add('done');
   setTimeout(() => splash.remove(), 400);
   document.body.dataset.ready = 'true';
+  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    void navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
+  }
 }
 
 async function start() {
@@ -156,7 +161,7 @@ async function start() {
   placeIcons();
   setupDrawer();
   ['about', 'stats', 'confirm'].forEach((id) => setupDialog($<HTMLDialogElement>(id)));
-  setupDrop();
+  setupDrop(buildScans());
   setupKeys();
   window.addEventListener('popstate', route);
   route();

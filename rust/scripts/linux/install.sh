@@ -5,10 +5,20 @@ set -eu
 src=$(cd "$(dirname "$0")" && pwd)
 prefix=${XDG_DATA_HOME:-$HOME/.local/share}
 dest=$HOME/.local/opt/off42
+if [ ! -f "$src/off42" ]; then
+  # A per-app archive installs alongside independently updated editors.
+  count=0
+  for app in DOC42 XLS42 PPT42 PDF42 IMG42 SCN42 LBL42; do
+    if [ -f "$src/$app" ]; then count=$((count + 1)); single=$app; fi
+  done
+  if [ "$count" -ne 1 ]; then echo "Expected one editor in the extracted folder." >&2; exit 1; fi
+  dest="$dest/apps/$single"
+fi
 mkdir -p "$dest" "$HOME/.local/bin" "$prefix/applications" "$prefix/icons/hicolor/256x256/apps"
 cp -R "$src"/. "$dest"/
 entry() {
   # name, comment, MIME types
+  [ -f "$src/$1" ] || return 0
   ln -sf "$dest/$1" "$HOME/.local/bin/$1"
   lower=$(echo "$1" | tr 'A-Z' 'a-z')
   # The same icon as on macOS and Windows (rust/resources/app-icons).
@@ -34,4 +44,4 @@ entry SCN42 "Scans" ""
 entry LBL42 "Labels" ""
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q "$prefix/icons/hicolor" || true
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$prefix/applications" || true
-echo "Installed to $dest. Apps are in your menu and ~/.local/bin (PDF42, DOC42, ...)."
+echo "Installed to $dest. Open the installed editor from your applications menu."

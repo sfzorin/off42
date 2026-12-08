@@ -1,5 +1,5 @@
 // SVG icons on a 24-unit grid, drawn with the current text colour (no glyph or emoji icons anywhere in the UI),
-// and the six app logos: a folded sheet in the app colour with a white glyph.
+// and the seven app logos shared with the desktop suite.
 
 // Stroked line icons. `F:` marks a shape that is filled instead of stroked.
 const ICONS: Record<string, string> = {
@@ -148,8 +148,8 @@ const LOGOS: Record<string, string> = {
   img: 'img42',
   ppt: 'ppt42',
   pdf: 'pdf42',
+  scan: 'scn42',
   labels: 'lbl42',
-  signatures: 'sig42',
 };
 
 export function appLogo(app: string, size = 28): HTMLImageElement {

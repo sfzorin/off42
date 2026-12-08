@@ -1,4 +1,10 @@
 {
+  "nav.scans": "Scans",
+  "landing.scans": "Add photos or pages from a PDF, arrange them in order and save a single PDF.",
+  "ai.scanConsent": "OFF42 sends your message, recent chat, page count, list revision and busy status to OpenRouter and its model providers. Scan images, file names and page contents stay on your device. Cloudflare verifies requests and tracks daily usage with an anonymous ID and a daily IP hash.",
+  "scans.add": "Add files",
+  "scans.photo": "Take a photo",
+  "scans.save": "Save PDF",
   "app.title": "OFF42 web app",
   "app.language": "Language",
   "app.engineFailed": "The OFF42 engine could not start: {error}",

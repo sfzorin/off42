@@ -158,6 +158,14 @@ jobs:
           python scripts/audit-windows-runtime.py --bin-dir build/off42 --output build/runtime-dependencies.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path build/off42 -DestinationPath build/off42-windows-x64.zip
+      - name: Package each Windows editor with its runtime
+        if: inputs.quick_ui != true
+        run: python scripts/package-individual.py windows build/off42 build/individual-windows
+      - uses: actions/upload-artifact@v4
+        if: inputs.quick_ui != true
+        with:
+          name: individual-windows-x64
+          path: rust/build/individual-windows
       - uses: actions/upload-artifact@v4
         with:
           name: off42-windows-x64
@@ -208,6 +216,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: off42-windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: individual-windows-x64
+          path: individual
       - name: Publish the tested ZIP
         env:
           GH_TOKEN: ${{ github.token }}
@@ -236,7 +248,8 @@ jobs:
 
           SHA-256 \`$digest\`
           EOF
-          gh release create "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+          (cd individual && sha256sum -c SHA256SUMS)
+          gh release create "$TAG" "$asset" individual/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "off42 ${TAG#v} (x64)" --notes-file release-notes.md
 
   native-ui:

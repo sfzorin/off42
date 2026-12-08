@@ -141,10 +141,10 @@ function evidence(e: Engine, page: number, tp: number, i: number): Evidence {
 const sameBounds = (a: number[] | null, b: number[] | null) =>
   (!a && !b) || (!!a && !!b && a.every((v, i) => Math.abs(v - b[i]) < 0.01));
 
-function save(e: Engine): Uint8Array {
+function save(e: Engine, document = doc): Uint8Array {
   const writer = e.PDFiumExt_OpenFileWriter();
   try {
-    if (!e.PDFiumExt_SaveAsCopy(doc, writer)) throw new Error('PDFium could not save the edited PDF');
+    if (!e.PDFiumExt_SaveAsCopy(document, writer)) throw new Error('PDFium could not save the edited PDF');
     const size = e.PDFiumExt_GetFileWriterSize(writer);
     const ptr = malloc(e, size);
     try {
@@ -152,6 +152,20 @@ function save(e: Engine): Uint8Array {
       return e.pdfium.HEAPU8.slice(ptr, ptr + size);
     } finally { free(e, ptr); }
   } finally { e.PDFiumExt_CloseFileWriter(writer); }
+}
+
+// SCN42 builds a new page tree. PDFium imports page contents and resources without merging source form dictionaries.
+function assemblePages(e: Engine, pages: { pdf: Uint8Array; index: number }[]) {
+  const output = e.FPDF_CreateNewDocument();
+  if (!output) throw new Error('PDFium could not create a PDF');
+  try {
+    let source: Uint8Array | undefined;
+    for (const [position, page] of pages.entries()) {
+      if (page.pdf !== source) { load(e, page.pdf, ''); source = page.pdf; }
+      if (!e.FPDF_ImportPages(output, doc, String(page.index + 1), position)) throw new Error(`Cannot import page ${page.index + 1}`);
+    }
+    return save(e, output);
+  } finally { e.FPDF_CloseDocument(output); }
 }
 
 /**
@@ -257,6 +271,11 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; op: string; [key: string]
       let result: Record<string, unknown>;
       const transfer: Transferable[] = [];
       switch (data.op) {
+        case 'assemblePages': {
+          const bytes = assemblePages(e, data.pages as { pdf: Uint8Array; index: number }[]);
+          transfer.push(bytes.buffer); result = { bytes };
+          break;
+        }
         case 'load': result = load(e, data.bytes as Uint8Array, (data.password as string) ?? ''); break;
         case 'render': {
           const r = render(e, data.page as number, data.width as number, data.annotations !== false, (data.maxPixels as number) ?? 6_000_000);

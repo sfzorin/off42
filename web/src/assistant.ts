@@ -18,7 +18,7 @@ type FileOptions = {
   commit: (commands: Command[], version: number, signal: AbortSignal) => Promise<void>;
 };
 type SurfaceOptions = {
-  kind: 'presentation'|'pdf'|'image'|'labels'|'signatures'|'document_view'|'spreadsheet_view';
+  kind: 'presentation'|'pdf'|'image'|'scan'|'labels'|'signatures'|'document_view'|'spreadsheet_view';
   actions: () => EditorAction[];
   snapshot: () => unknown;
 };
@@ -31,10 +31,8 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '') {
 }
 function stored(key: string) { try { return localStorage.getItem(key); } catch { return null; } }
 function store(key: string,value: string|null) { try { if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value); } catch { /* tab-only consent */ } }
-const consentKey = 'off42.assistant.consent.v2';
 const idKey = 'off42.assistant.id';
-let tabOnlyConsent = false;
-const hasConsent = () => tabOnlyConsent || stored(consentKey)==='yes';
+const tabOnlyConsents = new Set<string>();
 // The Worker scopes this browser ID to its own UTC day. Read and initialize it
 // under an origin-wide lock, even when two editors send their first request at once.
 async function spendingId(signal: AbortSignal): Promise<string|null> {
@@ -83,6 +81,8 @@ export const fileAssistant = (options: FileOptions) => chatPanel(options);
 export const surfaceAssistant = (options: SurfaceOptions) => chatPanel(options);
 
 function chatPanel(options: FileOptions | SurfaceOptions) {
+  const consentKey = options.kind === 'scan' ? 'off42.assistant.scan.consent.v1' : 'off42.assistant.consent.v2';
+  const hasConsent = () => tabOnlyConsents.has(consentKey) || stored(consentKey)==='yes';
   let active: AbortController | undefined;
   let session = crypto.randomUUID();
   let messages = 0;
@@ -113,7 +113,7 @@ function chatPanel(options: FileOptions | SurfaceOptions) {
   const header = element('header');
   header.append(heading, close);
 
-  const policy = element('p', t('ai.consent') + ' ' + t('ai.imagePrivacy'));
+  const policy = element('p', options.kind === 'scan' ? t('ai.scanConsent') : t('ai.consent') + ' ' + t('ai.imagePrivacy'));
   const agree = element('button', t('ai.agree'));
   agree.className = 'pill-button';
   const consent = element('div');
@@ -184,7 +184,7 @@ function chatPanel(options: FileOptions | SurfaceOptions) {
   });
   agree.onclick = () => {
     store(consentKey, 'yes');
-    tabOnlyConsent = stored(consentKey) !== 'yes';
+    if (stored(consentKey) !== 'yes') tabOnlyConsents.add(consentKey);
     window.dispatchEvent(new Event(consentKey));
     focusInput();
   };
@@ -202,15 +202,15 @@ function chatPanel(options: FileOptions | SurfaceOptions) {
     display();
   }
   revoke.onclick = () => {
-    tabOnlyConsent = false;
+    tabOnlyConsents.delete(consentKey);
     store(consentKey, null);
-    store('off42.assistant.consent.v1', null);
+    if (options.kind !== 'scan') store('off42.assistant.consent.v1', null);
     window.dispatchEvent(new Event(consentKey));
     focusInput();
   };
   function syncConsent(event: StorageEvent) {
     if (event.key !== consentKey && event.key !== null) return;
-    tabOnlyConsent = false;
+    tabOnlyConsents.delete(consentKey);
     refreshConsent();
   }
   window.addEventListener(consentKey, refreshConsent);
