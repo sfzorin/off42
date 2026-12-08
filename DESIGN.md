@@ -9,7 +9,7 @@ and scope; detailed build logs, executable identities and installation history a
 
 ## Principles
 
-- **Native on each platform.** macOS uses AppKit, system fonts, SF Symbols and system colours (light/dark).
+- **Native on each platform.** macOS uses AppKit, system fonts, the suite icon set and system colours (light/dark).
   Windows uses Rust and native Windows controls. Core editing works offline; each implementation documents its
   own framework and runtime dependencies.
 - **Quiet main toolbar.** Only frequent actions; tools for the current mode live in the tool strip.
@@ -146,7 +146,7 @@ paints them.
 - Colours (`chrome::LIGHT`/`DARK`): background `#f8f9fb`, strip `#edf1f7`, separators `#e1e3e6`, text `#1f1f1f`,
   secondary `#5b5f66`; app accents DOC `#2f6fde`, XLS `#1e8e4f`, PPT `#e0891b`, PDF `#d23f31`, IMG `#7b4fc4`,
   SCN `#0b8a8a`. Accent fills and their text keep a WCAG contrast of at least 4.5 in both appearances (unit test).
-- Icons are thin strokes on a 24-unit grid (the web app's inline SVG set), anti-aliased by 4× supersampling.
+- Icons are the suite icon set (see *Suite icon set*), flattened to polylines and anti-aliased by 4× supersampling.
 - Interface font: Segoe UI Variable Text where installed, otherwise Segoe UI, sized per monitor DPI (14 px body,
   13 px panels, 18 px file name). Rich text and the sheet grid keep their document fonts.
 - Dark mode follows the system app mode (`theme.rs`): chrome, menu bar (drawn through `WM_UAHDRAWMENU*`), strip and
@@ -194,10 +194,13 @@ editing commands. In the web scanner, manual and assistant moves update the same
   the text editor: a transparent `<textarea>` over coloured line elements whose CSS counters are the line numbers;
   Return/Tab/Shift-Tab/Ctrl-/ call the engine helpers; Undo/Redo is the editor's own history (`TextHistory`), so the
   toolbar buttons and menu items are disabled when there is nothing to undo or redo; the Markup view uses the same
-  editor. Both kinds have a status bar under the text (Line n, Column n; language · encoding · LF/CRLF) ending in the
-  segmented view switch — Formatted | Markup, Pages | Text or Pages | Code. Wrap Lines is remembered in
-  `localStorage` (`off42.doc.text.wrap`). Download as another format converts a copy (pictures inserted in this tab
-  embedded as data URLs, others replaced by their alt text); the open file keeps its format.
+  editor. Both kinds have a status bar under the text (Line n, Column n; language · encoding · LF/CRLF). Its right end
+  holds the DOC42 view buttons (Word-style icons, approved 2026-12-08, same on every platform), then zoom. Views adapt
+  to the format: docx/odt/rtf/doc = Pages + Continuous; md/html = Continuous + Text; epub = Continuous only;
+  txt/source = Text only (no buttons). Shortcuts ⌘/Ctrl+1/2/3 on desktop; ⌥⌘/Ctrl+Alt+1/2/3 on the web (browsers keep
+  ⌘/Ctrl+digits for tabs). Wrap Lines is remembered in `localStorage` (`off42.doc.text.wrap`). There is no Export or
+  Download-as in DOC42: File › Save As… picks the format (one loss line in the dialog when the target holds less);
+  another editable format becomes the open file, PDF is written as a copy and the window stays on the original.
 
 ## Web kit and app layout (`web/src/shell`, `web/src/apps`, `web/src/shared`) — added 2026-12-03
 
@@ -284,6 +287,16 @@ One catalogue (`rust/crates/fonts42/catalogue.json`) serves every platform; see 
 - **macOS DOCX**: runs whose font is missing are imported with the substitute and marked with the original name
   (`NSAttributedString.Key.documentFontFamily`); the DOCX writer saves the original name while the text still uses
   that substitute.
+- **Print layout and PDF** (doc42-core `rich/pdf/fonts.rs`, 2026-12-08): runs are set in the document's family
+  (real bold/italic faces when they exist, synthesised otherwise), then its library substitute, then a mono or serif
+  generic, then the bundled Noto Sans. Characters the face lacks take a per-script fallback chain (emoji, CJK with a
+  Japanese/Korean hint from kana/Hangul, Korean, Arabic, Hebrew, Thai, Indic scripts, …, symbols); fonts a host
+  registers are tried before system fonts. Faces come from a `FontProvider`: system font folders on desktop and
+  mobile (headers read on first use; `OFF42_FONT_DIRS` overrides, `none` disables), `registerFont` bytes on the web
+  (the page fetches only the app's own `fonts/suite/` and `fonts/scripts/` files that `documentFontNeeds` lists).
+  Text is shaped with rustybuzz (kerning, Arabic joining, marks), ordered with the Unicode bidirectional algorithm
+  and broken at UAX #14 opportunities; every face is embedded as a subset with a `ABCDEF+` name and a ToUnicode map,
+  so copied text is the document's text in logical order.
 
 ## Linux window (`crates/egui42`)
 
@@ -324,7 +337,7 @@ seven apps from the `App` contract; app models are unchanged.
 - **Status chip** at the bottom right: the readable first field of `App::status` (word count, page or slide
   position, picture size); fields that look like debug output are dropped. Spreadsheets show the sheet and cell in
   the tabs and the formula bar instead.
-- **Icons** are 24×24 thin-stroke SVG paths (the web set) rasterised once with resvg and tinted; there are no text or
+- **Icons** are the suite icon set (see *Suite icon set*) rasterised once with resvg and tinted; there are no text or
   emoji glyph icons. App marks are drawn as shapes in the app accent.
 - **Accents**: documents `#2f6fde`, spreadsheets `#1e8e4f`, presentations `#e0891b`, PDF `#d23f31`, images
   `#7b4fc4`, scans `#0b8a8a`. Selection is blue `#1a73e8` in every app.
@@ -360,12 +373,23 @@ Typical PDF42 layout; other apps add their own formula bar, notes, inspectors or
   not every app has the same split-view structure.
 - Toolbar order: `toggleSidebar · sidebarTrackingSeparator · flexibleSpace · view group · document actions · mode toggle · search`.
 - The sidebar toggle keeps the system label. Format bars are toggled from View only (DOC42 toolbar item "Format Bar"
-  is optional). A toolbar button labelled "Format" always opens a Pages/Keynote-style panel: DOC42 Format (⌥⌘I, the
-  third page of the right-hand side panel beside Styles and Navigator: paragraph alignment, line spacing, spacing,
-  indents; page orientation, margins, columns) and PPT42 Inspector. The DOC42 format bar keeps character and paragraph
-  controls; page margins/orientation/columns moved to the Format panel and the Format/Page menus.
+  is optional). DOC42 (macOS, 2026-12-08, canvas page 5) has two panels, both closed by default and remembered
+  (`doc.navigatorShown`, `doc.inspectorShown`): the navigator on the left (toolbar sidebar button, View › Navigator)
+  with tabs Outline | Pages | Bookmarks (`DocNavigatorSidebar`: chapter outline, page thumbnails that jump to the page,
+  bookmarks), and the inspector on the right (toolbar inspector button, View › Inspector ⌥⌘I) with tabs
+  Text | Paragraph | Document — Text is the style list (⌥⌘T), Paragraph alignment, line spacing, spacing and indents,
+  Document the page (size, orientation, columns, column spacing), margins (preset, diagram, four fields), headers and
+  footers (page number at the bottom, different first page, "Header and Footer…"), proofing language and Track Changes.
+  File › Document Setup… opens the Document tab instead of a dialog. The format bar keeps character and paragraph
+  controls; PPT42's "Format" button opens its Inspector.
 - Toolbars are icon-only by default (`NSToolbar.displayMode = .iconOnly`); View › Show Toolbar Labels adds labels.
   Signing in PDF42 is one `Sign` menu button (Signatures and Stamps, Sign, Verify).
+- Toolbar contract (variant C, approved 2026-12-08): left — sidebar toggle, then the editor's tools; right — search,
+  Share (`ToolbarElement.share`, the window's saved file), inspector. Insert tools are one labelled pull-down
+  `.labeledMenu` "Insert ▾" (DOC42, XLS42, PPT42, LBL42); one or two main actions per editor keep their label
+  (`.labeled`): PDF42 Markup and Sign ▾, IMG42 Markup and Adjust, PPT42 Play (from the current slide), SCN42 Scan,
+  LBL42 Print. Zoom lives in the status bar; the items moved out stay in Customize Toolbar (`optional`). Saved toolbar
+  layouts were reset once (identifier suffix ".6").
 - Toolbar labels are short nouns or short verbs and the same command keeps the same label in every app
   (Rotate ← → group in PDF42, IMG42 and SCN42; Highlight). Known exception: the Russian "Zoom" key is shared with
   Window › Zoom, so IMG42's zoom group reads "Масштабировать" while PDF42/DOC42 override it as "Масштаб". Related variants share one
@@ -380,30 +404,88 @@ Typical PDF42 layout; other apps add their own formula bar, notes, inspectors or
   Customize Toolbar but is not placed by default. Never put the same action twice in one window (toolbar and inspector).
 - Subtitle: position and state only ("Стр. 3 из 12", "Лист 2 · A1:C4"). Counts (words, characters) belong in the
   status bar; the two never repeat each other.
-- Status bar: only where the document has counts or a view-layout/zoom control that the toolbar does not carry
-  (DOC42, XLS42; SCN42 shows device state). PDF42, PPT42 and IMG42 have none by design.
-- Files with meaningful markup (DOC42 Markdown/HTML) get a Formatted | Markup segmented control at the left of the
-  status bar's right group and a checked View menu item (DOC42 "Markup View", ⌥⌘U). The markup view replaces the
-  page area (rulers included); the side panel and format bar step aside and come back with the formatted view.
-  Commands that edit the formatted text are disabled while the markup is shown; find and search act on it. In the
-  formatted view only commands the file's markup can express stay enabled (text, Bold/Italic/Strikethrough, HTML
-  Underline, paragraph styles, lists, find/replace, view and zoom).
-- Plain-text and source files (DOC42 `.txt`, `.json`, `.py`, `.swift`…, 2026-12-07) use the same control and pane,
-  labelled Pages | Text (or Pages | Code) and opening on Text/Code; the View item reads "Text View"/"Code View".
+- Inspector pattern (approved 2026-12-08, canvas page 3; `Sources/Shared/Inspector.swift`): the selection's properties
+  live in the right-hand inspector and apply at once, each change one ⌘Z step, with no OK/Apply. Its tabs are one
+  `InspectorTabs` bar (equal segments, text labels; icons with tooltips only where text cannot fit, as PPT42's five)
+  pinned 12 pt below the top, 14 pt from the sides (`Inspector42.top`, `.inset`). Sections start with
+  `Inspector42.header` (11 pt bold, uppercase, secondary); a panel never repeats its tab's name as a title. Tabs now:
+  DOC42 Text | Paragraph | Document (2026-12-08), PPT42 Slide | Object | Text | Animation, with Document (theme, slide
+  size, show options) when nothing is selected and Comments opened from the toolbar (2026-12-08), IMG42 Info | Adjust
+  (one inspector, the tab follows the View command), SCN42 Settings | History, XLS42 Cell | Text | Sheet (2026-12-08;
+  replaces the Format Cells window, which stays only for regression scenarios). The remaining tab sets approved on pages
+  6–11 (SCN42 Scan | Page, LBL42 Element | Label | Sheet) are not built yet.
+- Popovers: a quick pick opened from a control is a transient popover attached to it by its arrow, never a free
+  window or a modal form. `NSPopover.present(_:from:toolbarItems:fallback:)` attaches to the clicked view, else to the
+  first visible toolbar item given (a command chosen from the Insert ▾ or Sign ▾ menu opens at that button), else to the
+  fallback rect. A sheet is only for a question about the whole document (save, replace, sign with certificate).
+- Status bar (approved 2026-12-08): every editor has one, `StatusBar42` (Shared/StatusBar.swift), 28 pt under the
+  document, window background with a top separator. Left: position and counters as `StatusValue`s (11 pt secondary);
+  a value with more to show is clickable (hand cursor, underline on hover, accessibility press): DOC42 words →
+  Statistics, XLS42 sum → the function menu. Right: the editor's accessories (DOC42 view buttons, SCN42 view switch,
+  LBL42 problems) then `StatusZoom` (−, mini slider 100 pt, +, percentage; a click on the percentage fits the page,
+  sheet width, slide or image). Zoom is no longer a default toolbar item (it stays in Customize Toolbar). Contents:
+  DOC42 "Page n of m" (Pages view only), words, proofing language (a click picks it: automatic or one of the
+  spelling languages, per window, not saved with the file), "● Tracking Changes" in red while tracking (a click opens the review popover)
+  and "Changes: n · Comments: n" (a click goes to the next change or comment); XLS42 selection functions and sheet info; PDF42 page size; PPT42 layout name; IMG42
+  position, pixel size, edited/slideshow state (the window subtitle is empty); SCN42 device state and page count;
+  LBL42 what will print, no zoom. View › Hide/Show Status Bar in every editor, remembered per app
+  (`doc.`, `ppt.`, `pdf.`, `img.`, `scn.`, `lbl.statusBar`; XLS42 keeps its own).
+- DOC42 review (macOS, 2026-12-08): the toolbar Comments button opens a popover (New Comment ⌥⌘M; Comments in Margin
+  ⇧⌘K, Changes in Text, Track Changes ⇧⌘E; Accept All, Reject All). Comment and change cards in the margin are flat,
+  with an initials avatar coloured per author, and are raised with a shadow when active; insertions are underlined in
+  the author's colour, deletions struck through in red. Review › Next Change or Comment. Shortcut moves: Styles ⌥⌘T,
+  Ruler ⌘R, Comments in Margin ⇧⌘K; Insert Table and Stamps lost theirs.
+- DOC42 views (macOS, 2026-12-08): Pages (paginated, as printed), Continuous (the same formatted document in a
+  centred column of at most 640 pt of text, narrower only with the window, no rulers or page numbers; each page or
+  section break starts a new sheet sized to its section's text — `PagedView.ViewMode.web`) and Text (the file's own text).
+  Each format shows only its views: DOCX/DOC/ODT/RTF Pages + Continuous (Pages first), Markdown/HTML Continuous +
+  Text (Continuous first; their formatted view is never paginated, printing still is), an imported EPUB Continuous
+  only, plain-text/source files Text only. `DocViewButtons` puts one small icon button per view (Pages, Continuous,
+  Text order) at the right end of the status bar, immediately left of the zoom slider; the active one has an accent
+  tint background and accent icon; tooltips/accessibility labels read "Pages ⌘1", "Continuous ⌘2", "Text ⌘3"
+  (identifiers `DOC42.view.pages|continuous|text`). With a single view there are no buttons. View › Pages ⌘1,
+  Continuous ⌘2, Text ⌘3 are radio-checked and hidden when the format lacks the view; a hidden ⌥⌘U item toggles Text.
+  The page-arrangement segments (Single, Book, Multiple) show only in the Pages view. The last chosen view is
+  remembered per kind (`doc.view.document`, `doc.view.markup`). Switching never edits or converts the file.
+  Markdown/HTML show their format before the text language on the status bar's left.
+- The Text view replaces the page area (rulers included); the side panel and format bar step aside and come back
+  with the formatted view. Commands that edit the formatted text are disabled while the text is shown; find and
+  search act on it. In the formatted view of Markdown/HTML only commands the file's markup can express stay enabled
+  (text, Bold/Italic/Strikethrough, HTML Underline, paragraph styles, lists, find/replace, view and zoom).
+- DOC42 has no Export commands (macOS, 2026-12-08). File › Save As… (and Save of a new document) shows a Format popup
+  with every format DOC42 writes — Word .docx, Word 97 .doc, ODT, RTF, Markdown, HTML, plain text, EPUB, PDF (a
+  source file's own type first) — defaulting to the current one; the choice changes the file extension. One
+  secondary line in the panel names what the target loses (only when the document holds more formatting than the
+  target). Editable formats convert: the window then refers to the new file, and a conversion into Markdown, HTML or
+  plain text rereads the saved file so views and tools are that format's. PDF (with the former Export-as-PDF range,
+  picture quality, bookmarks and comments options in the panel) and EPUB are written beside the document; the window
+  stays with the original file.
+- Plain-text and source files (DOC42 `.txt`, `.json`, `.py`, `.swift`…, 2026-12-07) use the same text pane and open
+  only in the Text view.
   The text pane (`MarkupSourcePane` + `CodeEditor.swift`) is shared with the Markup view: monospaced text, a
   line-number gutter, the caret line tinted, highlighting by language, Return keeps (and after `{ [ (`, Python `:`
   deepens) indentation in the file's own unit, Tab/⇧Tab and ⌘]/⌘[ shift lines, ⌘/ toggles comments, Go to Line
   (⌘L), Wrap Lines (View), zoom changes the text size. The status bar shows "Line n, Column n" on the left and
-  language · encoding · line ending on the right. Pages show source files in a monospaced font.
-- Start window (`WelcomeWindowController`, 2026-12-04): one layout for every app and front end (the Rust hosts draw
-  the same window from `suite42_app::start`, see the Windows and Linux sections). A 300 pt left column
-  holds the app icon, name, tagline, the primary "New…" (⌘N) and "Open…" (⌘O) actions, the language picker and the
-  version. The right side has two tabs, "New" and "Recent", with a recent-file search; it opens on Recent when
-  recent files exist. "New" (`NewContent.cards`/`.custom`) starts with a blank card that runs the first action;
-  PPT42 lists its themes there and LBL42 its templates with a shelf filter, the A4 Sheets | Label Printer target and,
-  for a printer, the printer and label size (templates that do not fit are named in a note). DOC42 and XLS42 have
-  the blank card; PDF42 has only New Document and Open PDF… (signatures and stamps live inside the editor).
-  Exceptions: IMG42 has no "New" tab (`NewContent.none`); SCN42 has no start window and opens a scan window.
+  language · encoding · line ending on the right, before the view buttons and zoom.
+- Start window on macOS (`WelcomeWindowController`, approved 2026-12-08, canvas page "start"; the Rust hosts still
+  draw the 2026-12-04 layout from `suite42_app::start` until the Windows/Linux step). 900×580. The left 260 pt sidebar
+  is centred: app icon (84), code name, caption (`App.caption`), the action buttons (32 pt high, title plus the menu
+  shortcut, the first in accent) and "Version …". The right side lists recent files (56 pt rows: Quick Look thumbnail,
+  name, folder, date) with a search field; pinned files (context menu Pin/Unpin, key `Suite42.pinnedRecents`) come
+  first with a red pin. With no recent files it shows a dashed drop area with place chips (iCloud Drive, Documents,
+  Downloads, Desktop) that open the Open panel there. Files dropped on the window open. The language picker moved to
+  Settings (⌘,, `SettingsWindowController`, the default when an app has no settings of its own).
+  Actions: DOC42/XLS42/PPT42 New, From Template…, Open…; PDF42 Open PDF…, New Document; IMG42 Open…, Open Folder…;
+  SCN42 New Scan, Scan with iPhone…, Open… (SCN42 still launches into a scan window); LBL42 New Label, From Template…,
+  Open….
+- Templates window (`TemplatesWindowController`, `TemplateSource`): File > New from Template… (⇧⌘N, `spec.newFromTemplate`)
+  and the start window's From Template… open one 900×580 window: title, search, category chips ("All" first), a
+  selectable card grid (click selects, double-click or Return creates, Esc cancels) and an optional extra button at
+  the bottom left (PPT42 "Open Template File…"). `.cards` gives cards with categories; `.custom` hosts an app view
+  (LBL42 chooser, whose first card grid is switched to selection mode). Creating closes both windows. DOC42
+  (`DocTemplates`: letters, contracts, reports, personal) and XLS42 (`SheetTemplates`: finance, work, home) have six
+  templates each, with body text in en/ru/tr; PPT42 lists its themes. Shortcut moves: PPT42 New Slide and XLS42
+  Insert Sheet are ⌥⇧⌘N.
 - LBL42 editor frame (2026-12-04), shared with the web and Rust hosts: toolbar with Undo/Redo, a Label | Sheet view
   switch (⌘1/⌘2), insert tools (Text, Code, Picture, Icon and the Shape drop-down: Frame, Line | Ellipse, Polygon,
   Star, Seal, Wavy shape, Tag | Mark…), the stock or printer name and the accent
@@ -414,13 +496,33 @@ Typical PDF42 layout; other apps add their own formula bar, notes, inspectors or
 - `Panels.toggleAll` saves the current visibility per window and restores it. App-specific panels must do the same;
   temporary hiding must not overwrite preferences for later windows (DOC42 ruler/comments use non-persisting setters).
 - At narrow widths, `ToolStrip` moves groups into its More menu; native toolbars use their overflow menu.
-- DOC42 has a 30 pt horizontal ruler above the document viewport and a 30 pt vertical ruler to its left. One View
-  command shows/hides both. Horizontal page-margin grips occupy the middle band, separately from paragraph-indent triangles;
+- DOC42 has a 30 pt horizontal ruler above the document viewport and a 30 pt vertical ruler to its left, in the Pages
+  view only (Continuous and Text have none). One View command (⌘R) shows/hides both. While a margin or indent is
+  dragged a dashed guide line crosses the pages and the tooltip names the value ("Left margin: 3,0 cm"); a double click
+  on the ruler opens the Document tab with the nearest margin's field focused. The approved 22 pt height and a 1 mm
+  step with ⌥ were not adopted: the grips and triangles need 30 pt, and ⌥ keeps moving freely. Horizontal page-margin grips occupy the middle band, separately from paragraph-indent triangles;
   native down/drag/up events preview the value and commit one undoable change on release. Geometry tracks scroll,
   zoom, sections and the active column/header. Web layout disables print-margin grips. Test actions as well as
   appearance: a visible ruler is not evidence that its controls work.
 
 ## PDF42 editing and output contracts
+
+- Window (approved 2026-12-08): toolbar sidebar, Insert ▾ (from file, image, text box), Sign ▾ (signatures and stamps,
+  Sign…, Verify), Comment; right — search, Share, inspector (⌃⌥⌘I). The markup strip is visible by default
+  (`pdf.markupBar`) and grouped select | highlight, underline, strike | ink, rectangle, oval | text, note | edit text,
+  white-out, redact, form fields, crop | colour, width, font size.
+- Status bar: "Page n of m", "Markups: n" (click → next markup), signature state (green signed, orange changed after
+  signing or "Saving removes the signature", grey not verified; click → signer cards, Show on Page, Verification
+  Report…) and a Page / Two Pages / Thumbnails switch. The page grid's thumbnails carry rotate left/right and delete;
+  page commands act on the grid selection while it is shown.
+- Stamps from Sign ▾ follow the pointer as a ghost and are placed with a click (Esc cancels). Sign Digitally is a
+  popover (certificate, reason, location, More…) listing only identities valid now with digital-signature or
+  non-repudiation key usage; without one it explains how to get a certificate.
+- The inspector holds Find and Redact: a query plus sets (names, phones, e-mail, Luhn-valid card numbers, passports),
+  a checked match list highlighted on the page, and Redact Checked…, which adds one redaction per line in one Undo
+  group and then applies them.
+- Save As chooses the format (PDF, smaller PDF, password PDF, PDF/A, Word, RTF, text, HTML, PNG/JPEG per page); every
+  format other than PDF is written beside the file and the window stays with the original.
 
 - Pending in-place text participates in dirty state. Save/export commits the visible draft before taking a snapshot;
   unchanged edits do not create Undo. Revert parses first: failed reads preserve the live model/draft; successful reads
@@ -482,10 +584,56 @@ and adds no history entries.
   disabled when it would consume at least 80% of the printable body. PDF export does not substitute a screenshot for
   complete sheet layout or mutate the user's print settings.
 
+- Window (approved 2026-12-08, canvas page "XLS42"): toolbar Insert ▾ (Table, Function, Picture, Link, Note, rows,
+  columns, sheet, symbols), Σ, Filter, Freeze, Notes | search, Share, inspector. The only f(x) button is in the formula
+  bar, which sits right under the toolbar: name box (`NSComboBox`, defined names and Print Area; typing a cell, range,
+  `Sheet!A1:B2` or a name goes there), fx, content. The format bar is optional (View, `xls.formatBar`, off by default).
+- Sheet tabs (`SheetTabBar`): "+" on the left; the open sheet is a white tab hanging from the grid, the others text with
+  separators; tab-colour dot; drag to reorder; double-click renames in place. Each sheet's active cell, selection and
+  first visible cell are kept in the model (`Sheet.view`) and in .xlsx `sheetView`/`selection`/`activeTab`.
+- The sheet is white in both appearances; only headers and gutters follow dark mode (`SheetPalette`).
+- Freeze from A1 freezes the header row; the freeze line is 2 pt grey and dragging it changes the frozen rows/columns.
+- Fill handle: numbers/dates continue their step, month and weekday names (system language and English) and trailing
+  numbers continue; the last value shows under the outline while dragging; ⌥ on release copies.
+- Editing a formula colours each reference (same reference, same colour) in the cell, the formula bar and as a box on
+  the grid; the box's border moves it and its bottom-right square resizes it, keeping `$` markers. The function hint
+  sits under the edited cell with the current argument bold.
+- Notes are cards (`NoteCardView`): yellow corner marker, author initials and name, edited in place; the Notes button
+  shows all. Authors round-trip through .xlsx comment authors.
+- Filter popover: sort, one condition (the standard filter operators), a search over the values, the value list.
+  .xlsx keeps either a value list or a condition per column.
+- Insert › Table makes ordinary content: bold tinted header, AutoFilter, a conditional-format band rule and a totals row
+  of `SUBTOTAL(109,…)` (only when the row below is empty). It is not a separate table object.
+- Page Layout (status-bar Normal | Page Layout switch, View menu) draws the pages `SheetPrintView` would print: dimmed
+  non-printed cells, page numbers, dashed automatic and solid manual breaks; a row break is dragged to a new row and
+  becomes `Sheet.rowBreaks`, which printing honours. No rulers and no column breaks yet.
+- Save As holds every format (xlsx, ods, xml, csv, tsv, pdf) with a loss warning; PDF and CSV/TSV of a multi-sheet
+  workbook are written alongside and the window stays with the workbook. There is no Export.
+- Status bar: Sum/Average/Min/Max with digit grouping (the active cell's number format when it has one).
+
 These describe the source implementation. Keep scenario coverage in README and
 dated binary/test/installation evidence with each audit; native action tests and PDFs establish more than panel snapshots.
 
 ## PPT42 editing and output contracts
+
+- Window (approved 2026-12-08): toolbar Slide ▾ (layout thumbnails in the theme's colours), Insert ▾, comment; on the
+  right the accent Play button (from the current slide; ⌥ or ⇧⌘↩ from the start) with a menu (From Beginning, presenter
+  view, Rehearse, in a window), search, Share, inspector. The format strip is contextual: text — style, font, size,
+  emphasis, colour, alignment, lists; shapes, pictures, charts — fill, line, shadow, order, align/distribute; nothing in
+  it repeats the inspector, and it is empty in the sorter and outline. Status bar: "Slide n of m", theme, layout, Notes;
+  right — Normal/Sorter switch and zoom (⌘+ / ⌘− / ⌘0 zoom the slide, or the thumbnails in the sorter).
+- Moving objects snaps to slide edges/centre and other objects (pink guides) and to equal spacing with the neighbours
+  in a row or column (brackets labelled in pt); ⌘ while dragging disables snapping.
+- Sorter: large thumbnails, blue insertion line while dragging, hidden slides faded with a hidden badge.
+- Save As converts; there is no Export. Formats: PPTX/ODP and templates, PDF, PDF with notes pages, slide images
+  (folder), movie, outline (RTF/Markdown). Non-presentation formats are written beside the deck and the window stays
+  with it; the panel shows a one-line warning per format.
+- Magic Move transition: objects on both slides (same name, then same text, same picture, same placeholder) move,
+  resize and rotate into place, changed ones cross-fade, the rest fade. Saved to PPTX as Morph inside
+  AlternateContent with a fade fallback; ODP stores a fade.
+- Presenter view: current and next slide, large notes, elapsed time (a click pauses it, orange while paused), clock,
+  Previous/Next, All Slides, Pointer (the laser dot on the audience screen follows the mouse over the current slide),
+  Black Screen, End Show.
 
 - Visible in-place and outline text drafts participate in document dirty state. Commit in-place text before object
   commands; Save/export also flushes pending outline typing synchronously. Successful Revert discards drafts and delayed
@@ -541,6 +689,25 @@ README and the audit artifacts; passing model tests do not replace native action
 
 ## IMG42 editing and output contracts
 
+- Viewer first (approved 2026-12-08): images open without the editing strip; Edit (toolbar, E) shows it and turns into
+  Done. The strip reads select, selection ▾, object, crop, adjust | pencil, draw, shapes ▾, text, loupe, pixelate,
+  stamps, size | style controls. Adjustments live only in the inspector's Adjust tab (Lighting / Colour / Detail,
+  zero-centred sliders, double-click resets, Before / After button, M held shows the original).
+- Crop: aspect presets include 9:16; the rectangle shows a thirds grid and its pixel size above it; a straighten ruler
+  under the image (±45°, applied on release as one Undo step, double-click 0°) crops to the largest same-ratio rectangle.
+- Object tool: a click asks Vision for the foreground instance under the pointer, darkens the rest and opens a popover:
+  Remove Background (keeps the object on transparency), Copy, Select Background, Refine with Brush (Smart Lasso).
+- Status bar: "n of m · folder", pixel size, format and file size; while edited "Edited · edits: n" (restored by Undo).
+- Save As: format, quality, size, Remove location (drops the GPS dictionary), estimated file size encoded live. Export
+  is gone from the File menu; Image › Revert to Original.
+- New Drawing (⌘N, welcome window): a layered raster canvas at once (pasteboard image size or last size), brushes,
+  layers panel, Brush / Document inspector; OpenRaster keeps layers, PNG/JPEG/TIFF flatten.
+- New Vector Image (⌥⌘N, welcome window): an artboard editor with layers outline, tool strip (select, direct
+  selection, rectangle, ellipse, line, pen, text, eyedropper, artboard) and Appearance / Path / Text / Arrange /
+  Artboard inspector. SVG saves to itself; PDF, Illustrator (PDF-compatible) and EPS (embedded preview) open read-only
+  and keep changes with Save As (SVG, PDF, PNG, JPEG, WebP if available). Illustrator/EPS files open straight in it;
+  Edit on an SVG in the viewer opens the vector editor, Edit on an OpenRaster file opens the drawing editor.
+
 - Pixel edits, markup, adjustments, image description and print resolution belong to one editing state. Undo/Redo
   restores the source pixels, markup, pixel selection, selected mark and effective inspector/markup controls together.
   A click, unchanged style or same-size resize must not create a phantom Undo entry. Native slider keyboard actions
@@ -577,7 +744,28 @@ README and the audit artifacts; passing model tests do not replace native action
 
 These are source contracts; each audit records the exact tested binary, exercised scenarios and remaining limits.
 
+## LBL42 macOS window (approved 2026-12-08)
+
+- Toolbar: Label | Sheet view, Insert ▾, Shape ▾; in the centre "A4 Sheets | Label Printer"; the sheet name and the
+  single Print… button (also ⌘P) at the right. The inspector no longer has a Print button.
+- Data table under the canvas: the first column is a print check box per row. The checked rows are stored as the
+  batch's row list ("1-3, 5", empty = all, "0" = none), so older files and the core are unchanged. Columns bound to the
+  label have a blue "⟶ Name" chip header.
+- A started sheet: places whose label is gone are marked "Missing Labels" (stored in `output.used`) and printing goes
+  round them; "New Sheet — All Labels in Place" clears them. The word "used" is not shown. Double-clicking a label on
+  the sheet opens it drawn large.
+
 ## SCN42 editing and output contracts
+
+- Window (approved 2026-12-08): pages left, preview centre, inspector right and open by default with tabs Scan | Page |
+  Document. Scan holds every scanner setting and ends in a large Scan button; Page shows the selected pages' clean-up,
+  colour, rotation, Delete, Rescan This Page and the recognised text; Document lists saved scans.
+- Scan is ⌘R (Return stays with text fields); ⇧⌘R scans the area marked on the overview; rotation moved to ⌘[ / ⌘].
+  While scanning, the inspector button, the toolbar button and the empty-window button become a red Stop (⌘.). With
+  several photos detected on the glass the button reads "Scan n Photos". An empty window has a large Scan button.
+- Remove Blank Pages is on by default; pages it leaves out can be put back from the result banner (Restore).
+- Save As is the save sheet (no Export items): formats, file size, name from the first recognised line ({title}) and
+  "Split into documents at blank pages", which writes one file per run of pages and leaves the blank pages out.
 
 - Pages have stable identities. Selection, insertion anchors, rescan targets and queued work refer to those identities,
   not rows that may have moved. Undo/Redo restores the complete page snapshot (base/output pixels, DPI, processing
@@ -732,6 +920,27 @@ documented by the app: PPT42 uses ⇧⌘P for Play from Current Slide and remove
 | `RecoveryJournal`, `RecoveryAutosaver` | crash recovery for windows without NSDocument (IMG42, SCN42): one hashed, atomically written record per editing session in `~/Library/Autosave Information/<app>`; the autosaver writes 30 s after a change and clears at once when the session is clean; launch prompt `askToRestore` |
 | `DebugSnapshot` | `K42_SNAPSHOT=out.png` renders a window, requests app activation, then exits unless kept open; `K42_APPEARANCE=dark\|light` forces appearance; `K42_AUDIT_RECENT=1` checks recent-menu behavior |
 
+## Suite icon set — approved 2026-12-08
+
+One drawing per icon on every platform, the brand's own style (canvas page 15, "Значки и графика").
+
+- Source: `design/icons/suite-icons.json` — SVG path data on a 24-unit grid, stroke 1.6, round caps and joins, corner
+  radius 2–3; `F:` marks a filled shape. `aliases` gives second names; `sfSymbols` maps the SF Symbol names Apple
+  code still uses to suite icons.
+- `python3 scripts/gen-icons.py` normalises every path to absolute move/line/cubic/close and writes
+  `Sources/Shared/SuiteIconData.swift`, `ios/OFF42/Support/SuiteIconData.swift`, Android `ui/SuiteIconData.kt`,
+  `rust/crates/{egui42,win42}/src/suite_icons.rs` and `web/src/icons.generated.ts`; `--check` reports stale files.
+  Never edit the generated files.
+- Platform entry points: macOS `NSImage.suite(sfName, label, pointSize:)` (13 pt → 18 px; `.fill`/`.filled` names give
+  the solid variant; an unmapped name falls back to the SF Symbol); iOS `Image(suite:)`, `Label(_:suite:)`,
+  `UIImage.suite(_:)` (22 pt, scaled with Dynamic Type); Android `SuiteIcons.named("undo")` (an `ImageVector`, tinted by
+  `Icon`; Material icons are no longer a dependency); Linux `egui42::icons` and Windows `chrome::marks` via
+  `suite_name(icon)`; web `icon(name)`.
+- Sizes: 16 menu/strip, 18 toolbar, 20–24 mobile, 28+ empty states. Colour is the text colour; the accent only for an
+  "on" state; disabled 35 %. Never Unicode glyphs or emoji as interface icons.
+- Adding an icon: draw it on the 24 grid in the JSON, add an SF mapping if Apple code names it, run the generator,
+  then the macOS `--selftest` (every path inside the grid, every mapping and alias resolves, sample images carry ink).
+
 ## Visual parameters
 
 - App accents (icon, details; `Theme42.App.colors` = `make_icon.swift` palette): PDF red `#FF6A5C→#D81E35`,
@@ -760,7 +969,9 @@ documented by the app: PPT42 uses ⇧⌘P for Play from Current Slide and remove
   the page's `/Rotate` so they read upright, and call `compensatePageRotation`, because PDFKit hands thumbnail renders
   of rotated pages an unrotated context (PDFView and saving draw in the appearance space). Place them through
   `PageMarks.pageRect` (displayed → page space). The e-signature mark is blue `#1F3D94` on an 85 mm rounded frame.
-- Shared defaults (`Theme.swift`): tool strip 42 pt, banner 36 pt, sidebar 180 pt, spacing 8 pt, corner radius 8 pt.
+- Shared defaults (`Theme.swift`): inspector 272 pt (`Theme42.inspectorWidth`; `NSSplitViewController.fitInspector` sets it
+  on open; controls stack a small caption above a full-width control, as in SCN42 Settings), desk `Theme42.desk`
+  (`#f2f2f5` light, `#1a1a1c` dark; pages stay white), tool strip 36 pt (approved frame, 2026-12-08), banner 36 pt, sidebar 180 pt, spacing 8 pt, corner radius 8 pt.
   Individual window controllers set their own sidebar/inspector minimums and maximums.
 - Strip: capsules fit their controls with 3 pt vertical / 4 pt horizontal padding (radius 8, 4.5 % label fill,
   hairline border), 8 pt between groups and 2 pt between controls. Buttons are 30×26 pt, or 38×26 with a menu;
