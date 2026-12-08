@@ -13,24 +13,28 @@ rust=$(cd "$(dirname "$0")/.." && pwd)
 out="$rust/build/apple"
 profile=${OFF42_RUST_PROFILE:-mobile-release}
 targets=${OFF42_APPLE_TARGETS:-aarch64-apple-ios aarch64-apple-ios-sim}
+stage=$(mktemp -d "${TMPDIR:-/tmp}/off42-ios-engine.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+python3 "$rust/scripts/prepare-apple-store-engine.py" ios "$stage/rust"
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$rust/target"}
 
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rust=/off42/rust"
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rust=/off42/rust --remap-path-prefix=$stage/rust=/off42/rust"
 export IPHONEOS_DEPLOYMENT_TARGET=${IPHONEOS_DEPLOYMENT_TARGET:-16.0}
 
 cd "$rust"
 rm -rf "$out"
 mkdir -p "$out/swift"
 for target in $targets; do
-  cargo rustc --locked -p off42-mobile --lib --profile "$profile" --target "$target" --crate-type staticlib
+  cargo rustc --manifest-path "$stage/rust/Cargo.toml" --locked -p off42-mobile --lib --profile "$profile" --target "$target" --crate-type staticlib
   mkdir -p "$out/lib/$target"
-  cp "target/$target/$profile/liboff42_mobile.a" "$out/lib/$target/"
+  cp "$CARGO_TARGET_DIR/$target/$profile/liboff42_mobile.a" "$out/lib/$target/"
 done
 
 # Bindings come from a host build of the same crate (library mode reads the exported interface).
 cargo rustc --locked -p off42-mobile --lib --crate-type cdylib
 cargo run --locked -q -p off42-mobile --features cli --bin uniffi-bindgen -- generate --no-format \
-  --library target/debug/liboff42_mobile.dylib --language swift \
+  --library "$CARGO_TARGET_DIR/debug/liboff42_mobile.dylib" --language swift \
   --out-dir "$out/swift"
 
 if command -v xcodebuild > /dev/null 2>&1 && xcodebuild -version > /dev/null 2>&1; then

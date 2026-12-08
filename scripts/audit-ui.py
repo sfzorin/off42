@@ -51,11 +51,14 @@ def resource_manifest(folder):
 
 
 def unsigned_executable_sha256(path):
-    # Audit bundles need a different identifier/signature. Compare their Mach-O bytes
-    # after removing signatures from disposable copies, never from either executable.
+    # codesign can leave different __LINKEDIT VM sizes after removing a Developer ID
+    # signature and an ad hoc signature. Give both disposable files the same small
+    # signature first, then compare every byte of the stripped executables.
     with tempfile.TemporaryDirectory(prefix='suite42-ui-code-') as folder:
         copy = Path(folder) / path.name
         shutil.copy2(path, copy)
+        subprocess.run(['codesign', '--force', '--sign', '-', '--identifier', 'cc.off42.audit-equivalence', str(copy)],
+                       check=True, capture_output=True)
         subprocess.run(['codesign', '--remove-signature', str(copy)], check=True, capture_output=True)
         return sha256(copy)
 
@@ -110,7 +113,7 @@ def prepare(app):
         'tested_executable': str(binary), 'tested_executable_sha256': sha256(binary),
         'source_unsigned_sha256': source_code_hash, 'tested_unsigned_sha256': tested_code_hash,
         'code_equivalent': True,
-        'equivalence_method': 'Byte-identical disposable Mach-O copies after codesign --remove-signature; source and tested signatures remain intact.',
+        'equivalence_method': 'All bytes of disposable Mach-O copies match after replacing each signature with the same ad hoc identity and removing it.',
         'source_resource_bundle': str(resource_bundle) if resource_bundle else None,
         'source_resource_manifest': source_resource_hashes,
         'tested_resource_manifest': resource_manifest(contents / 'Resources'),

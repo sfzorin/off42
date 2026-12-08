@@ -1059,9 +1059,16 @@ right. Every scan adds pages to the document; save them as one searchable PDF wh
 - Distribution to other Macs: `DEVELOPER_ID="Developer ID Application: …" VERSION=… ./scripts/sign_and_notarize.sh`
   signs all seven apps with the hardened runtime and a secure timestamp (P11Bridge42 with library validation off, so it
   can load the card vendor's module; SCN42 with the camera entitlement), builds `build/dist/off42-<VERSION>-arm64.dmg`,
-  signs, notarizes and staples it. `STAPLE_APPS=1` also staples each app; `DMG=0` gives one notarized ZIP per app.
-  Needs an Apple Developer account and stored notarization credentials (script header). Not yet run: there is no
-  Developer ID certificate yet.
+  and includes the signed `off42` CLI. By default the script submits each app and the disk image to Apple and checks for
+  an `Accepted` response before attaching each ticket. It mounts the finished image read-only, checks the individual
+  applications with Gatekeeper and writes one ZIP per stapled app, the CLI archive and a SHA-256 manifest. `DMG=0`
+  produces the individual app ZIPs alone.
+  The build needs a Developer ID Application identity and a Keychain profile for `notarytool`. Set `RELEASE_DIR` to
+  write a second build of the same version into a separate directory. Run `scripts/sign_and_notarize.sh --preview`
+  for a local packaging check, which produces files labelled `unsigned-preview`.
+  `scripts/sign_and_notarize.sh --sign-only` prepares Developer ID signed files with a secure timestamp and the suffix
+  `pending-notarization` while access to the notary service is being configured. Use the default release command and
+  its Apple `Accepted` reports for distribution through the website.
 - Mac App Store variant: `scripts/build-app-store.sh` builds sandboxed copies of the seven apps into `build/app-store`
   (Swift condition `APP_STORE`, separate `.build/app-store` folder; `./build.sh` and the DMG are unchanged).
   What changes inside the sandbox, the signing variables and the App Store Connect steps are in

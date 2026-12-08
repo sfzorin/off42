@@ -1,7 +1,8 @@
 //! XLSX export and conservative re-opening of unchanged XLS42-produced packages.
 use super::*;
 use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, FormatUnderline, Formula, Workbook as Xlsx};
-use sha2::{Digest, Sha256};
+mod part_hash;
+use part_hash::PartHash;
 use std::io::{Cursor, Read, Write};
 const EXTRA: &str = "xls42/project.json";
 const LIMIT: usize = 64 * 1024 * 1024;
@@ -151,7 +152,7 @@ fn set_ods_alignment(st: &mut spreadsheet_ods::CellStyle, s: &CellStyle) {
     }
 }
 fn digest(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<[u8; 32], Error> {
-    let mut hash = Sha256::new();
+    let mut hash = PartHash::new()?;
     let mut total = 0usize;
     let mut names = std::collections::HashSet::new();
     for i in 0..archive.len() {
@@ -171,19 +172,19 @@ fn digest(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<[u8; 32], Erro
         if total > LIMIT {
             return Err(Error::Limit);
         }
-        hash.update((name.len() as u64).to_le_bytes());
-        hash.update(name.as_bytes());
-        hash.update(file.size().to_le_bytes());
+        hash.update(&(name.len() as u64).to_le_bytes())?;
+        hash.update(name.as_bytes())?;
+        hash.update(&file.size().to_le_bytes())?;
         let mut buf = [0; 8192];
         loop {
             let n = file.read(&mut buf)?;
             if n == 0 {
                 break;
             }
-            hash.update(&buf[..n]);
+            hash.update(&buf[..n])?;
         }
     }
-    Ok(hash.finalize().into())
+    hash.finish()
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

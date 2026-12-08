@@ -1,90 +1,177 @@
 #!/bin/zsh
-# Signs the DMG apps with your Developer ID (hardened runtime, secure timestamp), notarizes them with Apple and
-# builds the release DMG, so they open on any Mac without warnings. Requires a paid Apple Developer account.
-# (The Mac App Store variant is built by scripts/build-app-store.sh instead.)
-#
-# One-time setup:
-#   1. developer.apple.com → Certificates: create a "Developer ID Application" certificate (it appears in your
-#      login Keychain).
-#   2. Store notarization credentials, either an app-specific password (appleid.apple.com) …
-#        xcrun notarytool store-credentials suite42 --apple-id YOU@EXAMPLE.COM --team-id TEAMID
-#      … or an App Store Connect API key:
-#        xcrun notarytool store-credentials suite42 --key AuthKey_XXXX.p8 --key-id XXXX --issuer ISSUER-UUID
-#
-# Usage:
-#   DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)" VERSION=1.0.0-preview.3 scripts/sign_and_notarize.sh
-#       all six apps → build/dist/off42-<VERSION>-arm64.dmg (signed, notarized, stapled)
-#   … scripts/sign_and_notarize.sh PDF42 DOC42     some apps only
-# Options (environment):
-#   NOTARY_PROFILE=suite42   keychain profile from step 2
-#   STAPLE_APPS=1            also notarize and staple each app before it goes into the DMG (works offline after
-#                            copying the app out of the DMG; one extra notarization per app)
-#   DMG=0                    no DMG: notarized, stapled build/dist/<App>.zip per app (the previous behaviour)
-#   SKIP_BUILD=1             sign the bundles already in build/ instead of running ./build.sh
+# DEVELOPER_ID='Developer ID Application: Name (TEAMID)' NOTARY_PROFILE=suite42 VERSION=1.0 scripts/sign_and_notarize.sh
+# Defaults to all seven apps. An optional list of app names selects a subset.
+# scripts/sign_and_notarize.sh --preview builds a local, explicitly labelled DMG without Apple credentials.
+# --sign-only signs local DMG and per-app archives while notarization credentials are being set up.
+# Files bearing -pending-notarization must complete Apple notarization before website release.
+# RELEASE_DIR=build/dist selects the output directory. SKIP_BUILD=1 takes apps from APP_SOURCE_DIR (defaults to build).
+# DMG=0 creates individual notarized and stapled app ZIPs. STAPLE_APPS=0 skips individual app tickets in DMG mode.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${DEVELOPER_ID:?Set DEVELOPER_ID to your 'Developer ID Application: …' identity}"
+ALL=(PDF42 DOC42 XLS42 IMG42 PPT42 SCN42 LBL42)
+PREVIEW=0
+SIGN_ONLY=0
+case ${1:-} in
+  --preview) PREVIEW=1; shift ;;
+  --sign-only) SIGN_ONLY=1; shift ;;
+esac
+NOTARIZE=$(( ! PREVIEW && ! SIGN_ONLY ))
+APPS=("$@")
+(( $# )) || APPS=("${ALL[@]}")
+for name in "${APPS[@]}"; do
+  (( ${ALL[(Ie)$name]} )) || { print -u2 "Unknown app: $name"; exit 2; }
+done
+APPS=("${(@u)APPS}")
 PROFILE=${NOTARY_PROFILE:-suite42}
-APPS=(${@:-PDF42 DOC42 XLS42 IMG42 PPT42 SCN42 LBL42})
 MAKE_DMG=${DMG:-1}
-VERSION=${VERSION:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/PDF42/Info.plist)}
-ARCH=$(uname -m)
-
-[[ "${SKIP_BUILD:-}" == "1" ]] || for APP in $APPS; do ./build.sh $APP; done
-mkdir -p build/dist
-
-notarize() {  # notarize <file to submit>
-  xcrun notarytool submit "$1" --keychain-profile "$PROFILE" --wait
+APP_TICKETS=${STAPLE_APPS:-1}
+DIST=${RELEASE_DIR:-build/dist}
+VERSION=${VERSION:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/PDF42/Info.plist)}
+[[ "$VERSION" == [0-9]* && "$VERSION" != *[^A-Za-z0-9._-]* ]] || { print -u2 'Invalid VERSION'; exit 2; }
+if (( PREVIEW )); then
+  [[ "$MAKE_DMG" == 1 ]] || { print -u2 '--preview requires DMG=1'; exit 2; }
+else
+  : "${DEVELOPER_ID:?Set DEVELOPER_ID to the full Developer ID Application certificate name in Keychain}"
+  [[ "$DEVELOPER_ID" == 'Developer ID Application: '* ]] || { print -u2 'A Developer ID Application identity is required.'; exit 2; }
+  security find-identity -v -p codesigning | grep -F -- "\"$DEVELOPER_ID\"" >/dev/null || {
+    print -u2 'The selected Developer ID Application identity and private key are unavailable.'; exit 1; }
+fi
+mkdir -p "$DIST"
+DIST=${DIST:A}
+WORK=$(mktemp -d "$DIST/.off42-XXXXXXXX")
+MOUNT="$WORK/mounted"
+MOUNTED=0
+cleanup() {
+  if (( MOUNTED )); then hdiutil detach "$MOUNT" >/dev/null || { print -u2 "Still mounted: $MOUNT"; return 1; }; fi
+  rm -rf "$WORK"
 }
-
-sign() {  # sign <path> [entitlements]
+trap cleanup EXIT
+STAGE="$WORK/image"
+mkdir "$STAGE" "$MOUNT" "$WORK/output"
+if [[ ${SKIP_BUILD:-} == 1 ]]; then
+  source_dir=${APP_SOURCE_DIR:-build}
+  for name in "${APPS[@]}"; do ditto "$source_dir/$name.app" "$STAGE/$name.app"; done
+else
+  if (( ${#APPS} == ${#ALL} )); then
+    SUITE42_APP_STORE=0 SUITE42_BUILD_DIR="$STAGE" ./build.sh
+  else
+    for name in "${APPS[@]}"; do SUITE42_APP_STORE=0 SUITE42_BUILD_DIR="$STAGE" ./build.sh "$name"; done
+  fi
+fi
+ARCH=$(lipo -archs "$STAGE/${APPS[1]}.app/Contents/MacOS/${APPS[1]}")
+[[ "$ARCH" == arm64 || "$ARCH" == x86_64 ]] || { print -u2 "Unsupported release architecture: $ARCH"; exit 1; }
+IMAGE_NAME="off42-$VERSION-$ARCH"
+SUFFIX=""
+if (( PREVIEW )); then SUFFIX="-unsigned-preview"; elif (( SIGN_ONLY )); then SUFFIX="-pending-notarization"; fi
+IMAGE_NAME+="$SUFFIX"
+new_output() {
+  [[ ! -e "$DIST/$1" ]] || { print -u2 "File already exists: $DIST/$1. Use a fresh RELEASE_DIR."; exit 1; }
+}
+if [[ "$MAKE_DMG" == 1 ]]; then
+  new_output "$IMAGE_NAME.dmg"
+  CLI_NAME="off42-cli-$VERSION-macos-$ARCH"
+  CLI_NAME+="$SUFFIX"
+  CLI_ARCHIVE="$CLI_NAME.tar.gz"
+  new_output "$CLI_ARCHIVE"
+  CLI_TARGET=${OFF42_MAC_CARGO_TARGET_DIR:-rust/target}
+  if [[ ${SKIP_BUILD:-} != 1 ]]; then
+    cargo build --locked --release --manifest-path rust/Cargo.toml --target-dir "$CLI_TARGET" -p off42-cli
+  fi
+  cp "$CLI_TARGET/release/off42" "$STAGE/off42"
+  lipo "$STAGE/off42" -verify_arch "$ARCH"
+  ln -s /Applications "$STAGE/Applications"
+fi
+typeset -A ZIP_NAMES
+if (( ! PREVIEW )) && [[ "$MAKE_DMG" != 1 || "$APP_TICKETS" == 1 || "$SIGN_ONLY" == 1 ]]; then
+  for name in "${APPS[@]}"; do
+    zip_name="$name-$VERSION-$ARCH$SUFFIX.zip"
+    if [[ "$MAKE_DMG" != 1 && "$NOTARIZE" == 1 ]]; then zip_name="$name.zip"; fi
+    ZIP_NAMES[$name]="$zip_name"
+    new_output "$zip_name"
+  done
+fi
+SUMS="$IMAGE_NAME.sha256"
+if [[ "$MAKE_DMG" != 1 ]] && (( ${#APPS} == 1 )); then
+  SUMS="${APPS[1]}-$VERSION-$ARCH$SUFFIX.sha256"
+fi
+new_output "$SUMS"
+notarize() {
+  local report decision
+  report=$(mktemp "$DIST/notary-$2-XXXXXXXX")
+  xcrun notarytool submit "$1" --keychain-profile "$PROFILE" --wait --output-format json >"$report"
+  decision=$(plutil -extract status raw -o - "$report")
+  [[ "$decision" == Accepted ]] || { print -u2 "Notarization returned $decision. See $report"; return 1; }
+}
+sign() {
   local args=(--force --options runtime --timestamp --sign "$DEVELOPER_ID")
-  [[ -n "${2:-}" ]] && args+=(--entitlements "$2")
-  codesign $args "$1"
+  [[ -n ${2:-} ]] && args+=(--entitlements "$2")
+  codesign "${args[@]}" "$1"
 }
-
-for APP in $APPS; do
-  BUNDLE="build/$APP.app"
-  echo "== $APP: signing"
-  # Inside out, without --deep (which would drop the extensions' sandbox entitlements):
-  # the PKCS#11 helper loads the card vendor's module, so it may load libraries signed by another team.
-  for H in "$BUNDLE"/Contents/Helpers/*(N); do sign "$H" Resources/DeveloperID/P11Bridge42.entitlements; done
-  for X in "$BUNDLE"/Contents/PlugIns/*.appex(N); do sign "$X" Resources/QuickLook/Extension.entitlements; done
-  # The hardened runtime blocks the camera (SCN42: Continuity Camera) unless the app holds the entitlement.
-  ENT="Resources/DeveloperID/$APP.entitlements"
-  if [[ -f "$ENT" ]]; then sign "$BUNDLE" "$ENT"; else sign "$BUNDLE"; fi
-  codesign --verify --deep --strict --verbose=2 "$BUNDLE"
-
-  if [[ "$MAKE_DMG" != "1" || "${STAPLE_APPS:-}" == "1" ]]; then
-    ZIP="build/dist/$APP.zip"
-    ditto -c -k --keepParent "$BUNDLE" "$ZIP"
-    echo "== $APP: notarizing (a few minutes)"
-    notarize "$ZIP"
-    xcrun stapler staple "$BUNDLE"
-    rm "$ZIP"
-    spctl --assess --type execute --verbose "$BUNDLE"
-    if [[ "$MAKE_DMG" != "1" ]]; then
-      ditto -c -k --keepParent "$BUNDLE" "$ZIP"
-      echo "== $APP: ready → $ZIP"
-    fi
+for name in "${APPS[@]}"; do
+  bundle="$STAGE/$name.app"
+  [[ $(lipo -archs "$bundle/Contents/MacOS/$name") == "$ARCH" ]]
+  expected=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "Resources/$name/Info.plist")
+  [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist") == "$expected" ]]
+  if (( ! PREVIEW )); then
+    for helper in "$bundle"/Contents/Helpers/*(N); do sign "$helper" Resources/DeveloperID/P11Bridge42.entitlements; done
+    for extension in "$bundle"/Contents/PlugIns/*.appex(N); do sign "$extension" Resources/QuickLook/Extension.entitlements; done
+    entitlement="Resources/DeveloperID/$name.entitlements"
+    if [[ -f "$entitlement" ]]; then sign "$bundle" "$entitlement"; else sign "$bundle"; fi
+  fi
+  codesign --verify --deep --strict "$bundle"
+  if (( NOTARIZE )) && [[ "$MAKE_DMG" != 1 || "$APP_TICKETS" == 1 ]]; then
+    ditto -c -k --keepParent "$bundle" "$WORK/$name.zip"
+    notarize "$WORK/$name.zip" "$name"
+    xcrun stapler staple "$bundle"
+    xcrun stapler validate "$bundle"
+    spctl --assess --type execute --verbose "$bundle"
+  fi
+  if [[ -n ${ZIP_NAMES[$name]:-} ]]; then
+    archive="$WORK/output/${ZIP_NAMES[$name]}"
+    ditto -c -k --keepParent "$bundle" "$archive"
+    ditto -x -k "$archive" "$WORK/check-zip"
+    codesign --verify --deep --strict "$WORK/check-zip/$name.app"
+    if (( NOTARIZE )); then xcrun stapler validate "$WORK/check-zip/$name.app"; fi
   fi
 done
-
-[[ "$MAKE_DMG" == "1" ]] || exit 0
-
-DMG_PATH="build/dist/off42-$VERSION-$ARCH.dmg"
-STAGE=$(mktemp -d)
-trap 'rm -rf "$STAGE"' EXIT
-for APP in $APPS; do ditto "build/$APP.app" "$STAGE/$APP.app"; done
-ln -s /Applications "$STAGE/Applications"
-rm -f "$DMG_PATH"
-echo "== DMG: $DMG_PATH"
-hdiutil create -volname "OFF42" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG_PATH"
-codesign --force --timestamp --sign "$DEVELOPER_ID" "$DMG_PATH"
-echo "== DMG: notarizing (a few minutes)"
-notarize "$DMG_PATH"
-xcrun stapler staple "$DMG_PATH"
-xcrun stapler validate "$DMG_PATH"
-spctl --assess --type open --context context:primary-signature --verbose "$DMG_PATH"
-shasum -a 256 "$DMG_PATH"
-echo "== ready → $DMG_PATH ($(stat -f %z "$DMG_PATH") bytes)"
+if [[ "$MAKE_DMG" == 1 ]]; then
+  if (( ! PREVIEW )); then sign "$STAGE/off42"; fi
+  codesign --verify --strict "$STAGE/off42"
+  image="$WORK/output/$IMAGE_NAME.dmg"
+  hdiutil create -volname OFF42 -srcfolder "$STAGE" -fs HFS+ -format UDZO "$image"
+  if (( ! PREVIEW )); then
+    codesign --timestamp --sign "$DEVELOPER_ID" --identifier com.sfzorin.off42.dmg "$image"
+    codesign --verify --strict "$image"
+  fi
+  if (( NOTARIZE )); then
+    notarize "$image" dmg
+    xcrun stapler staple "$image"
+    xcrun stapler validate "$image"
+    codesign --verify --strict "$image"
+    spctl --assess --type open --context context:primary-signature --verbose "$image"
+  fi
+  hdiutil verify "$image"
+  hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$image"
+  MOUNTED=1
+  for name in "${APPS[@]}"; do
+    bundle="$MOUNT/$name.app"
+    codesign --verify --deep --strict "$bundle"
+    if (( NOTARIZE )); then
+      if [[ "$APP_TICKETS" == 1 ]]; then xcrun stapler validate "$bundle"; fi
+      spctl --assess --type execute --verbose "$bundle"
+      if [[ "$APP_TICKETS" == 1 ]]; then syspolicy_check distribution "$bundle"; fi
+    fi
+  done
+  [[ $(readlink "$MOUNT/Applications") == /Applications ]]
+  cmp "$MOUNT/off42" "$STAGE/off42"
+  codesign --verify --strict "$MOUNT/off42"
+  "$MOUNT/off42" --help >/dev/null
+  COPYFILE_DISABLE=1 tar -czf "$WORK/output/$CLI_ARCHIVE" -C "$MOUNT" off42
+  hdiutil detach "$MOUNT"
+  MOUNTED=0
+fi
+(cd "$WORK/output" && shasum -a 256 -- *(.) >"$WORK/$SUMS" && shasum -a 256 -c "$WORK/$SUMS")
+# Hard-link only completed artifacts. link(2) never overwrites another build's file.
+for artifact in "$WORK"/output/*(.); do ln "$artifact" "$DIST/${artifact:t}"; done
+ln "$WORK/$SUMS" "$DIST/$SUMS"
+print "Verified artifacts listed in $DIST/$SUMS"

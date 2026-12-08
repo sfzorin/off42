@@ -28,3 +28,10 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 time = { version = "0.3", default-features = false, features = ["std", "wasm-bindgen"] }
 # rust_xlsxwriter stamps workbook properties with the current time; its "wasm" feature reads it from JavaScript.
 rust_xlsxwriter = { version = "0.102", features = ["wasm"] }
+
+[features]
+# App Store builds use the system SHA-256 implementation for Office package and image identity.
+apple-store-system-hash = ["dep:cc"]
+
+[build-dependencies]
+cc = { version = "1", optional = true }

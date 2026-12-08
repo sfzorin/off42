@@ -1,0 +1,193 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -53,6 +53,7 @@
+ ]
+ 
+ [features]
++apple-cleartext-only = []
+ _all-features = []
+ _deflate-any = []
+ aes-crypto = [
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -53,7 +53,10 @@
+ mod spec;
+ mod types;
+ pub mod write;
++#[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+ mod zipcrypto;
++#[cfg(all(all(target_vendor = "apple", feature = "apple-cleartext-only"), feature = "aes-crypto"))]
++compile_error!("apple-cleartext-only cannot enable aes-crypto");
+ pub use extra_fields::ExtraField;
+ #[cfg(feature = "legacy-zip")]
+ mod legacy;
+--- a/src/read.rs
++++ b/src/read.rs
+@@ -15,6 +15,7 @@
+     ZipLocalEntryBlock,
+ };
+ use crate::write::SimpleFileOptions;
++#[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+ use crate::zipcrypto::{ZipCryptoReader, ZipCryptoReaderValid, ZipCryptoValidator};
+ use crate::ZIP64_BYTES_THR;
+ use indexmap::IndexMap;
+@@ -122,6 +123,7 @@
+ #[allow(clippy::large_enum_variant)]
+ pub(crate) enum CryptoReader<'a, R: Read> {
+     Plaintext(io::Take<&'a mut R>),
++    #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+     ZipCrypto(ZipCryptoReaderValid<io::Take<&'a mut R>>),
+     #[cfg(feature = "aes-crypto")]
+     Aes {
+@@ -134,6 +136,7 @@
+     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+         match self {
+             CryptoReader::Plaintext(r) => r.read(buf),
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             CryptoReader::ZipCrypto(r) => r.read(buf),
+             #[cfg(feature = "aes-crypto")]
+             CryptoReader::Aes { reader: r, .. } => r.read(buf),
+@@ -143,6 +146,7 @@
+     fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
+         match self {
+             CryptoReader::Plaintext(r) => r.read_to_end(buf),
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             CryptoReader::ZipCrypto(r) => r.read_to_end(buf),
+             #[cfg(feature = "aes-crypto")]
+             CryptoReader::Aes { reader: r, .. } => r.read_to_end(buf),
+@@ -152,6 +156,7 @@
+     fn read_to_string(&mut self, buf: &mut String) -> io::Result<usize> {
+         match self {
+             CryptoReader::Plaintext(r) => r.read_to_string(buf),
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             CryptoReader::ZipCrypto(r) => r.read_to_string(buf),
+             #[cfg(feature = "aes-crypto")]
+             CryptoReader::Aes { reader: r, .. } => r.read_to_string(buf),
+@@ -164,6 +169,7 @@
+     pub fn into_inner(self) -> io::Take<&'a mut R> {
+         match self {
+             CryptoReader::Plaintext(r) => r,
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             CryptoReader::ZipCrypto(r) => r.into_inner(),
+             #[cfg(feature = "aes-crypto")]
+             CryptoReader::Aes { reader: r, .. } => r.into_inner(),
+@@ -408,6 +414,9 @@
+             reader: AesReader::new(reader, aes_mode, data.compressed_size).validate(password)?,
+             vendor_version,
+         },
++        #[cfg(all(target_vendor = "apple", feature = "apple-cleartext-only"))]
++        (Some(_), None) => return Err(ZipError::UnsupportedArchive("ZipCrypto unavailable in this build")),
++        #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+         (Some(password), None) => {
+             let validator = if data.using_data_descriptor {
+                 ZipCryptoValidator::InfoZipMsdosTime(
+--- a/src/write.rs
++++ b/src/write.rs
+@@ -50,6 +50,7 @@
+     Unencrypted(W),
+     #[cfg(feature = "aes-crypto")]
+     Aes(AesWriter<W>),
++    #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+     ZipCrypto(crate::zipcrypto::ZipCryptoWriter<W>),
+ }
+ 
+@@ -60,6 +61,7 @@
+             MaybeEncrypted::Unencrypted(_) => "Unencrypted",
+             #[cfg(feature = "aes-crypto")]
+             MaybeEncrypted::Aes(_) => "AES",
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             MaybeEncrypted::ZipCrypto(_) => "ZipCrypto",
+         })
+     }
+@@ -71,6 +73,7 @@
+             MaybeEncrypted::Unencrypted(w) => w.write(buf),
+             #[cfg(feature = "aes-crypto")]
+             MaybeEncrypted::Aes(w) => w.write(buf),
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             MaybeEncrypted::ZipCrypto(w) => w.write(buf),
+         }
+     }
+@@ -79,6 +82,7 @@
+             MaybeEncrypted::Unencrypted(w) => w.flush(),
+             #[cfg(feature = "aes-crypto")]
+             MaybeEncrypted::Aes(w) => w.flush(),
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             MaybeEncrypted::ZipCrypto(w) => w.flush(),
+         }
+     }
+@@ -189,6 +193,7 @@
+ use crate::unstable::path_to_string;
+ use crate::unstable::LittleEndianWriteExt;
+ use crate::write::GenericZipWriter::{Closed, Storer};
++#[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+ use crate::zipcrypto::ZipCryptoKeys;
+ use crate::CompressionMethod::Stored;
+ pub use zip_writer::ZipWriter;
+@@ -242,7 +247,10 @@
+         mode: AesMode,
+         password: &'k str,
+     },
++    #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+     ZipCrypto(ZipCryptoKeys, PhantomData<&'k ()>),
++    #[cfg(all(target_vendor = "apple", feature = "apple-cleartext-only"))]
++    DisabledEncryption(PhantomData<&'k ()>),
+ }
+ 
+ #[cfg(fuzzing)]
+@@ -256,6 +264,9 @@
+             });
+         }
+ 
++        #[cfg(all(target_vendor = "apple", feature = "apple-cleartext-only"))]
++        return Ok(EncryptWith::DisabledEncryption(PhantomData));
++        #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+         Ok(EncryptWith::ZipCrypto(
+             ZipCryptoKeys::arbitrary(u)?,
+             PhantomData,
+@@ -495,6 +506,9 @@
+ 
+     pub(crate) fn with_deprecated_encryption(self, password: &[u8]) -> FileOptions<'static, T> {
+         FileOptions {
++            #[cfg(all(target_vendor = "apple", feature = "apple-cleartext-only"))]
++            encrypt_with: { let _ = password; Some(EncryptWith::DisabledEncryption(PhantomData)) },
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             encrypt_with: Some(EncryptWith::ZipCrypto(
+                 ZipCryptoKeys::derive(password),
+                 PhantomData,
+@@ -906,6 +920,10 @@
+         options: FileOptions<T>,
+         raw_values: Option<ZipRawValues>,
+     ) -> ZipResult<()> {
++        #[cfg(all(target_vendor = "apple", feature = "apple-cleartext-only"))]
++        if matches!(options.encrypt_with, Some(EncryptWith::DisabledEncryption(..))) {
++            return Err(ZipError::UnsupportedArchive("ZipCrypto unavailable in this build"));
++        }
+         self.finish_file()?;
+ 
+         let header_start = self.inner.get_plain().stream_position()?;
+@@ -1033,6 +1051,9 @@
+                 )?;
+                 self.inner = Storer(MaybeEncrypted::Aes(aeswriter));
+             }
++            #[cfg(all(target_vendor = "apple", feature = "apple-cleartext-only"))]
++            Some(EncryptWith::DisabledEncryption(..)) => return Err(ZipError::UnsupportedArchive("ZipCrypto unavailable in this build")),
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             Some(EncryptWith::ZipCrypto(keys, ..)) => {
+                 let mut zipwriter = crate::zipcrypto::ZipCryptoWriter {
+                     writer: mem::replace(&mut self.inner, Closed).unwrap(),
+@@ -1132,6 +1153,7 @@
+             Storer(MaybeEncrypted::Aes(writer)) => {
+                 self.inner = Storer(MaybeEncrypted::Unencrypted(writer.finish()?));
+             }
++            #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+             Storer(MaybeEncrypted::ZipCrypto(writer)) => {
+                 let crc32 = self.stats.hasher.clone().finalize();
+                 self.inner = Storer(MaybeEncrypted::Unencrypted(writer.finish(crc32)?))
+@@ -2197,6 +2219,7 @@
+     use crate::types::DateTime;
+     use crate::write::EncryptWith::ZipCrypto;
+     use crate::write::SimpleFileOptions;
++    #[cfg(not(all(target_vendor = "apple", feature = "apple-cleartext-only")))]
+     use crate::zipcrypto::ZipCryptoKeys;
+     use crate::CompressionMethod::Stored;
+     use crate::ZipArchive;

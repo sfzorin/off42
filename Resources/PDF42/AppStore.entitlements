@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<!-- App Store variant only (scripts/build-app-store.sh); the DMG build signs without entitlements.
-	     $(TEAM_ID) is replaced with APP_STORE_TEAM_ID at signing time. -->
+	     The shared group is registered for the seven store hosts. -->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
 	<!-- Documents the user opens, saves or drops on the app. -->
@@ -12,10 +12,10 @@
 	<!-- Security-scoped bookmarks: Open Recent and remembered output folders. -->
 	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
-	<!-- Signatures, stamps, signing keys and shared preferences, used by all six apps. -->
+	<!-- Signatures, stamps, signing keys and shared preferences, used by the seven apps. -->
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>$(TEAM_ID).cc.off42</string>
+		<string>group.cc.off42</string>
 	</array>
 	<key>com.apple.security.print</key>
 	<true/>

@@ -487,14 +487,16 @@ fn add_relation(parts: &mut Parts, owner: &str, target: &str, kind: &str) -> Res
     parts.insert(path, result.into_bytes());
     Ok(id)
 }
-fn media(parts: &mut Parts, picture: &SheetImage, prefix: &str) -> String {
-    let hash = Sha256::digest(&picture.data);
+fn media(parts: &mut Parts, picture: &SheetImage, prefix: &str) -> Result<String, Error> {
+    let mut hash = PartHash::new()?;
+    hash.update(&picture.data)?;
+    let hash = hash.finish()?;
     let name = format!(
         "{prefix}/off42-{}.png",
         hash.iter().map(|b| format!("{b:02x}")).collect::<String>()
     );
     parts.insert(name.clone(), picture.data.to_vec());
-    name
+    Ok(name)
 }
 fn anchor(p: &SheetImage, id: u64, rel: &str) -> String {
     let emu = |v: f64| (v * 12700.0).round() as u64;
@@ -622,7 +624,7 @@ fn patch_xlsx(parts: &mut Parts, old: &State, current: &State) -> Result<(), Err
         for p in &sheet.images {
             if !old_images.contains(p) {
                 shape = shape.checked_add(1).ok_or(Error::Limit)?;
-                let file = media(parts, p, "xl/media");
+                let file = media(parts, p, "xl/media")?;
                 let id = add_relation(parts, &drawing, &format!("/{file}"), "image")?;
                 changed = append(&changed, &anchor(p, shape, &id))?;
             }
@@ -936,7 +938,7 @@ fn patch_ods(parts: &mut Parts, old: &State, current: &State) -> Result<(), Erro
             if before.is_some_and(|s| s.images.contains(p)) {
                 continue;
             }
-            let file = media(parts, p, "Pictures");
+            let file = media(parts, p, "Pictures")?;
             manifest_additions.insert(file.clone());
             let frame = format!("<draw:frame xmlns:draw=\"{ODF_DRAW}\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" draw:name=\"off42-picture-{}\" svg:x=\"{}pt\" svg:y=\"{}pt\" svg:width=\"{}pt\" svg:height=\"{}pt\"><svg:desc>{}</svg:desc><draw:image xlink:href=\"{file}\" xlink:type=\"simple\"/></draw:frame>", p.id, p.offset_x, p.offset_y, p.width_points, p.height_points, escape_xml(&p.description));
             targets

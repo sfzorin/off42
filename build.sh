@@ -4,6 +4,7 @@
 #   ./build.sh PDF42           # one app
 #   ./build.sh PDF42 install   # and copy to /Applications
 #   ./build.sh icons           # only redraw Resources/*/AppIcon.icns
+# SUITE42_SWIFT_PRODUCTS_DIR repackages existing direct-distribution SwiftPM products without another Swift build.
 # SUITE42_APP_STORE=1 compiles the sandboxed Mac App Store variant (Swift condition APP_STORE) in its own build
 # folder, without the P11Bridge42 helper; scripts/build-app-store.sh sets it and finishes the bundles. Without it,
 # every command below is the same as for the DMG.
@@ -43,24 +44,30 @@ QL_TYPES=(
 if [[ "${SUITE42_APP_STORE:-}" == "1" ]]; then
   [[ "$INSTALL" == "install" ]] && { echo "The App Store variant is not installed by build.sh" >&2; exit 1; }
   PRODUCTS=.build/app-store/release
-  sh scripts/build-mac.sh -c release --scratch-path .build/app-store -Xswiftc -DAPP_STORE
+  store_sdk=$(xcrun --sdk macosx --show-sdk-version)
+  store_minimum=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" Resources/DOC42/Info.plist)
+  # SwiftPM otherwise records the deployment target as the SDK version in LC_BUILD_VERSION.
+  sh scripts/build-mac.sh -c release --scratch-path .build/app-store -Xswiftc -DAPP_STORE \
+    -Xlinker -platform_version -Xlinker macos -Xlinker "$store_minimum" -Xlinker "$store_sdk"
 else
-  PRODUCTS=.build/release
-  sh scripts/build-mac.sh -c release
+  PRODUCTS=${SUITE42_SWIFT_PRODUCTS_DIR:-.build/release}
+  if [[ -z ${SUITE42_SWIFT_PRODUCTS_DIR:-} ]]; then
+    sh scripts/build-mac.sh -c release
+  fi
 fi
 
 # P11Bridge42 hosts the user's smart-card PKCS#11 module out of process. It is universal so that an Intel-only module
 # (e.g. AKİS builds without arm64) can run under Rosetta beside the Apple-silicon apps.
-P11_DIR=.build/p11bridge
-mkdir -p "$P11_DIR"
-for ARCH in arm64 x86_64; do
-  swiftc -O -target $ARCH-apple-macos14 Sources/P11Bridge42/main.swift -o "$P11_DIR/P11Bridge42-$ARCH"
-done
-lipo -create "$P11_DIR/P11Bridge42-arm64" "$P11_DIR/P11Bridge42-x86_64" -output "$P11_DIR/P11Bridge42"
 typeset -A P11_HOSTS
-P11_HOSTS=(DOC42 1 XLS42 1 PDF42 1)
-# The sandboxed variant cannot load third-party PKCS#11 modules: no helper.
-[[ "${SUITE42_APP_STORE:-}" == "1" ]] && P11_HOSTS=()
+if [[ "${SUITE42_APP_STORE:-}" != "1" ]]; then
+  P11_HOSTS=(DOC42 1 XLS42 1 PDF42 1)
+  P11_DIR=$(mktemp -d)
+  trap 'rm -rf "$P11_DIR"' EXIT
+  for ARCH in arm64 x86_64; do
+    swiftc -O -target $ARCH-apple-macos14 Sources/P11Bridge42/main.swift -o "$P11_DIR/P11Bridge42-$ARCH"
+  done
+  lipo -create "$P11_DIR/P11Bridge42-arm64" "$P11_DIR/P11Bridge42-x86_64" -output "$P11_DIR/P11Bridge42"
+fi
 
 # make_appex <App.app> <host> <kind: preview|thumbnail>
 make_appex() {

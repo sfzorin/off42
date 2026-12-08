@@ -1,0 +1,379 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -423,7 +423,7 @@
+ name = "xref_version"
+ path = "tests/xref_version.rs"
+ 
+-[dependencies.aes]
++[target.'cfg(not(target_os = "ios"))'.dependencies.aes]
+ version = "0.9"
+ 
+ [dependencies.bitflags]
+@@ -432,7 +432,7 @@
+ [dependencies.brotli-decompressor]
+ version = "5.0"
+ 
+-[dependencies.cbc]
++[target.'cfg(not(target_os = "ios"))'.dependencies.cbc]
+ version = "0.2"
+ 
+ [dependencies.chrono]
+@@ -441,7 +441,7 @@
+ optional = true
+ default-features = false
+ 
+-[dependencies.ecb]
++[target.'cfg(not(target_os = "ios"))'.dependencies.ecb]
+ version = "0.2"
+ 
+ [dependencies.encoding_rs]
+@@ -470,13 +470,13 @@
+ [dependencies.log]
+ version = "0.4"
+ 
+-[dependencies.md-5]
++[target.'cfg(not(target_os = "ios"))'.dependencies.md-5]
+ version = "0.11"
+ 
+ [dependencies.nom]
+ version = "8.0"
+ 
+-[dependencies.rand]
++[target.'cfg(not(target_os = "ios"))'.dependencies.rand]
+ version = "0.10"
+ 
+ [dependencies.rangemap]
+@@ -491,14 +491,14 @@
+ features = ["derive"]
+ optional = true
+ 
+-[dependencies.sha2]
++[target.'cfg(not(target_os = "ios"))'.dependencies.sha2]
+ version = "0.11"
+ 
+ [dependencies.skrifa]
+ version = "0.45.1"
+ optional = true
+ 
+-[dependencies.stringprep]
++[target.'cfg(not(target_os = "ios"))'.dependencies.stringprep]
+ version = "0.1.5"
+ 
+ [dependencies.thiserror]
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -18,14 +18,11 @@
+ exclude = ["/benches", "/assets", "/.chglog", "/.vscode", "/.github"]
+ 
+ [dependencies]
+-aes = "0.9"
+ bitflags = "2.13"
+ brotli-decompressor = "5.0"
+-cbc = "0.2"
+ chrono = { version = "0.4", optional = true, default-features = false, features = [
+     "std",
+ ] }
+-ecb = "0.2"
+ encoding_rs = "0.8"
+ flate2 = "1.1"
+ image = { version = "0.25", optional = true }
+@@ -34,14 +31,10 @@
+ jiff = { version = "0.2", optional = true }
+ getrandom = "0.4"
+ log = "0.4"
+-md-5 = "0.11"
+ nom = "8.0"
+-rand = { version = "0.10" }
+ rangemap = "1.7"
+ rayon = { version = "1.12", optional = true }
+ serde = { version = "1.0", features = ["derive"], optional = true }
+-sha2 = "0.11"
+-stringprep = "0.1.5"
+ thiserror = "2.0"
+ time = { version = "0.3", features = [
+     "formatting",
+@@ -50,7 +43,14 @@
+ tokio = { version = "1", features = ["fs", "io-util"], optional = true }
+ weezl = "0.2"
+ skrifa = { version = "0.45.1", optional = true }
+-
++[target.'cfg(not(target_os = "ios"))'.dependencies]
++aes = "0.9"
++cbc = "0.2"
++ecb = "0.2"
++md-5 = "0.11"
++rand = { version = "0.10" }
++sha2 = "0.11"
++stringprep = "0.1.5"
+ [dev-dependencies]
+ clap = { version = "4.6", features = ["derive"] }
+ env_logger = "0.11"
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3,6 +3,10 @@
+ #![deny(clippy::all)]
+ 
+ pub mod content;
++#[cfg(not(target_os = "ios"))]
++pub mod encryption;
++#[cfg(target_os = "ios")]
++#[path = "encryption_platform.rs"]
+ pub mod encryption;
+ pub mod filters;
+ pub mod xobject;
+--- a/src/reader.rs
++++ b/src/reader.rs
+@@ -574,6 +574,8 @@
+         self.set_reference_table(xref);
+         self.document.trailer = trailer.clone();
+         let encrypted = self.document.trailer.get(b"Encrypt").is_ok();
++        #[cfg(target_os = "ios")]
++        if encrypted { return Err(Error::Unimplemented("Protected PDF requires the system PDF reader")); }
+         // For encrypted PDFs, set up decryption so the Info dictionary can be read. Without a
+         // usable password, report what we have rather than failing the whole call; callers
+         // needing the Info fields should use a `*_with_password` loader.
+@@ -778,6 +780,8 @@
+ 
+         // Check if encrypted
+         let is_encrypted = self.document.trailer.get(b"Encrypt").is_ok();
++        #[cfg(target_os = "ios")]
++        if is_encrypted { return Err(Error::Unimplemented("Protected PDF requires the system PDF reader")); }
+ 
+         if is_encrypted {
+             // For encrypted PDFs, use a special loading strategy
+@@ -1016,6 +1020,8 @@
+ 
+     fn load_objects_raw(&mut self, filter_func: Option<FilterFunc>) -> Result<()> {
+         let is_encrypted = self.document.trailer.get(b"Encrypt").is_ok();
++        #[cfg(target_os = "ios")]
++        if is_encrypted { return Err(Error::Unimplemented("Protected PDF requires the system PDF reader")); }
+         let zero_length_streams = Mutex::new(vec![]);
+         let object_streams = Mutex::new(vec![]);
+ 
+--- /dev/null
++++ b/src/encryption_platform.rs
+@@ -0,0 +1,224 @@
++//! The iOS host passes protected documents to CoreGraphics/PDFKit. This module exposes
++//! compatibility types for portable callers. It implements no cipher or authentication.
++use crate::{Dictionary,Document,Error,Object,ObjectId};
++use bitflags::bitflags;
++use std::{collections::BTreeMap, sync::Arc};
++use thiserror::Error;
++pub mod crypt_filters {
++    pub trait CryptFilter: std::fmt::Debug + Send + Sync {}
++    macro_rules! marker { ($($name:ident),*) => { $(#[derive(Debug)] pub struct $name; impl CryptFilter for $name {})* }; }
++    marker!(Rc4CryptFilter,Aes128CryptFilter,Aes256CryptFilter,IdentityCryptFilter);
++}
++use crypt_filters::CryptFilter;
++#[derive(Error, Debug)]
++pub enum DecryptionError {
++    #[error("the /Encrypt dictionary is missing")]
++    MissingEncryptDictionary,
++    #[error("missing encryption version")]
++    MissingVersion,
++    #[error("missing encryption revision")]
++    MissingRevision,
++    #[error("missing the owner password (/O)")]
++    MissingOwnerPassword,
++    #[error("missing the user password (/U)")]
++    MissingUserPassword,
++    #[error("missing the permissions field (/P)")]
++    MissingPermissions,
++    #[error("missing the file /ID elements")]
++    MissingFileID,
++
++    #[error("invalid hash length")]
++    InvalidHashLength,
++    #[error("invalid key length")]
++    InvalidKeyLength,
++    #[error("invalid ciphertext length")]
++    InvalidCipherTextLength,
++    #[error("invalid permission length")]
++    InvalidPermissionLength,
++    #[error("invalid version")]
++    InvalidVersion,
++    #[error("invalid revision")]
++    InvalidRevision,
++    // Used generically when the object type violates the spec
++    #[error("unexpected type; document does not comply with the spec")]
++    InvalidType,
++
++    #[error("the object is not capable of being decrypted")]
++    NotDecryptable,
++    #[error("the supplied password is incorrect")]
++    IncorrectPassword,
++
++    #[error("the document uses an encryption scheme that is not implemented in lopdf")]
++    UnsupportedEncryption,
++    #[error("the encryption version is not implemented in lopdf")]
++    UnsupportedVersion,
++    #[error("the encryption revision is not implemented in lopdf")]
++    UnsupportedRevision,
++
++    #[error("invalid padding encountered when decrypting, key might be incorrect")]
++    Padding,
++}
++
++bitflags! {
++    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
++    pub struct Permissions: u64 {
++        /// (Security handlers of revision 2) Print the document.
++        /// (Security handlers of revision 3 or greater) Print the document (possibly not at the
++        /// highest quality level, depending on whether [`Permissions::PRINTABLE_IN_HIGH_QUALITY`]
++        /// is also set).
++        const PRINTABLE = 1 << 2;
++
++        /// Modify the contents of the document by operations other than those controlled by
++        /// [`Permissions::ANNOTABLE`], [`Permissions::FILLABLE`] and [`Permissions::ASSEMBLABLE`].
++        const MODIFIABLE = 1 << 3;
++
++        /// Copy or otherwise extract text and graphics from the document. However, for the limited
++        /// purpose of providing this content to assistive technology, a PDF reader should behave
++        /// as if this bit was set to 1.
++        const COPYABLE = 1 << 4;
++
++        /// Add or modify text annotations, fill in interactive form fields, and if
++        /// [`Permissions::MODIFIABLE`] is also set, create or modify interactive form fields
++        /// (including signature fields).
++        const ANNOTABLE = 1 << 5;
++
++        /// Fill in existing interactive fields (including signature fields), even if
++        /// [`Permissions::ANNOTABLE`] is clear.
++        const FILLABLE = 1 << 8;
++
++        /// Copy or otherwise extract text and graphics from the document for the purpose of
++        /// providing this content to assistive technology.
++        ///
++        /// Deprecated since PDF 2.0: must always be set for backward compatibility with PDF
++        /// viewers following earlier specifications.
++        const COPYABLE_FOR_ACCESSIBILITY = 1 << 9;
++
++        /// (Security handlers of revision 3 or greater) Assemble the document (insert, rotate, or
++        /// delete pages and create document outline items or thumbnail images), even if
++        /// [`Permissions::MODIFIABLE`] is not set.
++        const ASSEMBLABLE = 1 << 10;
++
++        /// (Security handlers of revision 3 or greater) Print the document to a representation
++        /// from which a faithful copy of the PDF content could be generated, based on an
++        /// implementation-dependent algorithm. When this bit is clear (and
++        /// [`Permissions::PRINTABLE`] is set), printing shall be limited to a low-level
++        /// representation of the appearance, possibly of degraded quality.
++        const PRINTABLE_IN_HIGH_QUALITY = 1 << 11;
++    }
++}
++
++impl Default for Permissions {
++    fn default() -> Self {
++        Self::all()
++    }
++}
++
++impl Permissions {
++    fn correct_bits(self) -> Self {
++        let mut bits = self.bits();
++
++        // 7-8: Reserved. Must be 1.
++        bits |= 0b11 << 6;
++
++        // 13-32: Reserved. Must be 1.
++        bits |= 0b1111 << 12 | 0xffff << 16;
++
++        // Extend the permissions (contents of the P integer) to 64 bits by setting the upper 32
++        // bits to all 1s.
++        bits |= 0xffffffff << 32;
++
++        Permissions::from_bits_retain(bits)
++    }
++}
++
++/// `Debug` prints `***` for the passwords and the file encryption key.
++#[derive(Clone)]
++pub enum EncryptionVersion<'a> {
++    /// (PDF 1.4; deprecated in PDF 2.0) Indicates the use of encryption of data using the RC4 or
++    /// AES algorithms with a file encryption key length of 40 bits.
++    V1 {
++        document: &'a Document,
++        owner_password: &'a str,
++        user_password: &'a str,
++        permissions: Permissions,
++    },
++    /// (PDF 1.4; deprecated in PDF 2.0) Indicates the use of encryption of data using the RC4 or
++    /// AES algorithms but permitting file encryption key lengths greater or 40 bits.
++    V2 {
++        document: &'a Document,
++        owner_password: &'a str,
++        user_password: &'a str,
++        key_length: usize,
++        permissions: Permissions,
++    },
++    /// (PDF 1.5; deprecated in PDF 2.0) The security handler defines the use of encryption and
++    /// decryption in the document, using the rules specified by the CF, StmF and StrF entries
++    /// using encryption of data using the RC4 or AES algorithms (deprecated in PDF  2.0) with a
++    /// file encryption key length of 128 bits.
++    V4 {
++        document: &'a Document,
++        encrypt_metadata: bool,
++        crypt_filters: BTreeMap<Vec<u8>, Arc<dyn CryptFilter>>,
++        stream_filter: Vec<u8>,
++        string_filter: Vec<u8>,
++        owner_password: &'a str,
++        user_password: &'a str,
++        permissions: Permissions,
++    },
++    /// (PDF 2.0; deprecated in PDF 2.0) Shall not be used. This value was used by a deprecated
++    /// proprietary Adobe extension.
++    ///
++    /// This exists for testing purposes to guarantee improved compatibility.
++    #[deprecated(
++        note = "R5 is a proprietary Adobe extension and should not be used in newly produced documents other than for testing purposes."
++    )]
++    R5 {
++        encrypt_metadata: bool,
++        crypt_filters: BTreeMap<Vec<u8>, Arc<dyn CryptFilter>>,
++        file_encryption_key: &'a [u8],
++        stream_filter: Vec<u8>,
++        string_filter: Vec<u8>,
++        owner_password: &'a str,
++        user_password: &'a str,
++        permissions: Permissions,
++    },
++    /// (PDF 2.0) The security handler defines the use of encryption and decryption in the
++    /// document, using the rules specified by the CF, StmF, StrF and EFF entries using encryption
++    /// of data using the AES algorithms with a file encryption key length of 256 bits.
++    V5 {
++        encrypt_metadata: bool,
++        crypt_filters: BTreeMap<Vec<u8>, Arc<dyn CryptFilter>>,
++        file_encryption_key: &'a [u8],
++        stream_filter: Vec<u8>,
++        string_filter: Vec<u8>,
++        owner_password: &'a str,
++        user_password: &'a str,
++        permissions: Permissions,
++    },
++}
++
++
++fn unavailable() -> DecryptionError { DecryptionError::NotDecryptable }
++pub struct PasswordAlgorithm(());
++impl TryFrom<&Document> for PasswordAlgorithm {
++    type Error=Error;
++    fn try_from(_: &Document)->Result<Self,Error>{Err(unavailable().into())}
++}
++impl PasswordAlgorithm {
++    pub fn sanitize_password(&self,_:&str)->Result<Vec<u8>,DecryptionError>{Err(unavailable())}
++    pub fn authenticate_owner_password(&self,_:&Document,_:&[u8])->Result<(),DecryptionError>{Err(unavailable())}
++    pub fn authenticate_user_password(&self,_:&Document,_:&[u8])->Result<(),DecryptionError>{Err(unavailable())}
++}
++#[derive(Clone,Debug)] pub struct EncryptionState { pub(crate) encrypt_object_id: Option<ObjectId> }
++impl TryFrom<EncryptionVersion<'_>> for EncryptionState {
++    type Error = DecryptionError;
++    fn try_from(_:EncryptionVersion<'_>)->Result<Self,DecryptionError>{Err(unavailable())}
++}
++impl EncryptionState {
++    pub fn permissions(&self)->Permissions{Permissions::empty()}
++    pub fn encrypt_object_id(&self)->Option<ObjectId>{self.encrypt_object_id}
++    pub fn decode<P:AsRef<[u8]>>(_:&Document,_:P)->Result<Self,Error>{Err(unavailable().into())}
++    pub fn encode(&self)->Result<Dictionary,DecryptionError>{Err(unavailable())}
++}
++pub fn encrypt_object(_: &EncryptionState,_:ObjectId,_:&mut Object)->Result<(),DecryptionError>{Err(unavailable())}
++pub fn decrypt_object(_: &EncryptionState,_:ObjectId,_:&mut Object)->Result<(),DecryptionError>{Err(unavailable())}
