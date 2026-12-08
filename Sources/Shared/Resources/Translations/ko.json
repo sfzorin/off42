@@ -3753,5 +3753,17 @@
   "Printing": "인쇄",
   "The whole sheet or roll as it will print": "인쇄될 모습 그대로의 전체 시트 또는 롤",
   "skip on a started sheet: %d": "쓰던 시트에서 건너뛰기: %d",
-  "Check": "점검"
+  "Check": "점검",
+  "Code View": "코드 보기",
+  "Text View": "텍스트 보기",
+  "Go to Line…": "줄로 이동…",
+  "Go to Line": "줄로 이동",
+  "Line number (1–%d):": "줄 번호 (1–%d):",
+  "Toggle Comment": "주석 전환",
+  "Shift Right": "오른쪽으로 이동",
+  "Shift Left": "왼쪽으로 이동",
+  "Line %d, Column %d": "%d줄, %d열",
+  "%d selected": "%d개 선택됨",
+  "Pages as printed": "인쇄될 페이지",
+  "Text of the file": "파일의 텍스트"
 }

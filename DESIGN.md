@@ -184,6 +184,20 @@ editing commands. See [the assistant architecture](ARCHITECTURE.md#d13-ai-assist
 - **Page**: the document page is A4 (794 px wide, at least 1123 px high), 96/84 px margins, Arial 12 pt with
   headings 20/16/13 pt bold; it stays white in the dark theme. Tables, pictures and section breaks are drawn but not
   editable (`contenteditable=false`); links are shown underlined and never followed.
+- **Text files (DOC42, 2026-12-07)** — `apps/text-documents.ts`, `apps/code-editor.ts`, pure helpers in
+  `apps/text-model.ts`. Markdown/HTML open as markup sessions (`markupOpen`): the formatted page is one `.md-block`
+  element per engine block with runs `[data-r][data-len]` (block-relative UTF-16), so DOM and rendered positions map
+  both ways; `beforeinput` becomes `replace`/`toggle`/`style`/`list`/`link`/`image`/`table`/`replaceAll` commands and
+  only the blocks a Change names are drawn again. Undo/Redo apply `source` snapshots (typing in a row is one step).
+  Commands the markup cannot hold (fonts, colours, alignment, page setup, tracked changes) are absent. Plain-text and
+  source files — also files known by name (`Makefile`, `Dockerfile*`, `.gitignore`, `.env*`, shell rc files) — open in
+  the text editor: a transparent `<textarea>` over coloured line elements whose CSS counters are the line numbers;
+  Return/Tab/Shift-Tab/Ctrl-/ call the engine helpers; Undo/Redo is the editor's own history (`TextHistory`), so the
+  toolbar buttons and menu items are disabled when there is nothing to undo or redo; the Markup view uses the same
+  editor. Both kinds have a status bar under the text (Line n, Column n; language · encoding · LF/CRLF) ending in the
+  segmented view switch — Formatted | Markup, Pages | Text or Pages | Code. Wrap Lines is remembered in
+  `localStorage` (`off42.doc.text.wrap`). Download as another format converts a copy (pictures inserted in this tab
+  embedded as data URLs, others replaced by their alt text); the open file keeps its format.
 
 ## Web kit and app layout (`web/src/shell`, `web/src/apps`, `web/src/shared`) — added 2026-12-03
 
@@ -375,6 +389,13 @@ Typical PDF42 layout; other apps add their own formula bar, notes, inspectors or
   Commands that edit the formatted text are disabled while the markup is shown; find and search act on it. In the
   formatted view only commands the file's markup can express stay enabled (text, Bold/Italic/Strikethrough, HTML
   Underline, paragraph styles, lists, find/replace, view and zoom).
+- Plain-text and source files (DOC42 `.txt`, `.json`, `.py`, `.swift`…, 2026-12-07) use the same control and pane,
+  labelled Pages | Text (or Pages | Code) and opening on Text/Code; the View item reads "Text View"/"Code View".
+  The text pane (`MarkupSourcePane` + `CodeEditor.swift`) is shared with the Markup view: monospaced text, a
+  line-number gutter, the caret line tinted, highlighting by language, Return keeps (and after `{ [ (`, Python `:`
+  deepens) indentation in the file's own unit, Tab/⇧Tab and ⌘]/⌘[ shift lines, ⌘/ toggles comments, Go to Line
+  (⌘L), Wrap Lines (View), zoom changes the text size. The status bar shows "Line n, Column n" on the left and
+  language · encoding · line ending on the right. Pages show source files in a monospaced font.
 - Start window (`WelcomeWindowController`, 2026-12-04): one layout for every app and front end (the Rust hosts draw
   the same window from `suite42_app::start`, see the Windows and Linux sections). A 300 pt left column
   holds the app icon, name, tagline, the primary "New…" (⌘N) and "Open…" (⌘O) actions, the language picker and the

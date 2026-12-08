@@ -727,14 +727,28 @@ impl Reader<'_> {
         check_attrs(node, &["style"])?;
         let mut inline = Vec::new();
         let mut nested = Vec::new();
+        let is_block = |c: &Handle| {
+            matches!(node_name(c).as_deref(), Some("p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"))
+        };
+        // Around block children ("<li>\n<h2>…</h2>\n</li>" from Markdown) whitespace is layout, not text.
+        let has_blocks = node.children.borrow().iter().any(is_block);
         for c in node.children.borrow().iter() {
+            if has_blocks
+                && matches!(&c.data, NodeData::Text { contents } if contents.borrow().trim().is_empty())
+            {
+                continue;
+            }
             if matches!(node_name(c).as_deref(), Some("ul" | "ol")) {
                 nested.push(c.clone())
-            } else if node_name(c).as_deref() == Some("p") {
+            } else if let Some(tag @ ("p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6")) =
+                node_name(c).as_deref()
+            {
+                // A Markdown list item may hold a heading ("1. ## Title"): a numbered heading paragraph.
                 if !inline.is_empty() {
                     return Err(err("complex HTML list item"));
                 }
-                let p = self.paragraph(c, None, self.list.last().copied())?;
+                let level = tag.strip_prefix('h').map(|n| n.as_bytes()[0] - b'1');
+                let p = self.paragraph(c, level, self.list.last().copied())?;
                 self.state.blocks.push(Block::Paragraph(p));
             } else {
                 inline.push(c.clone())
@@ -1018,5 +1032,21 @@ mod tests {
             panic!()
         };
         assert_eq!(t.rows[0].len(), 2);
+    }
+
+    /// Markdown "1. ## **Second**" reaches the rich reader as a heading inside a list item.
+    #[test]
+    fn heading_inside_list_item_is_a_numbered_heading() {
+        let source = b"<!doctype html><html><body><ol><li><h2><strong>Second</strong></h2></li></ol></body></html>";
+        let state = decode(source).unwrap();
+        assert_eq!(state.blocks.len(), 1);
+        let Block::Paragraph(p) = &state.blocks[0] else {
+            panic!()
+        };
+        assert!(p.style.list.as_ref().is_some_and(|l| l.numbered));
+        assert_eq!(p.style.outline_level, Some(1));
+        assert!(p.runs.iter().any(|r| r.text == "Second" && r.style.bold));
+        let reopened = decode(&encode(&state).unwrap()).unwrap();
+        assert_eq!(reopened.blocks.len(), 1);
     }
 }

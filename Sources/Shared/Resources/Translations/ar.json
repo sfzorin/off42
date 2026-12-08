@@ -3753,5 +3753,17 @@
   "Printing": "الطباعة",
   "The whole sheet or roll as it will print": "الورقة أو اللفة كاملة كما ستُطبع",
   "skip on a started sheet: %d": "تخطٍّ في ورقة مستعملة: %d",
-  "Check": "التحقق"
+  "Check": "التحقق",
+  "Code View": "عرض الشيفرة",
+  "Text View": "عرض النص",
+  "Go to Line…": "انتقال إلى سطر…",
+  "Go to Line": "انتقال إلى سطر",
+  "Line number (1–%d):": "رقم السطر (1–%d):",
+  "Toggle Comment": "تبديل التعليق",
+  "Shift Right": "إزاحة لليمين",
+  "Shift Left": "إزاحة لليسار",
+  "Line %d, Column %d": "السطر %d، العمود %d",
+  "%d selected": "%d محدد",
+  "Pages as printed": "الصفحات كما تُطبع",
+  "Text of the file": "نص الملف"
 }

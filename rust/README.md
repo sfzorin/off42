@@ -119,7 +119,8 @@ each app runs in `crates/egui42`, an egui window (X11 or Wayland) laid out like 
   tooltip); a Save button; one snackbar; a status chip with the word count, page/slide position or picture size.
 - **DOC42** shows headings, styled runs, lists, tables and embedded pictures. Click a paragraph in the body or a
   table cell to edit its text while preserving surrounding formatting. Paragraphs protected by revision tracking
-  remain readable. Plain-text files also support continuous typing on the page. **XLS42**: formula bar with the cell
+  remain readable. Markdown and HTML open as their own text (see below); text and source files open in the text
+  editor. **XLS42**: formula bar with the cell
   name, grid with column letters and row numbers, Shift-click ranges, sheet tabs with Add sheet, a Sum chip.
   **PPT42**: slide thumbnails and the current slide drawn from the shared scene, with the slide's title/body text
   below. **PDF42**: page strip, rendered pages and PNG/JPEG page export through the bundled PDFium library. **IMG42/SCN42**: the picture fitted.
@@ -158,7 +159,7 @@ and adds menu entries and `~/.local/bin` links without root.
 
 | App | Current implementation | Important limits |
 | --- | --- | --- |
-| DOC42 | Rich text, lists, images and tables with merge/split, sizing and formatting; comments, notes, links, range bookmarks and linked TOC; DOCX, RTF, ODT, HTML and Markdown subsets; ruler, preview and print | Office adapters are bounded; individual table-edge styles and revisions are incomplete. TOC requires explicit refresh, which invalidates cached page numbers; unsupported annotation or TOC exports refuse fidelity loss. Print Layout shows separate sheets for single-section documents; multi-section documents keep the continuous editor. Markdown image sidecar saves are not OS-atomic. |
+| DOC42 | Rich text, lists, images and tables with merge/split, sizing and formatting; comments, notes, links, range bookmarks and linked TOC; DOCX, RTF, ODT subsets; ruler, preview and print. Markdown/HTML edited as their own text (formatted view and Markup view); text and source files in a text editor (see below) | Office adapters are bounded; individual table-edge styles and revisions are incomplete. TOC requires explicit refresh, which invalidates cached page numbers; unsupported annotation or TOC exports refuse fidelity loss. Print Layout shows separate sheets for single-section documents; multi-section documents keep the continuous editor. Markdown image sidecar saves (Save As Markdown from another format) are not OS-atomic. |
 | XLS42 | Native grid with sizing, frozen/hidden rows and columns, merged cells, selection, typed clipboard and inline editing; sheets, formulas, tables, styles, validation, charts, filters and paginated print; XLSX and ODS adapters | Pivot summaries are materialized, not interactive Excel pivots. Dynamic arrays, complex imported tables and structured references are incomplete; complex ODS changes, external filter reconfiguration and ODS print export are guarded. |
 | PPT42 | Mixed-run in-place text editing, 187 preset shapes with adjustment handles, native objects, multi-selection, grouping and rotation, slides, timed cut/fade/push-left slideshow transitions and printing; PPTX/ODP adapters | Complex source text and existing source-group structural edits are guarded. Complex source transforms and rotated source groups may be preserved without rendering. ODP transition duration is limited to 250/500/1000 ms. Charts, themes and object-animation playback are on the development branch (after preview 4); master/layout editing, SmartArt text editing and media playback are incomplete. |
 | PDF42 | WinRT rendering; PDFium search, selection and supported top-level text-object edits; annotations, forms, nested bookmarks, attachments, password-prompted PDF open and AES-128 copy, compression, printing, image export and raster redaction | Complex text, forms and navigation remain guarded. Protected files use conservative permissions; new AES-128 passwords require 1–32 printable ASCII characters, and original permissions and encryption are not preserved. Encrypted interoperability is unverified. Redaction removes metadata, attachments, forms and navigation. Detached CMS integrity and Windows cached certificate-chain trust can be inspected. A first detached approval signature can be created in a separate copy. Trusted timestamps and PDF/A conformance remain open. |
@@ -482,6 +483,49 @@ artifact contains the six apps, PDFium and licenses. ZIP SHA-256:
 `ede6e36ba0dc3a81673ed79680d988e129fe307838db202d3a09cd8a3cbeac7c` (61,197,732 bytes).
 This is a development artifact, separate from the public preview.3 download; it is not a full parity claim.
 
+
+## DOC42 Markdown, HTML and text files (development branch, 2026-12-07)
+
+`.md`/`.markdown` and `.html`/`.htm` open as a doc42-core markup session instead of a rich-text conversion: the
+file's text is the document and saving it in its own format writes that text back (byte-exact when unedited, with
+its encoding, BOM and line breaks). The formatted view is drawn from the parsed blocks; typing, deleting, pasting
+and Enter, Bold, Italic, Strikethrough, Underline (HTML only), Code, Heading 1–3, Quote, Body, bulleted/numbered
+lists, Insert/Edit/Remove Link, Insert Image (a relative path when the picture is next to the file), Insert Table
+and Replace All are markup commands; commands the markup cannot express (fonts, colours, alignment, comments,
+notes, fields, track changes) are disabled. **View → Markup View** (and the Formatted | Markup switch in the status
+bar) shows the source in the text editor; edits there become one Undo step when switching back or saving. Undo/Redo
+restore source snapshots and typing runs coalesce. Save As another format converts through the rich path and the
+window then holds an ordinary document.
+
+Source and configuration files (`.json`, `.py`, `.rs`, `Makefile`, `Dockerfile`, `.gitignore`, …) and
+`.txt`/`.log`/`.text` open in the text editor: monospaced, line numbers, language colouring, Return
+keeping/deepening indentation, Tab/Shift-Tab and **Shift Right/Left** (Ctrl+]/Ctrl+[), **Toggle Comment** (Ctrl+/),
+**Go to Line…** (Ctrl+L while the text editor has focus, Ctrl+G anywhere; elsewhere Ctrl+L stays Align Left),
+**View → Wrap Lines** (remembered), zoom, and "Line n, Column n · language · encoding · LF/CRLF/CR" in the status.
+Files are written back with their encoding, BOM and line endings; files with mixed or lone-CR line breaks show
+one line per break, keep every untouched break as it was, and new lines use the file's most common break.
+Extension-less files are saved in place on both hosts.
+
+**View → Pages** (the "Pages" segment of the Pages | Text or Pages | Code switch; for Markdown/HTML also
+**Print Layout preview**) lays the current text out read-only on A4 pages: source files in a monospaced face,
+text files in the body style, Markdown/HTML as the formatted document (headings, lists, tables with borders,
+pictures). **File → Print…** prints these pages and **File → Save As → Export as PDF…** writes them as a PDF
+(embedded Noto Sans for text, Courier for code).
+
+Linux (egui): the formatted view edits one paragraph or table cell at a click and commits it as one replacement;
+the Formatted | Markup switch leads the status chip. Windows (Win32): the Rich Edit control shows an RTF projection
+of the formatted view with Rich Edit tables (rows and cells) and embedded pictures (PNG/JPEG from the file's folder
+or a `file:` URL); its positions map to the rendered text through a table of row and cell marks. Typing inside
+cells maps to one markup edit; deleting a row or cell mark, or inserting one, is refused with a message (use the
+table commands or the Markup view). The text editor has a line-number gutter with the caret's line marked, and the
+status bar has the same segmented switch as Linux and the Mac.
+
+Limits: Linux has no printing for any app yet (Export as PDF works); the Windows Pages view scrolls with the wheel
+and keys but has no scroll bar; the caret-line tint is drawn in the gutter only; the Pages layout uses portable
+font metrics, so line breaks can differ slightly from the Mac. If the Windows Rich Edit control holds a table or
+picture differently than expected, the formatted view falls back to one cell per paragraph and then to a stand-in
+character for pictures. Verified by unit tests and headless egui (kittest) tests only; the Windows path is
+compile-checked (`x86_64-pc-windows-gnu`) and has not been run.
 
 ## DOC42 Print Layout (development branch)
 

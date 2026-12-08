@@ -224,6 +224,17 @@ impl<'a> Builder<'a> {
         match tag {
             TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::CodeBlock | TagEnd::HtmlBlock | TagEnd::Table => self.finish_leaf(),
             TagEnd::TableCell => {
+                // An empty cell gets an empty text piece inside its padding, so the caret and typing can go there.
+                if self.leaf.as_ref().is_some_and(|l| l.cell_start == Some(u16_len(&l.block.text))) {
+                    let cell = &self.src[range.clone()];
+                    let lead = cell.len() - cell.trim_start_matches(' ').len();
+                    let at = range.start + lead.min(1).min(cell.len());
+                    let source = self.idx.range(at..at);
+                    if let Some(l) = &mut self.leaf {
+                        let k = u16_len(&l.block.text);
+                        l.block.pieces.push(Piece { kind: PieceKind::Text, rendered: [k, k], source, src: None });
+                    }
+                }
                 if let Some(l) = &mut self.leaf {
                     let end = u16_len(&l.block.text);
                     if let (Some(start), Some(cell)) = (l.cell_start.take(), l.block.cells.last_mut()) {
@@ -508,6 +519,26 @@ impl<'a> Builder<'a> {
                         let s = start.unwrap_or(src[0]);
                         b.content = [s, end.unwrap_or(s).max(s)];
                     }
+                }
+            }
+        }
+        // Spaces at the end of a paragraph are not rendered by CommonMark; the editor shows them, so a space typed
+        // there keeps the caret after it and the next word is not glued on.
+        if b.style == Style::Paragraph && l.event.is_some() {
+            let e = b.content[1];
+            let bytes = self.src.as_bytes();
+            let (from, mut k) = (idx.byte(e), idx.byte(e));
+            while k < bytes.len() && (bytes[k] == b' ' || bytes[k] == b'\t') {
+                k += 1;
+            }
+            if k > from && (k == bytes.len() || bytes[k] == b'\n' || bytes[k] == b'\r') {
+                let start = u16_len(&b.text);
+                b.text.push_str(&self.src[from..k]);
+                let end = u16_len(&b.text);
+                b.pieces.push(Piece { kind: PieceKind::Text, rendered: [start, end], source: [e, idx.u16(k)], src: None });
+                b.content[1] = idx.u16(k);
+                if b.source[1] < b.content[1] {
+                    b.source[1] = b.content[1];
                 }
             }
         }

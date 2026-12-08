@@ -105,6 +105,9 @@ pub struct Host {
     texture: Option<egui::TextureHandle>,
     image_stamp: u64,
     document_body: crate::document_body::Body,
+    /// DOC42's text editor (Markup view, text and source files) and formatted Markdown/HTML view.
+    code_editor: crate::text_views::CodeEditor,
+    pub(crate) markup_body: crate::text_views::MarkupBody,
     pub(crate) pdf_thumbnails: std::collections::BTreeMap<usize, crate::pdf_page::Preview>,
     pub(crate) pdf_page: Option<crate::pdf_page::Preview>,
     icons: Icons,
@@ -143,6 +146,10 @@ impl Host {
     pub fn app(&self) -> &dyn App {
         self.app.as_ref()
     }
+    /// Hand the editor's draft to the model, as a command or save would (tests of apps outside this crate).
+    pub fn commit_edits(&mut self) -> bool {
+        self.commit_text()
+    }
 }
 
 impl Host {
@@ -175,6 +182,8 @@ impl Host {
             texture: None,
             image_stamp: 0,
             document_body: Default::default(),
+            code_editor: Default::default(),
+            markup_body: Default::default(),
             pdf_page: None,
             pdf_thumbnails: Default::default(),
             icons: Icons::default(),
@@ -238,14 +247,17 @@ impl Host {
         self.text_edited = false;
         self.edited_at = None;
         self.document_body.take_edit();
+        self.markup_body.clear();
         self.refresh();
     }
 
     fn refresh(&mut self) {
         if !self.text_edited {
-            self.text = suite42_app::from_native_text(&self.app.text());
+            // The text editor keeps the file's own line breaks.
+            self.text = if self.app.source_editor().is_some() { self.app.text() } else { suite42_app::from_native_text(&self.app.text()) };
         }
         self.document_body.invalidate_pictures();
+        self.markup_body.invalidate_pictures();
         self.image_stamp += 1;
         self.texture = None;
         self.pdf_page = None;
@@ -268,12 +280,23 @@ impl Host {
                 return false;
             }
         }
+        if let Some((from, to, text)) = self.markup_body.pending_edit() {
+            if let Err(error) = self.app.markup_replace(from, to, &text) {
+                self.snack = Some(Snack { text: error, error: true, first_frame_time: None });
+                return false;
+            }
+            self.markup_body.clear();
+            self.markup_body.invalidate_pictures();
+        } else if self.markup_body.commit_requested() {
+            self.markup_body.clear();
+        }
         if !self.text_edited {
             return true;
         }
         self.text_edited = false;
         self.edited_at = None;
-        if let Err(e) = self.app.edit(suite42_app::to_native_text(&self.text)) {
+        let text = if self.app.source_editor().is_some() { self.text.clone() } else { suite42_app::to_native_text(&self.text) };
+        if let Err(e) = self.app.edit(text) {
             self.snack = Some(Snack { text: e, error: true, first_frame_time: None });
             self.text_edited = true;
             return false;
@@ -1503,7 +1526,7 @@ impl Host {
 
     /// The human save state shown in the title row; app status details never go here.
     pub(crate) fn save_state(&self) -> String {
-        if self.app.dirty() || self.text_edited || self.document_body.modified() {
+        if self.app.dirty() || self.text_edited || self.document_body.modified() || self.markup_body.modified() {
             tr("Edited")
         } else if self.path.is_some() {
             tr("Saved on this computer")
@@ -1918,7 +1941,100 @@ impl Host {
 
     // ----- canvases -------------------------------------------------------------------
 
+    /// The text editor in place of the page: DOC42's Markup view and text/source files.
+    fn source_page(&mut self, ui: &mut Ui, p: &Palette, editor: suite42_app::SourceEditor) {
+        use crate::text_views::CodeAction;
+        let zoom = self.zoom.unwrap_or(1.0);
+        if let Some(selection) = self.app.take_source_selection() {
+            self.code_editor.requested = Some(selection);
+        }
+        let mut out = None;
+        let tint = if p.dark { Color32::from_white_alpha(10) } else { Color32::from_black_alpha(10) };
+        let frame = Frame::new().fill(p.paper).inner_margin(Margin::symmetric(8, 10)).show(ui, |ui| {
+            let scroll = if editor.wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
+            scroll.auto_shrink([false, false]).show(ui, |ui| {
+                out = Some(self.code_editor.show(ui, &mut self.text, self.app.as_ref(), &editor, zoom, p.paper_text, p.muted, tint));
+            });
+        });
+        Self::landmark(ui, frame.response.rect, Role::Document, "Text");
+        let Some(out) = out else { return };
+        if out.changed {
+            self.text_edited = true;
+            self.edited_at = Some(Instant::now());
+        }
+        if out.selection_changed {
+            self.app.set_source_selection(self.code_editor.selection);
+        }
+        let ctx = ui.ctx().clone();
+        match out.action {
+            Some(CodeAction::Key(key)) => {
+                if self.commit_text() {
+                    match self.app.source_key(key, self.code_editor.selection) {
+                        Ok(Some(selection)) => {
+                            self.reload();
+                            self.app.take_source_selection();
+                            self.code_editor.requested = Some(selection);
+                        }
+                        Ok(None) => {}
+                        Err(e) => self.snack = Some(Snack { text: e, error: true, first_frame_time: None }),
+                    }
+                }
+            }
+            Some(CodeAction::Undo) => {
+                if self.commit_text() && self.app.can_undo() {
+                    self.command(&ctx, UNDO);
+                }
+            }
+            Some(CodeAction::Redo) => {
+                if self.commit_text() && self.app.can_redo() {
+                    self.command(&ctx, REDO);
+                }
+            }
+            Some(CodeAction::Command(id)) => {
+                if self.command_enabled(id) {
+                    self.command(&ctx, id);
+                }
+            }
+            None => {
+                if out.lost {
+                    let _ = self.commit_text(); // A rejected edit stays in the editor.
+                }
+            }
+        }
+    }
+
+    /// Read-only pages as printed (DOC42's Pages view): sheets stacked in a scroll area, each page's scene drawn
+    /// from its top-left margin corner.
+    fn pages_page(&mut self, ui: &mut Ui, p: &Palette, view: suite42_app::PageView) {
+        let scale = 96.0 / 72.0 * f32::from(view.zoom_percent.clamp(25, 400)) / 100.0 * self.zoom.unwrap_or(1.0);
+        let frame = egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(20.0);
+            for page in view.pages.iter() {
+                let g = page.geometry;
+                let size = Vec2::new(g.width_twips as f32, g.height_twips as f32) / 20.0 * scale;
+                let avail = ui.available_width();
+                let (outer, _) = ui.allocate_exact_size(Vec2::new(avail.max(size.x + 32.0), size.y + 20.0), Sense::hover());
+                let sheet = Rect::from_min_size(Pos2::new(outer.center().x - size.x / 2.0, outer.min.y), size);
+                if ui.is_rect_visible(sheet) {
+                    ui.painter().add(theme::paper_shadow(p.dark).as_shape(sheet, 0.0));
+                    ui.painter().rect_filled(sheet, 0.0, Color32::WHITE);
+                    let origin = sheet.min + Vec2::new(g.margin_left_twips as f32, g.margin_top_twips as f32) / 20.0 * scale;
+                    scene::paint_at(ui, &mut self.scenes, &page.scene, origin, scale, sheet);
+                }
+            }
+        });
+        Self::landmark(ui, frame.inner_rect, Role::Document, "Pages");
+    }
+
     fn page(&mut self, ui: &mut Ui, p: &Palette) {
+        if let Some(view) = self.app.page_view() {
+            self.pages_page(ui, p, view);
+            return;
+        }
+        if let Some(editor) = self.app.source_editor() {
+            self.source_page(ui, p, editor);
+            return;
+        }
         let zoom = self.zoom.unwrap_or(1.0);
         let readonly = self.app.text_readonly();
         let page_w = 816.0 * zoom;
@@ -1951,7 +2067,9 @@ impl Host {
                         v.text_cursor.stroke = Stroke::new(1.5, p.paper_text);
                         v.selection.bg_fill = Color32::from_rgb(0xc9, 0xdc, 0xfb);
                         v.override_text_color = Some(p.paper_text);
-                        if let Some(document) = self.app.document_body() {
+                        if let Some(blocks) = self.app.markup_blocks() {
+                            self.markup_body.show(ui, blocks, self.app.markup_folder(), zoom, p.paper_text);
+                        } else if let Some(document) = self.app.document_body() {
                             self.document_body.show(ui, document, zoom, p.paper_text);
                         } else if readonly {
                             ui.add(egui::Label::new(RichText::new(&self.text).size(15.0 * zoom).color(p.paper_text)).wrap());
@@ -1987,7 +2105,10 @@ impl Host {
             self.text_edited = true;
             self.edited_at = Some(Instant::now());
         }
-        if lost || self.document_body.commit_requested() {
+        if let Some(selection) = self.markup_body.selection() {
+            self.app.set_rich_selection(selection);
+        }
+        if lost || self.document_body.commit_requested() || self.markup_body.commit_requested() {
             let _ = self.commit_text(); // Keep the editor and any rejected draft on screen.
         }
     }
@@ -2549,22 +2670,50 @@ impl Host {
         }
     }
 
-    fn status_chip(&self, ctx: &egui::Context, p: &Palette) {
-        let Some(summary) = self.status_summary() else { return };
+    /// The status chip, led by the view switch where the document has one (DOC42 Markdown/HTML: Formatted |
+    /// Markup), as the status bar's right group on the Mac.
+    fn status_chip(&mut self, ctx: &egui::Context, p: &Palette) {
+        let switch = if self.home { None } else { self.app.view_switch() };
+        let summary = self.status_summary();
+        if summary.is_none() && switch.is_none() {
+            return;
+        }
+        let mut chosen = None;
         egui::Area::new(egui::Id::unique("off42-status-chip"))
             .order(egui::Order::Foreground)
-            .interactable(false)
+            .interactable(switch.is_some())
+            .movable(false)
             .anchor(Align2::RIGHT_BOTTOM, Vec2::new(-24.0, -16.0 - self.bottom_bar()))
             .show(ctx, |ui| {
-                let chip = Frame::new()
-                    .fill(p.toolbar)
-                    .corner_radius(12)
-                    .inner_margin(Margin::symmetric(10, 4))
-                    .show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(&summary).size(12.0).color(p.icon)).extend());
-                    });
-                Self::landmark(ui, chip.response.rect, Role::Status, "Document status");
+                ui.horizontal(|ui| {
+                    if let Some((segments, selected)) = &switch {
+                        let bar = Frame::new().fill(p.toolbar).corner_radius(12).inner_margin(Margin::symmetric(4, 2)).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for (i, (id, title)) in segments.iter().enumerate() {
+                                    let selected = i == *selected;
+                                    if ui.selectable_label(selected, RichText::new(tr(title)).size(12.0)).clicked() && !selected {
+                                        chosen = Some(*id);
+                                    }
+                                }
+                            });
+                        });
+                        Self::landmark(ui, bar.response.rect, Role::RadioGroup, "View");
+                    }
+                    if let Some(summary) = &summary {
+                        let chip = Frame::new()
+                            .fill(p.toolbar)
+                            .corner_radius(12)
+                            .inner_margin(Margin::symmetric(10, 4))
+                            .show(ui, |ui| {
+                                ui.add(egui::Label::new(RichText::new(summary).size(12.0).color(p.icon)).extend());
+                            });
+                        Self::landmark(ui, chip.response.rect, Role::Status, "Document status");
+                    }
+                });
             });
+        if let Some(id) = chosen {
+            self.command(ctx, id);
+        }
     }
 
     fn overlays(&mut self, ctx: &egui::Context, p: &Palette) {

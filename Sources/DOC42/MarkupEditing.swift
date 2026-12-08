@@ -38,6 +38,10 @@ final class MarkupUndoRun {
 extension DocWindowController {
     var markupSource: MarkupSourcePane? { extras.markup }
     var markupSession: MarkupSession? { doc?.markup }
+    /// Language of a plain-text or source document (shown as text); nil for other documents.
+    var sourceLanguage: SourceLanguage? { doc?.markup == nil ? doc?.sourceLanguage : nil }
+    /// The document has a text view of its file: Markdown/HTML markup, or a text/source file.
+    var hasTextView: Bool { markupSession != nil || sourceLanguage != nil }
 
     // MARK: Edits in the formatted view
 
@@ -216,14 +220,24 @@ extension DocWindowController {
 
     func setMarkupSource(shown: Bool) {
         guard shown else { closeMarkupSource(apply: true); return }
-        guard markupSource == nil, let doc, let session = doc.markup else { syncMarkupControls(); return }
-        doc.commitPendingEdits()
-        let pane = MarkupSourcePane(kind: session.kind)
-        pane.load(session.source)
+        guard markupSource == nil, let doc else { syncMarkupControls(); return }
+        let pane: MarkupSourcePane
+        if let session = doc.markup {
+            doc.commitPendingEdits()
+            pane = MarkupSourcePane(kind: session.kind)
+            pane.load(session.source)
+        } else if let language = doc.sourceLanguage {
+            doc.commitPendingEdits()
+            headerEditor?.commit()
+            pane = MarkupSourcePane(language: language)
+            pane.load(storage.string)
+        } else { syncMarkupControls(); return }
         pane.onChange = { [weak self] in
             guard let self, let doc = self.doc else { return }
             self.window?.isDocumentEdited = doc.isDocumentEdited
+            self.scheduleStatusBar()
         }
+        pane.onSelection = { [weak self] in self?.scheduleStatusBar() }
         extras.markupPanels = (formatStripShown, sidebar.isHidden ? nil : sidebar.page)
         formatStripShown = false
         setSidebar(nil)
@@ -231,6 +245,7 @@ extension DocWindowController {
         extras.markup = pane
         window?.makeFirstResponder(pane.textView)
         syncMarkupControls()
+        updateStatusBar()
     }
 
     /// Back to the formatted view; pending markup edits are applied unless the document is being reread.
@@ -247,18 +262,52 @@ extension DocWindowController {
         window?.makeFirstResponder(textView)
         window?.isDocumentEdited = doc?.isDocumentEdited ?? false
         syncMarkupControls()
+        updateStatusBar()
     }
 
     /// Pending markup edits become one source edit (the core keeps only the changed part) and one undo step.
     func applyMarkupSource() {
-        guard let pane = markupSource, pane.hasChanges, let session = markupSession else { return }
+        guard let pane = markupSource, pane.hasChanges else { return }
+        if markupSession == nil, let language = sourceLanguage {
+            applyTextSource(pane.textView.string, attributes: TextDocument.sourceAttributes(language))
+            pane.markApplied()
+            return
+        }
+        guard let session = markupSession else { return }
         let length = (session.source as NSString).length
         markupApply(["op": "source", "from": 0, "to": length, "text": pane.textView.string], actionName: L("Edit Markup"))
         pane.markApplied()
     }
 
+    /// Text view edits of a plain-text/source document: only the changed middle is replaced, as one undo step.
+    func applyTextSource(_ text: String, attributes: [NSAttributedString.Key: Any]) {
+        let old = storage.string as NSString, new = text as NSString
+        var prefix = 0, suffix = 0
+        let oldLength = old.length, newLength = new.length
+        while prefix < min(oldLength, newLength), old.character(at: prefix) == new.character(at: prefix) { prefix += 1 }
+        while suffix < min(oldLength, newLength) - prefix,
+              old.character(at: oldLength - 1 - suffix) == new.character(at: newLength - 1 - suffix) { suffix += 1 }
+        let range = NSRange(location: prefix, length: oldLength - prefix - suffix)
+        let replacement = new.substring(with: NSRange(location: prefix, length: newLength - prefix - suffix))
+        guard textView.shouldChangeText(in: range, replacementString: replacement) else { return }
+        storage.replaceCharacters(in: range, with: NSAttributedString(string: replacement, attributes: attributes))
+        textView.didChangeText()
+        textView.undoManager?.setActionName(L("Edit Text"))
+        textView.breakUndoCoalescing()
+    }
+
     /// The file type changed (Save As): the markup view and source editing exist only for the file's own format.
     func markupKindDidChange() {
+        if let doc, doc.markup == nil, doc.sourceLanguage != nil {
+            // A text/source file saved as a formatted document becomes an ordinary document.
+            if let type = doc.fileType, TextDocument.documentType(for: type) != .plain || TextDocument.isMarkdown(type) {
+                closeMarkupSource(apply: true)
+                doc.sourceLanguage = nil
+                doc.lineEnding = "\n"
+            }
+            syncMarkupControls()
+            return
+        }
         guard let doc, let session = doc.markup else { syncMarkupControls(); return }
         if doc.fileType.flatMap(TextDocument.markupKind) != session.kind {
             closeMarkupSource(apply: true)
@@ -271,9 +320,10 @@ extension DocWindowController {
 
     func syncMarkupControls() {
         let available = markupSession != nil
-        statusBar.markup.isHidden = !available
+        statusBar.markup.isHidden = !hasTextView
         statusBar.markup.selectedSegment = markupSource == nil ? 0 : 1
         statusBar.layout.isEnabled = markupSource == nil
+        statusBar.showTextLabels(source: sourceLanguage)
         // Undo of a Markdown/HTML document restores source text (registered here), not text view operations.
         if textView.allowsUndo == available { textView.allowsUndo = !available }
     }
@@ -282,7 +332,27 @@ extension DocWindowController {
     func validateInMarkup(_ item: NSMenuItem) -> Bool? {
         if item.action == #selector(toggleMarkupSourceAction(_:)) {
             item.state = markupSource == nil ? .off : .on
-            return markupSession != nil
+            item.title = sourceLanguage == nil ? L("Markup View") : sourceLanguage?.isCode == true ? L("Code View") : L("Text View")
+            return hasTextView
+        }
+        let textCommands: Set<Selector> = [#selector(goToLineAction(_:)), #selector(toggleLineCommentAction(_:)), #selector(toggleWrapLinesAction(_:))]
+        if let action = item.action, textCommands.contains(action) {
+            guard let pane = markupSource else { return false }
+            if action == #selector(toggleWrapLinesAction(_:)) { item.state = pane.wrapsLines ? .on : .off }
+            if action == #selector(toggleLineCommentAction(_:)) { return pane.language.lineComment != nil || pane.language.blockComment != nil }
+            return true
+        }
+        if markupSource != nil, let action = item.action,
+           [#selector(indentAction(_:)), #selector(outdentAction(_:)), #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)),
+            #selector(actualSizeAction(_:))].contains(action) { return true }
+        if markupSession == nil, sourceLanguage != nil, markupSource != nil, let action = item.action {
+            let viewing: Set<Selector> = [
+                #selector(findAction(_:)), #selector(findNextAction(_:)), #selector(findPreviousAction(_:)),
+                #selector(useSelectionForFindAction(_:)), #selector(showReplaceBarAction(_:)), #selector(findReplaceAction(_:)),
+                #selector(toggleStatusBarAction(_:)), #selector(searchChanged(_:)), #selector(statisticsAction(_:)),
+                #selector(exportPDFAction(_:)), #selector(exportAsAction(_:)),
+            ]
+            return viewing.contains(action) ? nil : false
         }
         guard let session = markupSession, let action = item.action else { return nil }
         let viewing: Set<Selector> = [
@@ -301,6 +371,91 @@ extension DocWindowController {
             #selector(specialCharacterAction(_:)),
         ])
         if session.kind == .html { allowed.insert(#selector(toggleUnderline(_:))) }
+        allowed.formUnion([#selector(insertLinkAction(_:)), #selector(insertImageAction(_:)), #selector(insertTableAction(_:))])
+        if action == #selector(removeLinkAction(_:)) { return linkAtCursor != nil }
         return allowed.contains(action) ? nil : false
+    }
+}
+
+// MARK: - Text view commands (plain-text, source, Markdown and HTML files)
+
+extension DocWindowController {
+    @objc func goToLineAction(_ sender: Any?) {
+        guard let pane = markupSource, let window else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Go to Line")
+        alert.informativeText = L("Line number (1–%d):", pane.lineCount)
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        field.stringValue = String(pane.caretPosition.line)
+        field.identifier = NSUserInterfaceItemIdentifier("DOC42.goToLine")
+        alert.accessoryView = field
+        alert.addButton(withTitle: L("Go"))
+        alert.addButton(withTitle: L("Cancel"))
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn, let n = Int(field.stringValue.trimmingCharacters(in: .whitespaces)) else { return }
+            pane.goToLine(n)
+        }
+    }
+
+    @objc func toggleLineCommentAction(_ sender: Any?) { markupSource?.textView.toggleComment() }
+
+    @objc func toggleWrapLinesAction(_ sender: Any?) {
+        guard let pane = markupSource else { return }
+        pane.wrapsLines.toggle()
+        UserDefaults.standard.set(pane.wrapsLines, forKey: "doc.text.wrap")
+    }
+}
+
+// MARK: - Links, pictures and tables in Markdown/HTML (doc42-core markup `link`, `image`, `table`)
+
+extension DocWindowController {
+    func markupInsertLink() {
+        let r = textView.selectedRange()
+        let existing = linkAtCursor
+        let range = existing?.1 ?? r
+        let shown = NSTextField(string: (storage.string as NSString).substring(with: range))
+        let current = existing.map { ($0.0 as? URL)?.relativeString ?? ($0.0 as? String) ?? "" } ?? ""
+        let url = NSTextField(string: current)
+        url.placeholderString = "https://"
+        shown.placeholderString = L("Text to display")
+        shown.isEditable = existing == nil
+        let alert = NSAlert.form(existing == nil ? L("Insert Link") : L("Edit Link"), ok: existing == nil ? L("Insert") : L("Apply"),
+                                 rows: [(L("Text:"), shown), (L("Address:"), url)])
+        if existing != nil { alert.addButton(withTitle: L("Remove Link")) }
+        alert.window.initialFirstResponder = url
+        let answer = alert.runModal()
+        if answer == .alertThirdButtonReturn { markupRemoveLink(); return }
+        guard answer == .alertFirstButtonReturn else { return }
+        var address = url.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !address.isEmpty else { return }
+        if !address.hasPrefix("#"), !address.contains(":"), !address.contains("/"), !address.contains("."),
+           address.contains("@") { address = "mailto:" + address }
+        else if !address.hasPrefix("#"), !address.contains(":"), address.hasPrefix("www.") { address = "https://" + address }
+        var command: [String: Any] = ["op": "link", "from": range.location, "to": NSMaxRange(range), "href": address]
+        if existing == nil, !shown.stringValue.isEmpty { command["text"] = shown.stringValue }
+        markupApply(command, actionName: existing == nil ? L("Insert Link") : L("Edit Link"))
+    }
+
+    func markupRemoveLink() {
+        guard let (_, r) = linkAtCursor else { NSSound.beep(); return }
+        markupApply(["op": "link", "from": r.location, "to": NSMaxRange(r), "href": ""], actionName: L("Remove Link"))
+    }
+
+    /// A picture next to the file is referenced by its relative path; others by their file URL.
+    func markupInsertImage(_ url: URL) {
+        var src = url.absoluteString
+        if let base = doc?.baseURLForMarkup?.standardizedFileURL.resolvingSymlinksInPath() {
+            let target = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+            let from = base.pathComponents
+            var common = 0
+            while common < min(target.count, from.count), target[common] == from[common] { common += 1 }
+            if common > 1 {
+                let ups = Array(repeating: "..", count: from.count - common)
+                src = (ups + target[common...]).joined(separator: "/")
+            }
+        }
+        let alt = url.deletingPathExtension().lastPathComponent
+        markupApply(["op": "image", "at": textView.selectedRange().location, "src": src, "alt": alt], actionName: L("Insert Image"))
     }
 }

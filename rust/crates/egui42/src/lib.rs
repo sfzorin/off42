@@ -15,6 +15,7 @@ mod files;
 mod icons;
 mod scene;
 mod pdf_page;
+mod text_views;
 mod theme;
 mod ui;
 pub use ui::Host;

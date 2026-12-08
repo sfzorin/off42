@@ -112,6 +112,8 @@ const ICONS: Record<string, string> = {
   function: 'M14 4h-1.5A2.5 2.5 0 0 0 10 6.5V18a2.5 2.5 0 0 1-2.5 2.5H6 M7 11h7 M15 13l5 6 M20 13l-5 6',
   chart: 'M4 20h16 M7 16v-5 M11 16V6 M15 16v-7 M19 16v-3',
   filter: 'M4 5h16l-6 7v6l-4 2v-8z',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  code: 'M8 7l-5 5 5 5 M16 7l5 5-5 5 M13.5 5l-3 14',
 };
 
 const NS = 'http://www.w3.org/2000/svg';

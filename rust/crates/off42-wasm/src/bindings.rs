@@ -218,3 +218,49 @@ pub fn label_register_script_font(script: &str, data: Vec<u8>) -> JsResult<bool>
 pub fn label_call(name: &str, request: &str) -> JsResult<String> {
     js(crate::label_call(name, request))
 }
+
+// Text files: Markdown/HTML edited as their own text, plain text and source code. Positions are UTF-16.
+
+#[wasm_bindgen(js_name = markupOpen)]
+pub fn markup_open(bytes: &[u8], kind: &str) -> JsResult<u32> { js(crate::markup_open(bytes, kind)) }
+#[wasm_bindgen(js_name = markupInfo)]
+pub fn markup_info(id: u32) -> JsResult<String> { js(crate::markup_info(id)) }
+#[wasm_bindgen(js_name = markupBlocks)]
+pub fn markup_blocks(id: u32) -> JsResult<String> { js(crate::markup_blocks(id)) }
+#[wasm_bindgen(js_name = markupText)]
+pub fn markup_text(id: u32) -> JsResult<String> { js(crate::markup_text(id)) }
+#[wasm_bindgen(js_name = markupSource)]
+pub fn markup_source(id: u32) -> JsResult<String> { js(crate::markup_source(id)) }
+#[wasm_bindgen(js_name = markupApply)]
+pub fn markup_apply(id: u32, command: &str) -> JsResult<String> { js(crate::markup_apply(id, command)) }
+#[wasm_bindgen(js_name = markupSave)]
+pub fn markup_save(id: u32) -> JsResult<Vec<u8>> { js(crate::markup_save(id)) }
+#[wasm_bindgen(js_name = markupClose)]
+pub fn markup_close(id: u32) { crate::markup_close(id) }
+
+#[wasm_bindgen(js_name = sourceOpen)]
+pub fn source_open(bytes: &[u8], file_name: Option<String>) -> JsResult<String> { js(crate::source_open(bytes, file_name.as_deref())) }
+#[wasm_bindgen(js_name = sourceSave)]
+pub fn source_save(text: &str, meta: &str) -> JsResult<Vec<u8>> { js(crate::source_save(text, meta)) }
+#[wasm_bindgen(js_name = sourceIsSourceFile)]
+pub fn source_is_source_file(name: &str) -> bool { crate::source_is_source_file(name) }
+#[wasm_bindgen(js_name = sourceDetect)]
+pub fn source_detect(file_name: Option<String>, text: &str) -> String { crate::source_detect(file_name.as_deref(), text) }
+#[wasm_bindgen(js_name = sourceLanguages)]
+pub fn source_languages() -> String { crate::source_languages() }
+#[wasm_bindgen(js_name = sourceTokens)]
+pub fn source_tokens(text: &str, language: &str) -> String { crate::source_tokens(text, language) }
+#[wasm_bindgen(js_name = sourceNewline)]
+pub fn source_newline(text: &str, from: usize, to: usize, language: &str, indent_unit: &str) -> String {
+    crate::source_newline(text, from, to, language, indent_unit)
+}
+#[wasm_bindgen(js_name = sourceShift)]
+pub fn source_shift(text: &str, from: usize, to: usize, right: bool, indent_unit: &str) -> String {
+    crate::source_shift(text, from, to, right, indent_unit)
+}
+#[wasm_bindgen(js_name = sourceTab)]
+pub fn source_tab(text: &str, from: usize, to: usize, indent_unit: &str) -> String { crate::source_tab(text, from, to, indent_unit) }
+#[wasm_bindgen(js_name = sourceComment)]
+pub fn source_comment(text: &str, from: usize, to: usize, language: &str) -> String { crate::source_comment(text, from, to, language) }
+#[wasm_bindgen(js_name = sourceIndentUnit)]
+pub fn source_indent_unit(text: &str, language: &str) -> String { crate::source_indent_unit(text, language) }

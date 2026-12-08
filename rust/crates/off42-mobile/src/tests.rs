@@ -344,3 +344,68 @@ fn edits_an_imported_deck_without_losing_its_picture() {
         assert_eq!((new.title.as_str(),new.text.as_str()), ("","Body only"));
     }
 }
+
+#[test]
+fn source_files_are_documents_opened_as_text() {
+    for name in ["config.json", "tool.py", "main.rs", "x.yaml", "Makefile", ".bashrc", "kt", "app.log", "pom.xml"] {
+        assert_eq!(file_kind(s(name)), Some(FileKind::Document), "{name}");
+    }
+    assert!(is_source_file(s("lib.go")) && is_source_file(s("toml")) && is_source_file(s("Dockerfile")));
+    assert!(!is_source_file(s("a.md")) && !is_source_file(s("a.html")) && !is_source_file(s("a.txt")) && !is_source_file(s("a.docx")));
+    assert_eq!(file_kind(s("unknown.zzz")), None);
+    assert_eq!(file_kind(s("photo.png")), Some(FileKind::Image));
+
+    let bytes = b"\xEF\xBB\xBFfn main() {\r\n\tlet x = 1;\r\n}\r\n".to_vec();
+    let file = source_open(bytes.clone(), Some(s("main.rs")));
+    assert_eq!((file.language.as_str(), file.indent_unit.as_str()), ("rust", "\t"));
+    assert_eq!(file.settings, TextFileSettings { encoding: s("utf-8"), bom: true, line_ending: s("crlf") });
+    assert_eq!(file.text, "fn main() {\n\tlet x = 1;\n}\n");
+    assert_eq!(source_save(file.text.clone(), file.settings.clone()).unwrap(), bytes);
+    assert!(source_save(s("x"), TextFileSettings { encoding: s("ebcdic"), bom: false, line_ending: s("lf") }).is_err());
+    let tokens = source_tokens(file.text.clone(), file.language.clone());
+    assert_eq!(tokens[0], SourceToken { start: 0, end: 2, kind: SourceTokenKind::Keyword });
+    assert!(tokens.iter().any(|t| t.kind == SourceTokenKind::Number));
+    let edit = source_newline(file.text.clone(), 11, 11, file.language.clone(), file.indent_unit.clone());
+    assert_eq!((edit.text.as_str(), edit.selection_start), ("\n\t", 13));
+    let edit = source_comment(s("a\nb"), 0, 3, s("python")).unwrap();
+    assert_eq!((edit.from, edit.to, edit.text.as_str()), (0, 3, "# a\n# b"));
+    assert!(source_comment(s("{}"), 0, 0, s("json")).is_none());
+    assert_eq!(source_shift(s("  a"), 0, 0, false, s("  ")).text, "a");
+    assert_eq!(source_tab(s("a"), 0, 0, s("\t")).text, "\t");
+    assert_eq!(source_indent_unit(s("a\n  b"), s("yaml")), "  ");
+    assert_eq!(source_detect(None, s("#!/usr/bin/env ruby")), "ruby");
+    assert_eq!(source_languages()[0].id, "text");
+}
+
+#[test]
+fn markup_documents_edit_their_own_text() {
+    let bytes = b"\xff\xfe".iter().copied().chain("# Title\n\nSome text\n".encode_utf16().flat_map(|u| u.to_le_bytes())).collect::<Vec<u8>>();
+    let doc = MarkupDocument::open(bytes.clone(), s("notes.md")).unwrap();
+    assert_eq!(doc.kind(), "markdown");
+    assert_eq!(doc.settings(), TextFileSettings { encoding: s("utf-16le"), bom: true, line_ending: s("lf") });
+    assert_eq!(doc.text(), "Title\nSome text");
+    assert!(doc.blocks_json().unwrap().contains("\"heading\""));
+    assert_eq!(doc.save(), bytes);
+    let change: serde_json::Value = serde_json::from_str(&doc.apply(s(r#"{"op":"toggle","span":"emphasis","from":6,"to":10}"#)).unwrap()).unwrap();
+    assert!(change["blocks"].is_array());
+    assert!(doc.source().contains("*Some*") || doc.source().contains("_Some_"), "{}", doc.source());
+    assert!(matches!(doc.apply(s("{\"op\":\"bogus\"}")), Err(Off42Error::InvalidInput { .. })));
+    doc.apply(s(r#"{"op":"link","from":0,"to":5,"href":"https://example.com"}"#)).unwrap();
+    assert!(doc.source().contains("](https://example.com)"), "{}", doc.source());
+    let table = doc.apply(s(r#"{"op":"table","at":6,"rows":1,"columns":2,"header":["A","B"]}"#)).unwrap();
+    assert!(table.contains("\"table\"") && table.contains("\"cells\""), "{table}");
+    assert!(doc.source().contains("| A"), "{}", doc.source());
+    let saved = doc.save();
+    assert_eq!(&saved[..2], &[0xFF, 0xFE]);
+    assert_eq!(MarkupDocument::open(saved, s("md")).unwrap().source(), doc.source());
+    assert!(MarkupDocument::open(vec![], s("docx")).is_err());
+
+    // Stateless form.
+    let opened = markup_open(b"<p>Hi</p>".to_vec(), s("html")).unwrap();
+    assert!(opened.blocks_json.contains("Hi"));
+    let applied = markup_apply(s("html"), opened.source.clone(), s(r#"{"op":"replace","from":2,"to":2,"text":"!"}"#)).unwrap();
+    assert_eq!(applied.source, "<p>Hi!</p>");
+    assert!(applied.change_json.contains("\"from\""));
+    assert!(markup_blocks(s("html"), applied.source.clone()).unwrap().contains("Hi!"));
+    assert_eq!(markup_save(applied.source, opened.settings).unwrap(), b"<p>Hi!</p>");
+}

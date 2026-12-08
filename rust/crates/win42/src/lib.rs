@@ -15,6 +15,8 @@ pub mod pdfium;
 pub use suite42_app::localization;
 mod theme;
 mod chrome;
+/// DOC42's text editor gutter, view switch and Pages view (portable geometry; Win32 drawing).
+pub mod text_editor;
 #[cfg(any(windows, test))]
 mod start_layout;
 pub use suite42_app::host::*;

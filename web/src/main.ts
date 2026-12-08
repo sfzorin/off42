@@ -5,6 +5,7 @@
 // Code layout: shell/ holds what every app shares (util.ts helpers, ui.ts controls and menus, app.ts routing, home
 // screen and editor frame); apps/ holds one module per app. This file starts the engine and registers the apps.
 import { viewDocument } from './apps/documents';
+import { MARKUP_EXTENSIONS, SOURCE_EXTENSIONS, TEXT_EXTENSIONS, isSourceFileName } from './apps/text-model';
 import { viewImage } from './apps/images';
 import { setupLabelHome, viewLabel } from './apps/lbl42';
 import { blankPdf, viewPdf } from './apps/pdf';
@@ -49,7 +50,9 @@ function setupKeys() {
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented) return;
     const target = e.target as HTMLElement;
-    if (target.closest('.menu, [role="menubar"], .assistant-chat, dialog') || document.querySelector('dialog:modal')) return;
+    if (target.closest('.menu, .assistant-chat, dialog') || document.querySelector('dialog:modal')) return;
+    // The menubar keeps focus after a menu command; its own keys navigate it, but ⌘/Ctrl shortcuts still apply.
+    if (target.closest('[role="menubar"]') && !(e.ctrlKey || e.metaKey)) return;
     const app = fileApps.find((a) => a.id === current);
     const open = app?.editor;
     const findCommand = MAC ? e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && e.code === 'KeyK'
@@ -130,9 +133,10 @@ async function start() {
   const engine = fetchEngine();
   await loadLanguage(chooseLanguage());
   translatePage();
-  const apps: Pick<FileApp, 'id' | 'logo' | 'extensions' | 'formats' | 'view' | 'blank'>[] = [
-    { id: 'documents', logo: 'doc', extensions: ['docx', 'odt', 'rtf', 'md', 'markdown', 'html', 'htm', 'txt'],
-      formats: 'DOCX, ODT, RTF, Markdown, HTML, TXT', view: viewDocument,
+  const apps: Pick<FileApp, 'id' | 'logo' | 'extensions' | 'formats' | 'view' | 'blank' | 'accepts'>[] = [
+    { id: 'documents', logo: 'doc', extensions: ['docx', 'odt', 'rtf', ...MARKUP_EXTENSIONS, ...TEXT_EXTENSIONS, ...SOURCE_EXTENSIONS],
+      // Also files known by name alone: Makefile, Dockerfile, .gitignore, .env…
+      accepts: isSourceFileName, formats: 'DOCX, ODT, RTF, Markdown, HTML, TXT, JSON, PY…', view: viewDocument,
       blank: { menu: () => t('menu.newDocument'), untitled: () => t('documents.untitled'), ext: 'docx' } },
     { id: 'spreadsheets', logo: 'xls', extensions: ['xlsx', 'ods', 'xls', 'csv'], formats: 'XLSX, ODS, XLS, CSV', view: viewSpreadsheet,
       blank: { menu: () => t('menu.newSpreadsheet'), untitled: () => t('spreadsheets.untitled'), ext: 'xlsx' } },

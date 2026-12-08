@@ -9,6 +9,7 @@
 //! formatted text: the blocks' `text` joined with one `\n` between blocks.
 mod edit;
 mod html;
+mod insert;
 mod markdown;
 #[cfg(feature = "mac-bridge")]
 mod mac_bridge;
@@ -540,3 +541,5 @@ pub fn encode(text: &str, encoding: TextEncoding) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod insert_tests;

@@ -3753,5 +3753,17 @@
   "Printing": "列印",
   "The whole sheet or roll as it will print": "按列印效果顯示整張或整卷",
   "skip on a started sheet: %d": "在已用過的紙上跳過：%d",
-  "Check": "檢查"
+  "Check": "檢查",
+  "Code View": "程式碼檢視",
+  "Text View": "文字檢視",
+  "Go to Line…": "前往行…",
+  "Go to Line": "前往行",
+  "Line number (1–%d):": "行號 (1–%d)：",
+  "Toggle Comment": "切換註解",
+  "Shift Right": "右移",
+  "Shift Left": "左移",
+  "Line %d, Column %d": "第 %d 行，第 %d 欄",
+  "%d selected": "已選 %d",
+  "Pages as printed": "列印效果頁面",
+  "Text of the file": "檔案文字"
 }

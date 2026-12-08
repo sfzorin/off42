@@ -539,6 +539,81 @@ dialog::backdrop { background: var(--scrim); }
 .doc-image img { cursor: default; }
 .doc-image.selected img { outline: 2px solid var(--app, #1659d6); outline-offset: 2px; }
 .doc-cell-bullet { display: list-item; list-style: disc inside; }
+/* DOC42 text files (text-documents.ts): Markdown/HTML drawn from the engine's blocks, the text editor (plain text,
+   source code, the Markup view), the status bar with the view switch, and text laid out as printed pages. */
+.md-page .md-block { margin: 0 0 6pt; }
+.md-page h1.md-block, .md-page h2.md-block, .md-page h3.md-block, .md-page h4.md-block, .md-page h5.md-block, .md-page h6.md-block { margin: 12pt 0 6pt; }
+.md-page .md-code, .md-page .md-raw { font: 10.5pt/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: #f2f3f5; padding: 6px 10px; border-radius: 4px; }
+.md-page .md-raw { color: #666; }
+.md-page .md-rule { border-top: 1px solid #c7ccd4; margin: 12pt 0; min-height: 0.5em; color: #999; }
+.md-page .md-quote { border-inline-start: 3px solid #c7ccd4; padding-inline-start: calc(12pt + (var(--quote, 1) - 1) * 24pt); color: #444; }
+.md-page .md-item { padding-inline-start: calc(var(--depth, 1) * 24pt); margin-bottom: 2pt; }
+.md-page .md-item.md-quote { padding-inline-start: calc(var(--depth, 1) * 24pt + 12pt); }
+.md-page .md-marker { display: inline-block; width: 24pt; margin-inline-start: -24pt; text-align: center; user-select: none; }
+.md-page .md-strong { font-weight: 700; }
+.md-page .md-em { font-style: italic; }
+.md-page .md-strike { text-decoration: line-through; }
+.md-page .md-underline { text-decoration: underline; }
+.md-page .md-strike.md-underline { text-decoration: underline line-through; }
+.md-page .md-code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.92em; background: #f2f3f5; border-radius: 3px; }
+.md-page .md-link { color: #2457c5; text-decoration: underline; cursor: text; }
+.md-page .md-sup { vertical-align: super; font-size: 0.75em; }
+.md-page .md-sub { vertical-align: sub; font-size: 0.75em; }
+.md-page .md-mark { background: #fff3a3; }
+.md-page .md-image { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: bottom; user-select: none; }
+.md-page .md-image img { max-width: 100%; height: auto; display: block; }
+.md-page .md-image:not(:has(img)) { padding: 2px 8px; border: 1px dashed #b9c0cc; border-radius: 4px; color: #555; font-size: 10pt; }
+.md-page .md-table { border-collapse: collapse; white-space: pre-wrap; }
+.md-page .md-table td, .md-page .md-table th { border: 1px solid #c7ccd4; padding: 4px 8px; vertical-align: top; min-width: 40px; text-align: start; }
+.md-page .md-table th { background: #f2f3f5; font-weight: 700; }
+.text-view { position: relative; }
+.text-view > .canvas[hidden], .code-editor[hidden], .text-pages-canvas[hidden] { display: none; }
+/* The status bar under the text: position on the left; file details and the view switch on the right. */
+.doc-status { flex: none; display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 2px 10px; border-top: 1px solid var(--grid-line);
+  background: var(--chrome); font-size: 12px; color: var(--text); }
+.doc-status-space { flex: 1; }
+.doc-status-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.doc-status-text.muted { color: var(--muted); }
+.doc-status .doc-view-switch button { flex: none; padding: 0 10px; white-space: nowrap; font-size: 12px; }
+/* The text editor: transparent textarea glyphs over the coloured lines; line numbers are the lines' counters. */
+.code-editor { --code-size: 13px; --gutter: 3.2em; flex: 1; min-height: 0; display: flex; background: var(--surface); }
+.code-scroll { flex: 1; min-width: 0; overflow: auto; }
+.code-layer { position: relative; display: inline-block; min-width: 100%; min-height: 100%; vertical-align: top; }
+.code-lines, .code-input { margin: 0; padding: 8px 16px 40vh calc(var(--gutter) + 14px); font: var(--code-size)/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  tab-size: 4; white-space: pre; overflow-wrap: normal; word-break: normal; letter-spacing: 0; text-align: left; box-sizing: border-box; }
+.code-editor.wrap .code-layer { display: block; }
+.code-editor.wrap .code-lines, .code-editor.wrap .code-input { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-lines { counter-reset: line; color: var(--text); min-height: 100%; }
+.code-line { position: relative; counter-increment: line; }
+.code-line::before { content: counter(line); position: absolute; inset-inline-start: calc(-1 * (var(--gutter) + 14px)); width: var(--gutter);
+  text-align: right; color: var(--muted); opacity: .75; font-size: .9em; user-select: none; }
+.code-line.current { background: color-mix(in srgb, var(--app) 7%, transparent); }
+.code-line.current::before { color: var(--text); opacity: 1; }
+.code-input { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: none; resize: none; overflow: hidden; background: transparent;
+  color: transparent; caret-color: var(--text); -webkit-text-fill-color: transparent; }
+.code-input::selection { background: color-mix(in srgb, var(--app) 28%, transparent); color: transparent; -webkit-text-fill-color: transparent; }
+.code-lines .tc { color: #6b7280; font-style: italic; }
+.code-lines .ts { color: #b3261e; }
+.code-lines .tk { color: #1659d6; }
+.code-lines .tn { color: #0e7a6b; }
+.code-lines .tw { color: #9b2fae; font-weight: 600; }
+@media (prefers-color-scheme: dark) {
+  .code-lines .tc { color: #9aa3ad; }
+  .code-lines .ts { color: #f28b82; }
+  .code-lines .tk { color: #8ab4f8; }
+  .code-lines .tn { color: #81c995; }
+  .code-lines .tw { color: #d7aefb; }
+}
+/* Pages: the text as printed, on A4 sheets. */
+.text-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.text-page { width: 794px; height: 1123px; flex: none; padding: 84px 96px 96px; box-sizing: border-box; background: #fff; color: #1f1f1f;
+  box-shadow: var(--paper-shadow); }
+.text-page-body { height: 100%; overflow: hidden; font: 12pt/1.5 Arial, "Helvetica Neue", "Noto Sans", sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.text-pages.mono .text-page-body { font: 10pt/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.text-dialog-row { display: grid; grid-template-columns: 7rem 1fr; align-items: center; gap: 8px; }
+.text-dialog-row input { height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
+.text-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.text-dialog-extra { margin-inline-end: auto; }
 .doc-cell-numbered { display: list-item; list-style: decimal inside; }
 ::highlight(doc-find) { background-color: #fde68a; }
 ::highlight(doc-find-current) { background-color: #f59e0b; color: #000; }

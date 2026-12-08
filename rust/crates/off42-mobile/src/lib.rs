@@ -14,6 +14,8 @@ uniffi::setup_scaffolding!();
 
 mod editing;
 pub use editing::*;
+mod text;
+pub use text::*;
 
 // MARK: - Errors
 
@@ -110,11 +112,13 @@ pub fn normalized_extension(name: String) -> String {
     extension_of(&name)
 }
 
-/// Which viewer opens a file name or extension, or none.
+/// Which viewer opens a file name or extension, or none. Source and configuration files (json, py, rs, yaml,
+/// Makefile, ...; see `is_source_file`) and logs are documents: DOC42 opens them in its text editor.
 #[uniffi::export]
 pub fn file_kind(name: String) -> Option<FileKind> {
     Some(match extension_of(&name).as_str() {
-        "docx" | "odt" | "rtf" | "md" | "html" | "txt" => FileKind::Document,
+        "docx" | "odt" | "rtf" | "md" | "html" | "txt" | "log" => FileKind::Document,
+        _ if is_source_file(name.clone()) => FileKind::Document,
         "xlsx" | "ods" | "xls" | "csv" => FileKind::Spreadsheet,
         "pptx" | "odp" => FileKind::Presentation,
         "pdf" => FileKind::Pdf,

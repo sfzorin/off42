@@ -247,10 +247,13 @@ export type FileApp = {
   /** File ▸ New and the Blank tile (documents and spreadsheets). */
   /** `menu` names File ▸ New, the start screen's New button and its blank card; `bytes` makes the new file (PDF). */
   blank?: { menu: () => string; untitled: () => string; ext: string; bytes?: () => Uint8Array };
+  /** Files the app opens by their whole name rather than an extension (DOC42: `Makefile`, `.gitignore`…). */
+  accepts?: (name: string) => boolean;
 };
 
 export const fileApps: FileApp[] = [];
-export const fileAppFor = (name: string) => fileApps.find((a) => a.extensions.includes(extension(name)));
+export const fileAppFor = (name: string) => fileApps.find((a) => a.extensions.includes(extension(name)))
+  ?? fileApps.find((a) => a.accepts?.(name));
 
 export async function openFile(file: OpenFile, app = fileAppFor(file.name)) {
   if (!app) {
@@ -279,7 +282,7 @@ export async function mayDiscard(app: FileApp): Promise<boolean> {
   await open?.editor?.settle?.();
   if (app.editor !== open) return false;
   if (!open?.editor?.dirty?.()) return true;
-  return await ask(t('edit.discard', { name: `${open.ctx.stem()}.${open.ctx.kind}` }), t('edit.discardButton')) && app.editor === open;
+  return await ask(t('edit.discard', { name: open.ctx.stem() + (open.ctx.kind ? `.${open.ctx.kind}` : '') }), t('edit.discardButton')) && app.editor === open;
 }
 
 export async function openPicked(input: HTMLInputElement, app: FileApp) {
@@ -492,6 +495,7 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   app.editor?.editor?.dispose?.();
   const info = appInfo(app.id);
   const kind = extension(file.name);
+  const formatName = kind ? `.${kind}` : file.name;
   const nameInput = el('input', { className: 'file-name', value: stem(file.name), spellcheck: false, aria: { label: t('editor.fileName') } });
   nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1));
   let previousName = nameInput.value;
@@ -524,7 +528,8 @@ export async function openEditor(app: FileApp, file: OpenFile) {
       ];
     },
     stem: () => nameInput.value.trim() || stem(file.name),
-    save: (data, ext) => download(data, `${ctx.stem()}.${ext}`, MIME[ext] ?? 'application/octet-stream'),
+    // Names without an extension (Makefile, .gitignore) download under their own name.
+    save: (data, ext) => download(data, ext ? `${ctx.stem()}.${ext}` : ctx.stem(), MIME[ext] ?? 'application/octet-stream'),
     print: () => printEditor(app),
     changed: () => render(),
   };
@@ -542,7 +547,7 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   const back = el('button', { type: 'button', className: 'icon-button back-button', title: t('bar.back', { app: info.name() }),
     aria: { label: t('bar.back', { app: info.name() }) } }, icon(rtl() ? 'next' : 'back'));
   back.addEventListener('click', () => attempt(close));
-  const downloadPill = el('button', { type: 'button', className: 'download-pill', title: t('menu.download', { format: `.${kind}` }) },
+  const downloadPill = el('button', { type: 'button', className: 'download-pill', title: t('menu.download', { format: formatName }) },
     icon('download'), el('span', { textContent: t('editor.download') }));
   downloadPill.addEventListener('click', () => busy(downloadPill, downloadCurrent));
   const more = el('button', { type: 'button', className: 'icon-button overflow-button', title: t('bar.more'), aria: { label: t('bar.more') } }, icon('more'));
@@ -553,7 +558,7 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   commandSearch.onclick = event => searchCommands(availableCommands,
     event.detail === 0 && document.activeElement instanceof HTMLElement ? document.activeElement : commandSearch);
   const titleRow = el('div', { className: 'title-row' }, nameInput,
-    el('span', { className: 'format-badge', textContent: `.${kind}`, dir: 'ltr' }));
+    el('span', { className: 'format-badge', textContent: formatName, dir: 'ltr' }));
   const privacy = el('span', { className: 'privacy-state' }, icon('lock'), el('span', { textContent: t('editor.onDevice') }));
   const actions = el('div', { className: 'editor-actions' });
   const bar = el('div', { className: 'menubar-slot' });
@@ -570,7 +575,7 @@ export async function openEditor(app: FileApp, file: OpenFile) {
       ...(app.blank ? [{ label: app.blank.menu(), gesture: true, icon: 'newFile', run: () => createBlank(app) }] : []),
       { label: t('menu.open'), gesture: true, icon: 'folder', shortcut: shortcut('O'), run: pick },
       SEP,
-      { label: t('menu.download', { format: `.${kind}` }), icon: 'download', actionId:'download', shortcut: shortcut('S'), run: downloadCurrent, disabled: !editor },
+      { label: t('menu.download', { format: formatName }), icon: 'download', actionId:'download', shortcut: shortcut('S'), run: downloadCurrent, disabled: !editor },
       { label: t('menu.downloadAs'), submenu: () => downloadAs, disabled: !downloadAs.length },
       { label: t('menu.rename'), icon: 'rename', run: () => { nameInput.focus(); nameInput.select(); }, disabled: !editor },
       ...(editor?.fileItems?.length || editor?.printable ? [SEP] : []),

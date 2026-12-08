@@ -3753,5 +3753,17 @@
   "Printing": "Pencetakan",
   "The whole sheet or roll as it will print": "Seluruh lembar atau gulungan seperti saat dicetak",
   "skip on a started sheet: %d": "lewati di lembar terpakai: %d",
-  "Check": "Pemeriksaan"
+  "Check": "Pemeriksaan",
+  "Code View": "Tampilan Kode",
+  "Text View": "Tampilan Teks",
+  "Go to Line…": "Buka Baris…",
+  "Go to Line": "Buka Baris",
+  "Line number (1–%d):": "Nomor baris (1–%d):",
+  "Toggle Comment": "Alihkan Komentar",
+  "Shift Right": "Geser ke Kanan",
+  "Shift Left": "Geser ke Kiri",
+  "Line %d, Column %d": "Baris %d, Kolom %d",
+  "%d selected": "%d dipilih",
+  "Pages as printed": "Halaman seperti dicetak",
+  "Text of the file": "Teks file"
 }

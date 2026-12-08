@@ -9,6 +9,8 @@ import { chooseMark } from '../shared/marks';
 import { colorButton, colorWell, numberField, pair, row, section, segmented } from '../shell/kit';
 import { type MenuItem, SEP, ask, attempt, dropdown, notify, openMenus, showMenu, showStats, tool } from '../shell/ui';
 import { MAC, bytesText, message, number, shortcut } from '../shell/util';
+import { viewMarkup, viewTextFile } from './text-documents';
+import { textKindOf } from './text-model';
 
 // MARK: - Documents
 
@@ -259,6 +261,11 @@ async function pictureBytes(file: Blob): Promise<{ mime: string; bytes: Uint8Arr
 }
 
 export async function viewDocument(ctx: Context): Promise<Editor> {
+  // Markdown and HTML are edited as their own text, plain-text and source files in the text editor (text-documents.ts);
+  // Download as ▸ another format converts a copy through the rich-document path.
+  const route = ctx.file.blank ? 'rich' : textKindOf(ctx.file.name);
+  if (route === 'markup') return viewMarkup(ctx);
+  if (route === 'text') return viewTextFile(ctx);
   const kind = documentKind(ctx.kind);
   const { file } = ctx;
   const session = await EditSession.open(file, 'document', kind);

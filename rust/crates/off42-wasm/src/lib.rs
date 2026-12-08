@@ -115,6 +115,188 @@ pub fn edit_close(id: u32) {
     sessions().open.remove(&id);
 }
 
+// MARK: - Text files: Markdown/HTML as their own text, plain text and source code (doc42-core)
+//
+// A Markdown or HTML file is edited as its source text, as on the Mac: `markup_open` keeps a doc42-core markup
+// session (the formatted view as blocks, every rendered character mapped to its source range) and
+// `markup_apply` turns one command into one source edit. All positions are UTF-16 code units (JavaScript
+// strings). Sessions live until `markup_close`.
+//
+// Plain-text and source files need no session: the host holds the text and calls the stateless `source_*`
+// helpers for highlighting and editing commands; `source_open`/`source_save` keep encoding, BOM and CRLF.
+
+use doc42_core::markup::{Command as MarkupCommand, Kind as MarkupKind, Session as MarkupSession};
+use doc42_core::source::{self, FileMeta, Language, TextFile};
+
+struct MarkupFile {
+    session: MarkupSession,
+    meta: FileMeta,
+}
+
+struct MarkupFiles {
+    next: u32,
+    open: HashMap<u32, MarkupFile>,
+}
+
+fn markup_files() -> std::sync::MutexGuard<'static, MarkupFiles> {
+    static FILES: OnceLock<Mutex<MarkupFiles>> = OnceLock::new();
+    FILES
+        .get_or_init(|| Mutex::new(MarkupFiles { next: 1, open: HashMap::new() }))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn with_markup<T>(id: u32, f: impl FnOnce(&mut MarkupFile) -> Result<T>) -> Result<T> {
+    let mut all = markup_files();
+    let file = all.open.get_mut(&id).ok_or("This file is no longer open in the engine; open it again.")?;
+    f(file)
+}
+
+/// `markdown`/`md` or `html`/`htm` (any case, with or without a dot); also a file name.
+pub fn markup_kind(kind: &str) -> Result<MarkupKind> {
+    let kind = kind.trim().to_ascii_lowercase();
+    let ext = kind.rsplit('.').next().unwrap_or(&kind);
+    MarkupKind::from_extension(ext).ok_or_else(|| format!("Unsupported markup kind: {kind}"))
+}
+
+/// Opens a Markdown or HTML file (bytes in any supported text encoding); returns the session handle.
+pub fn markup_open(bytes: &[u8], kind: &str) -> Result<u32> {
+    let kind = markup_kind(kind)?;
+    let file = TextFile::open_raw(bytes);
+    let mut all = markup_files();
+    if all.open.len() >= 64 {
+        return Err("Too many open files: close one first".into());
+    }
+    let id = all.next;
+    all.next = all.next.checked_add(1).ok_or("Too many sessions")?;
+    all.open.insert(id, MarkupFile { session: MarkupSession::new(kind, &file.text), meta: file.meta });
+    Ok(id)
+}
+
+/// `{kind: "markdown"|"html", encoding, bom, lineEnding}` of an open markup file.
+pub fn markup_info(id: u32) -> Result<String> {
+    with_markup(id, |f| {
+        let mut info = serde_json::to_value(f.meta).map_err(|e| e.to_string())?;
+        info["kind"] = serde_json::to_value(f.session.kind()).map_err(|e| e.to_string())?;
+        Ok(info.to_string())
+    })
+}
+
+/// The formatted view: a JSON array of blocks (doc42-core `markup::Block`).
+pub fn markup_blocks(id: u32) -> Result<String> {
+    with_markup(id, |f| serde_json::to_string(f.session.blocks()).map_err(|e| e.to_string()))
+}
+
+/// The formatted text: block texts joined by `\n` (what rendered positions address).
+pub fn markup_text(id: u32) -> Result<String> {
+    with_markup(id, |f| Ok(f.session.text()))
+}
+
+/// The source text (the file as text).
+pub fn markup_source(id: u32) -> Result<String> {
+    with_markup(id, |f| Ok(f.session.source().to_owned()))
+}
+
+/// Applies one command (JSON, doc42-core `markup::Command`); returns the change as JSON. On error the text is
+/// unchanged.
+pub fn markup_apply(id: u32, command: &str) -> Result<String> {
+    let command: MarkupCommand = serde_json::from_str(command).map_err(|e| format!("Invalid command: {e}"))?;
+    with_markup(id, |f| {
+        let change = f.session.apply(&command).map_err(|e| e.to_string())?;
+        serde_json::to_string(&change).map_err(|e| e.to_string())
+    })
+}
+
+/// The file's bytes: the source in the encoding and byte order mark it was read with.
+pub fn markup_save(id: u32) -> Result<Vec<u8>> {
+    with_markup(id, |f| Ok(source::save(f.session.source(), &f.meta)))
+}
+
+pub fn markup_close(id: u32) {
+    markup_files().open.remove(&id);
+}
+
+/// Reads a plain-text or source file: `{text, language, encoding, bom, lineEnding, indentUnit}`. `text` holds LF
+/// when the file used CRLF throughout; pass the object back to `source_save`.
+pub fn source_open(bytes: &[u8], file_name: Option<&str>) -> Result<String> {
+    let file = TextFile::open(bytes);
+    let language = source::detect(file_name, &file.text);
+    let mut out = serde_json::to_value(&file).map_err(|e| e.to_string())?;
+    out["language"] = language.id.into();
+    out["indentUnit"] = source::indent_unit(&file.text, language).into();
+    Ok(out.to_string())
+}
+
+/// Bytes of an edited text; `meta` is `{encoding, bom?, lineEnding?}` as `source_open` returned (other fields are
+/// ignored).
+pub fn source_save(text: &str, meta: &str) -> Result<Vec<u8>> {
+    let meta: FileMeta = serde_json::from_str(meta).map_err(|e| format!("Invalid file settings: {e}"))?;
+    Ok(source::save(text, &meta))
+}
+
+/// Whether a file name is a source or configuration file for the text editor (json, py, rs, xml, Makefile, ...).
+/// Markdown and HTML are not (they open with `markup_open`), nor are txt and log (plain text).
+pub fn source_is_source_file(name: &str) -> bool {
+    let name = name.trim();
+    let lower = name.to_ascii_lowercase();
+    let ext = lower.rsplit('.').next().unwrap_or(&lower);
+    MarkupKind::from_extension(ext).is_none()
+        && (source::language_for_file_name(name).is_some() || source::language_for_file_name(&format!("x.{ext}")).is_some())
+}
+
+/// Language id for a file name and text (`#!` line), `"text"` when none applies.
+pub fn source_detect(file_name: Option<&str>, text: &str) -> String {
+    source::detect(file_name, text).id.into()
+}
+
+/// `[{id, name, lineComment?, blockComment?: [open, close]}]` in menu order.
+pub fn source_languages() -> String {
+    let all: Vec<_> = Language::all()
+        .iter()
+        .map(|l| json!({ "id": l.id, "name": l.name, "lineComment": l.line_comment(), "blockComment": l.block_comment().map(|(a, b)| [a, b]) }))
+        .collect();
+    serde_json::Value::from(all).to_string()
+}
+
+/// Colouring as a flat JSON array `[start, end, kind, start, end, kind, ...]`: UTF-16 ranges, kind 0 comment,
+/// 1 string, 2 key, 3 number, 4 keyword.
+pub fn source_tokens(text: &str, language: &str) -> String {
+    let flat: Vec<usize> = source::tokens(Language::named(language), text)
+        .iter()
+        .flat_map(|t| [t.start, t.end, t.kind as usize])
+        .collect();
+    serde_json::Value::from(flat).to_string()
+}
+
+fn edit_json(edit: &source::Edit) -> String {
+    serde_json::to_string(edit).unwrap_or_default()
+}
+
+/// Return: `{from, to, text, selection: [start, end]}` (UTF-16; replace `from..to` with `text`, then select).
+pub fn source_newline(text: &str, from: usize, to: usize, language: &str, indent_unit: &str) -> String {
+    edit_json(&source::newline(text, [from, to], Language::named(language), indent_unit))
+}
+
+/// Tab/Shift-Tab on the selected lines (`right` false outdents); same edit JSON as `source_newline`.
+pub fn source_shift(text: &str, from: usize, to: usize, right: bool, indent_unit: &str) -> String {
+    edit_json(&source::shift_lines(text, [from, to], right, indent_unit))
+}
+
+/// Tab: one indentation step at the selection, or the lines shifted when it spans lines.
+pub fn source_tab(text: &str, from: usize, to: usize, indent_unit: &str) -> String {
+    edit_json(&source::tab(text, [from, to], indent_unit))
+}
+
+/// Toggle Comment; `null` when the language has no comments (plain text, JSON).
+pub fn source_comment(text: &str, from: usize, to: usize, language: &str) -> String {
+    source::toggle_comment(text, [from, to], Language::named(language)).map_or_else(|| "null".into(), |e| edit_json(&e))
+}
+
+/// The file's indentation step: `"\t"` or 2-4 spaces.
+pub fn source_indent_unit(text: &str, language: &str) -> String {
+    source::indent_unit(text, Language::named(language))
+}
+
 #[cfg(test)]
 mod tests;
 

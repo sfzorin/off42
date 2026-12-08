@@ -11,8 +11,24 @@ use std::{
 };
 use suite42_app::{App, CommandSpec, CommandState, DialogRequest, DialogResult, FileFormat};
 const NAVIGATOR: u16 = 361;
+mod modes;
+mod text_modes;
+mod text_pages;
+#[cfg(test)]
+mod text_mode_tests;
+use modes::Mode;
 struct Doc {
     doc: RichDocument,
+    /// Markdown/HTML and text files are edited as their own text; `doc` is unused then.
+    mode: Mode,
+    source_saves: HashMap<u64, modes::SavedSource>,
+    wrap_lines: bool,
+    /// Text and Markdown/HTML files shown as read-only pages (the "Pages" view).
+    pages_view: bool,
+    /// Pages laid out for the current text: (text revision, pages).
+    pages_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<suite42_app::PrintPage>>)>>,
+    /// Host selections of the formatted view are Windows editor positions (mapped through the projection).
+    native_selection: bool,
     pending_word:Option<doc42_core::rich::PreparedWordEdit>,
     selection: (usize, usize),
     requested_selection: Option<(usize, usize)>,
@@ -28,6 +44,12 @@ impl Doc {
     fn new() -> Self {
         Self {
             doc: RichDocument::new(),
+            mode: Mode::Rich,
+            source_saves: HashMap::new(),
+            wrap_lines: modes::wrap_preference(),
+            pages_view: false,
+            pages_cache: Default::default(),
+            native_selection: cfg!(windows),
             pending_word:None,
             selection: (0, 0),
             requested_selection: None,
@@ -478,6 +500,79 @@ impl Doc {
 }
 
 /// Author recorded on tracked changes: the signed-in Windows user.
+/// A relative local picture of a Markdown/HTML file, read with the size limits of the rich import.
+fn resolve_local_image(base: &Path, reference: &str) -> Result<Vec<u8>, doc42_core::rich::Error> {
+            if reference.contains(':')
+                || reference.starts_with('/')
+                || reference.starts_with('\\')
+                || reference.contains(['?', '#'])
+            {
+                return Err(doc42_core::rich::Error::Unsupported(
+                    "Only local relative images are supported".into(),
+                ));
+            }
+            let input = reference.as_bytes();
+            let mut decoded = Vec::new();
+            let mut i = 0;
+            while i < input.len() {
+                if input[i] == b'%' {
+                    if i + 2 >= input.len() {
+                        return Err(doc42_core::rich::Error::Invalid(
+                            "Invalid image path encoding".into(),
+                        ));
+                    }
+                    let hex = std::str::from_utf8(&input[i + 1..i + 3])
+                        .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?;
+                    decoded.push(
+                        u8::from_str_radix(hex, 16)
+                            .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?,
+                    );
+                    i += 3
+                } else {
+                    decoded.push(input[i]);
+                    i += 1
+                }
+            }
+            let name = std::str::from_utf8(&decoded)
+                .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?;
+            if name.contains('\0') || name.contains(':') || Path::new(name).is_absolute() {
+                return Err(doc42_core::rich::Error::Invalid(
+                    "Invalid image path".into(),
+                ));
+            }
+            let mut image = Vec::new();
+            std::fs::File::open(base.join(name))
+                .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?
+                .take(8 * 1024 * 1024 + 1)
+                .read_to_end(&mut image)
+                .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?;
+            if image.len() > 8 * 1024 * 1024 {
+                return Err(doc42_core::rich::Error::Limit);
+            }
+            Ok(image)
+        }
+impl Doc {
+    /// Read a file through the rich-document importers (DOCX, ODT, RTF, project; Markdown/HTML conversions).
+    fn open_rich_data(&mut self, p: &Path, data: &[u8], ext: &str) -> Result<(), String> {
+        let base = p.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+        let resolve = |reference: &str| resolve_local_image(&base, reference);
+        let doc = RichDocument::decode_with_resources(data, suite42_app::office::document_format(ext)?, &resolve)
+            .map_err(|e| e.to_string())?;
+        doc.rich_edit_projection()
+            .map_err(|e| format!("Cannot safely display this document: {e}"))?;
+        self.doc = doc;
+        self.mode = Mode::Rich;
+        self.selection = (0, 0);
+        self.snapshots.clear();
+        Ok(())
+    }
+    #[cfg(test)]
+    fn open_rich(&mut self, p: &Path) -> Result<(), String> {
+        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+        let data = std::fs::read(p).map_err(|e| e.to_string())?;
+        self.open_rich_data(p, &data, &ext)
+    }
+}
 fn review_author() -> String {
     ["USERNAME", "USER"]
         .iter()
@@ -500,6 +595,9 @@ impl App for Doc {
         true
     }
     fn technical_targets(&self) -> Vec<suite42_app::TechnicalTarget> {
+        if !self.is_rich() {
+            return Vec::new();
+        }
         self.doc
             .state()
             .blocks
@@ -520,6 +618,9 @@ impl App for Doc {
         target: Option<u64>,
         raster: suite42_app::TechnicalRaster,
     ) -> Result<(), String> {
+        if !self.is_rich() {
+            return Err("Not available for this file".into());
+        }
         let paragraph = self
             .doc
             .position_from_utf16(self.selection.1)
@@ -588,6 +689,7 @@ impl App for Doc {
     fn default_print_command(&self)->Option<u16>{Some(315)}
     fn toolbar_command_visible(&self,id:u16)->bool{matches!(id,300..=303|305|306|313)}
     fn rich_format_command(&self,id:u16)->Option<suite42_app::RichFormatCommand>{
+        if !self.is_rich() { return None; }
         use suite42_app::RichFormatCommand::*;
         Some(match id{300=>Bold,301=>Italic,302=>Underline,303=>Font,304=>Color,305=>AlignLeft,306=>AlignCenter,307=>AlignRight,308=>Justify,_=>return None})
     }
@@ -607,16 +709,33 @@ impl App for Doc {
         Some(310)
     }
     fn file_actions(&self) -> &'static [suite42_app::FileAction] {
-        &[suite42_app::FileAction {
-            id: 310,
-            title: "Insert image…",
-            save: false,
-            extension: "png",
-            format: "PNG or JPEG image",
-            pattern: "*.png;*.jpg;*.jpeg",
-        }]
+        &[
+            suite42_app::FileAction {
+                id: 310,
+                title: "Insert image…",
+                save: false,
+                extension: "png",
+                format: "PNG or JPEG image",
+                pattern: "*.png;*.jpg;*.jpeg",
+            },
+            // Text and Markdown/HTML files: the pages as printed.
+            suite42_app::FileAction {
+                id: modes::EXPORT_PDF,
+                title: "Export as PDF…",
+                save: true,
+                extension: "pdf",
+                format: "PDF",
+                pattern: "*.pdf",
+            },
+        ]
+    }
+    fn enabled(&self, id: u16) -> bool {
+        id != modes::EXPORT_PDF || !self.is_rich()
     }
     fn file_action(&mut self, id: u16, path: &Path) -> Result<(), String> {
+        if let Some(result) = self.mode_file_action(id, path) {
+            return result;
+        }
         if id != 310 {
             return Err("Unknown file action".into());
         }
@@ -692,11 +811,16 @@ impl App for Doc {
     }
     fn new_document(&mut self) -> Result<(), String> {
         self.doc = RichDocument::new();
+        self.mode = Mode::Rich;
+        self.source_saves.clear();
         self.selection = (0, 0);
         self.snapshots.clear();
         Ok(())
     }
     fn rich_ruler(&self) -> Option<suite42_app::RichRuler> {
+        if !self.is_rich() {
+            return None;
+        }
         let (section, context) = self.ruler_context();
         let p = &self.doc.state().sections.get(section)?.page;
         let page = suite42_app::PrintGeometry {
@@ -720,6 +844,9 @@ impl App for Doc {
         })
     }
     fn rich_ruler_action(&mut self, action: suite42_app::RichRulerAction) -> Result<(), String> {
+        if !self.is_rich() {
+            return Err("Ruler action unavailable".into());
+        }
         use suite42_app::RichRulerAction::*;
         let (section, context) = self.ruler_context();
         let page = self.doc.state().sections[section].page.clone();
@@ -817,9 +944,15 @@ impl App for Doc {
         true
     }
     fn rich_text(&self) -> Option<Vec<u8>> {
+        if !self.is_rich() {
+            return self.mode_rich_text();
+        }
         self.doc.rich_edit_projection().ok()
     }
     fn edit_rich_text(&mut self, bytes: &[u8], selection: (usize, usize)) -> Result<(), String> {
+        if !self.is_rich() {
+            return Err("This file is edited as text".into());
+        }
         let removal = if win42::forward_delete_pressed() {
             doc42_core::rich::Removal::Forward
         } else {
@@ -854,10 +987,13 @@ impl App for Doc {
         Ok(())
     }
     fn document_body(&self) -> Option<&State> {
-        (!self.doc.can_edit_plain()).then(|| self.doc.state())
+        (self.is_rich() && !self.doc.can_edit_plain()).then(|| self.doc.state())
     }
 
     fn edit_paragraph(&mut self, id: u64, text: &str) -> Result<(), String> {
+        if !self.is_rich() {
+            return Err("No editable paragraph".into());
+        }
         use doc42_core::rich::ops;
         let state = self.doc.state();
         if state.track_changes { return Err("Tracked text needs the review editor".into()); }
@@ -870,6 +1006,7 @@ impl App for Doc {
     }
 
     fn prepare_rich_word(&mut self,native:&[u16],range:(usize,usize),replacement:&str)->Result<Vec<u8>,String>{
+        if !self.is_rich(){return Err("Word correction unavailable".into());}
         self.pending_word=None;
         let word=native.get(range.0..range.1).and_then(|v|String::from_utf16(v).ok()).ok_or("Invalid word range")?;
         let edit=self.doc.prepare_word_edit(native,range,&word,replacement).map_err(|e|e.to_string())?;
@@ -883,9 +1020,15 @@ impl App for Doc {
         std::mem::take(&mut self.reload_editor)
     }
     fn take_requested_rich_selection(&mut self) -> Option<(usize, usize)> {
+        if !self.is_rich() {
+            return self.take_host_requested();
+        }
         self.requested_selection.take()
     }
     fn rich_selection_to_restore(&self) -> Option<(usize, usize)> {
+        if !self.is_rich() {
+            return self.host_selection();
+        }
         let selection = &self.doc.state().selection;
         Some((
             self.doc
@@ -895,13 +1038,22 @@ impl App for Doc {
         ))
     }
     fn set_rich_selection(&mut self, s: (usize, usize)) {
+        if !self.is_rich() {
+            return self.set_host_selection(s);
+        }
         self.selection = s;
     }
     fn open_formats(&self) -> Vec<FileFormat> {
-        self.save_formats()
+        let mut formats = self.save_formats();
+        formats.retain(|f| f.id != "source");
+        formats.push(Self::mode_open_format());
+        formats
     }
     fn supports_recovery(&self)->bool{true}
     fn recovery_snapshot(&self)->Result<Option<suite42_app::recovery::Snapshot>,String>{
+        if let Some(snapshot) = self.mode_recovery() {
+            return Ok(Some(snapshot));
+        }
         Ok(Some(suite42_app::recovery::Snapshot::new("doc42",self.doc.encode(Format::Project).map_err(|e|e.to_string())?)))
     }
     fn save_formats(&self) -> Vec<FileFormat> {
@@ -942,8 +1094,14 @@ impl App for Doc {
                 extensions: &["txt"],
             },
         ]
+        .into_iter()
+        .chain(self.mode_save_formats())
+        .collect()
     }
     fn save_snapshot(&mut self, format: &str) -> Result<Option<(u64, Vec<u8>)>, String> {
+        if let Some(result) = self.mode_save_bundle(format, None) {
+            return result.map(|(revision, bundle)| Some((revision, bundle.main)));
+        }
         let snapshot = self.doc.snapshot();
         let bytes = RichDocument::encode_snapshot(snapshot.clone(), suite42_app::office::document_format(format)?)
             .map_err(|e| e.to_string())?;
@@ -963,6 +1121,9 @@ impl App for Doc {
         path: &Path,
         is_current: bool,
     ) -> Result<Option<(u64, suite42_core::session::SaveBundle)>, String> {
+        if let Some(result) = self.mode_save_bundle(format, Some(path)) {
+            return result.map(Some);
+        }
         if suite42_app::office::document_format(format)? != Format::Markdown {
             return Ok(self
                 .save_snapshot_to(format, path, is_current)?
@@ -988,6 +1149,9 @@ impl App for Doc {
         Ok(Some((revision, bundle)))
     }
     fn saved_snapshot(&mut self, revision: u64) {
+        if self.mode_saved(revision) {
+            return;
+        }
         if let Some(snapshot) = self.snapshots.remove(&revision) {
             let _ = self.doc.mark_saved_snapshot(snapshot);
         }
@@ -1077,9 +1241,13 @@ impl App for Doc {
                 group: "Review",
             }),
         )
+        .chain(modes::command_specs())
         .collect()
     }
     fn command_state(&self, id: u16) -> CommandState {
+        if let Some(state) = self.mode_command_state(id) {
+            return state;
+        }
         if (370..=376).contains(&id) {
             let any = !self.doc.state().revisions.is_empty();
             return CommandState {
@@ -1216,6 +1384,9 @@ impl App for Doc {
         matches!(id, 335 | 336 | 338 | 340 | 341 | 342 | 344)
     }
     fn input_request(&self, id: u16) -> Option<suite42_app::InputRequest> {
+        if let Some(request) = self.mode_input_request(id) {
+            return request;
+        }
         if id == 350 {
             return Some(suite42_app::InputRequest {
                 title: "Insert or edit link",
@@ -1499,6 +1670,9 @@ impl App for Doc {
         }
     }
     fn input_action(&mut self, id: u16, values: &[String]) -> Result<(), String> {
+        if let Some(result) = self.mode_input_action(id, values) {
+            return result;
+        }
         if id == 350 {
             let target = values.first().ok_or("Missing link target")?.trim();
             if !target.is_ascii() {
@@ -2223,24 +2397,30 @@ impl App for Doc {
         Ok(())
     }
     fn page_layout(&self) -> Option<suite42_app::RichPrint> {
+        if !self.is_rich() {
+            return None;
+        }
         self.rich_print()
     }
     fn rich_preview(&self, id: u16) -> Option<suite42_app::RichPrint> {
-        if id == 316 {
+        if id == 316 && self.is_rich() {
             self.rich_print()
         } else {
             None
         }
     }
     fn print_job(&self, id: u16) -> Option<suite42_app::PrintJob> {
-        if id == 315 {
+        if !self.is_rich() {
+            return self.mode_print_job(id);
+        }
+        if id == 315 && self.is_rich() {
             self.rich_print().map(suite42_app::PrintJob::RichText)
         } else {
             None
         }
     }
     fn font_choice(&self, id: u16) -> Option<suite42_app::FontChoice> {
-        if id != 303 {
+        if id != 303 || !self.is_rich() {
             return None;
         }
         let (_, _, style, _) = self.selection_style().ok()?;
@@ -2255,6 +2435,9 @@ impl App for Doc {
         })
     }
     fn dialog_request(&self, id: u16) -> Option<DialogRequest> {
+        if !self.is_rich() {
+            return None;
+        }
         match id {
             360 => Some(DialogRequest::RichTextStatistics {
                 title: "Statistics",
@@ -2284,6 +2467,9 @@ impl App for Doc {
         }
     }
     fn dialog_result(&mut self, id: u16, result: DialogResult) -> Result<(), String> {
+        if !self.is_rich() {
+            return Err("Not available for this file".into());
+        }
         if let (309, DialogResult::PageSetup(p)) = (id, &result) {
             let twips = |v: i32| -> Result<u32, String> {
                 if v < 0 {
@@ -2345,10 +2531,11 @@ impl App for Doc {
         self.apply_style(style)
     }
     fn view_actions(&self) -> &'static [(u16, &'static str)] {
-        &[(NAVIGATOR, "Navigator")]
+        // The same list for every file: the Windows menu bar is built once per window.
+        &[(NAVIGATOR, "Navigator"), (modes::MARKUP_VIEW, "Markup View"), (modes::PAGES, "Pages"), (modes::WRAP_LINES, "Wrap Lines")]
     }
     fn live_rich_sidebar(&self) -> bool {
-        self.navigator_open
+        self.navigator_open && self.is_rich()
     }
     fn rich_sidebar_selection(&self, index: usize, native: &[u16]) -> Result<Option<(usize, usize)>, String> {
         let rows = self.navigator_rows.borrow();
@@ -2361,7 +2548,7 @@ impl App for Doc {
         }.map(Some).map_err(|error| error.to_string())
     }
     fn items(&self) -> Vec<String> {
-        let entries = if self.navigator_open { navigator::entries(self.doc.state()) } else { Vec::new() };
+        let entries = if self.navigator_open && self.is_rich() { navigator::entries(self.doc.state()) } else { Vec::new() };
         let labels = entries.iter().map(|entry| entry.label.clone()).collect();
         self.navigator_rows.replace(entries);
         labels
@@ -2370,12 +2557,19 @@ impl App for Doc {
         usize::MAX
     }
     fn list_visible(&self) -> bool {
-        self.navigator_open
+        self.navigator_open && self.is_rich()
     }
     fn text(&self) -> String {
+        if let Some(text) = self.mode_text() {
+            // The text editor keeps the file's own line breaks; the formatted view is shown from its blocks.
+            return text;
+        }
         suite42_app::to_native_text(&self.visible_text())
     }
     fn status(&self) -> String {
+        if let Some(status) = self.mode_status() {
+            return status;
+        }
         let headers = self
             .doc
             .state()
@@ -2429,13 +2623,13 @@ impl App for Doc {
         )
     }
     fn dirty(&self) -> bool {
-        self.doc.is_dirty()
+        self.mode_dirty().unwrap_or_else(|| self.doc.is_dirty())
     }
     fn can_undo(&self) -> bool {
-        self.doc.can_undo()
+        self.mode_can_undo().unwrap_or_else(|| self.doc.can_undo())
     }
     fn can_redo(&self) -> bool {
-        self.doc.can_redo()
+        self.mode_can_redo().unwrap_or_else(|| self.doc.can_redo())
     }
     fn open(&mut self, p: &Path) -> Result<(), String> {
         let ext = p
@@ -2449,65 +2643,13 @@ impl App for Doc {
             .take(16 * 1024 * 1024 + 1)
             .read_to_end(&mut data)
             .map_err(|e| e.to_string())?;
-        let base = p.parent().unwrap_or_else(|| Path::new("."));
-        let resolve = |reference: &str| -> Result<Vec<u8>, doc42_core::rich::Error> {
-            if reference.contains(':')
-                || reference.starts_with('/')
-                || reference.starts_with('\\')
-                || reference.contains(['?', '#'])
-            {
-                return Err(doc42_core::rich::Error::Unsupported(
-                    "Only local relative images are supported".into(),
-                ));
-            }
-            let input = reference.as_bytes();
-            let mut decoded = Vec::new();
-            let mut i = 0;
-            while i < input.len() {
-                if input[i] == b'%' {
-                    if i + 2 >= input.len() {
-                        return Err(doc42_core::rich::Error::Invalid(
-                            "Invalid image path encoding".into(),
-                        ));
-                    }
-                    let hex = std::str::from_utf8(&input[i + 1..i + 3])
-                        .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?;
-                    decoded.push(
-                        u8::from_str_radix(hex, 16)
-                            .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?,
-                    );
-                    i += 3
-                } else {
-                    decoded.push(input[i]);
-                    i += 1
-                }
-            }
-            let name = std::str::from_utf8(&decoded)
-                .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?;
-            if name.contains('\0') || name.contains(':') || Path::new(name).is_absolute() {
-                return Err(doc42_core::rich::Error::Invalid(
-                    "Invalid image path".into(),
-                ));
-            }
-            let mut image = Vec::new();
-            std::fs::File::open(base.join(name))
-                .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?
-                .take(8 * 1024 * 1024 + 1)
-                .read_to_end(&mut image)
-                .map_err(|e| doc42_core::rich::Error::Invalid(e.to_string()))?;
-            if image.len() > 8 * 1024 * 1024 {
-                return Err(doc42_core::rich::Error::Limit);
-            }
-            Ok(image)
-        };
-        let doc = RichDocument::decode_with_resources(&data, suite42_app::office::document_format(&ext)?, &resolve)
-            .map_err(|e| e.to_string())?;
-        doc.rich_edit_projection()
-            .map_err(|e| format!("Cannot safely display this document: {e}"))?;
-        self.doc = doc;
-        self.selection = (0, 0);
-        self.snapshots.clear();
-        Ok(())
+        if data.len() > 16 * 1024 * 1024 {
+            return Err("The file exceeds the 16 MB limit".into());
+        }
+        if self.open_text_modes(p, &data, &ext) {
+            return Ok(());
+        }
+        self.open_rich_data(p, &data, &ext)
     }
     fn save(&mut self, p: &Path) -> Result<(), String> {
         let ext = p
@@ -2515,6 +2657,18 @@ impl App for Doc {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
+        if !self.is_rich() {
+            let format = self
+                .save_formats()
+                .into_iter()
+                .find(|f| f.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)))
+                .ok_or_else(|| format!("DOC42 cannot save .{ext} files"))?;
+            let (revision, bundle) = self.mode_save_bundle(format.id, Some(p)).ok_or("Not a text file")??;
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(p).map_err(|e| e.to_string())?;
+            f.write_all(&bundle.main).map_err(|e| e.to_string())?;
+            self.mode_saved(revision);
+            return Ok(());
+        }
         let bytes = self
             .doc
             .encode(suite42_app::office::document_format(&ext)?)
@@ -2529,6 +2683,9 @@ impl App for Doc {
         Ok(())
     }
     fn edit(&mut self, s: String) -> Result<(), String> {
+        if !self.is_rich() {
+            return self.mode_edit(&s, true);
+        }
         self.doc
             .set_plain_editor_text(&suite42_app::from_native_text(&s))
             .map(|_| ())
@@ -2539,6 +2696,9 @@ impl App for Doc {
         self.external_url.take()
     }
     fn action(&mut self, id: u16) -> Result<(), String> {
+        if let Some(result) = self.mode_action(id) {
+            return result;
+        }
         match id {
             370 => {
                 let on = !self.doc.state().track_changes;
@@ -2814,7 +2974,55 @@ impl App for Doc {
         search: &suite42_core::text_search::Search,
         replacement: &str,
     ) -> Result<usize, String> {
+        if let Some(result) = self.mode_replace_all(search, replacement) {
+            return result;
+        }
         self.doc.replace_matches(search, replacement).map_err(|e| e.to_string())
+    }
+    fn source_editor(&self) -> Option<suite42_app::SourceEditor> {
+        self.source_editor_view()
+    }
+    fn source_tokens(&self, text: &str) -> Vec<suite42_app::SourceToken> {
+        self.mode_tokens(text)
+    }
+    fn source_key(&mut self, key: suite42_app::SourceKey, selection: (usize, usize)) -> Result<Option<(usize, usize)>, String> {
+        self.mode_source_key(key, selection)
+    }
+    fn set_source_selection(&mut self, selection: (usize, usize)) {
+        self.set_mode_selection(selection);
+    }
+    fn take_source_selection(&mut self) -> Option<(usize, usize)> {
+        self.take_mode_requested()
+    }
+    fn markup_blocks(&self) -> Option<&[doc42_core::markup::Block]> {
+        self.markup().filter(|m| !m.markup_view && !self.pages_view).map(|m| m.session.blocks())
+    }
+    fn markup_folder(&self) -> Option<&Path> {
+        self.markup().and_then(|m| m.folder.as_deref())
+    }
+    fn markup_replace(&mut self, from: usize, to: usize, text: &str) -> Result<(), String> {
+        self.mode_markup_replace(from, to, text)
+    }
+    fn native_text_edits(&self) -> bool {
+        !self.is_rich()
+    }
+    fn edit_native_text(&mut self, native: &[u16], selection: (usize, usize)) -> Result<(), String> {
+        self.mode_edit_native(native, selection)
+    }
+    fn view_switch(&self) -> Option<(Vec<(u16, &'static str)>, usize)> {
+        self.mode_view_switch()
+    }
+    fn native_text_loaded(&mut self, raw: &[u16]) {
+        self.mode_native_loaded(raw);
+    }
+    fn source_shortcut(&self, key: char) -> Option<u16> {
+        self.mode_source_shortcut(key)
+    }
+    fn page_view(&self) -> Option<suite42_app::PageView> {
+        self.mode_page_view()
+    }
+    fn text_readonly(&self) -> bool {
+        self.pages_view && !self.is_rich()
     }
 }
 /// Win32 host on Windows; the experimental egui host elsewhere.
@@ -3507,7 +3715,8 @@ mod tests {
         let md = dir.join("x.md");
         std::fs::write(&md, b"![alt](picture%201.png)\n").unwrap();
         let mut app = Doc::new();
-        app.open(&md).unwrap();
+        // Markdown opens as its own text now; the rich importer still converts it (Save As, older documents).
+        app.open_rich(&md).unwrap();
         assert!(matches!(&app.doc.state().blocks[0],Block::Image(i) if i.alt=="alt"));
         assert!(app.rich_text().is_some());
         assert!(app.save_snapshot("md").is_err()); // A path is required to name sidecars.
@@ -3538,7 +3747,7 @@ mod tests {
         app.saved_snapshot(older_revision);
         assert!(app.dirty());
         let mut reopened = Doc::new();
-        reopened.open(&destination).unwrap();
+        reopened.open_rich(&destination).unwrap();
         assert!(
             matches!(&reopened.doc.state().blocks[0], Block::Image(i) if i.alt == "alt" && i.data == png)
         );
@@ -3844,7 +4053,8 @@ mod portable_body_tests {
         let output = folder.path().join("Edited.docx");
         std::fs::write(&input, "# Report\n\nСтоимость **123** рублей").unwrap();
         let mut app = Doc::new();
-        app.open(&input).unwrap();
+        // Through the rich importer: Markdown itself opens as its own text (text_mode_tests).
+        app.open_rich(&input).unwrap();
         let id = app.document_body().unwrap().blocks.iter().find_map(|b| match b {
             Block::Paragraph(p) if p.runs.iter().any(|r| r.text.contains("рублей")) => Some(p.id),
             _ => None,
@@ -3867,6 +4077,87 @@ mod portable_body_tests {
 mod linux_window {
     use egui42::testing::{egui, egui_kittest::kittest::{NodeT, Queryable}};
     use suite42_app::App;
+
+    #[test]
+    fn linux_text_editor_keys_reach_the_model_as_undoable_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tool.py");
+        std::fs::write(&file, "def f():").unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&file), false);
+        assert!(window.state().app().source_editor().is_some(), "a source file opens in the text editor");
+        window.get_by_label("Document text").focus();
+        window.run_steps(2);
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::End);
+        window.run_steps(2);
+        window.key_press(egui::Key::Enter);
+        window.run_steps(3);
+        assert_eq!(window.state().app().text(), "def f():\n    ", "Return indents after a colon in Python");
+        window.get_by_label("Document text").type_text("pass");
+        window.run_steps(2);
+        assert!(window.state_mut().commit_edits());
+        assert_eq!(window.state().app().text(), "def f():\n    pass");
+        window.get_by_label("Document text").focus();
+        window.run_steps(2);
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        window.run_steps(3);
+        assert_eq!(window.state().app().text(), "def f():\n    ", "Ctrl+Z in the editor undoes through the document history");
+        assert!(window.state().app().status().starts_with("Line "), "{}", window.state().app().status());
+    }
+
+    #[test]
+    fn linux_ctrl_l_goes_to_line_and_the_pages_segment_shows_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, "first line\nsecond line\n").unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&file), false);
+        window.get_by_label("Document text").focus();
+        window.run_steps(2);
+        window.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::L);
+        window.run_steps(3);
+        assert!(window.query_by_label_contains("Line number (1–3):").is_some(), "Ctrl+L asks for a line in the text editor");
+        window.key_press(egui::Key::Escape);
+        window.run_steps(3);
+        assert!(window.query_by_role_and_label(egui::accesskit::Role::Document, "Pages").is_none());
+        window.get_by_role_and_label(egui::accesskit::Role::Button, "Pages").click();
+        window.run_steps(3);
+        assert!(window.state().app().page_view().is_some_and(|v| v.pages.len() == 1));
+        assert!(window.query_by_label("Document text").is_none(), "the editor gives way to the pages");
+        assert!(window.query_by_role_and_label(egui::accesskit::Role::Document, "Pages").is_some(), "the sheets are the Pages landmark");
+        window.get_by_role_and_label(egui::accesskit::Role::Button, "Text").click();
+        window.run_steps(3);
+        assert!(window.state().app().page_view().is_none());
+        assert!(window.query_by_label("Document text").is_some());
+    }
+
+    #[test]
+    fn linux_markdown_formatted_edit_and_markup_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.md");
+        std::fs::write(&file, "# Title\n\nFirst *word* here.\n").unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&file), false);
+        assert!(window.state().app().markup_blocks().is_some());
+        window.get_by_label("First word here.").click();
+        window.run_steps(3);
+        window.get_by_label("Formatted text").focus();
+        window.run_steps(2);
+        window.key_press(egui::Key::End);
+        window.run_steps(2);
+        window.get_by_label("Formatted text").type_text(" Now");
+        window.run_steps(2);
+        assert!(window.state_mut().commit_edits());
+        window.run_steps(2);
+        let source = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(source, "# Title\n\nFirst *word* here.\n", "nothing is written before saving");
+        // The Markup view shows the edited source in the text editor.
+        window.get_by_label("Markup").click();
+        window.run_steps(3);
+        assert!(window.state().app().source_editor().is_some(), "the Markup segment shows the source");
+        let shown = window.get_by_label("Document text").accesskit_node().value().unwrap_or_default();
+        assert_eq!(shown, "# Title\n\nFirst *word* here. Now\n");
+        window.get_by_label("Formatted").click();
+        window.run_steps(3);
+        assert!(window.state().app().markup_blocks().is_some());
+    }
 
     #[test]
     fn linux_window_open_and_cancel_save_as() {

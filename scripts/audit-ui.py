@@ -274,6 +274,7 @@ if args.mode in ('all', 'tests'):
         ('DOC42', 'doc-rulers', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditrulers'}, 'DOC ruler UI regressions:', True),
         ('DOC42', 'doc-format-panel', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditformatpanel'}, 'DOC format panel UI regressions:', True),
         ('DOC42', 'doc-markup', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditmarkup'}, 'DOC markup UI regressions:', True),
+        ('DOC42', 'doc-code', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditcode'}, 'DOC code UI regressions:', True),
         ('DOC42', 'doc-editing', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditediting'}, 'DOC editing UI regressions:', True),
         ('DOC42', 'doc-document', (), {'K42_NEW': '1', 'K42_SCRIPT': 'auditdocument'}, 'DOC document UI regressions:', True),
         ('DOC42', 'doc-technical', (), {'K42_NEW': '1', 'K42_SCRIPT': 'audittechnical'}, 'DOC technical:', True),

@@ -3753,5 +3753,17 @@
   "Printing": "In",
   "The whole sheet or roll as it will print": "Toàn bộ tờ hoặc cuộn như khi in",
   "skip on a started sheet: %d": "bỏ qua trên tờ đã dùng: %d",
-  "Check": "Kiểm tra"
+  "Check": "Kiểm tra",
+  "Code View": "Xem mã",
+  "Text View": "Xem văn bản",
+  "Go to Line…": "Đi tới dòng…",
+  "Go to Line": "Đi tới dòng",
+  "Line number (1–%d):": "Số dòng (1–%d):",
+  "Toggle Comment": "Bật/tắt chú thích",
+  "Shift Right": "Dịch sang phải",
+  "Shift Left": "Dịch sang trái",
+  "Line %d, Column %d": "Dòng %d, cột %d",
+  "%d selected": "Đã chọn %d",
+  "Pages as printed": "Trang như khi in",
+  "Text of the file": "Văn bản của tệp"
 }

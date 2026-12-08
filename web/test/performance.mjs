@@ -19,7 +19,7 @@ async function startup(context, app) {
         const box = tile.getBoundingClientRect();
         if (box.width && tile.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) window.tPick = performance.now();
       }
-      if (document.querySelector('#documents .doc-page')?.textContent.includes('Benchmark content')) window.tContent = performance.now();
+      if (document.querySelector('#documents :is(.doc-page, .code-lines)')?.textContent.includes('Benchmark content')) window.tContent = performance.now();
       else requestAnimationFrame(watch);
     };
     requestAnimationFrame(watch);
@@ -54,7 +54,7 @@ async function typing(app, count, paired = false) {
     await p.goto(app);
     const md = Array.from({ length: count }, (_, i) => `Paragraph ${i} with simple text.`).join('\n\n');
     await p.setInputFiles('#file-input-documents', { name: 'bench.md', mimeType: 'text/markdown', buffer: Buffer.from(md) });
-    const last = p.locator('#documents .doc-page [data-para]').last();
+    const last = p.locator('#documents .doc-page :is([data-para], .md-block)').last();
     await last.click();
     await p.keyboard.press('End');
     await p.evaluate(() => {

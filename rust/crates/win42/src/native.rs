@@ -21,7 +21,7 @@ use windows_sys::Win32::{
         HiDpi::*,
         Input::KeyboardAndMouse::{
             EnableWindow, IsWindowEnabled, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL,
-            TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, VK_SHIFT,
+            TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, VK_MENU, VK_RETURN, VK_SHIFT, VK_TAB,
         },
         Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, ShellExecuteW, DefSubclassProc, SetWindowSubclass, RemoveWindowSubclass},
         WindowsAndMessaging::*,
@@ -497,7 +497,7 @@ unsafe fn format_dialog_from(
         let pattern = format
             .extensions
             .iter()
-            .map(|e| format!("*.{e}"))
+            .map(|e| crate::text_editor::extension_pattern(e))
             .collect::<Vec<_>>()
             .join(";");
         filter.extend(crate::localization::text(format.title).encode_utf16());
@@ -590,11 +590,7 @@ unsafe fn save_snapshot(hwnd: HWND, save_as: bool, preferred: Option<&'static st
     if crate::recovery::directory().is_some_and(|root|crate::recovery::owns_destination(&root,&path)){
         msg(hwnd,&crate::localization::text("Choose a save destination outside the automatic recovery folder."),MB_OK|MB_ICONWARNING);return false;
     }
-    if !path
-        .extension()
-        .and_then(|v| v.to_str())
-        .is_some_and(|e| format.extensions.iter().any(|v| e.eq_ignore_ascii_case(v)))
-    {
+    if !crate::text_editor::extension_matches(format.extensions, &path) {
         msg(
             hwnd,
             "The file extension does not match the selected format.",
@@ -804,7 +800,7 @@ unsafe fn refresh() {
             s.app.can_redo(),
             s.app.list_visible(),
             s.app.text_readonly(),
-            s.app.has_image() || s.app.canvas_scene().is_some(),
+            s.app.has_image() || s.app.canvas_scene().is_some() || s.app.page_view().is_some(),
             if s.app.uses_custom_grid(){None}else{s.app.table()},
             if s.app.uses_custom_grid(){s.app.sparse_table().or_else(||s.app.table().and_then(crate::SparseTable::from_dense))}else{None},
         )
@@ -826,8 +822,13 @@ unsafe fn refresh() {
             crate::rich_edit::selection(edit)
         };
         let _ = crate::rich_edit::load(edit, &rtf);
+        text_editor_loaded(edit);
         crate::rich_edit::set_selection(edit, selection);
         crate::rich_pages::invalidate();
+        // DOC42's text editor follows View > Wrap Lines; other documents wrap at the window edge.
+        const EM_SETTARGETDEVICE: u32 = WM_USER + 72;
+        let wrap = STATE.with(|s| s.borrow().as_ref().unwrap().app.source_editor().is_none_or(|e| e.wrap));
+        SendMessageW(edit, EM_SETTARGETDEVICE, 0, if wrap { 0 } else { 1 });
     } else {
         SetWindowTextW(edit, wide(&text).as_ptr());
     }
@@ -991,8 +992,22 @@ unsafe fn refresh() {
     if focus_rich && (!image || inline) {
         SetFocus(edit);
     }
+    let pages_shown = IsWindowVisible(canvas) != 0;
     ShowWindow(canvas, if image { SW_SHOW } else { SW_HIDE });
     InvalidateRect(canvas, null(), 1);
+    // DOC42: the status-bar view switch, and the Pages view taking the keyboard when it opens.
+    let (switch_changed, pages) = STATE.with(|s| {
+        let s = s.borrow();
+        let app = s.as_ref().unwrap().app.as_ref();
+        (crate::text_editor::sync_switch(hwnd, app), app.page_view().is_some())
+    });
+    if pages && !pages_shown {
+        crate::text_editor::reset_page_scroll();
+        SetFocus(canvas);
+    }
+    if switch_changed {
+        layout(hwnd);
+    }
     EnableMenuItem(
         menu,
         UNDO as u32,
@@ -1296,7 +1311,8 @@ unsafe fn layout(hwnd: HWND) {
     }
     let bottom = (r.bottom - sh).max(top);
     if !chips {
-        MoveWindow(status, px(12), (r.bottom - sh).max(0), (r.right - px(12)).max(0), sh, 1);
+        let switch = crate::text_editor::place_switch(hwnd, r.right, (r.bottom - sh).max(0), sh);
+        MoveWindow(status, px(12), (r.bottom - sh).max(0), (r.right - px(12) - switch).max(0), sh, 1);
     }
     if grid {
         if !ruler_horizontal.is_null() {
@@ -1771,10 +1787,8 @@ unsafe fn open_document_path(path: PathBuf) -> Result<(), String> {
             s.clear_recovery();
             s.session = Default::default();
             let formats = s.app.save_formats();
-            let extension = path.extension().and_then(|v| v.to_str());
-            if let Some(format) = formats.iter().find(|f| {
-                extension.is_some_and(|e| f.extensions.iter().any(|v| e.eq_ignore_ascii_case(v)))
-            }) {
+            // Names without an extension (Makefile) match a format whose extension is empty.
+            if let Some(format) = formats.iter().find(|f| crate::text_editor::extension_matches(f.extensions, &path)) {
                 if let Ok(Some((revision, _))) = s.app.save_snapshot(format.id) {
                     if let Ok(session) = suite42_core::session::DocumentSession::opened(
                         path.clone(),
@@ -1940,6 +1954,86 @@ unsafe fn poll_pending_open(hwnd: HWND) {
             refresh();
         }
     }
+}
+/// Load the app's projection again (reformatted or recoloured text) keeping the scroll position, and select what
+/// the app asks for.
+unsafe fn reload_text_editor(edit: HWND) {
+    const EM_GETSCROLLPOS: u32 = WM_USER + 221;
+    const EM_SETSCROLLPOS: u32 = WM_USER + 222;
+    let rtf = STATE.with(|s| s.borrow().as_ref().unwrap().app.rich_text());
+    if let Some(rtf) = rtf {
+        let mut scroll = POINT { x: 0, y: 0 };
+        SendMessageW(edit, EM_GETSCROLLPOS, 0, &mut scroll as *mut _ as LPARAM);
+        let selection = crate::rich_edit::selection(edit);
+        let previous = REFRESHING.with(|x| x.replace(true));
+        let _ = crate::rich_edit::load(edit, &rtf);
+        text_editor_loaded(edit);
+        crate::rich_edit::set_selection(edit, selection);
+        SendMessageW(edit, EM_SETSCROLLPOS, 0, &mut scroll as *mut _ as LPARAM);
+        REFRESHING.with(|x| x.set(previous));
+    }
+    apply_requested_rich_selection();
+}
+/// After the rich editor was loaded with the app's projection: let the app check the editor's raw text (it may
+/// project tables or pictures differently and ask for one more load) and number the text editor's lines.
+unsafe fn text_editor_loaded(edit: HWND) {
+    let native = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.app.native_text_edits()));
+    if native {
+        if let Ok(raw) = crate::proofing::raw_text_for_search(edit) {
+            let again = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let app = &mut s.as_mut().unwrap().app;
+                app.native_text_loaded(&raw);
+                app.take_rich_reload().then(|| app.rich_text()).flatten()
+            });
+            if let Some(rtf) = again {
+                let _ = crate::rich_edit::load(edit, &rtf);
+                if let Ok(raw) = crate::proofing::raw_text_for_search(edit) {
+                    STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.native_text_loaded(&raw));
+                }
+            }
+        }
+    }
+    let source = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.app.source_editor().is_some() && s.app.page_view().is_none()));
+    crate::text_editor::editor_loaded(edit, source);
+}
+/// Return, Tab and Shift-Tab in DOC42's text editor (Markup view, text and source files): one edit of the app's
+/// text with the editor selection. Returns whether the key was handled.
+unsafe fn source_editor_key(hwnd: HWND, key: usize) -> bool {
+    let (edit, active) = STATE.with(|s| {
+        let s = s.borrow();
+        let s = s.as_ref().unwrap();
+        (s.edit, s.app.source_editor().is_some() && GetFocus() == s.edit && !s.app.text_readonly())
+    });
+    if !active || GetKeyState(VK_CONTROL as i32) < 0 || GetKeyState(VK_MENU as i32) < 0 {
+        return false;
+    }
+    let shift = GetKeyState(VK_SHIFT as i32) < 0;
+    let key = match (key as u16, shift) {
+        (VK_RETURN, false) => crate::SourceKey::Newline,
+        (VK_TAB, false) => crate::SourceKey::Tab,
+        (VK_TAB, true) => crate::SourceKey::ShiftLeft,
+        _ => return false,
+    };
+    let selection = crate::rich_edit::selection(edit);
+    let result = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let app = &mut s.as_mut().unwrap().app;
+        app.set_source_selection(selection);
+        app.source_key(key, selection)
+    });
+    match result {
+        Ok(Some(_)) => {
+            STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.take_rich_reload());
+            reload_text_editor(edit);
+            update_caption();
+        }
+        Ok(None) => {}
+        Err(e) => {
+            msg(hwnd, &e, MB_OK | MB_ICONERROR);
+        }
+    }
+    true
 }
 unsafe fn apply_requested_rich_selection() {
     let (edit, selection) = STATE.with(|s| {
@@ -2928,6 +3022,23 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
     if id == EDIT as u16 && notify == EN_CHANGE as u16 {
         let h = STATE.with(|s| s.borrow().as_ref().unwrap().edit);
         let rich = STATE.with(|s| s.borrow().as_ref().unwrap().app.uses_rich_edit());
+        let native_edits = STATE.with(|s| s.borrow().as_ref().unwrap().app.native_text_edits());
+        if rich && native_edits {
+            // The app compares the editor's plain text with its projection and turns the difference into one edit
+            // of its own text (DOC42 Markdown/HTML and text files), then reformats the editor.
+            let selection = crate::rich_edit::selection(h);
+            let result = crate::proofing::raw_text_for_search(h).and_then(|native| {
+                STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.edit_native_text(&native, selection))
+            });
+            if let Err(e) = result {
+                msg(hwnd, &e, MB_OK | MB_ICONERROR);
+            }
+            if STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.take_rich_reload()) {
+                reload_text_editor(h);
+            }
+            update_caption();
+            return;
+        }
         if rich {
             let result = crate::rich_edit::extract(h).and_then(|bytes| {
                 let selection = crate::rich_edit::selection(h);
@@ -4680,6 +4791,7 @@ pub fn run(app: Box<dyn App>) {
         );
         if rich {
             SetWindowSubclass(edit, Some(crate::rich_pages::paint_proc), 43, 0);
+            SetWindowSubclass(edit, Some(crate::text_editor::gutter_proc), 44, 0);
         }
         if !rich && SetWindowSubclass(edit,Some(plain_edit_proc),42,0)==0 {
             msg(h,"Could not initialize the document editor",MB_OK|MB_ICONERROR);
@@ -4909,9 +5021,16 @@ pub fn run(app: Box<dyn App>) {
                         if parts.iter().any(|p| p.eq_ignore_ascii_case("alt")) {
                             flags |= FALT;
                         }
+                        // Punctuation keys have their own virtual-key codes (US layout positions).
+                        let key = match last.as_bytes()[0] {
+                            b'/' => 0xBF, // VK_OEM_2
+                            b'[' => 0xDB, // VK_OEM_4
+                            b']' => 0xDD, // VK_OEM_6
+                            other => other.to_ascii_uppercase() as u16,
+                        };
                         acc.push(ACCEL {
                             fVirt: flags,
-                            key: last.as_bytes()[0].to_ascii_uppercase() as u16,
+                            key,
                             cmd: spec.id,
                         });
                     }
@@ -4962,6 +5081,27 @@ pub fn run(app: Box<dyn App>) {
         }
         let mut m: MSG = zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            if m.message == WM_KEYDOWN && matches!(m.wParam as u16, VK_RETURN | VK_TAB) && source_editor_key(h, m.wParam) {
+                continue;
+            }
+            // Ctrl+letter shortcuts of the text editor go before the menu's accelerators (DOC42: Ctrl+L Go to Line).
+            if m.message == WM_KEYDOWN
+                && (b'A'..=b'Z').contains(&(m.wParam as u8))
+                && m.wParam < 0x80
+                && GetKeyState(VK_CONTROL as i32) < 0
+                && GetKeyState(VK_MENU as i32) >= 0
+                && GetKeyState(VK_SHIFT as i32) >= 0
+            {
+                let command = STATE.with(|s| {
+                    s.borrow().as_ref().and_then(|s| {
+                        (GetFocus() == s.edit && s.app.source_editor().is_some()).then(|| s.app.source_shortcut(m.wParam as u8 as char)).flatten()
+                    })
+                });
+                if let Some(id) = command {
+                    PostMessageW(h, WM_COMMAND, id as usize, 0);
+                    continue;
+                }
+            }
             if m.message == WM_KEYDOWN
                 && m.wParam == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE as usize
                 && STATE.with(|s| {
@@ -5037,6 +5177,43 @@ pub fn run(app: Box<dyn App>) {
 }
 
 unsafe extern "system" fn canvas_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // DOC42's Pages view: the pages stacked on the canvas, scrolled with the wheel and the paging keys.
+    if matches!(m, WM_PAINT | WM_MOUSEWHEEL | WM_KEYDOWN | WM_LBUTTONDOWN | WM_ERASEBKGND) {
+        if let Some(view) = STATE.with(|s| s.try_borrow().ok().and_then(|s| s.as_ref().and_then(|s| s.app.page_view()))) {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_END, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP};
+            let dpi = GetDpiForWindow(h).max(96) as i32;
+            let line = crate::chrome::scale(dpi, 48);
+            let mut client: RECT = zeroed();
+            GetClientRect(h, &mut client);
+            let page = (client.bottom - line).max(line);
+            let delta = match (m, w as u16) {
+                (WM_PAINT, _) => {
+                    let mut ps: PAINTSTRUCT = zeroed();
+                    let dc = BeginPaint(h, &mut ps);
+                    crate::text_editor::paint_pages(h, dc, &view, draw_scene);
+                    EndPaint(h, &ps);
+                    return 0;
+                }
+                (WM_ERASEBKGND, _) => return 1,
+                (WM_LBUTTONDOWN, _) => {
+                    SetFocus(h);
+                    return 0;
+                }
+                (WM_MOUSEWHEEL, _) => -i32::from((w >> 16) as u16 as i16) * line / 120,
+                (_, VK_DOWN) => line,
+                (_, VK_UP) => -line,
+                (_, VK_NEXT) => page,
+                (_, VK_PRIOR) => -page,
+                (_, VK_HOME) => i32::MIN,
+                (_, VK_END) => i32::MAX,
+                _ => 0,
+            };
+            if delta != 0 {
+                crate::text_editor::scroll_pages(h, &view, delta);
+                return 0;
+            }
+        }
+    }
     if m == WM_SETCURSOR && (l as u16) == HTCLIENT as u16
         && STATE.with(|slot| slot.borrow().as_ref().is_some_and(|state| state.app.canvas_cursor_hidden()))
     {

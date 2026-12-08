@@ -143,3 +143,66 @@ fn edit_sessions_create_edit_undo_and_save() {
     assert!(edit_new("drawing").is_err());
     assert!(edit_open(b"", "pdf").is_err());
 }
+
+#[test]
+fn markup_sessions_edit_the_source_and_save_in_the_file_encoding() {
+    let bytes = b"\xEF\xBB\xBF# Title\r\n\r\nHello world\r\n";
+    let id = markup_open(bytes, "md").unwrap();
+    let info: Value = serde_json::from_str(&markup_info(id).unwrap()).unwrap();
+    assert_eq!(info, serde_json::json!({"kind": "markdown", "encoding": "utf-8", "bom": true, "lineEnding": "lf"}));
+    let blocks: Value = serde_json::from_str(&markup_blocks(id).unwrap()).unwrap();
+    assert_eq!(blocks[0]["style"], "heading");
+    assert_eq!(markup_text(id).unwrap(), "Title\nHello world");
+    assert_eq!(markup_save(id).unwrap(), bytes, "unedited file saves byte-exact");
+    // Bold "world": rendered 12..17.
+    let change: Value = serde_json::from_str(&markup_apply(id, r#"{"op":"toggle","span":"strong","from":12,"to":17}"#).unwrap()).unwrap();
+    assert!(markup_source(id).unwrap().contains("**world**"));
+    // Undo as the Mac does it: a source edit back to the old text.
+    let (from, text) = (change["from"].as_u64().unwrap(), change["text"].as_str().unwrap());
+    let undo = serde_json::json!({"op": "source", "from": from, "to": from + text.encode_utf16().count() as u64, "text": change["old"]});
+    markup_apply(id, &undo.to_string()).unwrap();
+    assert_eq!(markup_save(id).unwrap(), bytes);
+    assert!(markup_apply(id, "{\"op\":\"nope\"}").is_err());
+    // Link on "Hello" (rendered 6..11) and a table after the paragraph.
+    markup_apply(id, r#"{"op":"link","from":6,"to":11,"href":"https://example.com"}"#).unwrap();
+    assert!(markup_source(id).unwrap().contains("[Hello](https://example.com)"), "{}", markup_source(id).unwrap());
+    let table: Value = serde_json::from_str(&markup_apply(id, r#"{"op":"table","at":6,"rows":2,"columns":2,"header":["A","B"]}"#).unwrap()).unwrap();
+    assert!(table["blocks"].as_array().unwrap().iter().any(|b| b["style"] == "table" && b["cells"].as_array().is_some_and(|c| !c.is_empty())));
+    assert!(markup_source(id).unwrap().contains("| A"), "{}", markup_source(id).unwrap());
+    markup_close(id);
+    assert!(markup_source(id).is_err());
+    assert!(markup_open(b"x", "docx").is_err());
+    let html = markup_open(b"<p>a</p>", "page.HTM").unwrap();
+    markup_apply(html, r#"{"op":"replace","from":1,"to":1,"text":"b"}"#).unwrap();
+    assert_eq!(markup_source(html).unwrap(), "<p>ab</p>");
+    markup_close(html);
+}
+
+#[test]
+fn source_files_open_edit_and_save() {
+    let bytes = b"def f():\r\n    return 1\r\n";
+    let opened: Value = serde_json::from_str(&source_open(bytes, Some("tool.py")).unwrap()).unwrap();
+    assert_eq!(opened["text"], "def f():\n    return 1\n");
+    assert_eq!((opened["language"].as_str(), opened["lineEnding"].as_str()), (Some("python"), Some("crlf")));
+    assert_eq!(opened["indentUnit"], "    ");
+    assert_eq!(source_save(opened["text"].as_str().unwrap(), &opened.to_string()).unwrap(), bytes);
+    assert!(source_save("x", "{}").is_err());
+    let tokens: Value = serde_json::from_str(&source_tokens("x = 1 # c", "python")).unwrap();
+    assert_eq!(tokens, serde_json::json!([4, 5, 3, 6, 9, 0]));
+    let edit: Value = serde_json::from_str(&source_newline("if x:", 5, 5, "python", "  ")).unwrap();
+    assert_eq!(edit, serde_json::json!({"from": 5, "to": 5, "text": "\n  ", "selection": [8, 8]}));
+    let edit: Value = serde_json::from_str(&source_shift("a\nb", 0, 3, true, "\t")).unwrap();
+    assert_eq!(edit["text"], "\ta\n\tb");
+    let edit: Value = serde_json::from_str(&source_tab("ab", 1, 1, "  ")).unwrap();
+    assert_eq!(edit["selection"], serde_json::json!([3, 3]));
+    let edit: Value = serde_json::from_str(&source_comment("x", 0, 0, "rust")).unwrap();
+    assert_eq!(edit["text"], "// x");
+    assert_eq!(source_comment("{}", 0, 0, "json"), "null");
+    assert_eq!(source_indent_unit("a\n\tb", "c"), "\t");
+    assert_eq!(source_detect(None, "#!/bin/sh\n"), "shell");
+    assert!(source_is_source_file("a.json") && source_is_source_file("yml") && source_is_source_file("Makefile"));
+    assert!(!source_is_source_file("a.md") && !source_is_source_file("x.htm") && !source_is_source_file("a.txt") && !source_is_source_file("a.docx"));
+    let languages: Value = serde_json::from_str(&source_languages()).unwrap();
+    assert_eq!(languages[0]["id"], "text");
+    assert!(languages.as_array().unwrap().iter().any(|l| l["id"] == "css" && l["blockComment"] == serde_json::json!(["/*", "*/"])));
+}

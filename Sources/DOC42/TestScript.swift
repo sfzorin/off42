@@ -65,6 +65,7 @@ extension DocWindowController {
             case "auditrulers": if !auditRulers() { exit(1) }
             case "auditformatpanel": if !auditFormatPanel() { exit(1) }
             case "auditmarkup": if !auditMarkup() { exit(1) }
+            case "auditcode": if !auditCode() { exit(1) }
             case "auditdocument": if !auditDocumentLifecycle() { exit(1) }
             case "auditsignature":
                 // Opened from a signed .docx/.odt (see scripts/audit-ui.py).

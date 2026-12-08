@@ -248,4 +248,6 @@ mod find_regression {
 
 /// Structured document model and loss-aware byte codecs for native hosts.
 pub mod markup;
+/// Plain-text and source files: languages, highlighting, editing commands, encodings and line breaks.
+pub mod source;
 pub mod rich;

@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/tool-pages.mjs dist",
     "preview": "vite preview",
-    "test": "node test/smoke.mjs && node test/offline.mjs",
+    "test": "node test/smoke.mjs && node test/offline.mjs && node test/text-files.mjs",
     "test:ui": "node test/ui.mjs",
     "package": "sh scripts/package.sh",
     "check:package": "node scripts/site-build.mjs check release"

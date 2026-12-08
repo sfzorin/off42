@@ -211,6 +211,14 @@ translated in the catalogs (keys `sig.form.<n>`, `sig.pen.<n>`, `ink.<name>`).
   reports that the file must be opened again); `src/wasm` is generated and not committed.
 - `web/test/smoke.mjs` — Node loads the wasm package and exercises every export on fixtures.
 - `web/test/offline.mjs` — checks that the production build is self-contained (CSP, no remote URLs).
+- `web/test/text-files.mjs` — Node, no browser: DOC42 text files through the wasm package and the page's pure helpers
+  (`src/apps/text-model.ts`): routing by extension and by name (Makefile, Dockerfile, dot files), byte-exact saving, trailing
+  spaces typed at the end of a paragraph, blocks cut into runs, markup commands, source-snapshot Undo/Redo
+  with typing runs, the Markup view diff, conversion (pictures embedded or replaced by alt text), the text editor's Undo history, text encodings and line endings, the editor's Return/Tab/Shift-Tab/comment
+  helpers, token colouring, line/column and find.
+- `web/test/text-files-ui.mjs` — Playwright scenario for the same files in the browser (formatted typing and Undo/Redo,
+  toolbar formatting, Insert Link, the Markup view, Download as Word, HTML underline, a Python file with BOM/CRLF edited
+  by keys, Go to Line, Wrap Lines, Pages, find and Replace all in a `.txt`); standalone: `node test/text-files-ui.mjs`.
 - `web/test/ui.mjs` — headless Chromium (Playwright) drives the built page served at `/app/` with the hosting headers in
   `test/fixtures/hosting-headers` by default (`test/serve.mjs`, so the site's Content-Security-Policy applies as on off42.cc): the
   loading screen and the worker; the start screen in every app (left column with New…/Open… and the language menu, the New and Recent tabs and which one
@@ -272,7 +280,7 @@ npm run build:wasm   # cargo rustc -p off42-wasm --profile wasm-release --target
                      #   label fonts and builds public/fonts/suite and public/fonts/scripts (needs Python with
                      #   fontTools and network access on the first run; downloads are cached under rust/target)
 npm run build        # type-check and bundle into dist/
-npm test             # Node smoke test + self-contained build check
+npm test             # Node smoke test + self-contained build check + text-file checks
 npx playwright install --only-shell chromium && npm run test:ui   # headless browser test
 ```
 

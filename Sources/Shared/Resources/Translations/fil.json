@@ -3753,5 +3753,17 @@
   "Printing": "Pag-print",
   "The whole sheet or roll as it will print": "Ang buong sheet o rolyo gaya ng pagkaka-print",
   "skip on a started sheet: %d": "laktawan sa nasimulang sheet: %d",
-  "Check": "Pagsusuri"
+  "Check": "Pagsusuri",
+  "Code View": "View ng Code",
+  "Text View": "View ng Teksto",
+  "Go to Line…": "Pumunta sa Linya…",
+  "Go to Line": "Pumunta sa Linya",
+  "Line number (1–%d):": "Numero ng linya (1–%d):",
+  "Toggle Comment": "I-toggle ang Komento",
+  "Shift Right": "Ilipat sa Kanan",
+  "Shift Left": "Ilipat sa Kaliwa",
+  "Line %d, Column %d": "Linya %d, Kolum %d",
+  "%d selected": "%d napili",
+  "Pages as printed": "Mga pahina gaya ng pag-print",
+  "Text of the file": "Teksto ng file"
 }

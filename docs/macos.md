@@ -534,7 +534,7 @@ The capabilities below describe the current source. The regression scenarios bel
   `all` selects visible sheets. `python3 scripts/audit-spreadsheets-cli.py --binary .build/debug/XLS42` checks real
   XLSX/ODS/CSV conversions and PDF output; see the regression matrix below for its scope.
 
-## DOC42 — documents (.docx, .doc, .rtf, .odt, .md, .txt, .epub)
+## DOC42 — documents (.docx, .doc, .rtf, .odt, .md, .html, .txt and source files, .epub)
 
 - Page on a grey desk, styles (title, headings, quote), font, size, colour, highlighting, alignment,
   lists, indents, line spacing, tables, images, signatures and stamps from the shared library, PDF export, word count.
@@ -552,15 +552,33 @@ The capabilities below describe the current source. The regression scenarios bel
   encoding, so everything that was not edited — front matter, comments, link definitions, `<head>`, scripts,
   attributes, spacing, line endings — stays byte for byte. Typed Markdown characters are escaped only where they
   would otherwise become markup. Markdown cannot store an empty paragraph: after Enter at the end of a paragraph the
-  new one exists in the view until something is typed into it. Commands the source cannot express (fonts, colours,
-  alignment, tables, pictures, comments, fields, track changes) are disabled for these files; Enter inside a table
-  cell beeps. The status bar's Formatted | Markup switch and View › Markup View (⌥⌘U) show the file text in a
+  new one exists in the view until something is typed into it. Insert › Link… wraps the selection (`[text](url)`,
+  `<a href>`), inserts a new link at the caret, changes the address of the link there or removes it; Insert › Image…
+  adds a picture paragraph after the current paragraph, list or quote (`![name](path)`, `<p><img>`; a picture under the
+  file's folder is referenced by its relative path); Insert › Table… adds a pipe table (always with a header row) or a
+  `<table>` there. Empty table cells take typing, and Enter inside a cell adds an empty row after its row (after the
+  delimiter row when pressed in a Markdown header). Commands the source cannot express (fonts, colours, alignment,
+  comments, fields, track changes, picture sizing and table structure commands) are disabled for these files. The status bar's Formatted | Markup switch and View › Markup View (⌥⌘U) show the file text in a
   highlighted, editable view (find and toolbar search work there); its edits become one undo step ("Edit Markup")
   when the formatted view returns and are applied before saving. Undo in the formatted view restores source text;
   characters typed in a row are one step. Save As another format turns the file into an ordinary document. DOC42
   built without the core (plain `swift build` before `scripts/build-mac.sh` has built `libdoc42_core.a`) converts
   Markdown/HTML on opening instead. SwiftPM caches the manifest, so a library built after the first `swift build` is
   picked up by `scripts/build-mac.sh` (which passes it explicitly) or after `Package.swift` changes.
+- Text and source files (`.txt`, `.log`, `.json`, `.xml`, `.yaml`, `.toml`, `.ini`, `.py`, `.js`/`.ts`, `.swift`, C/C++/
+  Objective-C, Java/Kotlin, C#, Go, Rust, shell, SQL, CSS and others; scripts without an extension by their `#!` line)
+  open in a text editor in place of the pages. It shows line numbers and the caret line, highlights keywords, strings,
+  comments, numbers and JSON/YAML/INI keys, keeps the line's indentation on Return (one step deeper after `{`, `[`,
+  `(` or a Python/YAML `:`, with the closing bracket moved to its own line), and uses the file's indentation unit
+  (tabs or its 2/4 spaces). Tab/⇧Tab and Format › Increase/Decrease Indent (⌘]/⌘[) shift the selected lines,
+  Edit › Toggle Comment (⌘/) comments them, Edit › Go to Line… (⌘L) jumps, View › Wrap Lines switches soft wrapping,
+  zoom (⌘+/⌘−/⌘0) changes the text size. The status bar shows line and column, and the language, encoding (with
+  BOM) and line ending; its Pages | Text (Code) switch and View › Text/Code View (⌥⌘U) show the same text on pages for
+  printing, where source files use a monospaced font. Edits made on either side carry over (one undo step "Edit
+  Text" on the pages). Saving keeps the encoding, the byte order mark and CRLF line endings when the file used them
+  throughout; files with mixed line endings are kept as they are. The Markup view of Markdown/HTML files uses the same
+  editor (line numbers, indentation, ⌘/ as `<!-- -->`). Not provided: autocompletion, bracket matching,
+  folding, multiple cursors, language servers.
 - Export: PDF (paginated A4/Letter), Word .docx/.doc, RTF, ODT, HTML, Markdown, text.
 - Real pages on screen (text flows across sheets), paper size, orientation, margins, header/footer, page numbers —
   printing and PDF export use the document's page settings. Table rows/columns insert/delete.

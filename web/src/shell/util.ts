@@ -14,9 +14,10 @@ export function stem(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+/** The extension, lower case; none for names without one (`Makefile`) or dot files (`.gitignore`), as `stem`. */
 export function extension(name: string): string {
   const dot = name.lastIndexOf('.');
-  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
 /** A file size in the interface language (Intl unit formatting needs no catalog strings). */

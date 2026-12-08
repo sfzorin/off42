@@ -3753,5 +3753,17 @@
   "Printing": "Nyomtatás",
   "The whole sheet or roll as it will print": "A teljes ív vagy tekercs nyomtatás szerint",
   "skip on a started sheet: %d": "kihagyás a megkezdett íven: %d",
-  "Check": "Ellenőrzés"
+  "Check": "Ellenőrzés",
+  "Code View": "Kódnézet",
+  "Text View": "Szövegnézet",
+  "Go to Line…": "Ugrás sorra…",
+  "Go to Line": "Ugrás sorra",
+  "Line number (1–%d):": "Sor száma (1–%d):",
+  "Toggle Comment": "Megjegyzés be/ki",
+  "Shift Right": "Eltolás jobbra",
+  "Shift Left": "Eltolás balra",
+  "Line %d, Column %d": "%d. sor, %d. oszlop",
+  "%d selected": "%d kijelölve",
+  "Pages as printed": "Oldalak nyomtatási képe",
+  "Text of the file": "A fájl szövege"
 }

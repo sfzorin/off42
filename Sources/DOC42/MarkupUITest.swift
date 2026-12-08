@@ -85,7 +85,9 @@ extension DocWindowController {
         let switcher = editor.statusBar.markup
         check(MarkupSession.available && doc.markup != nil, "Markdown opens through the shared markup core")
         check(!switcher.isHidden && switcher.selectedSegment == 0, "Markdown file shows the Formatted | Markup switch")
-        check(!validated(editor, #selector(DocWindowController.insertTableAction(_:))).0 && validated(editor, #selector(DocWindowController.toggleBold(_:))).0,
+        // Markdown has bold and pipe tables (Insert Table writes one) but no underline.
+        check(!validated(editor, #selector(DocWindowController.toggleUnderline(_:))).0 && validated(editor, #selector(DocWindowController.toggleBold(_:))).0
+              && validated(editor, #selector(DocWindowController.insertTableAction(_:))).0,
               "formatted Markdown offers only commands the source can express")
         check(validated(editor, #selector(DocWindowController.toggleMarkupSourceAction(_:))) == (true, .off), "View › Markup View is available, unchecked")
         check(saved(doc) == markdown, "an unedited Markdown file saves byte for byte")

@@ -3753,5 +3753,17 @@
   "Printing": "Impressão",
   "The whole sheet or roll as it will print": "A folha ou o rolo inteiro como será impresso",
   "skip on a started sheet: %d": "pular na folha iniciada: %d",
-  "Check": "Verificação"
+  "Check": "Verificação",
+  "Code View": "Visualização de código",
+  "Text View": "Visualização de texto",
+  "Go to Line…": "Ir para a linha…",
+  "Go to Line": "Ir para a linha",
+  "Line number (1–%d):": "Número da linha (1–%d):",
+  "Toggle Comment": "Alternar comentário",
+  "Shift Right": "Deslocar para a direita",
+  "Shift Left": "Deslocar para a esquerda",
+  "Line %d, Column %d": "Linha %d, coluna %d",
+  "%d selected": "%d selecionados",
+  "Pages as printed": "Páginas como impressas",
+  "Text of the file": "Texto do arquivo"
 }

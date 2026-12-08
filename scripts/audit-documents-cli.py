@@ -153,6 +153,20 @@ with tempfile.TemporaryDirectory(prefix="suite42-document-cli-") as directory:
         assert result == data.replace(before, after, 1), (name, replace, result)
     print(f"PASS Markdown/HTML keep unedited source byte for byte; {len(expectations)} edits change only their own text")
 
+    # Text and source files: encoding, BOM and CRLF line endings survive an edit; tabs and indentation stay.
+    sources = [
+        ("crlf.py", b"\xef\xbb\xbfdef f(x):\r\n\treturn x  # one\r\n", ["one", "two"]),
+        ("data.json", b"{\n  \"name\": \"off42\"\n}\n", ["off42", "doc42"]),
+        ("cp1251.txt", "Привет\r\nмир\r\n".encode("cp1251"), ["мир", "всем"]),
+        ("mixed.txt", b"a\r\nb\nc\r\n", ["b", "B"]),
+    ]
+    for name, data, (find, change) in sources:
+        assert edited(name, data, "nothing-matches", "x") == data, name
+        decoded = data.decode("cp1251" if "1251" in name else "utf-8")
+        expected = decoded.replace(find, change, 1).encode("cp1251" if "1251" in name else "utf-8")
+        assert edited(name, data, find, change) == expected, (name, edited(name, data, find, change))
+    print(f"PASS {len(sources)} text/source files keep encoding, BOM and line endings unedited and edited")
+
     for command in ["--pdf", "--export"]:
         pdf = root / (command[2:] + ".pdf")
         run(command, demo, pdf)

@@ -42,6 +42,30 @@ pub enum Command {
         #[serde(default, rename = "matchCase")]
         match_case: bool,
     },
+    /// Link on the range, or a new link `text` at the caret; an existing link there gets the new address,
+    /// an empty `href` removes it (the text stays).
+    Link {
+        from: usize,
+        to: usize,
+        href: String,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    /// A picture as its own paragraph after the paragraph at `at`.
+    Image {
+        at: usize,
+        src: String,
+        #[serde(default)]
+        alt: String,
+    },
+    /// A table after the paragraph at `at`; `header` names its columns (Markdown tables always have a header row).
+    Table {
+        at: usize,
+        rows: usize,
+        columns: usize,
+        #[serde(default)]
+        header: Vec<String>,
+    },
 }
 
 /// The empty paragraph Markdown cannot store, shown after Enter until it is typed into: typing inserts
@@ -81,11 +105,11 @@ fn is_pending(b: &Block) -> bool {
     b.syntax.tag == "pending" && b.source[0] == b.source[1] && b.pieces.iter().all(|p| p.kind == PieceKind::Generated)
 }
 
-type Edits = Vec<(Range, String)>;
+pub(super) type Edits = Vec<(Range, String)>;
 
 /// Applies non-overlapping source edits (overlapping deletions merge) and maps a caret through them;
 /// an insertion exactly at the caret goes before it when `after` is set.
-fn apply_edits(s: &Session, mut edits: Edits, caret: usize, after: bool) -> (String, usize) {
+pub(super) fn apply_edits(s: &Session, mut edits: Edits, caret: usize, after: bool) -> (String, usize) {
     edits.sort_by(|a, b| (a.0[0], a.0[1]).cmp(&(b.0[0], b.0[1])));
     let mut merged: Edits = vec![];
     for (r, t) in edits {
@@ -175,13 +199,25 @@ fn run(s: &mut Session, command: &Command) -> Result<(Option<usize>, Option<usiz
             let count = replace_all(s, find, with, *match_case)?;
             Ok((None, Some(0), Some(count)))
         }
+        Command::Link { from, to, href, text } => {
+            let caret = super::insert::link(s, *from, *to, href, text.as_deref())?;
+            Ok((Some(caret), None, None))
+        }
+        Command::Image { at, src, alt } => {
+            let caret = super::insert::image(s, *at, src, alt)?;
+            Ok((Some(caret), None, None))
+        }
+        Command::Table { at, rows, columns, header } => {
+            let caret = super::insert::table(s, *at, *rows, *columns, header)?;
+            Ok((Some(caret), None, None))
+        }
     }
 }
 
 // MARK: - Positions
 
 impl Session {
-    fn block(&self, i: usize) -> &Block {
+    pub(super) fn block(&self, i: usize) -> &Block {
         &self.blocks()[i]
     }
 
@@ -222,7 +258,7 @@ impl Session {
     }
 
     /// Source position just after the rendered character before `rel`.
-    fn source_left(&self, i: usize, rel: usize) -> usize {
+    pub(super) fn source_left(&self, i: usize, rel: usize) -> usize {
         let b = self.block(i);
         if let Some(p) = b.pieces.iter().rev().find(|p| p.kind != PieceKind::Generated && p.rendered[0] < rel) {
             return match p.kind {
@@ -246,7 +282,7 @@ impl Session {
     }
 
     /// Markdown container prefixes for further lines of this block ("> ", spaces for a list item).
-    fn continuation(&self, b: &Block) -> String {
+    pub(super) fn continuation(&self, b: &Block) -> String {
         let (start, end) = self.line_prefix(b);
         let mut prefix: String = self.slice([start, end]).to_owned();
         if let Some(m) = b.syntax.list_marker {
@@ -272,7 +308,7 @@ fn mergeable(b: &Block) -> bool {
 
 // MARK: - Escaping
 
-fn escape_markdown(text: &str, prev: Option<char>, next: Option<char>, line_start: bool, table: bool, strong: bool) -> String {
+pub(super) fn escape_markdown(text: &str, prev: Option<char>, next: Option<char>, line_start: bool, table: bool, strong: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     for (k, &c) in chars.iter().enumerate() {
@@ -305,7 +341,7 @@ fn escape_markdown(text: &str, prev: Option<char>, next: Option<char>, line_star
     out
 }
 
-fn escape_html(text: &str, prev_space: bool, next_space: bool) -> String {
+pub(super) fn escape_html(text: &str, prev_space: bool, next_space: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut space_before = prev_space;
@@ -407,7 +443,7 @@ fn line_break(s: &mut Session, at: usize) -> usize {
 
 // MARK: - Replace
 
-fn replace(s: &mut Session, from: usize, to: usize, text: &str) -> Result<usize, Error> {
+pub(super) fn replace(s: &mut Session, from: usize, to: usize, text: &str) -> Result<usize, Error> {
     let total = s.text().encode_utf16().count();
     if from > to || to > total {
         return Err(Error::OutOfRange);
@@ -767,7 +803,11 @@ fn split(s: &mut Session, pos: usize) -> Result<usize, Error> {
         return Ok(pos);
     }
     match b.style {
-        Style::Table => return Err(Error::Unsupported("a new paragraph inside a table cell")),
+        Style::Table => {
+            let at = s.insertion_point(i, rel);
+            let c = super::insert::table_row(s, &b, at)?;
+            return Ok(s.rendered_at(c));
+        }
         Style::Rule => return Err(Error::Unsupported("a new paragraph inside a horizontal rule")),
         Style::Code | Style::Raw => {
             let at = s.insertion_point(i, rel);
@@ -955,7 +995,7 @@ fn delimiters(kind: Kind, span: SpanKind) -> Result<(&'static str, &'static str)
 }
 
 /// Rendered ranges per block covered by `from..to` (relative to each block).
-fn ranges(s: &Session, from: usize, to: usize) -> Result<Vec<(usize, usize, usize)>, Error> {
+pub(super) fn ranges(s: &Session, from: usize, to: usize) -> Result<Vec<(usize, usize, usize)>, Error> {
     let (bi, ri) = s.locate(from).ok_or(Error::OutOfRange)?;
     let (bj, rj) = s.locate(to).ok_or(Error::OutOfRange)?;
     Ok((bi..=bj)

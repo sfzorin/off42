@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 
 export async function checkDocumentSaveQueue(existingPage) {
   const page = await existingPage.context().browser().newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
-  const first = page.locator('#documents .doc-page [data-para]').first();
+  // Markdown opens in the markup editor (.md-block), Word files in the rich editor ([data-para]).
+  const first = page.locator('#documents .doc-page :is([data-para], .md-block)').first();
   const input = page.locator('#file-input-documents');
   async function append(text) {
     await first.click();

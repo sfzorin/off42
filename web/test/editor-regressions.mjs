@@ -142,7 +142,8 @@ export async function printWorkbookLayout(page) {
 export async function documentComposition(page) {
   const document = Array.from({ length: 1000 }, (_, i) => `Paragraph ${i}`).join('\n\n');
   await page.setInputFiles('#file-input-documents', { name: 'long.md', mimeType: 'text/markdown', buffer: Buffer.from(document) });
-  const paragraphs = page.locator('#documents .doc-page [data-para]');
+  // Markdown opens in the markup editor: its blocks are the paragraphs.
+  const paragraphs = page.locator('#documents .doc-page :is([data-para], .md-block)');
   await paragraphs.last().click();
   await page.keyboard.press('End');
   await paragraphs.evaluateAll(nodes => { window.previousParagraphs = nodes.slice(0, -1); });
@@ -179,7 +180,8 @@ export async function pickBeforeEngine(browser, app) {
     await page.waitForSelector('#splash.failed button');
     await context.unrouteAll({ behavior: 'wait' });
     await page.click('#splash.failed button');
-    await page.waitForSelector('#documents .doc-page:has-text("Selected before download")');
+    // A .txt file opens in the text editor: its coloured lines hold the text.
+    await page.waitForSelector('#documents .code-lines:has-text("Selected before download")');
   } finally {
     fail();
     await context.close();

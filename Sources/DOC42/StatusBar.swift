@@ -97,6 +97,17 @@ final class DocStatusBar: NSView {
         onZoom?(z)
     }
 
+    /// Segment labels: Formatted | Markup for Markdown/HTML, Pages | Text (or Code) for text and source files.
+    func showTextLabels(source: SourceLanguage?) {
+        let second = source == nil ? L("Markup") : source!.isCode ? L("Code") : L("Text")
+        let first = source == nil ? L("Formatted") : L("Pages")
+        guard markup.label(forSegment: 1) != second || markup.label(forSegment: 0) != first else { return }
+        markup.setLabel(first, forSegment: 0)
+        markup.setLabel(second, forSegment: 1)
+        markup.setToolTip(source == nil ? L("Formatted document") : L("Pages as printed"), forSegment: 0)
+        markup.setToolTip(source == nil ? L("Markdown or HTML text of the file") : L("Text of the file"), forSegment: 1)
+    }
+
     @objc private func markupChanged(_ sender: NSSegmentedControl) {
         onMarkup?(sender.selectedSegment == 1)
     }
@@ -117,6 +128,23 @@ final class DocStatusBar: NSView {
 extension DocWindowController {
     func updateStatusBar() {
         updateStatus()
+        if !statusBar.isHidden, let pane = markupSource {
+            // Text view: caret position and the file's language, encoding and line ending.
+            let (line, column) = pane.caretPosition
+            let sel = pane.textView.selectedRange()
+            var left = L("Line %d, Column %d", line, column)
+            if sel.length > 0 { left += " · " + L("%d selected", sel.length) }
+            statusBar.words.stringValue = left
+            var facts = [pane.language.name]
+            if let doc {
+                facts.append(String.localizedName(of: doc.textEncoding) + (doc.utf8BOM ? " BOM" : ""))
+                facts.append(pane.textView.newline == "\r\n" || doc.lineEnding == "\r\n" ? "CRLF" : "LF")
+            }
+            statusBar.language.stringValue = facts.joined(separator: " · ")
+            languageKey = -1
+            syncMarkupControls()
+            return
+        }
         guard !statusBar.isHidden, let storage = textView.textStorage else { return }
         let sel = textView.selectedRange()
         let body = NSRange(location: 0, length: storage.length)

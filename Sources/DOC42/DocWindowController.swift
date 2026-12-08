@@ -558,8 +558,8 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         applyParagraph { $0.alignment = alignment }
     }
 
-    @objc func indentAction(_ sender: Any?) { changeIndent(by: 28) }
-    @objc func outdentAction(_ sender: Any?) { changeIndent(by: -28) }
+    @objc func indentAction(_ sender: Any?) { if let pane = markupSource { pane.textView.shiftLines(right: true) } else { changeIndent(by: 28) } }
+    @objc func outdentAction(_ sender: Any?) { if let pane = markupSource { pane.textView.shiftLines(right: false) } else { changeIndent(by: -28) } }
 
     private func changeIndent(by delta: CGFloat) {
         applyParagraph {
@@ -753,6 +753,7 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         guard panel.runModal() == .OK, let url = panel.url, let image = NSImage(contentsOf: url) else { return }
+        if markupSession != nil { markupInsertImage(url); return }
         insert(imageAttachment(image, width: image.size.width))
     }
 
@@ -792,9 +793,18 @@ final class DocWindowController: NSWindowController, NSWindowDelegate, NSTextVie
 
     // MARK: - View & export
 
-    @objc func zoomInAction(_ sender: Any?) { scrollView.magnification = min(3, scrollView.magnification + 0.1) }
-    @objc func zoomOutAction(_ sender: Any?) { scrollView.magnification = max(0.25, scrollView.magnification - 0.1) }
-    @objc func actualSizeAction(_ sender: Any?) { scrollView.magnification = 1 }
+    @objc func zoomInAction(_ sender: Any?) {
+        if let pane = markupSource { pane.setFontSize(pane.font.pointSize + 1); return }
+        scrollView.magnification = min(3, scrollView.magnification + 0.1)
+    }
+    @objc func zoomOutAction(_ sender: Any?) {
+        if let pane = markupSource { pane.setFontSize(pane.font.pointSize - 1); return }
+        scrollView.magnification = max(0.25, scrollView.magnification - 0.1)
+    }
+    @objc func actualSizeAction(_ sender: Any?) {
+        if let pane = markupSource { pane.setFontSize(MarkupSourcePane.font.pointSize); return }
+        scrollView.magnification = 1
+    }
     func setZoom(_ z: CGFloat) { scrollView.magnification = z }
     @objc func toggleFormatBarAction(_ sender: Any?) { formatStrip.isShown.toggle() }
     @objc func toggleRulerAction(_ sender: Any?) {

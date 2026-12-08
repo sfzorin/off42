@@ -229,6 +229,12 @@ extension DocWindowController {
     }
 
     func insertTable(rows r: Int, columns c: Int, header: Bool = false) {
+        if markupSession != nil {
+            let at = textView.selectedRange().location
+            markupApply(["op": "table", "at": at, "rows": r, "columns": c, "header": header || markupSession?.kind == .markdown ? Array(repeating: "", count: c) : []],
+                        actionName: L("Insert Table"))
+            return
+        }
         let font = (textView.typingAttributes[.font] as? NSFont) ?? Styles.normal.font
         var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
         if let p = textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle {

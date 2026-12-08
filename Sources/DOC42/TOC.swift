@@ -176,6 +176,7 @@ extension DocWindowController {
     static let linkColor = NSColor(srgbRed: 0.02, green: 0.39, blue: 0.76, alpha: 1)
 
     @objc func insertLinkAction(_ sender: Any?) {
+        if markupSession != nil, headerEditor == nil { markupInsertLink(); return }
         let textView = activeTextView
         guard let storage = textView.textStorage else { return }
         let existing = linkAtCursor
@@ -215,6 +216,7 @@ extension DocWindowController {
     }
 
     @objc func removeLinkAction(_ sender: Any?) {
+        if markupSession != nil, headerEditor == nil { markupRemoveLink(); return }
         let textView = activeTextView
         guard let (_, r) = linkAtCursor, let storage = textView.textStorage, textView.shouldChangeText(in: r, replacementString: nil) else { return }
         storage.beginEditing()

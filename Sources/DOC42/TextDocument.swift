@@ -47,6 +47,7 @@ final class TextDocument: NSDocument {
         let controller = DocWindowController(storage: storage)
         addWindowController(controller)
         if let root = controller.window?.contentView { signatureState.install(in: root) }
+        if sourceLanguage != nil { controller.setMarkupSource(shown: true) }   // text and source files open as text
     }
 
     // MARK: Digital signatures (Office/OpenDocument XMLDSig, Shared)
@@ -84,6 +85,15 @@ final class TextDocument: NSDocument {
         return .plain
     }
 
+    /// Pages of a text file: body text; of a source file: monospaced lines without paragraph spacing.
+    static func sourceAttributes(_ language: SourceLanguage) -> [NSAttributedString.Key: Any] {
+        guard language.isCode else { return Styles.normal.attributes }
+        let p = NSMutableParagraphStyle()
+        p.defaultTabInterval = 4 * 6.6
+        p.tabStops = []
+        return [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular), .paragraphStyle: p, .foregroundColor: NSColor.black]
+    }
+
     static func isEPUB(_ typeName: String) -> Bool {
         let t = typeName.lowercased()
         return t == "epub" || t.contains("epub") || t.hasSuffix(".epub")
@@ -102,11 +112,18 @@ final class TextDocument: NSDocument {
     var readingFrom: URL?
     /// An opened Markdown or HTML file, edited as its own text through the shared core (MarkupCore.swift).
     var markup: MarkupSession?
+    /// An opened plain-text or source file (CodeEditor.swift): shown as text first, pages on request.
+    var sourceLanguage: SourceLanguage?
+    /// Line ending of the opened file when it uses CRLF throughout: the text holds LF, saving restores CRLF.
+    var lineEnding = "\n"
+    /// Name of the file being read: picks the source language.
+    private var readingName: String?
     override var fileType: String? { didSet { editor?.markupKindDidChange() } }
 
     override func read(from url: URL, ofType typeName: String) throws {
         readingFrom = url.deletingLastPathComponent()
-        defer { readingFrom = nil }
+        readingName = url.lastPathComponent
+        defer { readingFrom = nil; readingName = nil }
         try super.read(from: url, ofType: typeName)
         signatureState.load(url)
     }
@@ -121,6 +138,7 @@ final class TextDocument: NSDocument {
         if type == .openDocument || type == .officeOpenXML {
             packageSource = try OfficePackageSource(original: data, format: type.rawValue, projection: renderData(type))
         }
+        if sourceLanguage != nil, let editor, editor.window != nil { editor.setMarkupSource(shown: true) }   // Revert
     }
 
     private func readContents(_ data: Data, ofType typeName: String) throws {
@@ -142,11 +160,17 @@ final class TextDocument: NSDocument {
         let type = Self.documentType(for: typeName)
         if type == .html, readMarkup(data, kind: .html) { return }
         if type == .plain {
-            let (text, encoding) = TextDecoding.decode(data)
+            var (text, encoding) = TextDecoding.decode(data)
             applyImportedSettings(DocxStyles.Extras())
             textEncoding = encoding
             utf8BOM = data.starts(with: [0xEF, 0xBB, 0xBF])
-            storage.setAttributedString(NSAttributedString(string: text, attributes: Styles.normal.attributes))
+            if text.contains("\r\n"), !text.replacingOccurrences(of: "\r\n", with: "").contains(where: { $0 == "\n" || $0 == "\r" }) {
+                text = text.replacingOccurrences(of: "\r\n", with: "\n")
+                lineEnding = "\r\n"
+            }
+            let language = SourceLanguage.detect(fileName: readingName ?? fileURL?.lastPathComponent, text: text)
+            sourceLanguage = language
+            storage.setAttributedString(NSAttributedString(string: text, attributes: Self.sourceAttributes(language)))
             return
         }
         let options: [NSAttributedString.DocumentReadingOptionKey: Any] = [.documentType: type]
@@ -201,6 +225,8 @@ final class TextDocument: NSDocument {
         textEncoding = .utf8
         utf8BOM = false
         markup = nil
+        sourceLanguage = nil
+        lineEnding = "\n"
         editor?.rebuildStylePopup()
     }
 
@@ -258,7 +284,10 @@ final class TextDocument: NSDocument {
     }
 
     private func renderData(_ type: NSAttributedString.DocumentType) throws -> Data {
-        if type == .plain { return encode(Notes.flatten(Fields.flatten(Revisions.accepted(storage), info: fieldInfo)).string) }
+        if type == .plain {
+            let text = Notes.flatten(Fields.flatten(Revisions.accepted(storage), info: fieldInfo)).string
+            return encode(lineEnding == "\n" ? text : text.replacingOccurrences(of: "\n", with: lineEnding))
+        }
         if type == .officeOpenXML {
             var o = DocxWriter.Options()
             o.pageSize = setup.size

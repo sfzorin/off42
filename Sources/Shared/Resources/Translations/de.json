@@ -3753,5 +3753,17 @@
   "Printing": "Drucken",
   "The whole sheet or roll as it will print": "Der ganze Bogen oder die Rolle, wie gedruckt wird",
   "skip on a started sheet: %d": "auf angebrochenem Bogen überspringen: %d",
-  "Check": "Prüfung"
+  "Check": "Prüfung",
+  "Code View": "Codeansicht",
+  "Text View": "Textansicht",
+  "Go to Line…": "Gehe zu Zeile …",
+  "Go to Line": "Gehe zu Zeile",
+  "Line number (1–%d):": "Zeilennummer (1–%d):",
+  "Toggle Comment": "Kommentar ein/aus",
+  "Shift Right": "Nach rechts einrücken",
+  "Shift Left": "Nach links ausrücken",
+  "Line %d, Column %d": "Zeile %d, Spalte %d",
+  "%d selected": "%d ausgewählt",
+  "Pages as printed": "Seiten wie gedruckt",
+  "Text of the file": "Text der Datei"
 }

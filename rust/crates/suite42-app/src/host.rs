@@ -667,6 +667,104 @@ pub trait App {
     fn text_readonly(&self) -> bool {
         false
     }
+
+    // ----- Text editor and markup views (DOC42 Markdown/HTML and text/source files) ----------------------------
+    // Every method has a default, so apps without these views are unaffected.
+
+    /// Some while the document shows the text editor (DOC42's Markup view and text/source files): the host edits
+    /// `text()` in a monospaced editor with line numbers and colouring, and hands whole-text edits to `edit`.
+    fn source_editor(&self) -> Option<SourceEditor> {
+        None
+    }
+    /// Colouring of the editor text as UTF-8 byte ranges.
+    fn source_tokens(&self, _text: &str) -> Vec<SourceToken> {
+        Vec::new()
+    }
+    /// Return, Tab, Shift Right/Left or Toggle Comment on the model's text (the host hands its text to `edit`
+    /// first) with the editor selection in UTF-16 units. One Undo step; returns the selection to show.
+    fn source_key(&mut self, _key: SourceKey, _selection: (usize, usize)) -> Result<Option<(usize, usize)>, String> {
+        Ok(None)
+    }
+    /// Caret and selection of the text editor (UTF-16), for the status line and commands such as Go to Line.
+    fn set_source_selection(&mut self, _selection: (usize, usize)) {}
+    /// A selection the app asks the text editor to show (Go to Line, Undo), UTF-16.
+    fn take_source_selection(&mut self) -> Option<(usize, usize)> {
+        None
+    }
+    /// Markdown/HTML formatted view: blocks rendered from the file's markup (doc42-core `markup::Block`).
+    fn markup_blocks(&self) -> Option<&[doc42_core::markup::Block]> {
+        None
+    }
+    /// Folder that relative picture addresses in the markup refer to.
+    fn markup_folder(&self) -> Option<&Path> {
+        None
+    }
+    /// Replace rendered range `from..to` (UTF-16, blocks joined with `\n`) with `text`: typing, deleting, pasting
+    /// and Enter (`\n`) in the formatted view.
+    fn markup_replace(&mut self, _from: usize, _to: usize, _text: &str) -> Result<(), String> {
+        Err("Formatted editing unavailable".into())
+    }
+    /// The Windows host's rich editor reports edits as its plain text (paragraphs end with CR) instead of RTF.
+    fn native_text_edits(&self) -> bool {
+        false
+    }
+    /// An edit of the rich editor showing `rich_text()`, given as its raw UTF-16 text and selection.
+    fn edit_native_text(&mut self, _native: &[u16], _selection: (usize, usize)) -> Result<(), String> {
+        Err("Native text editing unavailable".into())
+    }
+    /// A segmented view switch for the status area (Formatted | Markup): command ids with titles, and the selected
+    /// segment. Choosing a segment runs its command.
+    fn view_switch(&self) -> Option<(Vec<(u16, &'static str)>, usize)> {
+        None
+    }
+    /// The Windows rich editor's raw text right after `rich_text()` was loaded into it, so the app can check its
+    /// projection; `take_rich_reload` then says whether to load again.
+    fn native_text_loaded(&mut self, _raw: &[u16]) {}
+    /// A command for Ctrl+`key` (an uppercase letter) while the text editor has the focus, ahead of the menu's
+    /// accelerators (DOC42: Ctrl+L is Go to Line there, Align Left elsewhere).
+    fn source_shortcut(&self, _key: char) -> Option<u16> {
+        None
+    }
+    /// Read-only pages shown instead of the editor (DOC42's Pages view of text and Markdown/HTML files): each
+    /// page's scene is in points relative to its top-left margin corner, as printed.
+    fn page_view(&self) -> Option<PageView> {
+        None
+    }
+}
+
+/// Pages a host shows stacked and scrolled, at `zoom_percent`.
+#[derive(Clone, Debug)]
+pub struct PageView {
+    pub pages: std::sync::Arc<Vec<PrintPage>>,
+    pub zoom_percent: u16,
+}
+
+/// How the host shows the text editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceEditor {
+    /// doc42-core `source::Language` id ("python", "markdown", "text").
+    pub language: &'static str,
+    /// Long lines wrap at the window edge instead of scrolling sideways.
+    pub wrap: bool,
+}
+
+/// Editing keys of the text editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceKey {
+    Newline,
+    Tab,
+    ShiftRight,
+    ShiftLeft,
+    ToggleComment,
+}
+
+/// A coloured range of the editor text: UTF-8 byte offsets; `kind` 0 comment, 1 string, 2 key, 3 number,
+/// 4 keyword.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceToken {
+    pub start: usize,
+    pub end: usize,
+    pub kind: u8,
 }
 
 /// Convert between a model string and the CRLF representation used by EDIT.

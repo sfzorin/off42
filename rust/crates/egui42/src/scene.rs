@@ -89,8 +89,23 @@ pub fn paint(ui: &egui::Ui, textures: &mut SceneTextures, scene: &CanvasScene, r
     }
 }
 
+/// Paint a scene at `scale` pixels per scene unit with its origin at `origin`, clipped to `clip` (a page whose
+/// scene starts at the margin corner).
+pub fn paint_at(ui: &egui::Ui, textures: &mut SceneTextures, scene: &CanvasScene, origin: Pos2, scale: f32, clip: Rect) {
+    let painter = ui.painter_at(clip);
+    let map = Map { origin, scale, offset: Vec2::ZERO, rotation: None, opacity: 1.0 };
+    for item in &scene.items {
+        item_shapes(ui, &painter, textures, item, map);
+    }
+}
+
 fn font(f: &SceneFont, scale: f32) -> FontId {
     let size = (f.points as f32 * scale).max(1.0);
+    let family = f.family.to_ascii_lowercase();
+    // Monospaced families (DOC42's printed source files) keep their columns.
+    if ["courier", "consolas", "mono", "menlo"].iter().any(|m| family.contains(m)) {
+        return FontId::monospace(size);
+    }
     if f.bold {
         crate::theme::semibold(size)
     } else {
@@ -158,6 +173,12 @@ fn item_shapes(ui: &egui::Ui, painter: &egui::Painter, textures: &mut SceneTextu
                 map.color(*color),
                 if *wrap { width_px } else { f32::INFINITY },
             );
+            for section in &mut job.sections {
+                section.format.italics = f.italic;
+                if f.underline {
+                    section.format.underline = Stroke::new(1.0, map.color(*color));
+                }
+            }
             job.halign = match align {
                 TextAlign::Left => egui::Align::LEFT,
                 TextAlign::Center => egui::Align::Center,

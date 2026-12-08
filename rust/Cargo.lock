@@ -1316,8 +1316,11 @@ dependencies = [
  "doc42-core",
  "egui42",
  "image",
+ "lopdf",
+ "serde_json",
  "suite42-app",
  "suite42-core",
+ "suite42-pdf-text",
  "tempfile",
  "win42",
 ]
@@ -3417,6 +3420,7 @@ dependencies = [
 name = "off42-mobile"
 version = "0.1.0"
 dependencies = [
+ "doc42-core",
  "serde",
  "serde_json",
  "suite42-app",
@@ -3427,6 +3431,7 @@ dependencies = [
 name = "off42-wasm"
 version = "0.1.0"
 dependencies = [
+ "doc42-core",
  "edit42",
  "image",
  "img42-core",

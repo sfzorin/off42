@@ -333,6 +333,19 @@ mod tests {
             .unwrap();
         assert_eq!((image.width_twips, image.height_twips), (1441, 722));
     }
+    /// Download as ▸ Word of a Markdown file whose numbered item is a heading failed with
+    /// "unsupported fidelity" (HTML inline element h2, then complex HTML list item).
+    #[test]
+    fn numbered_heading_item_converts() {
+        let state = decode(b"# Notes\n\n1. ## **Second**\n\n- one\n- two\n").unwrap();
+        assert_eq!(state.blocks.len(), 4);
+        let Block::Paragraph(p) = &state.blocks[1] else {
+            panic!()
+        };
+        assert!(p.style.list.as_ref().is_some_and(|l| l.numbered));
+        assert_eq!(p.style.outline_level, Some(1));
+        assert_eq!(p.runs.iter().map(|r| r.text.as_str()).collect::<String>(), "Second");
+    }
     #[test]
     fn commonmark_gfm_paragraph_lists_table_round_trip() {
         let input=b"Hello **world** and *friend*.\n\n- first\n- second\n\n| A | B |\n|---|---|\n| x | y |\n";

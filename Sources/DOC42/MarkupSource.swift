@@ -1,27 +1,38 @@
 import AppKit
 import Shared
 
-/// Markup view of a Markdown or HTML file: the file's own text, editable, in place of the pages.
-/// Edits become one undoable document change when the formatted view comes back (or on save).
+/// Text view of a file in place of the pages: the Markup view of a Markdown or HTML file, and the
+/// Text/Code view of a plain-text or source file (CodeEditor.swift: highlighting, line numbers, indentation).
+/// Edits become one undoable document change when the pages come back (or on save).
 final class MarkupSourcePane: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
     let scroll = NSScrollView()
-    let textView: NSTextView
-    let kind: MarkupKind
+    let textView: CodeTextView
+    let language: SourceLanguage
     let undo = UndoManager()
+    let lineNumbers: LineNumberRuler
     /// Text as shown or last applied: anything else is a pending edit.
     private(set) var applied = ""
     var hasChanges: Bool { textView.string != applied }
     var onChange: (() -> Void)?
+    var onSelection: (() -> Void)?
+    private(set) var font = MarkupSourcePane.font
+    private var pendingHighlight: DispatchWorkItem?
+    /// Characters edited since the last colouring pass (nil: nothing to recolour).
+    private var editedSinceHighlight: NSRange?
 
-    init(kind: MarkupKind) {
-        self.kind = kind
+    convenience init(kind: MarkupKind) { self.init(language: kind == .markdown ? .markdown : .html) }
+
+    init(language: SourceLanguage) {
+        self.language = language
         let storage = NSTextStorage()
         let layout = NSLayoutManager()
         storage.addLayoutManager(layout)
         let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         layout.addTextContainer(container)
-        textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), textContainer: container)
+        textView = CodeTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), textContainer: container)
+        textView.language = language
+        lineNumbers = LineNumberRuler(textView: textView, scrollView: scroll)
         super.init()
         textView.identifier = NSUserInterfaceItemIdentifier("DOC42.markupText")
         textView.isRichText = false
@@ -39,14 +50,14 @@ final class MarkupSourcePane: NSObject, NSTextViewDelegate, NSTextStorageDelegat
         textView.font = Self.font
         textView.textColor = .labelColor
         textView.backgroundColor = .textBackgroundColor
-        textView.textContainerInset = NSSize(width: 18, height: 14)
+        textView.textContainerInset = NSSize(width: 8, height: 10)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.typingAttributes = [.font: Self.font, .foregroundColor: NSColor.labelColor]
-        textView.setAccessibilityLabel(L("Markup"))
+        textView.setAccessibilityLabel(language.family == .markdown || language.family == .html && language != .xml ? L("Markup") : L("Text"))
         textView.delegate = self
         storage.delegate = self
         scroll.identifier = NSUserInterfaceItemIdentifier("DOC42.markupView")
@@ -56,12 +67,82 @@ final class MarkupSourcePane: NSObject, NSTextViewDelegate, NSTextStorageDelegat
         scroll.drawsBackground = true
         scroll.backgroundColor = .textBackgroundColor
         scroll.documentView = textView
+        scroll.hasHorizontalScroller = true
+        scroll.verticalRulerView = lineNumbers
+        scroll.hasVerticalRuler = true
+        scroll.rulersVisible = true
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+            self?.lineNumbers.needsDisplay = true
+        }
+        wrapsLines = UserDefaults.standard.object(forKey: "doc.text.wrap") as? Bool ?? true
+    }
+
+    /// Long lines wrap at the window edge, or scroll sideways (View › Wrap Lines).
+    var wrapsLines = true {
+        didSet {
+            guard let container = textView.textContainer else { return }
+            container.widthTracksTextView = wrapsLines
+            textView.isHorizontallyResizable = !wrapsLines
+            textView.autoresizingMask = wrapsLines ? [.width] : []
+            if wrapsLines {
+                textView.frame.size.width = scroll.contentSize.width
+                container.size = NSSize(width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
+            } else {
+                container.size = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            }
+            lineNumbers.needsDisplay = true
+        }
+    }
+
+    /// Text size (View › Zoom); the file is unaffected.
+    func setFontSize(_ size: CGFloat) {
+        let size = min(36, max(8, size))
+        font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        textView.font = font
+        textView.typingAttributes = [.font: font, .foregroundColor: NSColor.labelColor]
+        if let s = textView.textStorage { SourceHighlighter.highlight(s, language: language, font: font) }
+        UserDefaults.standard.set(Double(size), forKey: "doc.text.size")
+        lineNumbers.textDidChange()
+    }
+
+    /// 1-based line and column (in characters) of the caret.
+    var caretPosition: (line: Int, column: Int) {
+        let loc = textView.selectedRange().location
+        let line = lineNumbers.line(at: loc)
+        let start = lineNumbers.lineStarts[line - 1]
+        let ns = textView.string as NSString
+        let column = (ns.substring(with: NSRange(location: start, length: max(0, loc - start)))).count + 1
+        return (line, column)
+    }
+
+    var lineCount: Int { lineNumbers.lineStarts.count }
+
+    /// Selects line `n` (1-based) and scrolls to it.
+    func goToLine(_ n: Int) {
+        let starts = lineNumbers.lineStarts
+        let i = min(max(1, n), starts.count) - 1
+        let ns = textView.string as NSString
+        let line = ns.lineRange(for: NSRange(location: min(starts[i], ns.length), length: 0))
+        textView.window?.makeFirstResponder(textView)
+        textView.setSelectedRange(NSRange(location: line.location, length: 0))
+        textView.scrollRangeToVisible(line)
+        textView.showFindIndicator(for: line.length > 0 ? line : NSRange(location: line.location, length: 0))
     }
 
     static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 
     func load(_ text: String) {
+        if let size = UserDefaults.standard.object(forKey: "doc.text.size") as? Double, abs(CGFloat(size) - font.pointSize) > 0.1 {
+            font = NSFont.monospacedSystemFont(ofSize: CGFloat(size), weight: .regular)
+            textView.font = font
+            textView.typingAttributes = [.font: font, .foregroundColor: NSColor.labelColor]
+        }
+        textView.newline = text.contains("\r\n") && !text.replacingOccurrences(of: "\r\n", with: "").contains("\n") ? "\r\n" : "\n"
+        textView.indentUnit = CodeTextView.indentUnit(for: text, language: language)
         textView.string = text
+        recolor()
+        lineNumbers.textDidChange()
         applied = text
         undo.removeAllActions()
         textView.setSelectedRange(NSRange(location: 0, length: 0))
@@ -91,13 +172,56 @@ final class MarkupSourcePane: NSObject, NSTextViewDelegate, NSTextStorageDelegat
 
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
-    func textDidChange(_ notification: Notification) { onChange?() }
+    func textDidChange(_ notification: Notification) {
+        recolor()
+        lineNumbers.textDidChange()
+        onChange?()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        lineNumbers.needsDisplay = true
+        onSelection?()
+    }
 
     // MARK: Highlighting (attributes only: no undo, no edit)
 
+    /// Small files are recoloured whole on every edit. In large ones the edited lines are coloured at once
+    /// and the whole file shortly after typing pauses (comments and strings can span lines).
+    /// Colouring runs after the edit has been processed: changing attributes beyond the edited characters while
+    /// the storage is still processing the edit widens the edited range, and NSTextView then moves the caret to
+    /// its end (Return or Tab would put the caret at the end of the file).
     func textStorage(_ storage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
         guard editedMask.contains(.editedCharacters) else { return }
-        MarkupHighlighter.highlight(storage, kind: kind, font: Self.font)
+        let first = editedSinceHighlight == nil
+        editedSinceHighlight = editedSinceHighlight.map { NSUnionRange($0, editedRange) } ?? editedRange
+        // Edits that do not come through the text view (no textDidChange) are coloured on the next turn.
+        if first { DispatchQueue.main.async { [weak self] in self?.recolor() } }
+    }
+
+    /// Colours the text edited since the last pass (outside any storage edit).
+    func recolor() {
+        guard var edited = editedSinceHighlight, let storage = textView.textStorage else { return }
+        editedSinceHighlight = nil
+        edited = NSIntersectionRange(edited, NSRange(location: 0, length: storage.length))
+        let markup = language.family == .markdown || language.family == .html
+        storage.beginEditing()
+        defer { storage.endEditing() }
+        if storage.length < (markup ? 400_000 : 150_000) {
+            SourceHighlighter.highlight(storage, language: language, font: font)
+            return
+        }
+        if markup { storage.setAttributes([.font: font, .foregroundColor: NSColor.labelColor], range: NSRange(location: 0, length: storage.length)); return }
+        let lines = (storage.string as NSString).lineRange(for: edited)
+        SourceHighlighter.highlight(storage, language: language, font: font, range: lines)
+        pendingHighlight?.cancel()
+        let work = DispatchWorkItem { [weak self, weak storage] in
+            guard let self, let storage else { return }
+            storage.beginEditing()
+            SourceHighlighter.highlight(storage, language: self.language, font: self.font)
+            storage.endEditing()
+        }
+        pendingHighlight = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 }
 

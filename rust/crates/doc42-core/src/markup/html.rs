@@ -678,6 +678,11 @@ impl<'a> Renderer<'a> {
                     inline.block.text.pop();
                 }
                 let end = u16_len(&inline.block.text);
+                if end == start {
+                    // An empty cell: a caret position right after its start tag, so typing goes into it.
+                    let at = self.r(&(cell.open.end..cell.open.end));
+                    inline.block.pieces.push(Piece { kind: PieceKind::Text, rendered: [end, end], source: at, src: None });
+                }
                 inline.block.cells.push(Cell { row, column, header: cell.name == "th", rendered: [start, end] });
                 column += 1;
             }

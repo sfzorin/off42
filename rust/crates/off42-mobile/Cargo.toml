@@ -23,6 +23,8 @@ cli = ["uniffi/cli"]
 
 [dependencies]
 suite42-app = { path = "../suite42-app" }
+# Markdown/HTML as their own text and the plain-text/source editor (src/text.rs).
+doc42-core = { path = "../doc42-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uniffi = "=0.33.0"

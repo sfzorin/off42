@@ -14,6 +14,8 @@ crate-type = ["rlib"]
 suite42-app = { path = "../suite42-app" }
 img42-core = { path = "../img42-core" }
 edit42 = { path = "../edit42" }
+# Markdown/HTML edited as their own text and the plain-text/source editor (src/lib.rs, "Text files").
+doc42-core = { path = "../doc42-core" }
 # The web PDF editor (src/pdf.rs) keeps pdf42-core documents open with their Undo history.
 pdf42-core = { path = "../pdf42-core" }
 # The browser loads LBL42 display fonts on demand (web/src/fonts.ts) instead of carrying them in the module.

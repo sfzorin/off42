@@ -3753,5 +3753,17 @@
   "Printing": "Pencetakan",
   "The whole sheet or roll as it will print": "Seluruh helaian atau gulungan seperti yang akan dicetak",
   "skip on a started sheet: %d": "langkau pada helaian yang telah digunakan: %d",
-  "Check": "Semakan"
+  "Check": "Semakan",
+  "Code View": "Paparan Kod",
+  "Text View": "Paparan Teks",
+  "Go to Line…": "Pergi ke Baris…",
+  "Go to Line": "Pergi ke Baris",
+  "Line number (1–%d):": "Nombor baris (1–%d):",
+  "Toggle Comment": "Togol Ulasan",
+  "Shift Right": "Anjak ke Kanan",
+  "Shift Left": "Anjak ke Kiri",
+  "Line %d, Column %d": "Baris %d, Lajur %d",
+  "%d selected": "%d dipilih",
+  "Pages as printed": "Halaman seperti dicetak",
+  "Text of the file": "Teks fail"
 }

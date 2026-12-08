@@ -1,5 +1,7 @@
 [bindings.kotlin]
 package_name = "cc.off42.mobile"
+# MarkupDocument is a UniFFI object: Android 8.0–8.1 (API 26–27) lack Cleaner and reachabilityFence.
+java_8_compatible = true
 
 [bindings.swift]
 module_name = "Off42Mobile"

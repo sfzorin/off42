@@ -74,6 +74,14 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.plain-text</string>
+				<string>public.source-code</string>
+				<string>public.script</string>
+				<string>public.shell-script</string>
+				<string>public.json</string>
+				<string>public.xml</string>
+				<string>public.yaml</string>
+				<string>public.log</string>
+				<string>com.sfzorin.doc42.source-text</string>
 			</array>
 			<key>NSDocumentClass</key>
 			<string>TextDocument</string>
@@ -161,6 +169,28 @@
 	<string>© 2026 sfzorin</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.source-code</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Source Text</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.sfzorin.doc42.source-text</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>go</string><string>rs</string><string>kt</string><string>kts</string><string>ts</string><string>tsx</string>
+					<string>mts</string><string>cts</string><string>jsx</string><string>scala</string><string>dart</string><string>lua</string>
+					<string>r</string><string>toml</string><string>ini</string><string>cfg</string><string>conf</string><string>env</string>
+					<string>properties</string><string>gradle</string><string>groovy</string><string>vue</string><string>svelte</string>
+					<string>scss</string><string>less</string><string>css</string><string>sql</string><string>cs</string><string>ps1</string>
+					<string>jsonc</string><string>editorconfig</string><string>gitignore</string><string>mk</string>
+				</array>
+			</dict>
+		</dict>
 		<dict>
 			<key>UTTypeConformsTo</key>
 			<array>

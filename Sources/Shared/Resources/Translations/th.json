@@ -3753,5 +3753,17 @@
   "Printing": "การพิมพ์",
   "The whole sheet or roll as it will print": "ทั้งแผ่นหรือทั้งม้วนตามที่จะพิมพ์ออกมา",
   "skip on a started sheet: %d": "ข้ามบนแผ่นที่ใช้ไปแล้ว: %d",
-  "Check": "การตรวจสอบ"
+  "Check": "การตรวจสอบ",
+  "Code View": "มุมมองโค้ด",
+  "Text View": "มุมมองข้อความ",
+  "Go to Line…": "ไปที่บรรทัด…",
+  "Go to Line": "ไปที่บรรทัด",
+  "Line number (1–%d):": "หมายเลขบรรทัด (1–%d):",
+  "Toggle Comment": "สลับความคิดเห็น",
+  "Shift Right": "เลื่อนไปทางขวา",
+  "Shift Left": "เลื่อนไปทางซ้าย",
+  "Line %d, Column %d": "บรรทัด %d คอลัมน์ %d",
+  "%d selected": "เลือก %d",
+  "Pages as printed": "หน้าตามที่พิมพ์",
+  "Text of the file": "ข้อความของไฟล์"
 }

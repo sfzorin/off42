@@ -124,6 +124,9 @@ enum Cmd {
     static let statusBar = Command(L("Hide Status Bar"), #selector(W.toggleStatusBarAction(_:)))
     static let markupSource = Command(L("Markup View"), #selector(W.toggleMarkupSourceAction(_:)), symbol: "chevron.left.forwardslash.chevron.right",
                                       shortcut: Shortcut("u", [.command, .option]), toolTip: L("Markdown or HTML text of the file"), label: L("Markup"))
+    static let wrapLines = Command(L("Wrap Lines"), #selector(W.toggleWrapLinesAction(_:)))
+    static let goToLine = Command(L("Go to Line…"), #selector(W.goToLineAction(_:)), shortcut: Shortcut("l"))
+    static let lineComment = Command(L("Toggle Comment"), #selector(W.toggleLineCommentAction(_:)), shortcut: Shortcut("/"))
     static let viewModes: [Command] = [L("Single Page"), L("Book View (Two Pages)"), L("Multiple Pages"), L("Web Layout")].enumerated().map {
         Command($0.element, #selector(W.viewModeAction(_:)), symbol: ["doc", "book", "square.grid.2x2", "globe"][$0.offset], tag: $0.offset)
     }
@@ -181,11 +184,11 @@ enum Cmd {
     static var menuBar: MenuBarSpec {
         var spec = MenuBarSpec(appName: "DOC42")
         spec.fileExtras = [.command(exportPDF), .command(exportAs), .separator, .command(signDocument), .command(signatures), .separator, .command(properties)]
-        spec.editExtras = [.command(trackChanges)]
+        spec.editExtras = [.command(trackChanges), .separator, .command(goToLine), .command(lineComment)]
         spec.find = [.command(find), .command(findReplace), .separator, .command(findNext), .command(findPrevious),
                      .command(useSelectionForFind), .separator, .command(replaceBar)]
         spec.view = [.command(zoomIn), .command(zoomOut), .command(actualSize), .separator] + viewModes.menuElements + [.separator,
-                     .command(markupSource), .separator,
+                     .command(markupSource), .command(wrapLines), .separator,
                      .command(formatBar), .command(ruler), .command(statusBar), .command(toggleComments), .separator,
                      .command(formatPanel), .command(navigator), .command(stylesPanel), stylesF11]
         spec.insert = [.command(insertImage), .command(insertTable), .command(stamps), .command(technicalElement), .command(editTechnicalElement), .separator,

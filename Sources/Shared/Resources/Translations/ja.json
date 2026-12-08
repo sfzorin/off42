@@ -3753,5 +3753,17 @@
   "Printing": "印刷",
   "The whole sheet or roll as it will print": "印刷されるとおりのシートまたはロール全体",
   "skip on a started sheet: %d": "使いかけのシートで飛ばす数: %d",
-  "Check": "チェック"
+  "Check": "チェック",
+  "Code View": "コード表示",
+  "Text View": "テキスト表示",
+  "Go to Line…": "行へ移動…",
+  "Go to Line": "行へ移動",
+  "Line number (1–%d):": "行番号 (1–%d):",
+  "Toggle Comment": "コメントの切り替え",
+  "Shift Right": "右へシフト",
+  "Shift Left": "左へシフト",
+  "Line %d, Column %d": "%d 行、%d 列",
+  "%d selected": "%d 文字選択",
+  "Pages as printed": "印刷イメージのページ",
+  "Text of the file": "ファイルのテキスト"
 }
