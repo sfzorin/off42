@@ -473,14 +473,20 @@ fn rich_edit_safe(node: roxmltree::Node<'_, '_>) -> bool {
     })
 }
 fn target(base: &str, value: &str) -> Option<String> {
-    if value.contains(':') || value.starts_with('/') {
+    if value.contains([':', '\\', '?', '#']) || value.chars().any(char::is_control)
+        || matches!(value.rsplit('/').next(), None | Some("" | "." | ".."))
+    {
         return None;
     }
-    let mut parts = base.split('/').collect::<Vec<_>>();
-    parts.pop();
-    for segment in value.split('/') {
+    let (parent, path) = match value.strip_prefix('/') {
+        Some(path) => (None, path),
+        None => (base.rsplit_once('/').map(|(parent, _)| parent), value),
+    };
+    let mut parts: Vec<_> = parent.into_iter().flat_map(|dir| dir.split('/')).collect();
+    for segment in path.split('/') {
         match segment {
-            "" | "." => {}
+            "" => return None,
+            "." => {}
             ".." => {
                 parts.pop()?;
             }
@@ -488,6 +494,9 @@ fn target(base: &str, value: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+fn internal_relationship(rel: roxmltree::Node<'_, '_>) -> bool {
+    rel.attribute("TargetMode").is_none_or(|mode| mode == "Internal")
 }
 fn color(node: roxmltree::Node<'_, '_>, name: &str) -> Option<[u8; 3]> {
     let shape = local(node, name)?;
@@ -669,7 +678,8 @@ pub fn import(bytes: &[u8]) -> Result<(Presentation, Source), String> {
     let mut targets = HashMap::new();
     for r in rel
         .descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "Relationship")
+        .filter(|n| n.is_element() && n.tag_name().name() == "Relationship" && internal_relationship(*n)
+            && attr(*n, "Type").is_some_and(|kind| kind.ends_with("/slide")))
     {
         if let (Some(id), Some(t)) = (attr(r, "Id"), attr(r, "Target")) {
             if let Some(path) = target("ppt/presentation.xml", t) {
@@ -684,7 +694,15 @@ pub fn import(bytes: &[u8]) -> Result<(Presentation, Source), String> {
         return Err("Invalid slide size".into());
     }
     let presentation_text = std::str::from_utf8(&presentation_bytes).map_err(|e| e.to_string())?;
-    let paths=p.descendants().filter(|n|n.is_element()&&n.tag_name().name()=="sldId").filter_map(|n|n.attributes().find(|a|a.name()=="id"&&a.namespace()==Some("http://schemas.openxmlformats.org/officeDocument/2006/relationships")).and_then(|a|targets.get(a.value()).map(|path|(path.clone(),a.value().to_owned()))).map(|(path,id)|(path,id,presentation_text[n.range()].to_owned()))).collect::<Vec<_>>();
+    let mut paths = Vec::new();
+    if let Some(list) = p.root_element().children().find(|n| n.is_element() && n.tag_name().name() == "sldIdLst") {
+        for slide in list.children().filter(|n| n.is_element() && n.tag_name().name() == "sldId") {
+            let id = slide.attribute(("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id"))
+                .ok_or("Missing or invalid PPTX slide list")?;
+            let path = targets.get(id).ok_or("Missing or invalid PPTX slide list")?;
+            paths.push((path.clone(), id.to_owned(), presentation_text[slide.range()].to_owned()));
+        }
+    }
     if paths.is_empty() || paths.len() > MAX_SLIDES {
         return Err("Missing or invalid PPTX slide list".into());
     }
@@ -718,14 +736,17 @@ pub fn import(bytes: &[u8]) -> Result<(Presentation, Source), String> {
                 .filter(|n| n.is_element() && n.tag_name().name() == "Relationship")
             {
                 let kind = attr(r, "Type").unwrap_or("");
-                if kind.ends_with("/slideLayout") {
-                    layout_target = attr(r, "Target").map(str::to_owned);
-                }
                 if kind.ends_with("/notesSlide") {
                     note_links += 1;
-                    if r.attribute("TargetMode").is_none_or(|mode| mode == "Internal") {
+                    if internal_relationship(r) {
                         notes_path = attr(r, "Target").and_then(|v| target(&path, v));
                     }
+                }
+                if !internal_relationship(r) {
+                    continue;
+                }
+                if kind.ends_with("/slideLayout") {
+                    layout_target = attr(r, "Target").filter(|v| target(&path, v).is_some()).map(str::to_owned);
                 }
                 if let (Some(id), Some(value)) = (attr(r, "Id"), attr(r, "Target")) {
                     if let Some(target) = target(&path, value) {
@@ -750,6 +771,7 @@ pub fn import(bytes: &[u8]) -> Result<(Presentation, Source), String> {
                 .find(|n| {
                     n.is_element()
                         && n.tag_name().name() == "Relationship"
+                        && internal_relationship(*n)
                         && attr(*n, "Type").is_some_and(|v| v.ends_with("/slideMaster"))
                 })
                 .and_then(|n| attr(n, "Target"))?;
@@ -766,6 +788,7 @@ pub fn import(bytes: &[u8]) -> Result<(Presentation, Source), String> {
                 .find(|n| {
                     n.is_element()
                         && n.tag_name().name() == "Relationship"
+                        && internal_relationship(*n)
                         && attr(*n, "Type").is_some_and(|v| v.ends_with("/theme"))
                 })
                 .and_then(|n| attr(n, "Target"))?;
@@ -1264,6 +1287,8 @@ pub fn import(bytes: &[u8]) -> Result<(Presentation, Source), String> {
                 doc.descendants().any(|n| {
                     n.is_element()
                         && n.tag_name().name() == "Relationship"
+                        && internal_relationship(n)
+                        && attr(n, "Type").is_some_and(|v| v.ends_with("/officeDocument"))
                         && attr(n, "Target")
                             .and_then(|s| target("root.xml", s))
                             .as_deref()
@@ -1543,7 +1568,7 @@ fn prune_deleted(
                 removed.push(rel.range());
                 continue;
             }
-            if attr(rel, "TargetMode") == Some("External") {
+            if !internal_relationship(rel) {
                 continue;
             }
             if let Some(value) = attr(rel, "Target") {
@@ -2311,6 +2336,54 @@ fn retarget_relationship(bytes: &[u8], suffix: &str, value: &str) -> Result<Vec<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rooted_office_relationships_keep_all_slides_pictures_tables_and_package_parts() {
+        use super::*;
+        let original = include_bytes!("../fixtures/rooted-slide-relationships.pptx").as_slice();
+        let (mut deck, source) = import(original).unwrap();
+        let mut original_zip = ZipArchive::new(Cursor::new(original)).unwrap();
+        let image = read(&mut original_zip, "ppt/media/image.jpeg").unwrap();
+        let verify = |deck: &Presentation, surface: &str| {
+            let slides = deck.slides();
+            assert_eq!(slides.len(), 3);
+            for (slide, title) in slides.iter().zip(["The materials library", "Paper and texture", "Next session"]) {
+                assert!(slide.objects.iter().any(|object| object.text == title), "{title}");
+            }
+            let photo = slides[0].objects.iter().find(|object| object.kind == ObjectKind::Picture).unwrap();
+            assert_eq!(photo.media, image);
+            let table = slides[1].objects.iter().find(|object| object.kind == ObjectKind::Table).unwrap();
+            assert_eq!(table.cells, [
+                ["Sample", "Surface", "Use"], ["Cotton rag", surface, "Drawing"],
+                ["Linen", "Visible weave", "Book binding"], ["Recycled fiber", "Speckled", "Test prints"],
+            ]);
+        };
+        verify(&deck, "Soft and matte");
+        deck.select(1).unwrap();
+        let mut table = deck.slides()[1].objects.iter().find(|object| object.kind == ObjectKind::Table).unwrap().clone();
+        table.cells[1][1] = "Edited surface".into();
+        deck.update_object(table).unwrap();
+        let saved = export(&deck, &source).unwrap();
+        verify(&import(&saved).unwrap().0, "Edited surface");
+        let mut result_zip = ZipArchive::new(Cursor::new(saved.as_slice())).unwrap();
+        let names: Vec<_> = original_zip.file_names().map(str::to_owned).collect();
+        assert_eq!(names.len(), result_zip.len());
+        for name in names.iter().filter(|name| name.as_str() != "ppt/slides/slide2.xml") {
+            assert_eq!(read(&mut original_zip, name).unwrap(), read(&mut result_zip, name).unwrap(), "{name}");
+        }
+    }
+
+    #[test]
+    fn internal_targets_resolve_only_within_the_package() {
+        use super::*;
+        let source = "ppt/slides/slide1.xml";
+        for path in ["/ppt/media/photo.jpg", "../media/photo.jpg", "./../media/photo.jpg"] {
+            assert_eq!(target(source, path).as_deref(), Some("ppt/media/photo.jpg"));
+        }
+        for path in ["//host/pic", "/../pic", "../../../pic", "https://host/pic", r"..\pic", "img.png#remote", ""] {
+            assert_eq!(target(source, path), None, "{path}");
+        }
+    }
+
     #[test]
     fn slide_visibility_roundtrips_and_only_updates_the_selected_part() {
         use super::*;

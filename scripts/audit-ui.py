@@ -152,6 +152,10 @@ def run(app, name, arguments=(), settings=None, marker=None, snapshot=False, tim
         command.extend(['--args', *map(str, arguments)])
     else:
         command = [str(binaries[app]), *map(str, arguments)]
+        if app == 'XLS42' and env.get('K42_OPEN'):
+            # A recovered workbook from an earlier audit can open beside this case's
+            # fixture and request Save As on quit. Ignore recovery for this process.
+            command.extend(['-ApplePersistenceIgnoreState', 'YES'])
     try:
         result = subprocess.run(command, env=env, cwd=REPO, capture_output=True, timeout=timeout)
         text = (result.stdout + result.stderr).decode(errors='replace')

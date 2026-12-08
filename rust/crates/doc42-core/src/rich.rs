@@ -205,6 +205,11 @@ pub struct PageSettings {
     pub margin_bottom: u32,
     pub columns: u8,
     pub column_gap: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docx_explicit_columns: bool,
+    /// Pitch recorded by Word in a section with its document grid disabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docx_inactive_grid_pitch: Option<u32>,
     #[serde(default = "default_header_distance")]
     pub header_distance_twips: u32,
     #[serde(default = "default_header_distance")]
@@ -224,6 +229,8 @@ impl Default for PageSettings {
             margin_bottom: 1440,
             columns: 1,
             column_gap: 720,
+            docx_explicit_columns: false,
+            docx_inactive_grid_pitch: None,
             header_distance_twips: 720,
             footer_distance_twips: 720,
         }
@@ -604,9 +611,9 @@ impl RichDocument {
     pub fn html_preview(&self) -> Result<Vec<u8>, Error> {
         let state = self.state();
         if state.track_changes || !state.revisions.is_empty() {
-            html::encode(&revisions::accepted(state)?)
+            html::body_preview(&revisions::accepted(state)?)
         } else {
-            html::encode(state)
+            html::body_preview(state)
         }
     }
 

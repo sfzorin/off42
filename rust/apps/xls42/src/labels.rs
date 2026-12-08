@@ -98,7 +98,15 @@ pub(crate) fn document(app: &Xls) -> Result<LabelDocument, String> {
 fn lbl42_executable() -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     let names: &[&str] = if cfg!(windows) { &["LBL42.exe", "lbl42.exe"] } else { &["LBL42", "lbl42"] };
-    names.iter().map(|n| dir.join(n)).find(|p| p.is_file())
+    // Portable suite archives put both executables together. Independent packages
+    // extracted into the same location keep each editor in its own directory.
+    let mut directories = vec![dir.clone()];
+    if dir.file_name().is_some_and(|name| name.eq_ignore_ascii_case("XLS42")) {
+        if let Some(parent) = dir.parent() {
+            directories.push(parent.join("LBL42"));
+        }
+    }
+    directories.iter().flat_map(|folder| names.iter().map(move |name| folder.join(name))).find(|p| p.is_file())
 }
 
 /// Write the hand-over document and open it in LBL42.

@@ -1036,12 +1036,16 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     const clock = el('span', { className: 'show-clock' });
     const counter = el('span', { className: 'show-counter' });
     const blank = el('div', { className: 'show-blank', hidden: true });
+    const previous = tool(rtl() ? 'next' : 'prev', t('menu.previousSlide'), () => go(at - 1));
+    const advance = tool(rtl() ? 'prev' : 'next', t('menu.nextSlide'), () => go(at + 1));
+    const controls = el('div', { className: 'show-controls' }, previous, advance,
+      tool('close', t('files.close'), () => close()));
     const overlay = el('div', { className: `slideshow${presenter ? ' presenter' : ''}`, tabIndex: -1, role: 'dialog',
       aria: { label: t(presenter ? 'slides.presenter' : 'slides.play') } },
       presenter ? el('div', { className: 'show-presenter' },
         el('div', { className: 'show-current' }, main),
         el('div', { className: 'show-side' }, el('div', { className: 'show-status' }, counter, clock), el('h3', { textContent: t('slides.nextSlide') }), next,
-          el('h3', { textContent: t('slides.notesTitle') }), notesView)) : main, blank);
+          el('h3', { textContent: t('slides.notesTitle') }), notesView)) : main, blank, controls);
     const fit = (host: HTMLElement) => {
       const svg = host.querySelector('svg');
       if (!svg) return;
@@ -1049,15 +1053,24 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
       svg.style.width = `${deck.size.width * k}px`;
       svg.style.height = `${deck.size.height * k}px`;
     };
+    let generation = 0;
     const draw = async () => {
+      const version = ++generation;
       const i = order[at];
+      previous.disabled = at === 0;
       const v = await slideView(i);
+      if (version !== generation) return;
       main.replaceChildren(slideNode(id, v, main));
       fit(main);
       if (presenter) {
         const n = order[at + 1];
         if (n === undefined) next.replaceChildren(el('p', { className: 'muted', textContent: t('slides.endOfShow') }));
-        else { next.replaceChildren(slideNode(id, await slideView(n), next)); fit(next); }
+        else {
+          const preview = await slideView(n);
+          if (version !== generation) return;
+          next.replaceChildren(slideNode(id, preview, next));
+          fit(next);
+        }
         notesView.textContent = deck.slides[i]?.notes || t('slides.noNotes');
         counter.textContent = t('slides.position', { index: at + 1, count: order.length });
       }
@@ -1075,6 +1088,8 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
       void draw();
     };
     const close = () => {
+      if (!overlay.isConnected) return;
+      generation++;
       clearInterval(tick);
       document.removeEventListener('keydown', key, true);
       window.removeEventListener('resize', resize);
@@ -1084,6 +1099,7 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
       void select(order[at] ?? index);
     };
     const key = (e: KeyboardEvent) => {
+      if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).closest('.show-controls button')) return;
       const forward = ['ArrowRight', 'ArrowDown', ' ', 'PageDown', 'n', 'N'];
       const back = ['ArrowLeft', 'ArrowUp', 'Backspace', 'PageUp', 'p', 'P'];
       if (rtl()) { forward[0] = 'ArrowLeft'; back[0] = 'ArrowRight'; }
@@ -1105,7 +1121,7 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
       e.stopPropagation();
     };
     const resize = () => { fit(main); if (presenter) fit(next); };
-    overlay.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('.show-side')) go(at + 1); });
+    overlay.addEventListener('click', (e) => { if (!(e.target as Element).closest('.show-side, .show-controls')) go(at + 1); });
     overlay.addEventListener('contextmenu', (e) => { e.preventDefault(); go(at - 1); });
     overlay.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && show) close(); });
     document.addEventListener('keydown', key, true);

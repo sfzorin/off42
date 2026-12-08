@@ -482,7 +482,14 @@ pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
     }
     let mut parts = s.docx_parts.clone();
     let refs = headers::write(&mut parts, &s.sections[0], &s.fields)?;
-    body.push_str(&format!("<w:sectPr>{refs}<w:pgSz w:w=\"{}\" w:h=\"{}\"/><w:pgMar w:left=\"{}\" w:right=\"{}\" w:top=\"{}\" w:bottom=\"{}\" w:header=\"{}\" w:footer=\"{}\"/></w:sectPr>",p.width_twips,p.height_twips,p.margin_left,p.margin_right,p.margin_top,p.margin_bottom,p.header_distance_twips,p.footer_distance_twips));
+    body.push_str(&format!("<w:sectPr>{refs}<w:pgSz w:w=\"{}\" w:h=\"{}\"/><w:pgMar w:left=\"{}\" w:right=\"{}\" w:top=\"{}\" w:bottom=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"0\"/>",p.width_twips,p.height_twips,p.margin_left,p.margin_right,p.margin_top,p.margin_bottom,p.header_distance_twips,p.footer_distance_twips));
+    if p.docx_explicit_columns || p.column_gap != PageSettings::default().column_gap {
+        body.push_str(&format!("<w:cols w:space=\"{}\"/>", p.column_gap));
+    }
+    if let Some(pitch) = p.docx_inactive_grid_pitch {
+        body.push_str(&format!("<w:docGrid w:linePitch=\"{pitch}\"/>"));
+    }
+    body.push_str("</w:sectPr>");
     let doc=format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"{W}\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>{body}</w:body></w:document>");
     let ct="<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>".to_owned();
     let rel="<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>".to_owned();
@@ -936,6 +943,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
             "rFonts" => &["ascii", "hAnsi", "eastAsia", "cs", "asciiTheme", "hAnsiTheme"],
             "pgSz" => &["w", "h"],
             "pgMar" => &["left", "right", "top", "bottom", "header", "footer", "gutter"],
+            "cols" => &["num", "space", "equalWidth"],
+            "docGrid" => &["type", "linePitch"],
             "t" | "delText" => &["space"],
             "ins" | "del" => &["id", "author", "date"],
             _ => {
@@ -1240,10 +1249,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
     if s.blocks.is_empty() {
         return Err(bad("empty body"));
     }
-    if let Some(sec) = body.children().find(|n| n.has_tag_name((W, "sectPr"))) {
+    let mut sections = body.children().filter(|n| n.has_tag_name((W, "sectPr")));
+    if let Some(sec) = sections.next() {
+        if sections.next().is_some() {
+            return Err(Error::Unsupported("DOCX section break".into()));
+        }
         allowed(
             sec,
-            &["pgSz", "pgMar", "headerReference", "footerReference"],
+            &["pgSz", "pgMar", "cols", "docGrid", "headerReference", "footerReference"],
         )?;
         for x in sec.children().filter(|n| n.is_element()) {
             let p = &mut s.sections[0].page;
@@ -1259,6 +1272,24 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
                     p.margin_bottom = num(x, "bottom", p.margin_bottom)?;
                     p.header_distance_twips = num(x, "header", p.header_distance_twips)?;
                     p.footer_distance_twips = num(x, "footer", p.footer_distance_twips)?
+                }
+                "cols" => {
+                    allowed(x, &[])?;
+                    if num(x, "num", 1u32)? != 1
+                        || !matches!(val(x, "equalWidth"), None | Some("1" | "true" | "on"))
+                    {
+                        return Err(Error::Unsupported("DOCX columns".into()));
+                    }
+                    p.docx_explicit_columns = true;
+                    p.column_gap = num(x, "space", p.column_gap)?;
+                }
+                "docGrid" => {
+                    allowed(x, &[])?;
+                    if !matches!(val(x, "type"), None | Some("default")) {
+                        return Err(Error::Unsupported("DOCX document grid".into()));
+                    }
+                    p.docx_inactive_grid_pitch = val(x, "linePitch")
+                        .map(str::parse).transpose().map_err(bad)?;
                 }
                 "headerReference" | "footerReference" => {}
                 _ => unreachable!(),
@@ -1815,6 +1846,61 @@ fn read_paragraph(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn single_column_section_keeps_page_settings_and_ancillary_parts_after_an_edit() {
+        let bytes = include_bytes!("../../fixtures/python-docx-single-column.docx");
+        let mut state = decode(bytes).unwrap();
+        let page = state.sections[0].page.clone();
+        assert_eq!((page.columns, page.column_gap), (1, 720));
+        assert!(page.docx_explicit_columns);
+        assert_eq!(page.docx_inactive_grid_pitch, Some(360));
+        assert_eq!(state.docx_parts.len(), 16);
+        let Block::Paragraph(para) = &mut state.blocks[0] else { panic!() };
+        para.runs[0].text = "Revised draft".into();
+        let saved = encode(&state).unwrap();
+        let margins = |bytes: &[u8]| {
+            let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+            let mut xml = String::new();
+            archive.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let margins = doc.descendants().find(|n| n.has_tag_name((W, "pgMar"))).unwrap();
+            margins.attributes().map(|a| ((a.namespace().unwrap().to_owned(), a.name().to_owned()), a.value().to_owned()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        assert_eq!(margins(bytes), margins(&saved));
+        let result = decode(&saved).unwrap();
+        assert_eq!(result.docx_parts, state.docx_parts);
+        assert_eq!(result.sections[0].page, page);
+        let Block::Paragraph(para) = &result.blocks[0] else { panic!() };
+        assert_eq!(para.runs[0].text, "Revised draft");
+    }
+
+    #[test]
+    fn accepts_single_column_but_rejects_multicolumn_and_active_grid_layouts() {
+        let open = |section: &str| {
+            let xml = format!(r#"<w:document xmlns:w="{W}"><w:body><w:p/><w:sectPr>{section}</w:sectPr></w:body></w:document>"#);
+            let parts = [("word/document.xml".into(), xml.into_bytes())].into_iter().collect();
+            decode(&package(&parts).unwrap())
+        };
+        let single = open(r#"<w:cols w:num="1" w:equalWidth="true" w:space="480"/>"#).unwrap();
+        let reopened = decode(&encode(&single).unwrap()).unwrap();
+        assert_eq!(reopened.sections[0].page.column_gap, 480);
+        for unsupported in [
+            r#"<w:cols w:num="2"/>"#,
+            r#"<w:cols w:equalWidth="0"><w:col w:w="2400"/><w:col w:w="3200"/></w:cols>"#,
+            r#"<w:cols w:equalWidth="false"/>"#,
+            r#"<w:cols w:sep="1"/>"#,
+            r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#,
+            r#"<w:docGrid w:type="linesAndChars"/>"#,
+        ] {
+            assert!(matches!(open(unsupported), Err(Error::Unsupported(_))), "{unsupported}");
+        }
+        let mut multi = single;
+        multi.sections[0].page.columns = 2;
+        assert!(matches!(encode(&multi), Err(Error::Unsupported(_))));
+        assert!(matches!(html::body_preview(&multi), Err(Error::Unsupported(_))));
+    }
+
     #[test]
     fn external_word_toc_cache_survives_body_edit_and_update_invalidates_it() {
         let document = format!(

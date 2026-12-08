@@ -56,6 +56,26 @@ fn documents_convert_preview_and_report_package_part_loss_as_its_own_error() {
 }
 
 #[test]
+fn python_docx_single_column_edits_and_reopens() {
+    let input = include_bytes!("../../doc42-core/fixtures/python-docx-single-column.docx");
+    let original = input.to_vec();
+    let preview = document_preview(original.clone(), s("docx")).unwrap();
+    assert_eq!(preview.info.paragraphs, 2);
+    assert!(preview.html.contains("External draft"));
+    let html_export = document_convert(original.clone(), s("docx"), s("html"), true).unwrap_err();
+    assert!(html_export.message().contains("page or review content"), "{html_export}");
+    let mut field = office_read(original.clone(), s("docx"), 0, String::new()).unwrap();
+    assert_eq!(field.text, "External draft");
+    field.text = s("Edited on mobile");
+    let saved = office_write(original, s("docx"), 0, String::new(), field).unwrap();
+    for (index, expected) in ["Edited on mobile", "Unaffected paragraph"].into_iter().enumerate() {
+        let field = office_read(saved.clone(), s("docx"), index as u32, String::new()).unwrap();
+        assert_eq!(field.text, expected);
+    }
+    assert!(document_preview(saved, s("docx")).unwrap().html.contains("Edited on mobile"));
+}
+
+#[test]
 fn preview_and_edit_bookmarked_docx_without_weakening_export() {
     let marked = include_bytes!("../../../../android/app/src/androidTest/assets/fixtures/bookmarked.docx").as_slice();
     let ordinary = include_bytes!("../../../../android/app/src/androidTest/assets/fixtures/sample.docx").as_slice();

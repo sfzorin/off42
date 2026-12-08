@@ -95,11 +95,13 @@ enum EPUBFormat {
             guard let e = item as? XMLElement, e.localName == "item", let id = attr(e, "id"), let href = attr(e, "href"), let media = attr(e, "media-type"), items[id] == nil else { throw fail("invalid manifest") }
             items[id] = (try resolve(href, relativeTo: packageName), media)
         }
+        let references = (spine.children ?? []).compactMap { $0 as? XMLElement }.filter { $0.localName == "itemref" }
+        guard !references.isEmpty else { throw fail("empty spine") }
+        guard references.count <= 1024 else { throw fail("spine or chapter limit exceeded") }
         let output = NSMutableAttributedString()
-        var count = 0, chapterBytes = 0, assetBytes = 0, assetPixels = 0
-        for case let ref as XMLElement in spine.children ?? [] where ref.localName == "itemref" {
-            count += 1
-            guard count <= 1024, let id = attr(ref, "idref"), let item = items[id], item.1 == "application/xhtml+xml", let chapter = zip[item.0], chapter.count <= 32 * 1024 * 1024 - chapterBytes else { throw fail("spine or chapter limit exceeded") }
+        var chapterBytes = 0, assetBytes = 0, assetPixels = 0
+        for ref in references {
+            guard let id = attr(ref, "idref"), let item = items[id], item.1 == "application/xhtml+xml", let chapter = zip[item.0], chapter.count <= 32 * 1024 * 1024 - chapterBytes else { throw fail("spine or chapter limit exceeded") }
             chapterBytes += chapter.count
             guard let html = try xml(chapter).rootElement(), html.localName == "html", html.uri == "http://www.w3.org/1999/xhtml", let body = descendants(html, "body").first else { throw fail("invalid or unsupported spine item") }
             if !descendants(body, "script").isEmpty || !descendants(body, "iframe").isEmpty || !descendants(body, "object").isEmpty || !descendants(body, "svg").isEmpty || !descendants(body, "math").isEmpty { throw fail("interactive or embedded content is unsupported") }
@@ -138,7 +140,6 @@ enum EPUBFormat {
             }
             try walk(body, Styles.normal.attributes)
         }
-        guard count > 0 else { throw fail("empty spine") }
         return output
     }
 

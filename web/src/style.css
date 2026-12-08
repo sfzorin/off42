@@ -714,13 +714,22 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 13px; font
 .show-slide > svg, .show-next > svg { width: auto; height: auto; background: #fff; }
 .show-blank { position: fixed; inset: 0; background: #000; }
 .show-blank.white { background: #fff; }
-.show-presenter { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; padding: 16px; height: 100dvh; box-sizing: border-box; }
+.show-presenter { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; padding: 16px; height: 100%; min-height: 0; }
 .show-current { min-height: 0; display: grid; }
 .show-side { min-height: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto minmax(0, 1.4fr); gap: 8px; }
 .show-side h3 { margin: 8px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #aaa; }
 .show-status { display: flex; justify-content: space-between; font-size: 20px; font-variant-numeric: tabular-nums; }
 .show-next { min-height: 0; display: grid; place-items: center; overflow: hidden; }
 .show-notes { overflow: auto; font-size: 18px; line-height: 1.45; white-space: pre-wrap; }
+.show-controls { display: none; }
+@media (any-pointer: coarse), (max-width: 600px) {
+  .slideshow { grid-template-rows: minmax(0, 1fr) auto; }
+  .show-controls { position: relative; display: flex; justify-self: center; gap: 8px; padding: 4px 8px max(4px, env(safe-area-inset-bottom)); }
+  .show-controls .tool { width: 44px; height: 44px; border-radius: 50%; color: white; background: #363636; }
+}
+@media (orientation: portrait) and (max-width: 1024px) {
+  .show-presenter { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); gap: 8px; padding: 8px; }
+}
 
 /* PDF: a summary page on the canvas and a side panel. */
 .pdf-view { flex: 1; min-height: 0; display: flex; }

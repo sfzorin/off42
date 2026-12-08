@@ -41,7 +41,7 @@ const SHEET_TABS_HEIGHT: f32 = 40.0;
 struct Snack {
     pub(crate) text: String,
     error: bool,
-    at: Instant,
+    first_frame_time: Option<f64>,
 }
 
 struct InputForm {
@@ -218,7 +218,7 @@ impl Host {
     // ----- document state -------------------------------------------------------------
 
     fn notify(&mut self, text: impl Into<String>) {
-        self.snack = Some(Snack { text: text.into(), error: false, at: Instant::now() });
+        self.snack = Some(Snack { text: text.into(), error: false, first_frame_time: None });
     }
 
     fn report(&mut self, result: Result<(), String>, done: impl Into<String>) {
@@ -228,7 +228,7 @@ impl Host {
                 self.reload();
             }
             Err(e) => {
-                self.snack = Some(Snack { text: e, error: true, at: Instant::now() });
+                self.snack = Some(Snack { text: e, error: true, first_frame_time: None });
                 self.refresh();
             }
         }
@@ -263,7 +263,7 @@ impl Host {
     pub(crate) fn commit_text(&mut self) -> bool {
         if let Some((id, text)) = self.document_body.take_edit() {
             if let Err(error) = self.app.edit_paragraph(id, &text) {
-                self.snack = Some(Snack { text: error, error: true, at: Instant::now() });
+                self.snack = Some(Snack { text: error, error: true, first_frame_time: None });
                 self.document_body.restore_edit(id, text);
                 return false;
             }
@@ -274,7 +274,7 @@ impl Host {
         self.text_edited = false;
         self.edited_at = None;
         if let Err(e) = self.app.edit(suite42_app::to_native_text(&self.text)) {
-            self.snack = Some(Snack { text: e, error: true, at: Instant::now() });
+            self.snack = Some(Snack { text: e, error: true, first_frame_time: None });
             self.text_edited = true;
             return false;
         }
@@ -1307,7 +1307,7 @@ impl Host {
             match localization::save(language) {
                 Ok(()) if language == current => self.notify(format!("{}: {}", tr("Language"), language.name)),
                 Ok(()) => self.notify(format!("{} {} — {}", tr("Language"), language.name, tr("restart to apply"))),
-                Err(e) => self.snack = Some(Snack { text: e, error: true, at: Instant::now() }),
+                Err(e) => self.snack = Some(Snack { text: e, error: true, first_frame_time: None }),
             }
         }
     }
@@ -1372,7 +1372,7 @@ impl Host {
                             } else if let Some(target) = &target {
                                 match std::process::Command::new(target).spawn() {
                                     Ok(_) => self.drawer = false,
-                                    Err(e) => self.snack = Some(Snack { text: e.to_string(), error: true, at: Instant::now() }),
+                                    Err(e) => self.snack = Some(Snack { text: e.to_string(), error: true, first_frame_time: None }),
                                 }
                             }
                         }
@@ -1735,7 +1735,7 @@ impl Host {
                     if self.menu_item(ui, None, language.name, None, true, language == current).clicked() {
                         match localization::save(language) {
                             Ok(()) => self.notify(format!("{} {} — {}", tr("Language"), language.name, tr("restart to apply"))),
-                            Err(e) => self.snack = Some(Snack { text: e, error: true, at: Instant::now() }),
+                            Err(e) => self.snack = Some(Snack { text: e, error: true, first_frame_time: None }),
                         }
                         ui.close();
                     }
@@ -2073,7 +2073,7 @@ impl Host {
         });
         for event in events {
             if let Err(error) = self.app.canvas_event(event) {
-                self.snack = Some(Snack { text: error, error: true, at: Instant::now() });
+                self.snack = Some(Snack { text: error, error: true, first_frame_time: None });
             }
         }
     }
@@ -2652,9 +2652,12 @@ impl Host {
                 self.about = false;
             }
         }
-        if let Some(snack) = &self.snack {
+        if let Some(snack) = &mut self.snack {
             let life = if snack.error { 10.0 } else { 6.0 };
-            if snack.at.elapsed().as_secs_f32() > life {
+            // File loading and the first layout can take longer than the message's lifetime.
+            let frame_time = ctx.input(|input| input.time);
+            let first_frame = *snack.first_frame_time.get_or_insert(frame_time);
+            if frame_time - first_frame > life {
                 self.snack = None;
             } else {
                 ctx.request_repaint_after(Duration::from_millis(500));

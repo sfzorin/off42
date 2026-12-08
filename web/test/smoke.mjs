@@ -184,6 +184,24 @@ check('PPTX → slide outline', () => {
   assert.ok(JSON.stringify(outline).includes('Quarterly review'));
   assert.ok(JSON.stringify(outline).includes('Ship the web version'));
 });
+check('PPTX root-relative slides, JPEG and table survive a title edit', () => {
+  const source = repoFile('rust/crates/ppt42-core/fixtures/rooted-slide-relationships.pptx');
+  const outline = bytes => JSON.parse(off42.presentationOutline(bytes, 'pptx')).slides;
+  const before = outline(source);
+  assert.equal(before.length, 3);
+  const originalImage = before[0].objects.find(object => object.image).image;
+  assert.match(originalImage, /^data:image\/jpeg;base64,/);
+  const table = before[1].objects.find(object => object.cells?.length).cells;
+  assert.deepEqual(table[1], ['Cotton rag', 'Soft and matte', 'Drawing']);
+  const field = JSON.parse(off42.presentationFields(source, 'pptx', 2));
+  assert.equal(field.title, 'Next session');
+  const saved = off42.presentationWrite(source, 'pptx', 2, JSON.stringify({title: 'Revised session', body: field.body, notes: field.notes}));
+  const after = outline(saved);
+  assert.equal(after.length, 3);
+  assert.equal(JSON.parse(off42.presentationFields(saved, 'pptx', 2)).title, 'Revised session');
+  assert.equal(after[0].objects.find(object => object.image).image, originalImage);
+  assert.deepEqual(after[1].objects.find(object => object.cells?.length).cells, table);
+});
 check('PPTX → ODP → outline and back to PPTX', () => {
   const odp = off42.presentationConvert(pptx, 'pptx', 'odp');
   const outline = JSON.parse(off42.presentationOutline(odp, 'odp'));
@@ -281,6 +299,16 @@ check('stamp templates and PNG (date supplied by the host)', () => {
 });
 
 // Edit sessions (the editing command layer, crates/edit42)
+check('edit sessions: open a single-column python-docx file, edit it and reopen the DOCX', () => {
+  const bytes = readFileSync(join(here, '../../rust/crates/doc42-core/fixtures/python-docx-single-column.docx'));
+  const doc = off42.editOpen(bytes, 'docx');
+  const first = JSON.parse(off42.editSnapshot(doc, '{}')).blocks[0].id;
+  off42.editApply(doc, JSON.stringify({ command: 'insert_text', at: { id: first, offset: 0 }, text: 'Browser edit: ' }));
+  const text = off42.documentHtml(off42.editSave(doc, 'docx', false), 'docx').replace(/<[^>]+>/g, '');
+  assert.match(text, /Browser edit: External draft/);
+  assert.match(text, /Unaffected paragraph/);
+  off42.editClose(doc);
+});
 check('edit sessions: a blank document edited, undone and saved as DOCX inside wasm', () => {
   const doc = off42.editNew('document');
   const first = JSON.parse(off42.editSnapshot(doc, '{}')).blocks[0].id;

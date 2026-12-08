@@ -924,8 +924,16 @@ pub(super) fn table_markup(table: &Table) -> Result<String, Error> {
     Ok(out)
 }
 pub(super) fn encode(s: &State) -> Result<Vec<u8>, Error> {
+    if s.sections.first().is_none_or(|section| section.page != PageSettings::default()) {
+        return Err(err("HTML would discard page or review content"));
+    }
+    body_preview(s)
+}
+
+/// A reflowable preview can show the body of a US Letter page without changing its saved geometry.
+pub(super) fn body_preview(s: &State) -> Result<Vec<u8>, Error> {
     if s.sections.len() != 1
-        || s.sections[0].page != PageSettings::default()
+        || s.sections[0].page.columns != 1
         || !s.sections[0].header.is_empty()
         || !s.sections[0].footer.is_empty()
         || !s.comments.is_empty()
