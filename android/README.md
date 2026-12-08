@@ -1,34 +1,40 @@
 # OFF42 for Android
 
-A native Android app for tablets and phones (ARCHITECTURE.md, decision D10): Kotlin, Jetpack Compose and Material 3
-over the shared Rust engine, called through the UniFFI crate [`rust/crates/off42-mobile`](../rust/crates/off42-mobile).
-Application id **`cc.off42.office`**, name **OFF42**, minimum Android 8.0 (API 26), target API 36.
+Seven independent Android apps use Kotlin, Jetpack Compose and the shared [Rust engine](../rust/crates/off42-mobile). Each has its own launcher entry, private storage and Google Play package. Android 8.0 (API 26) is the minimum and API 36 is the target.
 
-It covers what the web app covers, with the same engine calls. It is offline: the app requests no permissions (no
-`INTERNET`) and reads or writes files only through the system file picker, "Open with" and sharing.
+| App | Google Play package | First screen |
+| --- | --- | --- |
+| DOC42 | `cc.off42.doc42` | Documents |
+| XLS42 | `cc.off42.xls42` | Spreadsheets |
+| PPT42 | `cc.off42.ppt42` | Presentations |
+| PDF42 | `cc.off42.pdf42` | PDFs |
+| IMG42 | `cc.off42.img42` | Images |
+| SCN42 | `cc.off42.scn42` | Scan pages using the system camera or import an image, then save one or more pages to PDF |
+| LBL42 | `cc.off42.lbl42` | Labels, codes and product marks |
+
+Each file editor accepts its own formats through Android's system picker, **Open with** and sharing. SCN42 can hand a temporary output URI to the device's camera app. The seven products have no network permission. The original combined **OFF42** preview keeps its `cc.off42.office` package for existing installations.
 
 ## Screens
 
-Seven sections. Large screens (expanded width) show a navigation rail and the opened files next to the selected file;
-medium widths show the rail with list → file navigation; phones show a bottom navigation bar.
+In the combined preview on a portrait phone the bottom bar opens Documents, Spreadsheets, Presentations and PDF. Tap **More** for Images or Labels. Wider windows use a navigation rail. A wide tablet shows the file list beside its viewer. A short landscape window gives the viewer the full width beside the rail. A sheet or slide selection and text being edited stay in place when you rotate the screen.
+
+In a narrow viewer, tap **Save as** and choose the format. A wide viewer shows the formats directly. Android opens its save dialog with the suggested filename.
 
 | Section | What it does |
 | --- | --- |
-| Documents | Create a DOCX or edit a paragraph in an opened document. Opens DOCX, ODT, RTF, Markdown, HTML and TXT. Preview of the engine's HTML in a WebView with JavaScript off, no file/content access and every network or subresource load blocked; word, character and paragraph counts; **Save as** DOCX/ODT/RTF/MD/HTML/TXT. When a conversion would drop opaque Word/OpenDocument package parts, the app asks first. |
+| Documents | Create a DOCX or edit a paragraph in an opened document. Opens DOCX, ODT, RTF, Markdown, HTML, TXT, logs and source/configuration files (JSON, XML, YAML, Python, …). DOCX/ODT/RTF: preview of the engine's HTML in a WebView with JavaScript off, no file/content access and every network or subresource load blocked; word, character and paragraph counts. Markdown and HTML open as their own text with a **Formatted \| Markup** switch: the formatted view draws headings, paragraphs, quotes, lists, code, rules, tables, `data:` pictures (other pictures by their address) and bold/italic/strikethrough/underline/code/link spans; tap a paragraph or table cell to edit it in place; the toolbar has Undo/Redo, Bold, Italic, Strikethrough, Underline (HTML only), Code, Body/Heading 1–3/Quote, bulleted and numbered lists, Insert/Edit/Remove Link, Insert Image (an address, or a picture chosen on the device referenced by its file name), Insert Table and Replace All. Markup and text files use the text editor: monospaced, line numbers, caret line tint, colouring by language, Return keeps the indentation, Tab/Shift Left/Shift Right keys above the keyboard (Tab and Shift-Tab on a hardware keyboard), Toggle Comment (Ctrl+/), Go to Line (Ctrl+L), find and Replace All, Wrap Lines and text size (remembered), and a status line with line/column, language, encoding and line ending. **Save** writes the file in its own format, encoding, byte order mark and line endings (byte-exact when unedited); **Save as** DOCX/ODT/RTF/MD/HTML/TXT converts through the rich path. When a conversion would drop opaque Word/OpenDocument package parts, the app asks first. |
 | Spreadsheets | Create a workbook, tap a cell to edit its value or formula, or enter another address. Opens XLSX, ODS, CSV and XLS (read-only). Virtualised grid (rows in a `LazyColumn`, sticky column header, row numbers, shared horizontal scroll, numbers right-aligned), sheet tabs, first 1000 rows × 100 columns. Save as XLSX/ODS/CSV; "Sheet values as CSV" (the only export for XLS). |
 | Presentations | Create a deck, edit a slide title, body and notes, or add a slide. Opens PPTX and ODP as outline cards (title, bullets, tables, embedded raster pictures, notes, hidden slides) in an adaptive grid. Save as PPTX/ODP. |
 | Images | View and export PNG, JPEG, BMP, still GIF and still WebP. Rotate in either direction, flip horizontally or vertically, undo and redo. |
-| PDF | Pages rendered on the device by Android's `PdfRenderer` at the shown width, plus the engine's page count, metadata, bookmarks, attachments and form fields. Rotate the current page, undo or redo the rotation, extract a page as a separate PDF, save a copy or share. Password-protected PDFs show a notice. |
+| PDF | Pages rendered on the device by Android's `PdfRenderer` at the shown width, plus the engine's page count, metadata, bookmarks, attachments and form fields. Rotate the current page, undo or redo the rotation, extract a page as a separate PDF, save a copy or share. From an open PDF, **Signatures & stamps** generates graphics for export as transparent PNG. Password-protected PDFs show a notice. |
 | Labels & codes | QR, Data Matrix, Code 128 and Aztec with a live preview; save PNG or SVG, share. A4 label sheets from `text \| code \| copies` lines on any of the built-in stocks (searchable) or a custom size, with a preview of the first page; save or share the PDF. The 97 product marks with search, category filter and a detail view (purpose, warnings, licence notes); save SVG or PNG at any width. |
-| Signatures & stamps | Six signature variants per name, form, pen and ink, each with "New impression", save and share as transparent PNG. Stamps from the built-in templates with editable fields (dates default to today), ink, live preview, new impression, save or share at 2× scale. |
 
 Files are opened with the section's **Open file** button (`ACTION_OPEN_DOCUMENT`), from other apps ("Open with",
 `ACTION_VIEW`) or by sharing to OFF42 (`ACTION_SEND`). Results are saved with the system save dialog
 (`ACTION_CREATE_DOCUMENT`) or shared through a `FileProvider` limited to the app's `cache/shared` folder. Engine calls
 run on `Dispatchers.Default`. Each open file and its undo or redo step have a private, backup-excluded working copy. Android restores these copies when returning to the same task after process death. Closing a file removes its working copy. Before showing the save dialog, the app stages the output in private, backup-excluded storage so the selected destination can still be written after process recreation. Each shared attachment has its own temporary URI.
 
-The theme follows the system light/dark setting (brand colours from `web/public/favicon.svg`); the
-adaptive launcher icon is the site's "42" mark, with a monochrome layer for themed icons.
+The navigation and editor headings use the same full-colour product icons as the desktop and web apps. Each independent app has its own launcher icon. The combined preview uses the site's “42” launcher mark with a monochrome layer for themed icons. The theme follows the system light/dark setting.
 
 ### Languages
 
@@ -41,7 +47,10 @@ Turkish only, and their field labels and categories are English.
 
 ### Limits
 
-Office edits cover paragraph text, cell input and slide text and notes. Adding pictures or tables, arranging slide
+Office edits cover paragraph text, cell input and slide text and notes (Markdown, HTML and text files: see
+Documents). Android's file picker gives no folder, so Markdown/HTML pictures other than `data:` addresses are shown by
+their address, and a picture inserted from the device is referenced by its file name only. Markdown/HTML and text
+files keep up to 200 Undo steps in memory; after the process is recreated one step is kept, as for other files. Adding pictures or tables, arranging slide
 objects, exporting Office files to PDF, annotating PDFs and OCR remain outside the tablet editor. The signature
 tool exports a drawn image. Large files are read into memory.
 
@@ -54,10 +63,12 @@ an NDK (`ANDROID_NDK_HOME`).
 ```sh
 android/scripts/build-rust.sh            # engine .so for arm64-v8a, armeabi-v7a, x86_64 + Kotlin bindings + host library
 cd android
-./gradlew assembleDebug                  # app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest lint         # JVM tests call the real engine through JNA (host library)
-./gradlew bundleRelease                  # app/build/outputs/bundle/release/app-release.aab (minified)
+./gradlew assembleDoc42Debug             # app/build/outputs/apk/doc42/debug/app-doc42-debug.apk
+./gradlew testOfficeDebugUnitTest lintOfficeRelease  # JVM tests use the host engine
+./gradlew bundleDoc42Release             # app/build/outputs/bundle/doc42Release/app-doc42-release.aab
 ```
+
+For a different product, replace `Doc42` in the task name with `Xls42`, `Ppt42`, `Pdf42`, `Img42`, `Scn42` or `Lbl42`. Use `Office` for the combined preview. `connectedDoc42DebugAndroidTest` exercises the document app on an emulator or device. The corresponding task for each product captures its own screenshots.
 
 `build-rust.sh` writes `app/rust-out/` (ignored by git): `jniLibs/<abi>/liboff42_mobile.so` (profile
 `mobile-release`: LTO, stripped), `kotlin/cc/off42/mobile/off42_mobile.kt` (generated by UniFFI from the built library)
@@ -68,15 +79,20 @@ compile, lint and unit-test, but the APK then has no engine library and cannot r
 ## Tests
 
 - `cargo test -p off42-mobile`: the bindings against the cores (formats, typed errors, generators).
-- `./gradlew testDebugUnitTest`: Kotlin engine layer on the JVM (grid geometry, language codes, MIME mapping, file
-  loading, typed exceptions, deterministic generators).
-- `./gradlew connectedDebugAndroidTest` (needs a device or emulator; CI only for this project):
+- `./gradlew testOfficeDebugUnitTest`: Kotlin engine layer on the JVM (grid geometry, language codes, MIME mapping, file
+  loading, typed exceptions, deterministic generators); `TextFilesTest` covers Markdown/HTML/text routing, the
+  formatted view's blocks and commands (typing, formatting, styles, lists, links, pictures, tables, Replace All, Undo
+  as a source edit), byte-exact saving and the text editor's Return/Tab/shift/comment edits, tokens and encodings.
+- `./gradlew connectedOfficeDebugAndroidTest` (needs a device or emulator):
   [`AppTest`](app/src/androidTest/java/cc/off42/office/AppTest.kt) opens every fixture format
   ([`app/src/androidTest/assets/fixtures`](app/src/androidTest/assets/fixtures)) in its viewer, opens a file through an
   `ACTION_VIEW` content URI, converts MD → DOCX, DOCX → ODT (through the package-parts question), CSV → ODS and
   PPTX → ODP through the real Save button with the system save dialog answered by an Espresso-Intents stub and checks
-  the written files with the engine, generates codes, a label sheet, marks, signatures and a stamp, rotates the
-  device and switches the system to dark mode with a file open. It writes the Play screenshots to test storage.
+  the written files with the engine, edits Markdown in the formatted view (typing, Bold, Undo/Redo, Heading 2) and
+  saves it, applies a Markup-view edit as one step when switching back, edits a CRLF/BOM Python file in the text editor
+  (Return indentation, Toggle Comment, Undo, Go to Line, Wrap Lines) and checks the saved bytes, saves a text file as
+  DOCX, generates codes, a label sheet, marks, signatures and a stamp, rotates the device with an unapplied edit on the second worksheet, checks the saved cells, and switches to dark mode with a file open. A GIF opened by MIME type is rotated, undone, redone and exported with its pixels checked. It writes the Play screenshots to test storage.
+  [`ProductArtworkTest`](app/src/androidTest/java/cc/off42/office/ProductArtworkTest.kt) compares the rendered colours of all seven section icons with their product artwork.
 
 The fixtures were made by the engine from `web/test/fixtures` (`OFF42_FIXTURES=<dir> cargo test -p off42-mobile --
 --ignored fixtures`), except `sample.xls`, which LibreOffice 25 wrote from `sample.xlsx`
@@ -87,10 +103,8 @@ The fixtures were made by the engine from `web/test/fixtures` (`OFF42_FIXTURES=<
 [`.github/workflows/android.yml`](../.github/workflows/android.yml) on `ubuntu-latest`:
 
 1. **engine**: `cargo test -p off42-mobile`, cargo-ndk build of the three ABIs with the runner's NDK, Kotlin bindings.
-2. **build**: `./gradlew assembleDebug bundleRelease testDebugUnitTest lint`, a check that the release manifest requests
-   no permissions, and the debug APK and release AAB as artifacts (sizes in the job summary).
-3. **emulator** (tablet `pixel_tablet` and phone `pixel_6`, API 34, x86_64): the instrumented tests; screenshots and
-   reports as artifacts.
+2. **build** creates the preview artifacts and the seven independently installable release AABs. It checks the package identities, API targets, declared permissions, three native ABIs, and 16 KB alignment for 64-bit ELF libraries.
+3. **emulator** runs the preview tests and individual product scenarios on a Pixel 6 and Pixel Tablet emulator. The workflow saves screenshots and test reports as artifacts.
 
 The iOS build of the same bindings runs in the iOS workflow ([ios/README.md](../ios/README.md)).
 

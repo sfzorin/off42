@@ -48,6 +48,8 @@ WEB_STRINGS = {
     "editor_title": ("slides.title", []),
     "editor_slide_body": ("slides.body", []),
     "editor_add_slide": ("slides.add", []),
+    "editor_previous": ("xls.findPrevious", []),
+    "editor_next": ("xls.findNext", []),
     "editor_undo": ("edit.undo", []),
     "editor_redo": ("edit.redo", []),
     "section_marks": ("tab.marks", []),
@@ -95,6 +97,10 @@ EXTRA_ARGS = {
     "pdf_page": [("page", "d"), ("count", "d")],
     # Texts of the web labels screen, which the web app no longer has; kept in strings-android.json.
     "labels_status": [('labels', 'd'), ('pages', 'd')],
+    # DOC42 text editor (Markdown/HTML markup view and plain-text/source files).
+    "text_go_to_line_prompt": [("count", "d")],
+    "text_line_column": [("line", "d"), ("column", "d")],
+    "text_selected": [("count", "d")],
 }
 
 

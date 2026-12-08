@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check editor navigation artwork
+        run: sh scripts/export-app-icons.sh --check
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
@@ -78,34 +80,61 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-configuration-cache assembleDebug bundleRelease testDebugUnitTest lint
+        run: |
+          ./gradlew --no-configuration-cache assembleOfficeDebug bundleOfficeRelease testOfficeDebugUnitTest lintOfficeRelease \
+            bundleDoc42Release bundleXls42Release bundlePpt42Release bundlePdf42Release \
+            bundleImg42Release bundleScn42Release bundleLbl42Release
+      - name: Verify the seven store products
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          certificate=()
+          if [ -n "${ANDROID_KEYSTORE_FILE:-}" ]; then
+            keytool -exportcert -rfc -keystore "$ANDROID_KEYSTORE_FILE" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" > "$RUNNER_TEMP/off42-upload.pem"
+            certificate=(--certificate "$RUNNER_TEMP/off42-upload.pem")
+          fi
+          for product in doc42 xls42 ppt42 pdf42 img42 scn42 lbl42; do
+            variant="${product}Release"
+            manifest="app/build/intermediates/merged_manifests/$variant/process${variant^}Manifest/AndroidManifest.xml"
+            aab="app/build/outputs/bundle/$variant/app-$product-release.aab"
+            python3 scripts/check-product.py "$product" "$manifest" "$aab" "${certificate[@]}"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: off42-android-product-bundles
+          path: android/app/build/outputs/bundle/*42Release/*.aab
+          if-no-files-found: error
       - name: Check the app requests no permissions
         run: |
-          manifest=app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml
+          manifest=app/build/intermediates/merged_manifests/officeRelease/processOfficeReleaseManifest/AndroidManifest.xml
+          test -s "$manifest"
           grep -o 'uses-permission[^>]*' "$manifest" || true
           if grep 'uses-permission' "$manifest" | grep -v 'DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'; then
             echo "The release manifest requests permissions"; exit 1
           fi
       - name: Sizes
         run: |
-          ls -l app/build/outputs/apk/debug/*.apk app/build/outputs/bundle/release/*.aab
-          unzip -l app/build/outputs/bundle/release/*.aab | grep 'lib/.*\.so'
+          ls -l app/build/outputs/apk/office/debug/*.apk app/build/outputs/bundle/officeRelease/*.aab
+          unzip -l app/build/outputs/bundle/officeRelease/*.aab | grep 'lib/.*\.so'
           {
             echo "### Android build"
             echo "| Output | Bytes |"
             echo "| --- | --- |"
-            for f in app/build/outputs/apk/debug/*.apk app/build/outputs/bundle/release/*.aab; do
+            for f in app/build/outputs/apk/office/debug/*.apk app/build/outputs/bundle/officeRelease/*.aab; do
               echo "| $(basename "$f") | $(stat -c %s "$f") |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: off42-android-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/office/debug/*.apk
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: off42-android-release-aab
-          path: android/app/build/outputs/bundle/release/*.aab
+          path: android/app/build/outputs/bundle/officeRelease/*.aab
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -120,7 +149,7 @@ jobs:
   emulator:
     needs: engine
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -147,7 +176,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build the app and test APKs
         working-directory: android
-        run: ./gradlew --no-configuration-cache assembleDebug assembleDebugAndroidTest
+        run: ./gradlew --no-configuration-cache assembleOfficeDebug assembleOfficeDebugAndroidTest
       - name: Instrumented tests (${{ matrix.name }})
         uses: reactivecircus/android-emulator-runner@v2
         with:

@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Check the packaged Android libraries and AGP's merged release manifest."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+def check_signature(bundle, certificate):
+    """A public upload certificate suffices to verify the signed bundle."""
+    java_home = os.environ.get('JAVA_HOME')
+    def tool(name):
+        return str(Path(java_home) / 'bin' / name) if java_home else shutil.which(name) or name
+
+    with tempfile.TemporaryDirectory() as folder:
+        trust = Path(folder) / 'public-certificate.p12'
+        # This disposable truststore contains only the supplied public certificate.
+        options = ['-keystore', str(trust), '-storetype', 'PKCS12', '-storepass', 'verification']
+        subprocess.run([tool('keytool'), '-importcert', '-noprompt', '-alias', 'play-upload', '-file', str(certificate),
+                        *options], check=True, stdout=subprocess.DEVNULL)
+        result = subprocess.run([tool('jarsigner'), '-J-Duser.language=en', '-J-Duser.country=US', '-verify',
+                                 '-strict', *options, str(bundle), 'play-upload'], check=True,
+                                stdout=subprocess.PIPE, text=True)
+        require('jar verified.' in result.stdout, 'The bundle has no valid upload signature')
+        print('All bundle entries verified against the supplied public upload certificate.')
+
+
+def check(product, manifest, bundle):
+    package = 'cc.off42.' + product
+    root = ET.parse(manifest).getroot()
+    attr = '{http://schemas.android.com/apk/res/android}'
+    require(root.attrib.get('package') == package, f'Wrong application ID in {manifest}')
+    sdk = root.find('uses-sdk')
+    require(sdk is not None and int(sdk.get(attr + 'targetSdkVersion')) >= 36, 'Unexpected target SDK')
+    require(sdk.get(attr + 'minSdkVersion') == '26', 'Unexpected minimum SDK')
+    app = root.find('application')
+    require(app is not None and app.get(attr + 'label') == product.upper(), 'Wrong app label')
+    require(app.get(attr + 'allowBackup') == 'false', 'Android backup enabled')
+    activity = app.find(f"activity[@{attr}name='cc.off42.office.MainActivity']")
+    require(activity is not None, 'Missing editor activity')
+    handlers = {}
+    for item in activity.findall('intent-filter'):
+        actions = [action.get(attr + 'name') for action in item.findall('action')]
+        types = {data.get(attr + 'mimeType') for data in item.findall('data')} - {None}
+        for action in actions:
+            handlers.setdefault(action, set()).update(types)
+    require('android.intent.action.MAIN' in handlers, 'Missing launcher')
+    allowed = {
+        'doc42': {'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.oasis.opendocument.text',
+                  'application/rtf', 'text/rtf', 'text/markdown', 'text/x-markdown', 'text/html', 'text/plain'},
+        'xls42': {'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.oasis.opendocument.spreadsheet',
+                  'application/vnd.ms-excel', 'text/csv', 'text/comma-separated-values'},
+        'ppt42': {'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/vnd.oasis.opendocument.presentation'},
+        'pdf42': {'application/pdf'}, 'lbl42': set(),
+    }.get(product, {'image/png', 'image/jpeg', 'image/bmp', 'image/webp', 'image/gif'})
+    for action in ('VIEW', 'SEND'):
+        require(handlers.get('android.intent.action.' + action, set()) == allowed, 'Unexpected ' + action + ' file associations')
+    permissions = {e.get(attr + 'name') for e in root if e.tag.startswith('uses-permission')}
+    require(permissions <= {package + '.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'}, f'Unexpected permissions: {permissions}')
+    with ZipFile(bundle) as archive:
+        require(archive.testzip() is None, 'AAB CRC check failed')
+        libraries = [entry for entry in archive.namelist() if entry.startswith('base/lib/') and entry.endswith('.so')]
+        for abi in ('armeabi-v7a', 'arm64-v8a', 'x86_64'):
+            require('base/lib/' + abi + '/liboff42_mobile.so' in libraries, 'Missing engine for ' + abi)
+        for entry in libraries:
+            if entry.split('/')[2] not in ('arm64-v8a', 'x86_64'):
+                continue
+            data = archive.read(entry)
+            require(data[:6] == b'\x7fELF\x02\x01', 'Invalid ELF64: ' + entry)
+            first, = struct.unpack_from('<Q', data, 32)
+            size, count = struct.unpack_from('<HH', data, 54)
+            loads = [first + size * i for i in range(count) if struct.unpack_from('<I', data, first + size * i)[0] == 1]
+            require(bool(loads), 'Missing ELF load segments: ' + entry)
+            for segment in loads:
+                align, = struct.unpack_from('<Q', data, segment + 48)
+                require(align >= 16384, '64-bit library lacks 16 KB alignment: ' + entry)
+    print(f'{package}: {bundle.stat().st_size:,} bytes, {len(libraries)} native libraries, manifest and ELF checks passed')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('product', choices=('doc42', 'xls42', 'ppt42', 'pdf42', 'img42', 'scn42', 'lbl42'))
+    parser.add_argument('manifest', type=Path)
+    parser.add_argument('bundle', type=Path)
+    parser.add_argument('--certificate', type=Path, help='PEM or DER upload certificate from Play Console')
+    args = parser.parse_args()
+    check(args.product, args.manifest, args.bundle)
+    if args.certificate:
+        check_signature(args.bundle, args.certificate)

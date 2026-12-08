@@ -7,41 +7,41 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FileOpen
-import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.QrCode2
-import androidx.compose.material.icons.outlined.Slideshow
-import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.windowsizeclass.WindowHeightSizeClass
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
@@ -79,11 +80,14 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,6 +101,7 @@ import cc.off42.office.PendingOutput
 import cc.off42.office.R
 import cc.off42.office.Section
 import cc.off42.office.fileKind
+import cc.off42.office.productSections
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -104,16 +109,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-val Section.icon: ImageVector
-    get() = when (this) {
-        Section.DOCUMENTS -> Icons.AutoMirrored.Outlined.Article
-        Section.SPREADSHEETS -> Icons.Outlined.TableChart
-        Section.PRESENTATIONS -> Icons.Outlined.Slideshow
-        Section.IMAGES -> Icons.Outlined.Image
-    Section.PDF -> Icons.Outlined.PictureAsPdf
-        Section.LABELS -> Icons.Outlined.QrCode2
-        Section.MARKS -> Icons.Outlined.Draw
+@Composable
+internal fun ProductIcon(section: Section, modifier: Modifier = Modifier.size(32.dp)) {
+    val resource = when (section) {
+        Section.DOCUMENTS -> R.drawable.doc42_128
+        Section.SPREADSHEETS -> R.drawable.xls42_128
+        Section.PRESENTATIONS -> R.drawable.ppt42_128
+        Section.PDF -> R.drawable.pdf42_128
+        Section.IMAGES -> R.drawable.img42_128
+        Section.LABELS -> R.drawable.lbl42_128
+        Section.SCANS -> R.drawable.scn42_128
     }
+    Image(painterResource(resource), contentDescription = null, modifier = modifier)
+}
+
+@Composable
+internal fun ProductHeading(section: Section, title: Int = section.title, style: TextStyle = MaterialTheme.typography.headlineSmall) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ProductIcon(section)
+        Text(stringResource(title), style = style)
+    }
+}
 
 val Section.title: Int
     get() = when (this) {
@@ -121,9 +137,9 @@ val Section.title: Int
         Section.SPREADSHEETS -> R.string.section_spreadsheets
         Section.PRESENTATIONS -> R.string.section_presentations
         Section.IMAGES -> R.string.section_images
-    Section.PDF -> R.string.section_pdf
+        Section.PDF -> R.string.section_pdf
         Section.LABELS -> R.string.section_labels
-        Section.MARKS -> R.string.section_marks
+        Section.SCANS -> R.string.scan_title
     }
 
 /** Short labels for the phone navigation bar. */
@@ -133,9 +149,9 @@ val Section.shortTitle: Int
         Section.SPREADSHEETS -> R.string.nav_spreadsheets
         Section.PRESENTATIONS -> R.string.nav_presentations
         Section.IMAGES -> R.string.section_images
-    Section.PDF -> R.string.section_pdf
+        Section.PDF -> R.string.section_pdf
         Section.LABELS -> R.string.nav_labels
-        Section.MARKS -> R.string.nav_marks
+        Section.SCANS -> R.string.scan_title
     }
 
 /** MIME types offered in the system picker for each kind (octet-stream: files that providers do not type). */
@@ -143,7 +159,8 @@ fun pickerTypes(kind: FileKind): Array<String> = when (kind) {
     FileKind.DOCUMENT -> arrayOf(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.oasis.opendocument.text", "application/rtf", "text/rtf", "text/markdown", "text/x-markdown",
-        "text/html", "text/plain", "application/octet-stream",
+        "text/html", "text/plain", "text/*", "application/json", "application/xml", "application/javascript",
+        "application/x-yaml", "application/x-sh", "application/octet-stream",
     )
     FileKind.SPREADSHEET -> arrayOf(
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -236,78 +253,83 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
         )
     }
 
-    val content: @Composable (Modifier) -> Unit = { modifier ->
-        Column(modifier) {
-            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("busy"))
-            else Spacer(Modifier.padding(top = 4.dp))
-            val section = state.section
-            val kind = section.fileKind()
-            Box(Modifier.weight(1f)) {
-                when {
-                    kind != null -> FileSection(viewModel, state.filesOf(kind), state.selectedFile(kind), kind, section,
-                        twoPane = width == WindowWidthSizeClass.Expanded)
-                    section == Section.LABELS -> toolState.SaveableStateProvider("labels") {
-                        LabelsScreen(viewModel, wide = width != WindowWidthSizeClass.Compact)
+    val compact = width == WindowWidthSizeClass.Compact
+    val twoPane = width == WindowWidthSizeClass.Expanded && windowSize.heightSizeClass != WindowHeightSizeClass.Compact
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = { if (compact && productSections.size > 1) PhoneNavigation(state.section, viewModel::show) },
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { padding ->
+        Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            if (!compact && productSections.size > 1) {
+                NavigationRail(Modifier.verticalScroll(rememberScrollState()), windowInsets = WindowInsets(0)) {
+                    Spacer(Modifier.padding(top = 8.dp))
+                    productSections.forEach { section ->
+                        NavigationRailItem(
+                            selected = state.section == section,
+                            onClick = { viewModel.show(section) },
+                            icon = { ProductIcon(section) },
+                            label = { Text(stringResource(section.shortTitle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav-${section.name}"),
+                        )
                     }
-                    else -> MarksScreen(viewModel, wide = width != WindowWidthSizeClass.Compact)
+                }
+            }
+            // Keep the file and its editor at the same composition position through window resizes.
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("busy"))
+                else Spacer(Modifier.padding(top = 4.dp))
+                when (val section = state.section) {
+                    Section.LABELS -> toolState.SaveableStateProvider("labels") { LabelsScreen(viewModel, wide = twoPane) }
+                    Section.SCANS -> ScanScreen(viewModel, state.filesOf(FileKind.IMAGE), state.busy)
+                    else -> {
+                        val kind = checkNotNull(section.fileKind())
+                        FileSection(viewModel, state.filesOf(kind), state.selectedFile(kind), kind, section, twoPane)
+                    }
                 }
             }
         }
     }
+}
 
-    if (width == WindowWidthSizeClass.Compact) {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbar) },
-            bottomBar = {
-                NavigationBar {
-                    val primary = listOf(Section.DOCUMENTS, Section.SPREADSHEETS, Section.PRESENTATIONS, Section.PDF)
-                    primary.forEach { section ->
-                        NavigationBarItem(
-                            selected = state.section == section,
-                            onClick = { viewModel.show(section) },
-                            icon = { Icon(section.icon, contentDescription = null) },
-                            label = { Text(stringResource(section.shortTitle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            alwaysShowLabel = false,
-                            modifier = Modifier.testTag("nav-${section.name}"),
-                        )
-                    }
-                    var expanded by remember { mutableStateOf(false) }
-                    val extra = state.section.takeUnless { it in primary }
-                    Box(Modifier.weight(1f)) {
-                        Row { NavigationBarItem(
-                            selected = extra != null, onClick = { expanded = true },
-                            icon = { Icon(extra?.icon ?: Icons.Outlined.MoreHoriz, null) },
-                            label = { Text(stringResource(extra?.shortTitle ?: R.string.nav_more), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.fillMaxWidth().testTag("nav-more"),
-                        ) }
-                        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                            Section.entries.filterNot { it in primary }.forEach { section ->
-                                DropdownMenuItem(text = { Text(stringResource(section.title)) },
-                                    leadingIcon = { Icon(section.icon, null) },
-                                    onClick = { expanded = false; viewModel.show(section) },
-                                    modifier = Modifier.testTag("nav-${section.name}"))
-                            }
-                        }
-                    }
+@Composable
+private fun PhoneNavigation(current: Section, show: (Section) -> Unit) {
+    val primary = productSections.take(4)
+    NavigationBar {
+        primary.forEach { section ->
+            val selected = current == section
+            val title = stringResource(section.title)
+            NavigationBarItem(
+                selected = selected,
+                onClick = { show(section) },
+                icon = { ProductIcon(section) },
+                label = { Text(stringResource(section.shortTitle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                alwaysShowLabel = false,
+                modifier = Modifier.testTag("nav-${section.name}").semantics {
+                    if (!selected) contentDescription = title
+                },
+            )
+        }
+        if (primary.size == productSections.size) return@NavigationBar
+        var expanded by remember { mutableStateOf(false) }
+        val extra = current.takeUnless { it in primary }
+        Box(Modifier.weight(1f)) {
+            Row { NavigationBarItem(
+                selected = extra != null, onClick = { expanded = true },
+                icon = {
+                    if (extra == null) Icon(Icons.Outlined.MoreHoriz, contentDescription = null)
+                    else ProductIcon(extra)
+                },
+                label = { Text(stringResource(extra?.shortTitle ?: R.string.nav_more), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.fillMaxWidth().testTag("nav-more"),
+            ) }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                productSections.filterNot { it in primary }.forEach { section ->
+                    DropdownMenuItem(text = { Text(stringResource(section.title)) },
+                        leadingIcon = { ProductIcon(section) },
+                        onClick = { expanded = false; show(section) },
+                        modifier = Modifier.testTag("nav-${section.name}"))
                 }
-            },
-        ) { padding -> content(Modifier.padding(padding).fillMaxSize()) }
-    } else {
-        Scaffold(snackbarHost = { SnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { padding ->
-            Row(Modifier.padding(padding).fillMaxSize()) {
-                NavigationRail(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState())) {
-                    Spacer(Modifier.padding(top = 8.dp))
-                    Section.entries.forEach { section ->
-                        NavigationRailItem(
-                            selected = state.section == section,
-                            onClick = { viewModel.show(section) },
-                            icon = { Icon(section.icon, contentDescription = null) },
-                            label = { Text(stringResource(section.shortTitle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.testTag("nav-${section.name}"),
-                        )
-                    }
-                }
-                content(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing))
             }
         }
     }
@@ -328,21 +350,21 @@ private fun FileSection(
     }
     val open = { picker.launch(pickerTypes(kind)) }
     val create = { viewModel.create(kind) }
-    if (twoPane) {
-        Row(Modifier.fillMaxSize()) {
-            FileList(files, selected, section, open, create, { viewModel.select(kind, it.id) }, { viewModel.requestClose(it) },
-                Modifier.width(320.dp).fillMaxHeight())
-            VerticalDivider()
+    val back = { viewModel.select(kind, null) }
+    BackHandler(enabled = !twoPane && selected != null) { back() }
+    Row(Modifier.fillMaxSize()) {
+        if (twoPane || selected == null) {
+            val listWidth = if (twoPane) Modifier.width(280.dp) else Modifier.fillMaxWidth()
+            FileList(files, selected, section, open, create, { viewModel.select(kind, it.id) }, viewModel::requestClose,
+                listWidth.fillMaxHeight())
+        }
+        if (twoPane) VerticalDivider()
+        if (selected != null || twoPane) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
-                if (selected != null) FileDetail(viewModel, selected, onBack = null)
+                if (selected != null) FileDetail(viewModel, selected, onBack = if (twoPane) null else back)
                 else EmptyDetail(section, open)
             }
         }
-    } else if (selected != null) {
-        BackHandler { viewModel.select(kind, null) }
-        FileDetail(viewModel, selected, onBack = { viewModel.select(kind, null) })
-    } else {
-        FileList(files, null, section, open, create, { viewModel.select(kind, it.id) }, { viewModel.requestClose(it) }, Modifier.fillMaxSize())
     }
 }
 
@@ -361,7 +383,7 @@ private fun FileList(
     LazyColumn(modifier.testTag("file-list")) {
         item {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(section.title), style = MaterialTheme.typography.headlineSmall)
+                ProductHeading(section)
                 val newLabel = when (section) {
                     Section.DOCUMENTS -> R.string.new_doc
                     Section.SPREADSHEETS -> R.string.new_book
@@ -407,9 +429,9 @@ private fun FileList(
 }
 
 private fun formatsOf(section: Section) = when (section) {
-    Section.DOCUMENTS -> "DOCX, ODT, RTF, Markdown, HTML, TXT"
+    Section.DOCUMENTS -> "DOCX, ODT, RTF, Markdown, HTML, TXT, JSON, XML, YAML…"
     Section.SPREADSHEETS -> "XLSX, ODS, XLS, CSV"
-    Section.IMAGES -> "PNG, JPEG, BMP, WebP"
+    Section.IMAGES -> "PNG, JPEG, BMP, WebP, GIF"
     Section.PRESENTATIONS -> "PPTX, ODP"
     else -> "PDF"
 }
@@ -422,8 +444,7 @@ fun sizeText(bytes: Int): String =
 private fun EmptyDetail(section: Section, open: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(section.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 16.dp))
+        ProductIcon(section, Modifier.padding(bottom = 16.dp).size(56.dp))
         Text(stringResource(R.string.no_files), style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.padding(8.dp))
         OutlinedButton(onClick = open) { Text(stringResource(R.string.open_file)) }
@@ -463,10 +484,19 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
                     Text(sizeText(file.bytes.size), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (file.content != null && (file.content as? FileContent.Spreadsheet)?.workbook?.readOnly != true) {
-                    if (file.id in editorState.previous) TextButton(onClick = { viewModel.history(file, true) }) { Text(stringResource(R.string.editor_undo)) }
-                    if (file.id in editorState.following) TextButton(onClick = { viewModel.history(file, false) }) { Text(stringResource(R.string.editor_redo)) }
-                    if (file.kind != FileKind.IMAGE && file.kind != FileKind.PDF) TextButton(onClick = { viewModel.edit(file.id, current) }, modifier = Modifier.testTag("edit-file")) { Text(stringResource(R.string.edit_office)) }
+                // Markdown, HTML and text files have Undo/Redo in their own toolbars (after their pending typing).
+                val textual = file.content is FileContent.Markup || file.content is FileContent.Text
+                if (file.content != null && !textual && (file.content as? FileContent.Spreadsheet)?.workbook?.readOnly != true) {
+                    if (file.id in editorState.previous) IconButton(onClick = { viewModel.history(file, true) }) {
+                        Icon(Icons.AutoMirrored.Outlined.Undo, stringResource(R.string.editor_undo))
+                    }
+                    if (file.id in editorState.following) IconButton(onClick = { viewModel.history(file, false) }) {
+                        Icon(Icons.AutoMirrored.Outlined.Redo, stringResource(R.string.editor_redo))
+                    }
+                    if (file.kind != FileKind.IMAGE && file.kind != FileKind.PDF) IconButton(onClick = { viewModel.edit(file.id, current) },
+                        modifier = Modifier.testTag("edit-file")) {
+                        Icon(Icons.Outlined.Edit, stringResource(R.string.edit_office))
+                    }
                 }
             }
         }
@@ -474,6 +504,8 @@ private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() 
         when (val content = file.content) {
             null -> ErrorText(error ?: "", Modifier.padding(16.dp))
             is FileContent.Document -> DocumentViewer(viewModel, file, content)
+            is FileContent.Markup -> MarkupViewer(viewModel, file, content, editorState)
+            is FileContent.Text -> TextFileViewer(viewModel, file, content, editorState)
             is FileContent.Spreadsheet -> SpreadsheetViewer(viewModel, file, content.workbook, current) { selectedIndex = it }
             is FileContent.Presentation -> PresentationViewer(viewModel, file, content.slides, current) { selectedIndex = it }
             is FileContent.Image -> {
@@ -500,17 +532,34 @@ fun ErrorText(text: String, modifier: Modifier = Modifier) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SaveAsRow(formats: List<String>, extra: @Composable () -> Unit = {}, onSave: (String) -> Unit) {
-    FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(stringResource(R.string.save_as), style = MaterialTheme.typography.labelLarge)
-        formats.forEach { format ->
-            FilledTonalButton(onClick = { onSave(format) }, modifier = Modifier.testTag("save-$format")) { Text(format.uppercase()) }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        val compact = maxWidth < 600.dp
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            if (formats.isNotEmpty() && compact) {
+                var expanded by remember { mutableStateOf(false) }
+                Box {
+                    FilledTonalButton(onClick = { expanded = true }, modifier = Modifier.testTag("save-formats")) {
+                        Text(stringResource(R.string.save_as))
+                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                        formats.forEach { format ->
+                            DropdownMenuItem(text = { Text(format.uppercase()) }, onClick = { expanded = false; onSave(format) },
+                                modifier = Modifier.testTag("save-$format"))
+                        }
+                    }
+                }
+            } else if (formats.isNotEmpty()) {
+                Text(stringResource(R.string.save_as), style = MaterialTheme.typography.labelLarge)
+                formats.forEach { format ->
+                    FilledTonalButton(onClick = { onSave(format) }, modifier = Modifier.testTag("save-$format")) {
+                        Text(format.uppercase())
+                    }
+                }
+            }
+            extra()
         }
-        extra()
     }
 }
 
@@ -519,14 +568,15 @@ fun SaveAsRow(formats: List<String>, extra: @Composable () -> Unit = {}, onSave:
 fun rememberShare(): (String, String, ByteArray) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    return remember(context, scope) { { name, mime, bytes ->
+    val writeError = stringResource(R.string.file_unwritable)
+    return remember(context, scope, writeError) { { name, mime, bytes ->
         scope.launch {
             try {
                 val intent = shareIntent(context, name, mime, bytes)
                 context.startActivity(Intent.createChooser(intent, null))
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                android.widget.Toast.makeText(context, context.getString(R.string.file_unwritable) + " " + e.localizedMessage,
+                android.widget.Toast.makeText(context, writeError + " " + e.localizedMessage,
                     android.widget.Toast.LENGTH_LONG).show()
             }
         }

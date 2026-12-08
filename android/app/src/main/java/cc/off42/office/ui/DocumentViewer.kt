@@ -1,6 +1,7 @@
 package cc.off42.office.ui
 
 import android.annotation.SuppressLint
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -12,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -50,9 +52,11 @@ fun DocumentViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileCon
 @Composable
 private fun DocumentPreview(html: String, modifier: Modifier) {
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.clipToBounds(),
         factory = { context ->
             WebView(context).apply {
+                // This static preview shares a Compose window with the file toolbar and edit sheet.
+                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 settings.javaScriptEnabled = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false

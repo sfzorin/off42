@@ -9,17 +9,23 @@ import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.content.FileProvider
 import androidx.test.espresso.Espresso.closeSoftKeyboard
@@ -51,6 +57,12 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class AppTest {
+    companion object {
+        @org.junit.BeforeClass @JvmStatic fun officePreview() {
+            org.junit.Assume.assumeTrue(BuildConfig.FLAVOR == "office")
+        }
+    }
+
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
@@ -68,6 +80,7 @@ class AppTest {
         shell("settings put global hide_error_dialogs 1")
         shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
         shell("cmd uimode night no")
+        waitFor("nav-DOCUMENTS")
     }
 
     @After
@@ -77,27 +90,35 @@ class AppTest {
     }
 
     private fun shell(command: String) {
-        instrumentation.uiAutomation.executeShellCommand(command).close()
+        val output = instrumentation.uiAutomation.executeShellCommand(command)
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes() }
     }
 
     private fun fixture(name: String): ByteArray = instrumentation.context.assets.open("fixtures/$name").use { it.readBytes() }
 
     private fun waitFor(tag: String, timeout: Long = 30_000) {
-        compose.waitUntil(timeout) { compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(timeout) { compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
     }
 
     private fun waitForText(text: String, timeout: Long = 30_000) {
-        compose.waitUntil(timeout) { compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(timeout) { compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
     }
 
     private fun open(name: String) {
         runBlocking { activity.viewModel.openBytes(name, null, fixture(name)) }
         compose.waitUntil(30_000) {
-            compose.onAllNodes(hasTestTag("file-title") and hasText(name)).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("file-title") and hasText(name)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
     }
 
     private fun node(tag: String): SemanticsNodeInteraction = compose.onNodeWithTag(tag, useUnmergedTree = true)
+
+    private fun saveAs(format: String) {
+        if (compose.onAllNodes(hasTestTag("save-formats")).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()) {
+            node("save-formats").performClick()
+        }
+        node("save-$format").assertIsDisplayed().performClick()
+    }
 
     private fun screenshot(name: String) {
         shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
@@ -146,7 +167,7 @@ class AppTest {
         node("apply-edit").performScrollTo().performClick()
         waitForText("Quarterly results")
         val destination = stubSaveDialog("edited.pptx")
-        node("save-pptx").performClick()
+        saveAs("pptx")
         val bytes = awaitWritten(destination)
         val field = cc.off42.mobile.officeRead(bytes, "pptx", 0u, "")
         assertEquals("Quarterly results", field.title)
@@ -167,7 +188,7 @@ class AppTest {
         waitForText("Follow-up")
         val deck = stubSaveDialog("selected.pptx")
         node("slides").performScrollToIndex(0)
-        node("save-pptx").performClick()
+        saveAs("pptx")
         val slides = awaitWritten(deck)
         assertEquals("Quarterly review", cc.off42.mobile.officeRead(slides, "pptx", 0u, "").title)
         assertEquals("Follow-up", cc.off42.mobile.officeRead(slides, "pptx", 1u, "").title)
@@ -182,7 +203,7 @@ class AppTest {
         node("apply-edit").performScrollTo().performClick()
         waitForText("Updated second sheet")
         val book = stubSaveDialog("selected.xlsx")
-        node("save-xlsx").performClick()
+        saveAs("xlsx")
         val data = awaitWritten(book)
         assertEquals("Item", cc.off42.mobile.officeRead(data, "xlsx", 0u, "A1").text)
         assertEquals("Updated second sheet", cc.off42.mobile.officeRead(data, "xlsx", 1u, "A1").text)
@@ -200,7 +221,7 @@ class AppTest {
         node("apply-edit").performScrollTo().performClick()
         compose.waitUntil(30_000) { activity.viewModel.state.value.editingId == null }
         val destination = stubSaveDialog("with-bookmark.docx")
-        node("save-docx").performClick()
+        saveAs("docx")
         val data = awaitWritten(destination)
         assertEquals(6uL, cc.off42.mobile.documentInfo(data, "docx").paragraphs)
         val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -312,6 +333,10 @@ class AppTest {
 
     @Test
     fun gridAnnouncesCellAddressAndValue() {
+        if (compose.onAllNodes(hasTestTag("nav-more")).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(hasTestTag("nav-SPREADSHEETS") and hasContentDescription(target.getString(R.string.section_spreadsheets)))
+                .assertExists()
+        }
         runBlocking { activity.viewModel.openBytes("positions.csv", null, "Item,Qty\nA,7".toByteArray()) }
         val b2 = target.getString(R.string.editor_cell, "B2")
         val b3 = target.getString(R.string.editor_cell, "B3")
@@ -326,7 +351,7 @@ class AppTest {
         compose.waitUntil(10_000) { activity.viewModel.state.value.editingId == null }
         compose.onNodeWithContentDescription("$b3, 19").assertExists()
         val dest = stubSaveDialog("positions.csv")
-        node("save-csv").performClick()
+        saveAs("csv")
         val saved = awaitWritten(dest)
         assertEquals("7", cc.off42.mobile.officeRead(saved, "csv", 0u, "B2").text)
         assertEquals("19", cc.off42.mobile.officeRead(saved, "csv", 0u, "B3").text)
@@ -365,12 +390,121 @@ class AppTest {
 
     @Test
     fun documentsOpenInEveryFormat() {
-        for (name in listOf("sample.docx", "sample.odt", "sample.rtf", "sample.md", "sample.html", "sample.txt")) {
+        for (name in listOf("sample.docx", "sample.odt", "sample.rtf")) {
             open(name)
             waitFor("doc-stats")
             node("doc-preview").assertIsDisplayed()
         }
         screenshot("1-document")
+        // Markdown and HTML open as their own text in the formatted view; plain text in the text editor.
+        for (name in listOf("sample.md", "sample.html")) {
+            open(name)
+            waitFor("formatted-view")
+            node("view-formatted").assertIsSelected()
+        }
+        open("sample.txt")
+        waitFor("code-editor")
+        waitFor("text-status")
+    }
+
+    private fun current(name: String): OpenedFile = activity.viewModel.state.value.files.last { it.name == name }
+
+    @Test
+    fun markdownEditsInTheFormattedViewAreSavedAsMarkdown() {
+        open("sample.md")
+        waitFor("block-1")
+        // Tap the paragraph, type at its end, make a word bold through the toolbar.
+        node("block-1").performClick()
+        waitFor("formatted-field")
+        val field = node("formatted-field")
+        field.performTextReplacement("Revenue grew by 12% while costs stayed flat. Margins improved.")
+        compose.waitUntil(10_000) { (current("sample.md").content as FileContent.Markup).source.contains("Margins improved.") }
+        assertTrue((current("sample.md").content as FileContent.Markup).source.contains("**12%**"))
+        field.performTextInputSelection(androidx.compose.ui.text.TextRange(0, 7))
+        node("format-bold").performClick()
+        compose.waitUntil(10_000) { (current("sample.md").content as FileContent.Markup).source.contains("**Revenue**") }
+        // Undo removes the bold, Redo restores it.
+        node("markup-undo").performClick()
+        compose.waitUntil(10_000) { !(current("sample.md").content as FileContent.Markup).source.contains("**Revenue**") }
+        node("markup-redo").performClick()
+        compose.waitUntil(10_000) { (current("sample.md").content as FileContent.Markup).source.contains("**Revenue**") }
+        // Heading 2 from the style menu.
+        node("format-style").performClick()
+        node("style-heading-2").performClick()
+        compose.waitUntil(10_000) { (current("sample.md").content as FileContent.Markup).source.contains("## **Revenue**") }
+        screenshot("9-markdown")
+
+        // Save writes the Markdown source with the edits.
+        val destination = stubSaveDialog("edited.md")
+        node("text-save").performClick()
+        val saved = String(awaitWritten(destination))
+        assertTrue(saved, saved.startsWith("# Quarterly notes\n"))
+        assertTrue(saved, saved.contains("## **Revenue** grew by **12%** while costs stayed flat. Margins improved."))
+        assertTrue(saved, saved.contains("[off42](https://off42.cc)"))
+    }
+
+    @Test
+    fun markupViewEditsApplyAsOneStepWhenSwitchingBack() {
+        open("sample.md")
+        waitFor("view-markup")
+        node("view-markup").performClick()
+        waitFor("code-editor")
+        val source = (current("sample.md").content as FileContent.Markup).source
+        node("code-editor").performTextReplacement(source.replace("Next steps", "Later steps"))
+        node("view-formatted").performClick()
+        compose.waitUntil(10_000) { (current("sample.md").content as FileContent.Markup).source.contains("Later steps") }
+        waitForText("Later steps")
+        node("markup-undo").performClick()
+        compose.waitUntil(10_000) { (current("sample.md").content as FileContent.Markup).source == source }
+    }
+
+    @Test
+    fun sourceFileEditorIndentsCommentsAndKeepsItsEncoding() {
+        // CRLF with a UTF-8 BOM: edits keep both when saved.
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "def f():\r\n    pass\r\n".toByteArray()
+        runBlocking { activity.viewModel.openBytes("tool.py", null, bytes) }
+        waitFor("code-editor")
+        compose.onNode(hasTestTag("text-status") and hasText("UTF-8 BOM", substring = true)).assertExists()
+        compose.onNode(hasTestTag("text-status") and hasText("CRLF", substring = true)).assertExists()
+        val editor = node("code-editor")
+        // Return after ":" keeps (deepens) the indentation.
+        editor.performTextInputSelection(androidx.compose.ui.text.TextRange(8))
+        editor.performTextInput("\n")
+        compose.waitUntil(10_000) { (current("tool.py").content as FileContent.Text).text.startsWith("def f():\n    \n") }
+        // Toggle Comment on the first line, then the Tab accessory key.
+        editor.performTextInputSelection(androidx.compose.ui.text.TextRange(0))
+        node("text-comment").performClick()
+        compose.waitUntil(10_000) { (current("tool.py").content as FileContent.Text).text.startsWith("# def f():") }
+        node("text-undo").performClick()
+        compose.waitUntil(10_000) { (current("tool.py").content as FileContent.Text).text.startsWith("def f():") }
+        // Go to Line.
+        node("text-go-to-line").performClick()
+        node("go-to-line-number").performTextReplacement("3")
+        node("go-to-line-go").performClick()
+        compose.onNode(hasTestTag("text-status") and hasText(target.getString(R.string.text_line_column, 3, 1), substring = true)).assertExists()
+        // Wrap Lines is remembered.
+        val wrapped = target.getSharedPreferences("doc42-text", android.content.Context.MODE_PRIVATE).getBoolean("wrap", true)
+        node("text-wrap").performClick()
+        assertEquals(!wrapped, target.getSharedPreferences("doc42-text", android.content.Context.MODE_PRIVATE).getBoolean("wrap", true))
+        node("text-wrap").performClick()
+
+        val destination = stubSaveDialog("tool.py")
+        node("text-save").performClick()
+        val saved = awaitWritten(destination)
+        assertEquals(listOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()), saved.take(3))
+        assertEquals("def f():\r\n    \r\n    pass\r\n", String(saved.copyOfRange(3, saved.size)))
+        screenshot("10-code")
+    }
+
+    @Test
+    fun textFileSavesAsAnotherFormatThroughTheRichPath() {
+        open("sample.txt")
+        waitFor("code-editor")
+        val docx = stubSaveDialog("text.docx")
+        saveAs("docx")
+        val html = documentHtml(awaitWritten(docx), "docx")
+        val text = (current("sample.txt").content as FileContent.Text).text.lines().first { it.isNotBlank() }
+        assertTrue(html.contains(text.trim().take(10)))
     }
 
     @Test
@@ -390,6 +524,32 @@ class AppTest {
             waitFor("slide-0")
         }
         screenshot("3-presentation")
+    }
+
+    @Test
+    fun sharedGifRotatesAndExportsTheDisplayedPixels() {
+        val file = File(File(target.cacheDir, "shared").apply { mkdirs() }, "download").apply {
+            writeBytes(fixture("pixels.gif"))
+        }
+        val uri = FileProvider.getUriForFile(target, "${target.packageName}.files", file)
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/gif").setPackage(target.packageName)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        activity.startActivity(intent)
+        waitForText("download")
+        compose.onNodeWithText(target.getString(R.string.image_rotate)).performClick()
+        waitForText("download.png")
+        compose.onNodeWithContentDescription(target.getString(R.string.editor_undo)).performClick()
+        compose.waitUntil(10_000) { activity.viewModel.state.value.files.last().name == "download" }
+        compose.onNodeWithContentDescription(target.getString(R.string.editor_redo)).performClick()
+        waitForText("download.png")
+        val exported = stubSaveDialog("turned.png")
+        saveAs("png")
+        val data = awaitWritten(exported)
+        val image = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size)
+        assertEquals(2, image.width)
+        assertEquals(3, image.height)
+        assertEquals(android.graphics.Color.WHITE, image.getPixel(0, 0))
+        assertEquals(android.graphics.Color.RED, image.getPixel(1, 0))
     }
 
     @Test
@@ -414,7 +574,7 @@ class AppTest {
                 .setClass(target, MainActivity::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
         )
         compose.waitUntil(30_000) {
-            compose.onAllNodes(hasTestTag("file-title") and hasText("intent.docx")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("file-title") and hasText("intent.docx")).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
     }
 
@@ -422,27 +582,27 @@ class AppTest {
     fun saveAsConvertsThroughTheSystemSaveDialog() {
         open("sample.md")
         val docx = stubSaveDialog("out.docx")
-        node("save-docx").performClick()
+        saveAs("docx")
         val bytes = awaitWritten(docx)
         assertTrue(documentHtml(bytes, "docx").contains("Quarterly"))
 
         // A Word file keeps package parts that ODT cannot carry: the app asks first.
         open("sample.docx")
         val odt = stubSaveDialog("out.odt")
-        node("save-odt").performClick()
+        saveAs("odt")
         waitFor("convert-anyway")
         node("convert-anyway").performClick()
         assertTrue(documentHtml(awaitWritten(odt), "odt").contains("Quarterly"))
 
         open("sample.csv")
         val ods = stubSaveDialog("out.ods")
-        node("save-ods").performClick()
+        saveAs("ods")
         val book = spreadsheetOpen(awaitWritten(ods), "ods", 100u, 100u)
         assertTrue(book.sheets[0].cells.any { it.text == "Item" })
 
         open("sample.pptx")
         val odp = stubSaveDialog("out.odp")
-        node("save-odp").performClick()
+        saveAs("odp")
         assertEquals(presentationOutline(fixture("sample.pptx"), "pptx").size, presentationOutline(awaitWritten(odp), "odp").size)
     }
 
@@ -492,9 +652,23 @@ class AppTest {
         waitFor("mark-ce")
     }
 
+    private fun assertTransparentArtwork(bytes: ByteArray) {
+        assertTrue(bytes.take(8).toByteArray().contentEquals(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)))
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        try {
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            assertTrue(pixels.any { android.graphics.Color.alpha(it) > 0 })
+            assertTrue(pixels.any { android.graphics.Color.alpha(it) == 0 })
+        } finally { bitmap.recycle() }
+    }
+
     @Test
     fun signaturesAndStampsDraw() {
-        section("MARKS")
+        open("sample.pdf")
+        node("pdf-artwork").performScrollTo().assertIsDisplayed()
+        screenshot("6-pdf-tools")
+        node("pdf-artwork").performClick()
         waitFor("sig-name")
         node("sig-name").performTextReplacement("Anna Smith")
         closeSoftKeyboard()
@@ -505,28 +679,65 @@ class AppTest {
         val firstDesign = compose.onAllNodes(hasTestTag("signature-0"), useUnmergedTree = true)
         compose.waitUntil(30_000) {
             grid.performScrollToIndex(1)
-            firstDesign.fetchSemanticsNodes().isNotEmpty()
+            firstDesign.fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         node("signature-0").assertIsDisplayed()
-        screenshot("6-signatures")
+        val inSignature = hasAnyAncestor(hasTestTag("signature-0"))
+        val drawing = hasContentDescription(target.getString(R.string.sig_alt, "Anna Smith"))
+        compose.waitUntil(30_000) {
+            compose.onAllNodes(inSignature and drawing).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        val signature = stubSaveDialog("generated-signature.png")
+        compose.onNode(inSignature and hasText(target.getString(R.string.save_png))).performScrollTo().performClick()
+        assertTransparentArtwork(awaitWritten(signature))
         node("marks-tab-1").performClick()
         waitFor("stamp-preview")
-        screenshot("7-stamp")
+        compose.waitUntil(30_000) { runCatching { node("stamp-save").assertIsEnabled() }.isSuccess }
+        val stamp = stubSaveDialog("generated-stamp.png")
+        node("stamp-save").performScrollTo().performClick()
+        assertTransparentArtwork(awaitWritten(stamp))
+        node("close-pdf-artwork").performClick()
+        node("pdf-info").performScrollTo().assertIsDisplayed()
     }
 
     @Test
-    fun openFileSurvivesRotation() {
-        open("sample.xlsx")
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        compose.waitUntil(15_000) { activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-        compose.waitUntil(15_000) {
-            compose.onAllNodes(hasTestTag("file-title") and hasText("sample.xlsx")).fetchSemanticsNodes().isNotEmpty()
+    fun worksheetAndUnappliedEditSurviveRotation() {
+        fun rotate(orientation: Int, expected: Int) {
+            compose.runOnUiThread { activity.requestedOrientation = orientation }
+            compose.waitUntil(15_000) { activity.resources.configuration.orientation == expected }
+            compose.waitForIdle()
         }
-        waitFor("cell-0-0")
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        compose.waitUntil(15_000) { activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
-        waitFor("cell-0-0")
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        try {
+            rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            open("two-sheets.xlsx")
+            node("sheet-tab-1").performClick()
+            node("edit-file").performClick()
+            waitFor("editor-body")
+            waitForText("Second value")
+            node("editor-body").performTextReplacement("Draft from portrait")
+            closeSoftKeyboard()
+            rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+            waitForText("Draft from portrait")
+            node("apply-edit").performScrollTo().performClick()
+            compose.waitUntil(10_000) { activity.viewModel.state.value.editingId == null }
+            node("sheet-tab-1").assertIsSelected()
+            node("cell-0-0").assertIsDisplayed()
+            val list = node("file-list")
+            if (activity.resources.configuration.screenWidthDp >= 840 && activity.resources.configuration.screenHeightDp >= 480) {
+                list.assertIsDisplayed()
+            } else {
+                list.assertDoesNotExist()
+            }
+            rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            node("sheet-tab-1").assertIsSelected()
+            val destination = stubSaveDialog("after-rotation.xlsx")
+            saveAs("xlsx")
+            val data = awaitWritten(destination)
+            assertEquals("Item", cc.off42.mobile.officeRead(data, "xlsx", 0u, "A1").text)
+            assertEquals("Draft from portrait", cc.off42.mobile.officeRead(data, "xlsx", 1u, "A1").text)
+        } finally {
+            compose.runOnUiThread { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
     }
 
     @Test
@@ -537,7 +748,7 @@ class AppTest {
             (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         }
         compose.waitUntil(15_000) {
-            compose.onAllNodes(hasTestTag("file-title") and hasText("sample.pptx")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("file-title") and hasText("sample.pptx")).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         waitFor("slide-0")
         screenshot("8-dark")

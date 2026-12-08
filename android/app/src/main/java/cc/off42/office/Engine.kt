@@ -5,12 +5,16 @@ import cc.off42.mobile.FileKind
 import cc.off42.mobile.Off42Exception
 import cc.off42.mobile.PdfInfo
 import cc.off42.mobile.Slide
+import cc.off42.mobile.MarkupDocument
+import cc.off42.mobile.TextFileSettings
 import cc.off42.mobile.Workbook
 import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import cc.off42.mobile.documentPreview
 import cc.off42.mobile.fileKind as coreFileKind
+import cc.off42.mobile.isSourceFile as coreIsSourceFile
+import cc.off42.mobile.sourceOpen as coreSourceOpen
 import cc.off42.mobile.normalizedExtension as coreExtension
 import cc.off42.mobile.pdfInfo as corePdfInfo
 import cc.off42.mobile.presentationOutline as coreOutline
@@ -43,7 +47,21 @@ sealed interface FileContent {
     data class Presentation(val slides: List<Slide>) : FileContent
     class Image(val png: ByteArray) : FileContent
     data class Pdf(val info: PdfInfo) : FileContent
+
+    /** Markdown or HTML edited as its own text: [kind] "markdown" or "html", the source and its formatted blocks. */
+    data class Markup(val kind: String, val source: String, val blocks: List<MarkupBlock>, val settings: TextFileSettings) : FileContent
+
+    /** A plain-text or source file: the text (LF when the file used CRLF throughout), language id and indent step. */
+    data class Text(val text: String, val language: String, val indentUnit: String, val settings: TextFileSettings) : FileContent
 }
+
+/** The current state of an open Markdown/HTML session as file content. */
+fun markupContent(document: MarkupDocument): FileContent.Markup =
+    FileContent.Markup(document.kind(), document.source(), parseMarkupBlocks(document.blocksJson()), document.settings())
+
+/** Whether a document opens in the text editor: plain text, logs and the engine's source/configuration files. */
+fun isTextFile(name: String, extension: String): Boolean =
+    !isMarkupExtension(extension) && (isPlainTextExtension(extension) || coreIsSourceFile(name) || coreIsSourceFile(extension))
 
 /** One immutable version of a file in this editing session. */
 data class OpenedFile(
@@ -65,8 +83,10 @@ data class OpenedFile(
 /** The engine's extension for a name, falling back to the MIME type for names without one. */
 fun extensionFor(name: String, mimeType: String?): String {
     val fromName = coreExtension(name)
-    if (coreFileKind(fromName) != null && name.contains('.')) return fromName
-    return when (mimeType?.lowercase()) {
+    // Names without an extension count when the engine knows them as source files (Makefile, Dockerfile, .bashrc).
+    if (coreFileKind(fromName) != null && (name.contains('.') || coreIsSourceFile(name))) return fromName
+    val mime = mimeType?.lowercase()?.substringBefore(';')?.trim()
+    return when (mime) {
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
         "application/vnd.oasis.opendocument.text" -> "odt"
         "application/rtf", "text/rtf" -> "rtf"
@@ -84,7 +104,18 @@ fun extensionFor(name: String, mimeType: String?): String {
         "image/jpeg" -> "jpeg"
         "image/bmp" -> "bmp"
         "image/webp" -> "webp"
-        else -> fromName
+        "image/gif" -> "gif"
+        "application/json", "text/json" -> "json"
+        "application/xml", "text/xml" -> "xml"
+        "text/css" -> "css"
+        "text/javascript", "application/javascript", "application/x-javascript" -> "js"
+        "application/x-yaml", "application/yaml", "text/yaml", "text/x-yaml" -> "yaml"
+        "text/x-python", "text/x-script.python" -> "py"
+        "application/x-sh", "text/x-sh", "text/x-shellscript" -> "sh"
+        "application/sql", "text/x-sql" -> "sql"
+        "text/x-log" -> "log"
+        // Any other text: plain text in the text editor.
+        else -> if (mime != null && mime.startsWith("text/") && coreFileKind(fromName) == null) "txt" else fromName
     }
 }
 
@@ -96,7 +127,12 @@ fun load(id: Long, name: String, extension: String, kind: FileKind, bytes: ByteA
     var error: String? = null
     content = try {
         when (kind) {
-            FileKind.DOCUMENT -> documentPreview(bytes, extension).let { FileContent.Document(it.html, it.info) }
+            FileKind.DOCUMENT -> when {
+                isMarkupExtension(extension) -> MarkupDocument.open(bytes, extension).use(::markupContent)
+                isTextFile(name, extension) ->
+                    coreSourceOpen(bytes, name).let { FileContent.Text(it.text, it.language, it.indentUnit, it.settings) }
+                else -> documentPreview(bytes, extension).let { FileContent.Document(it.html, it.info) }
+            }
             FileKind.SPREADSHEET ->
                 FileContent.Spreadsheet(coreSpreadsheetOpen(bytes, extension, MAX_ROWS.toUInt(), MAX_COLS.toUInt()))
             FileKind.PRESENTATION -> FileContent.Presentation(coreOutline(bytes, extension))
@@ -105,6 +141,10 @@ fun load(id: Long, name: String, extension: String, kind: FileKind, bytes: ByteA
         }
     } catch (e: Off42Exception) {
         error = e.message
+        null
+    } catch (e: RuntimeException) {
+        // A formatted view the app could not read (unexpected JSON from the engine).
+        error = e.message ?: e.toString()
         null
     }
     return OpenedFile(id, name, extension, kind, bytes, content, error)

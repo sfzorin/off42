@@ -71,6 +71,7 @@ import cc.off42.mobile.productMarkSvg
 import cc.off42.mobile.productMarks
 import cc.off42.office.Off42ViewModel
 import cc.off42.office.R
+import cc.off42.office.Section
 import cc.off42.office.engine
 import cc.off42.office.siteLanguage
 import kotlinx.coroutines.delay
@@ -139,7 +140,7 @@ private fun CodeGenerator(viewModel: Off42ViewModel, wide: Boolean) {
         value = runCatching { engine { barcodePng(format, content, width.coerceIn(5.0, 200.0)) } }
     }
     FormAndPreview(wide, form = {
-        Text(stringResource(R.string.code_title), style = MaterialTheme.typography.titleLarge)
+        ProductHeading(Section.LABELS, R.string.code_title, MaterialTheme.typography.titleLarge)
         Choice(stringResource(R.string.code_type), CodeFormats, format, { codeFormatTitle(it) }, { format = it })
         OutlinedTextField(content, { content = it }, label = { Text(stringResource(R.string.code_content)) },
             modifier = Modifier.fillMaxWidth().testTag("code-value"), minLines = 1, maxLines = 4)
@@ -234,7 +235,7 @@ private fun LabelSheet(viewModel: Off42ViewModel, wide: Boolean) {
         }
     }
     FormAndPreview(wide, form = {
-        Text(stringResource(R.string.labels_title), style = MaterialTheme.typography.titleLarge)
+        ProductHeading(Section.LABELS, R.string.labels_title, MaterialTheme.typography.titleLarge)
         OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().testTag("stock-picker")) {
             Text(
                 if (stockId == CUSTOM) stringResource(R.string.labels_custom) else stock?.let(::stockTitle) ?: "…",

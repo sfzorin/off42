@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,6 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +35,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.off42.mobile.PdfInfo
 import cc.off42.office.Off42ViewModel
@@ -122,6 +132,7 @@ fun rememberPdfPages(key: Any, bytes: ByteArray): Result<PdfPages>? {
     return current
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfViewer(viewModel: Off42ViewModel, file: OpenedFile, info: PdfInfo, busy: Boolean) {
     val share = rememberShare()
@@ -129,13 +140,34 @@ fun PdfViewer(viewModel: Off42ViewModel, file: OpenedFile, info: PdfInfo, busy: 
         Text(stringResource(R.string.pdf_encrypted), Modifier.padding(16.dp).testTag("pdf-encrypted"))
         return
     }
+    var artwork by rememberSaveable(file.id) { mutableStateOf(false) }
+    if (artwork) {
+        ModalBottomSheet(onDismissRequest = { artwork = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.section_marks), style = MaterialTheme.typography.titleMedium)
+                        Text(file.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(onClick = { artwork = false }, modifier = Modifier.testTag("close-pdf-artwork")) {
+                        Text(stringResource(R.string.back))
+                    }
+                }
+                BoxWithConstraints(Modifier.fillMaxSize()) { MarksScreen(viewModel, wide = maxWidth >= 640.dp) }
+            }
+        }
+    }
     val pages = rememberPdfPages(file.id, file.bytes)
     LazyColumn(Modifier.fillMaxSize().testTag("pdf-pages"), contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         item {
             Column(Modifier.fillMaxWidth()) {
                 SaveAsRow(listOf("pdf"), extra = {
-                    androidx.compose.material3.OutlinedButton(onClick = { share(file.name, "application/pdf", file.bytes) }) {
+                    OutlinedButton(onClick = { artwork = true }, modifier = Modifier.testTag("pdf-artwork")) {
+                        Text(stringResource(R.string.section_marks))
+                    }
+                    OutlinedButton(onClick = { share(file.name, "application/pdf", file.bytes) }) {
                         Text(stringResource(R.string.share))
                     }
                 }) { viewModel.output(file.name, file.bytes, file) }

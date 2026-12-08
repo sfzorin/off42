@@ -27,10 +27,27 @@ android {
         targetSdk = 36
         versionCode = (System.getenv("OFF42_VERSION_CODE") ?: "1").toInt()
         versionName = "0.1.0"
+        manifestPlaceholders["launcherLabel"] = "@string/app_name"
+        manifestPlaceholders["launcherIcon"] = "@mipmap/ic_launcher"
+        manifestPlaceholders["launcherRoundIcon"] = "@mipmap/ic_launcher_round"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["useTestStorageService"] = "true"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
+    }
+
+    flavorDimensions += "product"
+    productFlavors {
+        create("office") { dimension = "product" }
+        for (product in listOf("doc42", "xls42", "ppt42", "pdf42", "img42", "scn42", "lbl42")) {
+            create(product) {
+                dimension = "product"
+                applicationId = "cc.off42.$product"
+                manifestPlaceholders["launcherLabel"] = product.uppercase()
+                manifestPlaceholders["launcherIcon"] = "@drawable/app_symbol"
+                manifestPlaceholders["launcherRoundIcon"] = "@drawable/app_symbol"
+            }
         }
     }
 
@@ -70,6 +87,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     lint {

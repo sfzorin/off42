@@ -9,11 +9,13 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cc.off42.mobile.FileKind
+import cc.off42.mobile.MarkupDocument
 import cc.off42.mobile.Off42Exception
 import cc.off42.mobile.officeBlank
 import cc.off42.mobile.OfficeField
 import cc.off42.mobile.officeWrite
 import cc.off42.mobile.mimeType
+import cc.off42.mobile.sourceSave
 import cc.off42.mobile.presentationConvert
 import cc.off42.mobile.spreadsheetConvert
 import cc.off42.mobile.spreadsheetValuesCsv
@@ -32,7 +34,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cc.off42.mobile.documentConvert as coreDocumentConvert
 
-enum class Section { DOCUMENTS, SPREADSHEETS, PRESENTATIONS, PDF, IMAGES, LABELS, MARKS }
+/** Undo steps kept in memory for a Markdown, HTML or text file. */
+const val MAX_TEXT_UNDO = 200
+
+enum class Section { DOCUMENTS, SPREADSHEETS, PRESENTATIONS, PDF, IMAGES, LABELS, SCANS }
+
+val productSections: List<Section> = when (BuildConfig.FLAVOR) {
+    "doc42" -> listOf(Section.DOCUMENTS)
+    "xls42" -> listOf(Section.SPREADSHEETS)
+    "ppt42" -> listOf(Section.PRESENTATIONS)
+    "pdf42" -> listOf(Section.PDF)
+    "img42" -> listOf(Section.IMAGES)
+    "scn42" -> listOf(Section.SCANS)
+    "lbl42" -> listOf(Section.LABELS)
+    else -> Section.entries.filterNot { it == Section.SCANS }
+}
 
 fun sectionFor(kind: FileKind): Section = when (kind) {
     FileKind.DOCUMENT -> Section.DOCUMENTS
@@ -86,8 +102,12 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
         PendingOutput(it.getString("id")!!, it.getString("name")!!, it.getString("mime")!!, it.getString("request")!!,
             it.getLong("fileId").takeIf { id -> id != 0L }, it.getString("version"))
     }
+    private val restoredSectionName = when (val previous = savedState.get<String>("section")) {
+        "MARKS" -> Section.PDF.name
+        else -> previous
+    }
     private val _state = MutableStateFlow(UiState(pendingOutput = restored, busy = savedState.contains("documentSession"),
-        section = savedState.get<String>("section")?.let(Section::valueOf) ?: Section.DOCUMENTS,
+        section = productSections.find { it.name == restoredSectionName } ?: productSections.first(),
         selected = FileKind.entries.mapNotNull { kind -> savedState.get<Long>("selected-$kind")?.let { kind to it } }.toMap()))
     private var staging = false
     private var writing = false
@@ -100,6 +120,13 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
     private val session = savedState.get<String>("documentSession") ?: UUID.randomUUID().toString().also { savedState["documentSession"] = it }
     private val drafts = DocumentDrafts(File(app.noBackupFilesDir, "document-sessions/$session"))
     private val changes = Mutex()
+
+    // Markdown/HTML: the engine session of each open file and the version it shows (it keeps the empty paragraph
+    // Markdown cannot store after Enter). Text files keep more than one Undo step in memory; the working copy
+    // keeps the nearest step, as for other files. All three are used under [changes].
+    private val markupSessions = HashMap<Long, Pair<String, MarkupDocument>>()
+    private val olderUndo = HashMap<Long, ArrayDeque<OpenedFile>>()
+    private val olderRedo = HashMap<Long, ArrayDeque<OpenedFile>>()
     private val restore = viewModelScope.launch {
         var failure: Exception? = null
         val opened = withContext(Dispatchers.IO) { drafts.read { failure = it } }
@@ -117,10 +144,13 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
 
     override fun onCleared() {
         super.onCleared()
+        markupSessions.values.forEach { it.second.close() }
+        markupSessions.clear()
         CoroutineScope(Dispatchers.IO).launch { changes.withLock { drafts.clear() } }
     }
 
     fun show(section: Section) {
+        if (section !in productSections) return
         savedState["section"] = section.name
         _state.update { it.copy(section = section) }
     }
@@ -227,11 +257,130 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
         val s = _state.value
         if (s.files.none { it.id == file.id && it.version == file.version }) return@change
         val version = (if (undo) s.previous else s.following)[file.id] ?: return@change
+        if (hasDeepHistory(file)) return@change stepHistory(file, version, undo)
         persist(DocumentDraft(version, s.savedVersions.getValue(file.id), previous = file.takeUnless { undo }, following = file.takeIf { undo }))
+    }
+
+    // MARK: - Markdown, HTML and text files
+
+    private fun hasDeepHistory(file: OpenedFile) = file.content is FileContent.Markup || file.content is FileContent.Text
+
+    private fun push(stacks: HashMap<Long, ArrayDeque<OpenedFile>>, id: Long, file: OpenedFile) {
+        val stack = stacks.getOrPut(id) { ArrayDeque() }
+        stack.addLast(file)
+        while (stack.size > MAX_TEXT_UNDO) stack.removeFirst()
+    }
+
+    private fun pop(stacks: HashMap<Long, ArrayDeque<OpenedFile>>, id: Long): OpenedFile? = stacks[id]?.removeLastOrNull()
+
+    private suspend fun stepHistory(file: OpenedFile, version: OpenedFile, undo: Boolean) {
+        val s = _state.value
+        val saved = s.savedVersions.getValue(file.id)
+        if (undo) {
+            s.following[file.id]?.let { push(olderRedo, file.id, it) }
+            persist(DocumentDraft(version, saved, previous = pop(olderUndo, file.id), following = file))
+        } else {
+            s.previous[file.id]?.let { push(olderUndo, file.id, it) }
+            persist(DocumentDraft(version, saved, previous = file, following = pop(olderRedo, file.id)))
+        }
+    }
+
+    /** Undo or Redo of the file's current version, awaited (the text editor first applies its own pending edit). */
+    suspend fun historyNow(fileId: Long, undo: Boolean) = changes.withLock {
+        val s = _state.value
+        val file = s.files.firstOrNull { it.id == fileId } ?: return@withLock
+        val version = (if (undo) s.previous else s.following)[fileId] ?: return@withLock
+        if (hasDeepHistory(file)) stepHistory(file, version, undo)
+        else persist(DocumentDraft(version, s.savedVersions.getValue(fileId), previous = file.takeUnless { undo }, following = file.takeIf { undo }))
+    }
+
+    /** Makes a new version of the current file [id] with [make] (on the engine dispatcher) as one Undo step. */
+    private suspend fun <T> revise(id: Long, make: (OpenedFile) -> Pair<OpenedFile, T>?): T? = changes.withLock {
+        val file = _state.value.files.firstOrNull { it.id == id } ?: return@withLock null
+        val (updated, result) = engine { make(file) } ?: return@withLock null
+        if (updated !== file) {
+            val state = _state.value
+            if (hasDeepHistory(file)) state.previous[id]?.let { push(olderUndo, id, it) }
+            olderRedo.remove(id)
+            persist(DocumentDraft(updated, state.savedVersions.getValue(id), previous = file))
+        }
+        result
+    }
+
+    /** The engine session showing [file]'s version (opened again from its bytes after Undo/Redo or process death). */
+    private fun markupSession(file: OpenedFile): MarkupDocument {
+        markupSessions[file.id]?.let { (version, session) -> if (version == file.version) return session }
+        markupSessions.remove(file.id)?.second?.close()
+        return MarkupDocument.open(file.bytes, file.extension).also { markupSessions[file.id] = file.version to it }
+    }
+
+    /**
+     * Applies a formatted-view command (JSON, see [MarkupCommand]) to the current version of Markdown/HTML file
+     * [fileId] as one Undo step. Returns the change, or null when the file is not open; throws when the engine
+     * refuses the command (nothing changes then).
+     */
+    suspend fun markupApply(fileId: Long, command: String): MarkupChange? = revise(fileId) { file ->
+        if (file.content !is FileContent.Markup) return@revise null
+        val session = markupSession(file)
+        val change = parseMarkupChange(session.apply(command))
+        val content = markupContent(session)
+        val version = UUID.randomUUID().toString()
+        if (content == file.content) return@revise file to change
+        markupSessions[file.id] = version to session
+        file.copy(bytes = session.save(), content = content, version = version) to change
+    }
+
+    /** The markup view's text applied to Markdown/HTML file [fileId] as one source edit (one Undo step). */
+    suspend fun editMarkupSource(fileId: Long, source: String): Boolean {
+        val content = _state.value.files.firstOrNull { it.id == fileId }?.content as? FileContent.Markup ?: return false
+        val command = MarkupCommand.sourceDiff(content.source, source) ?: return false
+        return markupApply(fileId, command) != null
+    }
+
+    /** The text editor's text as the next version of text file [fileId] (one Undo step). */
+    suspend fun editText(fileId: Long, text: String): Boolean = revise(fileId) { file ->
+        val content = file.content as? FileContent.Text ?: return@revise null
+        if (content.text == text) return@revise null
+        file.copy(bytes = sourceSave(text, content.settings), content = content.copy(text = text),
+            version = UUID.randomUUID().toString()) to true
+    } ?: false
+
+    /** For editors that close with an unapplied edit (the screen left or the file switched). */
+    private fun later(action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(e.message ?: e.toString(), true) }
+        }
+    }
+
+    fun editTextLater(fileId: Long, text: String) = later { editText(fileId, text) }
+
+    fun editMarkupSourceLater(fileId: Long, source: String) = later { editMarkupSource(fileId, source) }
+
+    fun markupApplyLater(fileId: Long, command: String) = later { markupApply(fileId, command) }
+
+    /** Saves a Markdown, HTML or text file in its own format: the source as read, with the edits. */
+    fun save(file: OpenedFile) {
+        val extension = file.name.substringAfterLast('.', "")
+        val mime = mimeType(extension).takeUnless { it == "application/octet-stream" }
+            ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase())
+            ?: "application/octet-stream"
+        output(file.name, file.bytes, file, mime)
+    }
+
+    /** The display name of a picked file (for picture references). */
+    suspend fun displayName(uri: Uri): String = withContext(Dispatchers.IO) {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "image"
     }
 
     fun close(file: OpenedFile) = change {
         withContext(Dispatchers.IO) { drafts.remove(file.id) }
+        markupSessions.remove(file.id)?.second?.close()
+        olderUndo.remove(file.id)
+        olderRedo.remove(file.id)
         if (_state.value.selected[file.kind] == file.id) select(file.kind, null)
         _state.update { s -> s.copy(files = s.files.filterNot { it.id == file.id }, savedVersions = s.savedVersions - file.id,
             closing = null, previous = s.previous - file.id, following = s.following - file.id, editingId = s.editingId.takeUnless { it == file.id }) }
@@ -242,7 +391,7 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
     fun noticeShown() = _state.update { it.copy(notice = null) }
 
     /** Opens a file chosen in the system picker or received through "Open with"/share. */
-    fun open(uri: Uri, mimeHint: String? = null) {
+    fun open(uri: Uri, mimeHint: String? = null, afterRead: () -> Unit = {}) {
         viewModelScope.launch {
             busy(true)
             try {
@@ -259,6 +408,7 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
             } catch (e: Exception) {
                 notify(e.message ?: e.toString(), error = true)
             } finally {
+                afterRead()
                 busy(false)
             }
         }
@@ -268,7 +418,8 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
     suspend fun openBytes(name: String, mimeType: String?, bytes: ByteArray): OpenedFile? {
         val extension = extensionFor(name, mimeType)
         val kind = kindOf(extension)
-        if (kind == null) {
+        val section = if (productSections.first() == Section.SCANS && kind == FileKind.IMAGE) Section.SCANS else kind?.let(::sectionFor)
+        if (kind == null || section == null || section !in productSections) {
             notify(app.getString(R.string.file_unsupported, extension), error = true)
             return null
         }
@@ -281,7 +432,7 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
                     val file = engine { load(id, name, extension, kind, bytes) }
                     persist(DocumentDraft(file, file.version))
                     select(kind, id)
-                    show(sectionFor(kind))
+                    show(section)
                     file
                 }
             }
@@ -299,7 +450,13 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
             try {
                 val bytes = engine {
                     if (file.extension == to) file.bytes else when (file.kind) {
-                        FileKind.DOCUMENT -> coreDocumentConvert(file.bytes, file.extension, to, dropPackageParts)
+                        // Markdown/HTML and text files convert from their current text through the rich path.
+                        FileKind.DOCUMENT -> when (val content = file.content) {
+                            is FileContent.Markup -> coreDocumentConvert(content.source.toByteArray(Charsets.UTF_8),
+                                if (content.kind == "html") "html" else "md", to, dropPackageParts)
+                            is FileContent.Text -> coreDocumentConvert(content.text.toByteArray(Charsets.UTF_8), "txt", to, dropPackageParts)
+                            else -> coreDocumentConvert(file.bytes, file.extension, to, dropPackageParts)
+                        }
                         FileKind.SPREADSHEET -> spreadsheetConvert(file.bytes, file.extension, to)
                         FileKind.PRESENTATION -> presentationConvert(file.bytes, file.extension, to)
                         FileKind.IMAGE -> if (file.extension == to) file.bytes else cc.off42.mobile.imageOutput(file.bytes, "info", to)
@@ -339,10 +496,10 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
     private val outputDirectory get() = File(app.noBackupFilesDir, "pending-exports")
 
     /** Finish staging the bytes before opening the picker. Only the ticket goes into saved instance state. */
-    fun output(name: String, bytes: ByteArray, source: OpenedFile? = null) {
+    fun output(name: String, bytes: ByteArray, source: OpenedFile? = null, mime: String = mimeType(name.substringAfterLast('.'))) {
         if (staging || _state.value.pendingOutput != null) return
         staging = true
-        val item = PendingOutput(UUID.randomUUID().toString(), name, mimeType(name.substringAfterLast('.')),
+        val item = PendingOutput(UUID.randomUUID().toString(), name, mime,
             fileId = source?.id, version = source?.version)
         viewModelScope.launch {
             try {

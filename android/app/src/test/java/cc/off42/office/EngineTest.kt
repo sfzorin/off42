@@ -86,6 +86,7 @@ class EngineTest {
         assertEquals("docx", extensionFor("Report.DOCX", null))
         assertEquals("md", extensionFor("notes.markdown", "text/plain"))
         assertEquals("pdf", extensionFor("download", "application/pdf"))
+        assertEquals("gif", extensionFor("download", "image/gif"))
         assertEquals("xls", extensionFor("export", "application/vnd.ms-excel"))
         assertEquals(FileKind.SPREADSHEET, kindOf("ods"))
         assertEquals(FileKind.IMAGE, kindOf("jpeg"))
@@ -93,8 +94,9 @@ class EngineTest {
 
     @Test
     fun loadingFilesThroughTheEngine() {
-        val md = "# Report\n\nHello **world**.\n".toByteArray()
-        val doc = load(1, "a.md", "md", FileKind.DOCUMENT, md)
+        // Markdown opens as its own text (TextFilesTest); the rich preview is for Word, OpenDocument and RTF files.
+        val rtf = documentConvert("# Report\n\nHello **world**.\n".toByteArray(), "md", "rtf", false)
+        val doc = load(1, "a.rtf", "rtf", FileKind.DOCUMENT, rtf)
         val content = doc.content as FileContent.Document
         assertTrue(content.html.contains("world"))
         assertTrue(content.info.words >= 3uL)

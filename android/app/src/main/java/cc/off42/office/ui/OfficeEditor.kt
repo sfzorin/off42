@@ -3,12 +3,17 @@ package cc.off42.office.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.off42.mobile.FileKind
 import cc.off42.mobile.OfficeField
@@ -64,13 +69,18 @@ fun OfficeEditor(model: Off42ViewModel, file: OpenedFile, start: Int, cell: Stri
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(file.name, style = MaterialTheme.typography.titleLarge)
             if (count > 1 || slides) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { index-- }, enabled = index > 0 && !dirty && !busy) { Text("‹") }
-                    Text(if (sheet) title else "${index + 1} / ${maxOf(count, index + 1)}")
-                    OutlinedButton(onClick = { index++ }, enabled = index + 1 < count && !dirty && !busy) { Text("›") }
-                    if (slides && index < count) TextButton(onClick = { index = count }, enabled = !busy && !dirty) {
-                        Text(stringResource(R.string.editor_add_slide))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { index-- }, enabled = index > 0 && !dirty && !busy) {
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.editor_previous))
                     }
+                    Text(if (sheet) title else "${index + 1} / ${maxOf(count, index + 1)}",
+                        Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    IconButton(onClick = { index++ }, enabled = index + 1 < count && !dirty && !busy) {
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.editor_next))
+                    }
+                }
+                if (slides && index < count) TextButton(onClick = { index = count }, enabled = !busy && !dirty) {
+                    Text(stringResource(R.string.editor_add_slide))
                 }
             }
             if (sheet) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
