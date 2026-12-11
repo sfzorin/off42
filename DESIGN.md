@@ -211,9 +211,14 @@ alike. Apps compose these pieces; they do not style their own controls.
   bar), `shell/app.ts` (app list, routing, top bar, recent files, home screen, editor frame, zoom, edit sessions),
   `shell/kit.ts` (controls below), `apps/<app>.ts` (one module per app), `shared/marks.ts` (signatures and stamps).
   Engine calls specific to one app live in `rust/crates/off42-wasm/src/<app>.rs` with a `js` submodule for exports.
-- **Editor frame** (`openEditor`, the `Editor` contract): title row, menu bar, tool strip, then a workspace with an
-  optional left `sidebar` (thumbnails, 180 px) and right `inspector` (272 px). The shell adds their show/hide toggles
-  at the strip's ends and remembers them per app; below 760 px they open over the canvas. The three grid columns are
+- **Editor frame** (`openEditor`, the `Editor` contract): toolbar row starting with the clickable app logo
+  (`.app-logo-button`, opening `#drawer` to switch apps, return to the Start window or open any file), optional sidebar
+  toggle, title block, menu bar (`☰` at ≤ 900 px), suite-wide New (`.new-file-button`, creating in any OFF42 editor or
+  from a template) and Open File… (`.open-file-button`, routing any supported format to its matching app) beside
+  Undo/Redo and Insert ▾, then search, Share, assistant and inspector toggles; under it the tool strip, then a workspace
+  with an optional left `sidebar` (thumbnails, 200 px) and right `inspector` (272 px). The Start window header
+  (`.app-title`) also carries `.app-switch-button` right beside the app title to open `#drawer`. The shell adds panel
+  show/hide toggles and remembers them per app; below 900 px they open over the canvas. The three grid columns are
   fixed (sidebar, canvas, inspector), so an editor with only an inspector (Spreadsheets) keeps its canvas in the middle;
   a hidden panel has no border and adds nothing to the page width.
 - **Tool strip** (as in the macOS apps): `toolbar` entries separated by `'sep'` become capsule groups — 4.5 % text
@@ -595,7 +600,8 @@ and adds no history entries.
 - Freeze from A1 freezes the header row; the freeze line is 2 pt grey and dragging it changes the frozen rows/columns.
 - Fill handle: numbers/dates continue their step, month and weekday names (system language and English) and trailing
   numbers continue; the last value shows under the outline while dragging; ⌥ on release copies.
-- Editing a formula colours each reference (same reference, same colour) in the cell, the formula bar and as a box on
+- Editing a formula — and on the web, selecting a cell that contains a formula — colours each reference (same
+  reference, same colour) in the cell, the formula bar and as a box on
   the grid (including whole-row `3:7`, whole-column `B:D` and sheet-qualified `'Лист 2'!C3` references on the active
   sheet); on macOS the box's border moves it and its bottom-right square resizes it, keeping `$` markers, and the
   function hint sits under the edited cell with the current argument bold. Across macOS, Windows (`win42`), Linux

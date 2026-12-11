@@ -1,7 +1,7 @@
 // Shared controls: snackbar, buttons, dialogs, menus, menu bar.
 import { el } from '../dom';
 import { t } from '../i18n';
-import { icon } from '../icons';
+import { appLogo, icon } from '../icons';
 import { $, message, rtl } from './util';
 
 // MARK: - Snackbar: one message at a time, bottom start, replaced by the next one.
@@ -118,7 +118,7 @@ export const showAbout = () => showSheet($<HTMLDialogElement>('about'));
 // menu-bar menu), Home/End, Enter/Space activate, Escape closes one level, Tab closes all, a letter jumps.
 
 export type Command = {
-  label: string; icon?: string; hint?: string; shortcut?: string; run?: () => unknown; submenu?: () => MenuItem[];
+  label: string; icon?: string; logo?: string; hint?: string; shortcut?: string; run?: () => unknown; submenu?: () => MenuItem[];
   gesture?: boolean; actionId?: string;
   checked?: boolean; radio?: boolean; disabled?: boolean; lang?: string;
   /** Drawn in place of the label text, which stays the accessible name (font menus show each font's look). */
@@ -212,6 +212,7 @@ export function showMenu(items: MenuItem[], anchor: HTMLElement, level = 0,
     if (item.actionId) b.dataset.action = item.actionId;
     const lead = el('span', { className: 'menu-icon' });
     if (item.checked) lead.append(icon('check'));
+    else if (item.logo) lead.append(appLogo(item.logo, 18));
     else if (item.icon) lead.append(icon(item.icon));
     const label = el('span', { className: 'menu-label', textContent: item.label });
     if (item.lang) label.lang = item.lang;

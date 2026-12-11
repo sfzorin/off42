@@ -111,8 +111,12 @@ export function canInsertReference(text: string, caret: number, pointedSpan: { s
   return /[=(,;+\-*/^&<>:]\s*$/.test(text.slice(0, caret));
 }
 
-export type HighlightRef = { sheet: string | null; kind: 'cells' | 'rows' | 'cols'; r0: number; c0: number; r1: number; c1: number; color: string };
-const REF_COLOURS = ['#1659D6', '#D33A2C', '#8430CE', '#188038', '#E8710A', '#0B8FA6', '#C2185B', '#795548'];
+export type HighlightRef = {
+  sheet: string | null; kind: 'cells' | 'rows' | 'cols';
+  r0: number; c0: number; r1: number; c1: number;
+  color: string; colorIndex: number; start: number; end: number;
+};
+export const REF_COLOURS = ['#1659D6', '#D33A2C', '#8430CE', '#188038', '#E8710A', '#0B8FA6', '#C2185B', '#795548'];
 
 /** Finds all cell, range, whole-row (`3:7`) and whole-column (`B:D`) references outside string literals. */
 export function findFormulaReferences(text: string): HighlightRef[] {
@@ -129,16 +133,18 @@ export function findFormulaReferences(text: string): HighlightRef[] {
     masked += quoted ? ' ' : text[i];
   }
   const re = /(?<![\p{L}\p{N}_.$!])((?:'(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_.]*)!)?(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})?|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[1-9][0-9]{0,6}:\$?[1-9][0-9]{0,6})(?![\p{L}\p{N}_(])/gu;
-  const colors = new Map<string, string>();
+  const colors = new Map<string, { color: string; colorIndex: number }>();
   const out: HighlightRef[] = [];
   for (const m of masked.matchAll(re)) {
+    const start = m.index!;
+    const end = start + m[0].length;
     let sheet: string | null = null;
     if (m[1]) {
-      sheet = text.slice(m.index!, m.index! + m[1].length - 1);
+      sheet = text.slice(start, start + m[1].length - 1);
       if (sheet.startsWith("'") && sheet.endsWith("'")) sheet = sheet.slice(1, -1).replace(/''/g, "'");
     }
     const clean = m[2].replace(/\$/g, '').toUpperCase();
-    let parsed: Omit<HighlightRef, 'sheet' | 'color'> | null = null;
+    let parsed: Pick<HighlightRef, 'kind' | 'r0' | 'c0' | 'r1' | 'c1'> | null = null;
     let canonical = clean;
     const range = parseRange(clean);
     if (range && range.c1 < 16384 && range.r1 < 1048576) {
@@ -165,12 +171,13 @@ export function findFormulaReferences(text: string): HighlightRef[] {
     }
     if (!parsed) continue;
     const key = `${(sheet ?? '').toLowerCase()}!${canonical}`;
-    let color = colors.get(key);
-    if (!color) {
-      color = REF_COLOURS[colors.size % REF_COLOURS.length];
-      colors.set(key, color);
+    let entry = colors.get(key);
+    if (!entry) {
+      const colorIndex = colors.size % REF_COLOURS.length;
+      entry = { color: REF_COLOURS[colorIndex], colorIndex };
+      colors.set(key, entry);
     }
-    out.push({ sheet, color, ...parsed });
+    out.push({ sheet, color: entry.color, colorIndex: entry.colorIndex, start, end, ...parsed });
   }
   return out;
 }
@@ -509,6 +516,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     chip.hidden = parts.length === 0;
     placeFillHandle();
     updateTools();
+    drawReferences();
   };
   const reveal = () => cell(focus.r, focus.c)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   const activeStyle = () => styles.get(key(focus.r, focus.c));
@@ -1131,7 +1139,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   // MARK: Cell editing
 
   // Typing replaces the cell, F2 or a double click edits its input, the formula bar edits it too.
-  let editing: { input: HTMLInputElement; td: HTMLTableCellElement; r: number; c: number; typed: boolean; original: string } | null = null;
+  let editing: { input: HTMLInputElement; mirrorText: HTMLElement; td: HTMLTableCellElement; r: number; c: number; typed: boolean; original: string } | null = null;
   let formulaEdited = false;
   let formulaOrigin: { sheet: number; r: number; c: number; original: string } | null = null;
   let switchingFormulaSheet = false;
@@ -1185,14 +1193,94 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const draft = activeDraft();
     return !!draft && canInsertReference(draft.text, draft.caret, pointed);
   };
+  const singleCellSelected = () => {
+    const { r0, r1, c0, c1 } = bounds();
+    if (r0 === r1 && c0 === c1) return true;
+    const m = merges.get(key(r0, c0));
+    return !!m && m.r1 === r1 && m.c1 === c1;
+  };
+  const supportsCustomHighlights = () => typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
+  function clearValueBoxHighlights() {
+    if (!supportsCustomHighlights()) return;
+    for (let i = 0; i < REF_COLOURS.length; i++) CSS.highlights.delete(`xls-ref-${i}`);
+  }
+  function renderFormulaTokens(host: HTMLElement, text: string, refs: HighlightRef[]) {
+    if (!refs.length) {
+      host.textContent = text;
+      return;
+    }
+    const nodes: (Node | string)[] = [];
+    let pos = 0;
+    for (const r of refs) {
+      if (r.start > pos) nodes.push(text.slice(pos, r.start));
+      const span = el('span', { className: 'formula-ref', textContent: text.slice(r.start, r.end),
+        dataset: { refColor: String(r.colorIndex) } });
+      span.style.setProperty('--ref-color', `var(--xls-ref-${r.colorIndex}, ${r.color})`);
+      nodes.push(span);
+      pos = r.end;
+    }
+    if (pos < text.length) nodes.push(text.slice(pos));
+    host.replaceChildren(...nodes);
+  }
+  function syncCellMirror(refs?: HighlightRef[]) {
+    if (!editing) return;
+    const text = editing.input.value;
+    if (!text.startsWith('=')) {
+      editing.td.classList.remove('formula-editing');
+      editing.mirrorText.replaceChildren();
+      return;
+    }
+    editing.td.classList.add('formula-editing');
+    const resolved = refs ?? findFormulaReferences(text);
+    renderFormulaTokens(editing.mirrorText, text, resolved);
+    editing.mirrorText.style.transform = editing.input.scrollLeft ? `translateX(${-editing.input.scrollLeft}px)` : '';
+  }
+  function syncValueBoxHighlights(text: string, refs: HighlightRef[]) {
+    clearValueBoxHighlights();
+    if (supportsCustomHighlights()) {
+      // Ensure valueBox holds a single plain Text node so Range offsets match `text` without touching caret/IME.
+      if (valueBox.childNodes.length > 1 || (valueBox.firstChild && valueBox.firstChild.nodeType !== Node.TEXT_NODE)) {
+        const focused = document.activeElement === valueBox;
+        const caret = focused ? caretIn(valueBox) : -1;
+        valueBox.textContent = text;
+        if (focused && caret >= 0) setValueBoxCaret(caret);
+      }
+      const node = valueBox.firstChild;
+      if (!node || node.nodeType !== Node.TEXT_NODE || !refs.length) return;
+      const len = node.textContent?.length ?? 0;
+      const buckets = new Map<number, Range[]>();
+      for (const r of refs) {
+        if (r.start < 0 || r.end > len || r.start >= r.end) continue;
+        const range = document.createRange();
+        range.setStart(node, r.start);
+        range.setEnd(node, r.end);
+        const list = buckets.get(r.colorIndex) ?? [];
+        list.push(range);
+        buckets.set(r.colorIndex, list);
+      }
+      for (const [colorIndex, ranges] of buckets) {
+        CSS.highlights.set(`xls-ref-${colorIndex}`, new Highlight(...ranges));
+      }
+      return;
+    }
+    if (document.activeElement !== valueBox) {
+      renderFormulaTokens(valueBox, text, refs);
+    }
+  }
   function drawReferences() {
     refLayer.replaceChildren();
     const draft = activeDraft();
-    const isFormula = !!draft && draft.text.startsWith('=');
+    const selectedText = !draft && !selectedChart ? inputOf(focus.r, focus.c) : '';
+    const formulaText = draft ? draft.text : selectedText;
+    const isFormula = formulaText.startsWith('=');
     fxButton.classList.toggle('active', isFormula);
-    if (!isFormula || !table) return;
-    const originSheet = formulaOrigin?.sheet ?? sheetIndex;
-    const refs = findFormulaReferences(draft!.text).filter((r) =>
+    const allRefs = isFormula ? findFormulaReferences(formulaText) : [];
+    syncValueBoxHighlights(valueBox.textContent ?? '', isFormula ? allRefs : []);
+    if (editing) syncCellMirror(isFormula ? allRefs : []);
+    const showGrid = isFormula && (!!draft || singleCellSelected());
+    if (!showGrid || !table) return;
+    const originSheet = draft ? (formulaOrigin?.sheet ?? sheetIndex) : sheetIndex;
+    const refs = allRefs.filter((r) =>
       r.sheet ? r.sheet.toLowerCase() === snap.sheet.name.toLowerCase() : originSheet === sheetIndex);
     for (const r of refs) {
       let x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -1214,8 +1302,9 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
         x0 = a.x; y0 = a.y; x1 = b.x + b.w; y1 = b.y + b.h;
       }
       if (x1 <= x0 || y1 <= y0) continue;
-      const overlay = el('div', { className: 'ref-box' });
-      overlay.style.setProperty('--ref-color', r.color);
+      const overlay = el('div', { className: `ref-box${draft ? ' active' : ' selected-formula'}`,
+        dataset: { refColor: String(r.colorIndex) } });
+      overlay.style.setProperty('--ref-color', `var(--xls-ref-${r.colorIndex}, ${r.color})`);
       Object.assign(overlay.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
       refLayer.append(overlay);
     }
@@ -1256,7 +1345,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       if (editing) {
         const done = editing;
         editing = null;
-        done.td.classList.remove('editing');
+        done.td.classList.remove('editing', 'formula-editing');
         fillCell(done.td, done.r, done.c);
       }
       formulaEdited = true;
@@ -1297,8 +1386,10 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     anchor = { ...focus };
     select(focus);
     const original = inputOf(focus.r, focus.c);
+    const mirrorText = el('span', { className: 'cell-editor-mirror-text' });
+    const mirror = el('span', { className: 'cell-editor-mirror', aria: { hidden: 'true' } }, mirrorText);
     const input = el('input', { className: 'cell-editor', value: text, spellcheck: false, aria: { label: t('sheet.cell', { cell: ref(focus.r, focus.c) }) } });
-    editing = { input, td, r: focus.r, c: focus.c, typed, original };
+    editing = { input, mirrorText, td, r: focus.r, c: focus.c, typed, original };
     formulaOrigin = { sheet: sheetIndex, r: focus.r, c: focus.c, original };
     pointed = null;
     pointAnchor = null;
@@ -1307,12 +1398,17 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     arrowCursor = null;
     pointKeyboard = typed && canInsertReference(text, text.length, null);
     td.classList.add('editing');
-    td.replaceChildren(input);
+    td.replaceChildren(mirror, input);
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
     valueBox.textContent = text;
     showHint(text, text.length);
     drawReferences();
+    const syncScroll = () => {
+      if (editing?.input === input) mirrorText.style.transform = input.scrollLeft ? `translateX(${-input.scrollLeft}px)` : '';
+    };
+    input.addEventListener('scroll', syncScroll);
+    input.addEventListener('select', syncScroll);
     input.addEventListener('pointerdown', () => { pointKeyboard = false; });
     input.addEventListener('input', () => {
       valueBox.textContent = input.value;
@@ -1324,7 +1420,10 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       showHint(input.value, caret);
       drawReferences();
     });
-    input.addEventListener('keyup', () => showHint(input.value, input.selectionStart ?? input.value.length));
+    input.addEventListener('keyup', () => {
+      syncScroll();
+      showHint(input.value, input.selectionStart ?? input.value.length);
+    });
     input.addEventListener('keydown', editorKey);
     input.addEventListener('blur', () => {
       // A click on a cell, header or sheet tab while pointing keeps the editor open.
@@ -1348,7 +1447,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     editing = null;
     clearPointState();
     hint.hidden = true;
-    done.td.classList.remove('editing');
+    done.td.classList.remove('editing', 'formula-editing');
     fillCell(done.td, done.r, done.c);
     return done;
   };
@@ -1414,7 +1513,10 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       if (pendingCommit === write) pendingCommit = null;
       if (accepted || !target || cell(r, c) !== target) return;
       if (editing?.td !== target && target.textContent === text) target.textContent = shown.get(key(r, c)) ?? '';
-      if (focus.r === r && focus.c === c && !formulaEdited && !editing) valueBox.textContent = inputOf(r, c);
+      if (focus.r === r && focus.c === c && !formulaEdited && !editing) {
+        valueBox.textContent = inputOf(r, c);
+        drawReferences();
+      }
       ctx.changed();
     };
     write.then(settled, (error) => { settled(false); notify(message(error), 'warn'); });
@@ -1442,11 +1544,13 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
         apply(await load(origin.sheet), false);
         select({ r: origin.r, c: origin.c });
         valueBox.textContent = inputOf(origin.r, origin.c);
+        drawReferences();
         scroll.focus({ preventScroll: true });
       });
       return;
     }
     valueBox.textContent = inputOf(focus.r, focus.c);
+    drawReferences();
     scroll.focus({ preventScroll: true });
   };
   const move = (dr: number, dc: number, extend = false) => {
@@ -1538,6 +1642,11 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     drawReferences();
   });
   valueBox.addEventListener('focus', () => {
+    if (!supportsCustomHighlights() && valueBox.childNodes.length > 1) {
+      const caret = caretIn(valueBox);
+      valueBox.textContent = valueBox.textContent ?? '';
+      setValueBoxCaret(caret);
+    }
     if (editing) {
       const draft = editing.input.value;
       formulaOrigin = formulaOrigin ?? { sheet: sheetIndex, r: editing.r, c: editing.c, original: editing.original };
@@ -1547,6 +1656,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       drawReferences();
     } else if (!formulaOrigin) {
       formulaOrigin = { sheet: sheetIndex, r: focus.r, c: focus.c, original: inputOf(focus.r, focus.c) };
+      drawReferences();
     }
   });
   valueBox.addEventListener('blur', () => {
@@ -2447,6 +2557,6 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     dirty: () => session.status.dirty || !!pendingCommit || formulaEdited || (!!editing && editing.input.value !== editing.original),
     edited: () => session.edited,
     ...(editable ? { undo, redo } : {}),
-    dispose: () => { assistant?.dispose(); closeMenus(); session.close(); },
+    dispose: () => { clearValueBoxHighlights(); assistant?.dispose(); closeMenus(); session.close(); },
   };
 }

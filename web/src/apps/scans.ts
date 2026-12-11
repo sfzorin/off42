@@ -3,7 +3,7 @@ import { surfaceAssistant } from '../assistant';
 import { call, json } from '../engine';
 import { t } from '../i18n';
 import { appLogo, icon } from '../icons';
-import { openDrawer } from '../shell/app';
+import { bindDrawerTrigger, openDrawer } from '../shell/app';
 import { showSettings } from '../shell/settings';
 import { button, notify } from '../shell/ui';
 import { $, MIME, download, message } from '../shell/util';
@@ -86,13 +86,19 @@ export function buildScans() {
     });
   }, { className: 'outline-button scan-save', icon: 'download' });
   const appsButton = el('button', { type: 'button', className: 'icon-button menu-button', title: t('home.apps'), aria: { label: t('home.apps') } }, icon('grid'));
-  appsButton.addEventListener('click', openDrawer);
+  bindDrawerTrigger(appsButton);
+  const titleSwitchButton = el('button', { type: 'button', className: 'icon-button app-switch-button', title: t('home.apps'),
+    aria: { label: t('home.apps') } }, icon('grid'));
+  bindDrawerTrigger(titleSwitchButton);
+  const scanLogo = appLogo('scan', 44);
+  scanLogo.classList.add('clickable-logo');
+  scanLogo.addEventListener('click', openDrawer);
   const settingsButton = el('button', { type: 'button', className: 'icon-button settings-button', title: t('settings.title'), aria: { label: t('settings.title') } }, icon('settings'));
   settingsButton.addEventListener('click', () => showSettings(settingsButton));
   const side = el('aside', { className: 'home-side' },
-    el('div', { className: 'app-title' }, appLogo('scan', 44),
+    el('div', { className: 'app-title' }, scanLogo,
       el('div', { className: 'app-title-text' }, el('span', { className: 'app-code', textContent: 'SCN42', dir: 'ltr' }),
-        el('h1', { textContent: t('nav.scans') }))),
+        el('h1', { textContent: t('nav.scans') })), titleSwitchButton),
     el('div', { className: 'home-actions' }, add, photo),
     el('div', { className: 'home-side-end' },
       el('p', { className: 'home-privacy', textContent: t('home.privacyShort') }),

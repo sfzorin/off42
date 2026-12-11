@@ -78,16 +78,63 @@ export function navigate(id: AppId) {
   route();
 }
 
+const drawerTriggers = new Set<HTMLElement>();
+function syncDrawerExpanded(open: boolean) {
+  const value = String(open);
+  drawerTriggers.forEach((node) => {
+    if (!node.isConnected) drawerTriggers.delete(node);
+    else node.setAttribute('aria-expanded', value);
+  });
+}
+export function bindDrawerTrigger(button: HTMLElement) {
+  button.setAttribute('aria-haspopup', 'dialog');
+  button.setAttribute('aria-controls', 'drawer');
+  button.setAttribute('aria-expanded', String($<HTMLDialogElement>('drawer').open));
+  button.addEventListener('click', openDrawer);
+  drawerTriggers.add(button);
+}
+
+let updateDrawerActions: (() => void) | undefined;
+
 export function setupDrawer() {
   const drawer = $<HTMLDialogElement>('drawer');
-  $('drawer-apps').replaceChildren(...APPS.map((app) => {
+  const appsNav = $('drawer-apps');
+  const homeBtn = el('button', { type: 'button', className: 'drawer-link drawer-home', hidden: true },
+    icon('back'), el('span', { textContent: t('home.view') }));
+  const homeSep = el('div', { className: 'drawer-sep', hidden: true });
+  homeBtn.addEventListener('click', () => {
+    const active = fileApps.find((a) => a.id === current);
+    drawer.close();
+    if (active?.editor) void closeEditor(active);
+  });
+  const openBtn = el('button', { type: 'button', className: 'drawer-link drawer-open' },
+    icon('folder'), el('span', { textContent: t('home.openFile') }));
+  openBtn.addEventListener('click', () => {
+    const active = fileApps.find((a) => a.id === current);
+    drawer.close();
+    void pickAnyFile(active);
+  });
+  appsNav.before(homeBtn, homeSep);
+  appsNav.after(openBtn);
+  updateDrawerActions = () => {
+    const hasOpenEditor = !!fileApps.find((a) => a.id === current)?.editor;
+    homeBtn.hidden = !hasOpenEditor;
+    homeSep.hidden = !hasOpenEditor;
+  };
+  appsNav.replaceChildren(...APPS.map((app) => {
     const link = el('a', { className: 'drawer-app', href: toolPath(app.id), dataset: { app: app.id } }, appLogo(app.logo, 22),
       el('span', { textContent: app.name() }));
     link.addEventListener('click', (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
       if (matchMedia('(display-mode: standalone)').matches && current !== app.id) return;
       event.preventDefault();
+      const fromOpenDrawer = drawer.open;
       drawer.close();
+      const targetApp = fileApps.find((a) => a.id === app.id);
+      if (fromOpenDrawer && current === app.id && targetApp?.editor) {
+        void closeEditor(targetApp);
+        return;
+      }
       navigate(app.id);
     });
     return link;
@@ -100,6 +147,7 @@ export function setupDrawer() {
   $<HTMLAnchorElement>('about-privacy-link').href = `${site}privacy/`;
   $<HTMLAnchorElement>('about-download').href = `${site}download/`;
   setupDialog(drawer);
+  drawer.addEventListener('close', () => syncDrawerExpanded(false));
   // Keep Tab inside the drawer while it is open.
   drawer.addEventListener('keydown', (e) => {
     if (e.key !== 'Tab') return;
@@ -118,8 +166,10 @@ export function setupDrawer() {
 
 export function openDrawer() {
   closeMenus(0);
+  updateDrawerActions?.();
   const drawer = $<HTMLDialogElement>('drawer');
-  drawer.showModal();
+  if (!drawer.open) drawer.showModal();
+  syncDrawerExpanded(true);
   (drawer.querySelector<HTMLElement>('.drawer-app[aria-current]') ?? drawer.querySelector<HTMLElement>('.drawer-app'))?.focus();
 }
 
@@ -429,6 +479,43 @@ export async function openPicked(input: HTMLInputElement, app: FileApp) {
   await openFile(file, fileAppFor(file.name) ?? app);
 }
 
+let universalInput: HTMLInputElement | null = null;
+let universalFallback: FileApp | undefined;
+
+/** Open… across all OFF42 formats, routing the chosen file to its matching app. */
+export async function pickAnyFile(fallbackApp?: FileApp) {
+  if (!canSaveInPlace()) {
+    if (!universalInput) {
+      universalInput = el('input', { type: 'file', className: 'visually-hidden', tabIndex: -1 });
+      universalInput.addEventListener('change', () => {
+        if (universalInput) void openPicked(universalInput, universalFallback ?? fileApps[0]);
+      });
+      document.body.append(universalInput);
+    }
+    universalFallback = fallbackApp;
+    universalInput.click();
+    return;
+  }
+  const picked = await pickWithHandles(null);
+  const file = picked?.[0];
+  if (file) await openFile(file, fileAppFor(file.name) ?? fallbackApp);
+}
+
+/** Menu items for creating a new file in any creatable OFF42 app (plus From Template… for the active app). */
+function newSuiteItems(currentApp?: FileApp): MenuItem[] {
+  const items: MenuItem[] = fileApps.filter((target) => target.blank).map((target) => ({
+    label: target.id === 'pdf' ? 'PDF' : target.blank!.menu(),
+    logo: target.logo,
+    gesture: true,
+    shortcut: target === currentApp ? newShortcut() : undefined,
+    run: () => createBlank(target),
+  }));
+  if (currentApp?.showTemplates && currentApp.newPane && (currentApp.id === 'lbl42' || currentApp.newPane.querySelectorAll('.new-card').length > 1)) {
+    items.push(SEP, { label: t('home.fromTemplate'), icon: 'pages', shortcut: templateShortcut(), run: () => currentApp.showTemplates!() });
+  }
+  return items;
+}
+
 /** Open…: the File System Access dialog where the browser has it (the file can then be saved in place), else the file input. */
 export async function pickFile(app: FileApp) {
   if (!canSaveInPlace()) return app.input.click();
@@ -478,6 +565,7 @@ export function buildFileApp(app: FileApp) {
   const closeTemplates = () => templates?.close();
   app.showTemplates = () => {
     if (!app.newPane) return;
+    if (templates?.open) return;
     navigate(app.id);
     const title = t('home.templates');
     const close = el('button', { type: 'button', className: 'icon-button', title: t('common.cancel'), aria: { label: t('common.cancel') } }, icon('close'));
@@ -512,13 +600,19 @@ export function buildFileApp(app: FileApp) {
   installListeners.add(syncInstall);
   syncInstall();
   const appsButton = el('button', { type: 'button', className: 'icon-button menu-button', title: t('home.apps'), aria: { label: t('home.apps') } }, icon('grid'));
-  appsButton.addEventListener('click', openDrawer);
+  bindDrawerTrigger(appsButton);
+  const titleSwitchButton = el('button', { type: 'button', className: 'icon-button app-switch-button', title: t('home.apps'),
+    aria: { label: t('home.apps') } }, icon('grid'));
+  bindDrawerTrigger(titleSwitchButton);
+  const homeLogo = appLogo(info.logo, 44);
+  homeLogo.classList.add('clickable-logo');
+  homeLogo.addEventListener('click', openDrawer);
   const settingsButton = el('button', { type: 'button', className: 'icon-button settings-button', title: t('settings.title'), aria: { label: t('settings.title') } }, icon('settings'));
   settingsButton.addEventListener('click', () => showSettings(settingsButton));
   const side = el('aside', { className: 'home-side' },
-    el('div', { className: 'app-title' }, appLogo(info.logo, 44),
+    el('div', { className: 'app-title' }, homeLogo,
       el('div', { className: 'app-title-text' }, el('span', { className: 'app-code', textContent: code, dir: 'ltr' }),
-        el('h1', { textContent: info.name() }))),
+        el('h1', { textContent: info.name() })), titleSwitchButton),
     el('div', { className: 'home-actions' }, ...actions),
     el('div', { className: 'home-side-end' },
       el('p', { className: 'home-privacy', textContent: t('home.privacyShort') }),
@@ -870,6 +964,15 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   const saveLabel = () => (canSaveInPlace() ? t('menu.download') : t('menu.downloadFile'));
 
   // MARK: The toolbar row
+  const appLogoButton = el('button', { type: 'button', className: 'tool bar-tool app-logo-button',
+    title: `${code} · ${t('home.apps')}`, aria: { label: t('home.apps') } }, appLogo(appInfo(app.id).logo, 22));
+  bindDrawerTrigger(appLogoButton);
+  const newFileButton = barButton('newFile', t('home.new'), 'new-file-button');
+  dropdown(newFileButton, () => newSuiteItems(app), { label: t('home.new') });
+  const openFileButton = barButton('folder', `${t('home.openFile')} (${shortcut('O')})`, 'open-file-button');
+  openFileButton.setAttribute('aria-label', t('home.openFile'));
+  openFileButton.setAttribute('aria-keyshortcuts', MAC ? 'Meta+O' : 'Control+O');
+  openFileButton.addEventListener('click', () => void pickAnyFile(app));
   const commandSearch = barButton('search', `${t('bar.findCommand')} (${MAC ? '⇧⌘K' : 'Alt+Q'})`, 'find-command');
   commandSearch.setAttribute('aria-keyshortcuts', MAC ? 'Meta+Shift+K' : 'Alt+Q');
   commandSearch.setAttribute('aria-label', t('bar.findCommand')); // the shortcut is in the tooltip and aria-keyshortcuts
@@ -1072,7 +1175,11 @@ export async function openEditor(app: FileApp, file: OpenFile) {
       else strip.push(item);
     }
     const hasInsert = specs().some((s) => s.label === t('menu.insert'));
-    mainTools.replaceChildren(...main, ...(main.length ? [el('span', { className: 'bar-sep' })] : []),
+    const hasAfterMain = !!(editor?.startActions?.length || (hasInsert && editor) || editor?.actions?.length);
+    mainTools.replaceChildren(
+      newFileButton, openFileButton,
+      ...(main.length ? [el('span', { className: 'bar-sep' }), ...main] : []),
+      ...(hasAfterMain ? [el('span', { className: 'bar-sep' })] : []),
       ...(editor?.startActions ?? []), ...(hasInsert && editor ? [insertButton] : []), ...(editor?.actions ?? []));
     actions.replaceChildren(...(editor?.endActions ?? []), commandSearch, shareButton, ...(editor?.assistant ? [assistantButton] : []),
       ...(editor?.inspector ? [panelButtons.inspector] : []));
@@ -1097,7 +1204,7 @@ export async function openEditor(app: FileApp, file: OpenFile) {
     el('span', { textContent: t('files.opening', { name: file.name }) })));
   const sidebarSlot = el('div', { className: 'bar-sidebar' });
   app.editorHost.replaceChildren(
-    el('header', { className: 'editor-bar' }, sidebarSlot, titleBlock, menusButton, menubarSlot, mainTools,
+    el('header', { className: 'editor-bar' }, appLogoButton, sidebarSlot, titleBlock, menusButton, menubarSlot, mainTools,
       el('span', { className: 'bar-space' }), actions),
     toolbar, body, status);
   app.home.hidden = true;
@@ -1178,6 +1285,7 @@ export async function openEditor(app: FileApp, file: OpenFile) {
       phoneLayout.addEventListener('change', layoutChanged);
       const dispose = editor.dispose;
       editor.dispose = () => {
+        drawerTriggers.delete(appLogoButton);
         narrowLayout.removeEventListener('change', layoutChanged);
         phoneLayout.removeEventListener('change', layoutChanged);
         stripObserver.disconnect();

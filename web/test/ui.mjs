@@ -363,6 +363,64 @@ try {
     await page.waitForURL(/\/documents\/$/);
   });
 
+  await step('editor app logo, drawer Home, and toolbar New/Open switch apps and create or open any file from inside an open editor', async () => {
+    const tab = await newPage({ locale: 'ru-RU' });
+    try {
+      await tab.goto(`${app}ru/documents/`);
+      await ready(tab);
+      // Top-left app switcher on the start window opens the drawer right next to DOC42 / Документы.
+      await tab.click('#documents .home-side .app-switch-button');
+      await tab.waitForSelector('#drawer[open]');
+      assert.equal(await tab.locator('#drawer .drawer-home').isHidden(), true, 'already on the start window');
+      await tab.keyboard.press('Escape');
+      await tab.locator('#drawer').waitFor({ state: 'hidden' });
+
+      // Create a new DOC42 document; the editor bar now starts with the clickable app logo button.
+      await tab.click('#documents .home-new');
+      await tab.waitForSelector('#documents .editor:not([hidden]) .doc-page');
+      const logoBtn = tab.locator('#documents .editor-bar .app-logo-button');
+      assert.ok(await logoBtn.isVisible());
+      assert.equal(await logoBtn.getAttribute('aria-expanded'), 'false');
+      await logoBtn.click();
+      await tab.waitForSelector('#drawer[open]');
+      assert.equal(await logoBtn.getAttribute('aria-expanded'), 'true');
+      assert.ok(await tab.locator('#drawer .drawer-home').isVisible(), 'drawer offers Start window when an editor is open');
+      assert.ok(await tab.locator('#drawer .drawer-open').isVisible(), 'drawer offers Open File…');
+      // Return to DOC42's start window from the drawer.
+      await tab.click('#drawer .drawer-home');
+      await tab.waitForSelector('#documents .home:not([hidden])');
+      assert.equal(await tab.locator('#documents .editor').isHidden(), true);
+
+      // Reopen a blank DOC42 document, then create a new XLS42 spreadsheet directly from the toolbar New button.
+      await tab.click('#documents .home-new');
+      await tab.waitForSelector('#documents .editor:not([hidden]) .doc-page');
+      await tab.click('#documents .editor-bar .new-file-button');
+      const newLabels = await tab.locator('.menu .menu-item .menu-label').allTextContents();
+      assert.ok(newLabels.includes('Новый документ') && newLabels.includes('Новая таблица') && newLabels.includes('Новая презентация'),
+        newLabels.join(', '));
+      await tab.click('.menu .menu-item:has(.menu-label:text-is("Новая таблица"))');
+      await tab.waitForURL(/\/spreadsheets\/$/);
+      await tab.waitForSelector('#spreadsheets .editor:not([hidden]) td[data-ref="A1"]');
+
+      // Switch to Presentations via XLS42's app-logo button, and open a Markdown file across apps via Open File… button.
+      await tab.click('#spreadsheets .editor-bar .app-logo-button');
+      await tab.waitForSelector('#drawer[open]');
+      await tab.click('#drawer .drawer-app[data-app="presentations"]');
+      await tab.waitForURL(/\/presentations\/$/);
+      await tab.click('#presentations .home-new');
+      await tab.waitForSelector('#presentations .editor:not([hidden]) .slide-svg-host svg');
+      const [chooser] = await Promise.all([
+        tab.waitForEvent('filechooser'),
+        tab.click('#presentations .editor-bar .open-file-button'),
+      ]);
+      await chooser.setFiles(join(fixtures, 'sample.md'));
+      await tab.waitForURL(/\/documents\/$/);
+      await driver(tab).opened('documents', 'sample.md');
+    } finally {
+      await tab.context().close();
+    }
+  });
+
   await step('settings popover (arrowed, from the gear of the start window): theme System/Light/Dark, 20 languages, About with the engine version', async () => {
     await page.click('#documents .home-side .settings-button');
     const pop = page.locator('dialog.settings-popover[open]');
@@ -919,9 +977,37 @@ try {
     await page.keyboard.type('+SUM(');
     await page.locator('#spreadsheets th[data-row="1"]').click();
     assert.equal(await a1.locator('.cell-editor').inputValue(), '=B1+SUM(2:2');
+    // Live in-cell formula mirror highlights each reference token in its own colour matching the grid boxes.
+    const liveRefs = await a1.locator('.cell-editor-mirror .formula-ref').evaluateAll((nodes) =>
+      nodes.map((n) => ({ text: n.textContent, color: getComputedStyle(n).color })));
+    assert.equal(liveRefs.length, 2);
+    assert.deepEqual(liveRefs.map((r) => r.text), ['B1', '2:2']);
+    assert.notEqual(liveRefs[0].color, liveRefs[1].color, 'distinct colours for B1 and 2:2 inside cell editor');
+    assert.equal(await page.locator('#spreadsheets .ref-box.active').count(), 2);
     await page.keyboard.type(')+1');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#spreadsheets td[data-ref="A1"]:text-is("5")');
+    // Selecting a committed formula cell highlights its referenced cells on the grid AND colours their names in the formula bar.
+    await a1.click();
+    assert.equal(await a1.locator('.cell-editor').count(), 0, 'not editing');
+    assert.equal(await formula.textContent(), '=B1+SUM(2:2)+1');
+    const selectedBoxes = await page.locator('#spreadsheets .ref-box.selected-formula').evaluateAll((nodes) =>
+      nodes.map((n) => getComputedStyle(n).borderTopColor));
+    assert.equal(selectedBoxes.length, 2, 'both referenced ranges stay highlighted when the formula cell is selected');
+    assert.notEqual(selectedBoxes[0], selectedBoxes[1], 'distinct border colours on the grid');
+    const barHighlights = await page.evaluate(() => {
+      if (typeof CSS === 'undefined' || !('highlights' in CSS)) return null;
+      return [0, 1].map((i) => {
+        const h = CSS.highlights.get(`xls-ref-${i}`);
+        return h ? [...h].map((r) => r.toString()) : [];
+      });
+    });
+    assert.deepEqual(barHighlights, [['B1'], ['2:2']], 'formula bar highlights B1 and 2:2 in matching colour slots');
+    const barColors = await slidePixels(page, '#spreadsheets .valuebox');
+    assert.ok(barColors.colors >= 4, `coloured reference tokens rendered in formula bar ${JSON.stringify(barColors)}`);
+    // Selecting a plain non-formula cell clears both grid reference boxes and formula-bar highlights.
+    await b1.click();
+    assert.equal(await page.locator('#spreadsheets .ref-box').count(), 0);
     assert.match((await save()).bytes.toString(), /^=B1\+SUM\(2:2\)\+1,4/);
 
     // Formula bar point mode: typing '= ' in valuebox and clicking B1 inserts B1 instead of committing '='.

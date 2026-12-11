@@ -49,6 +49,14 @@
   --state-dirty: #b26a00;
   --state-saved: #1f9d4c;
   --pin: #e0342c;
+  --xls-ref-0: #1659d6;
+  --xls-ref-1: #d33a2c;
+  --xls-ref-2: #8430ce;
+  --xls-ref-3: #188038;
+  --xls-ref-4: #d56400;
+  --xls-ref-5: #007b8f;
+  --xls-ref-6: #c2185b;
+  --xls-ref-7: #6d4c41;
   color-scheme: light dark;
   font: 14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -95,6 +103,14 @@
     --state-dirty: #ffd60a;
     --state-saved: #30d158;
     --pin: #ff453a;
+    --xls-ref-0: #669df6;
+    --xls-ref-1: #f28b82;
+    --xls-ref-2: #c58af9;
+    --xls-ref-3: #81c995;
+    --xls-ref-4: #fcad70;
+    --xls-ref-5: #78d9ec;
+    --xls-ref-6: #ff8bcb;
+    --xls-ref-7: #d7ccc8;
   }
 }
 
@@ -300,7 +316,7 @@ dialog::backdrop { background: var(--scrim); }
 .drawer-apps { padding: 8px 0; display: flex; flex-direction: column; }
 .drawer-app, .drawer-link {
   width: calc(100% - 12px); min-height: 48px; display: flex; align-items: center; gap: 18px; padding: 0 24px; color: var(--text);
-  text-decoration: none; border-start-end-radius: 24px; border-end-end-radius: 24px;
+  text-decoration: none; border: 0; background: transparent; text-align: start; border-start-end-radius: 24px; border-end-end-radius: 24px;
 }
 .drawer-app:hover, .drawer-link:hover { background: var(--hover); }
 .drawer-app[aria-current="page"] { font-weight: 600; background: color-mix(in srgb, var(--app-current, #2f6fde) 14%, var(--surface)); }
@@ -309,6 +325,8 @@ dialog::backdrop { background: var(--scrim); }
 .drawer-app[data-app="pdf"] { --app-current: #d23f31; }
 .drawer-app[data-app="lbl42"] { --app-current: #0b8a8a; }
 .drawer-link { min-height: 44px; color: var(--text); }
+.drawer-link.drawer-home { margin-top: 6px; font-weight: 500; }
+.drawer-link.drawer-open { margin-bottom: 6px; }
 .drawer-link .icon { color: var(--icon); }
 .drawer-sep { height: 1px; background: var(--line); margin: 0 0 8px; }
 .drawer-foot { margin-top: auto; padding: 16px 24px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); line-height: 1.6; }
@@ -324,8 +342,8 @@ dialog::backdrop { background: var(--scrim); }
 }
 .menu-item:hover, .menu-item:focus, .menu-item.open { background: var(--hover); outline: none; }
 .menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
-.menu-icon { width: 18px; height: 18px; flex: none; display: flex; color: var(--icon); }
-.menu-icon .icon { width: 18px; height: 18px; }
+.menu-icon { width: 18px; height: 18px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--icon); }
+.menu-icon .icon, .menu-icon .app-logo { width: 18px; height: 18px; }
 .menu-item[aria-checked="true"] .menu-icon { color: var(--focus); }
 .menu-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu-hint { margin-inline-start: 16px; color: var(--muted); font-size: 13px; }
@@ -696,10 +714,32 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 13px; font
 .grid td.i { font-style: italic; }
 .grid td.u { text-decoration: underline; }
 .grid td.editing { padding: 0; position: relative; overflow: visible; }
+.cell-editor-mirror {
+  position: absolute; inset: 0; display: flex; align-items: center; padding: 0 6px; font: inherit; font-variant-numeric: tabular-nums;
+  white-space: pre; overflow: hidden; pointer-events: none; background: var(--surface); color: var(--text); z-index: 1;
+}
+.cell-editor-mirror:empty, .grid td.editing:not(.formula-editing) .cell-editor-mirror { display: none; }
+.cell-editor-mirror-text { display: inline-block; will-change: transform; }
 .cell-editor {
   position: absolute; inset: 0; width: 100%; min-width: 100%; height: 100%; border: 0; border-radius: 0; margin: 0; padding: 0 6px;
-  font: inherit; background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 2px var(--select); outline: none; z-index: 1;
+  font: inherit; font-variant-numeric: tabular-nums; background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 2px var(--select);
+  outline: none; z-index: 2;
 }
+.grid td.formula-editing .cell-editor {
+  background: transparent; color: transparent; caret-color: var(--text); -webkit-text-fill-color: transparent;
+}
+.grid td.formula-editing .cell-editor::selection {
+  background: color-mix(in srgb, var(--select) 26%, transparent); color: transparent; -webkit-text-fill-color: transparent;
+}
+.formula-ref { color: var(--ref-color); }
+::highlight(xls-ref-0) { color: var(--xls-ref-0); background-color: rgb(22 89 214 / 10%); }
+::highlight(xls-ref-1) { color: var(--xls-ref-1); background-color: rgb(211 58 44 / 10%); }
+::highlight(xls-ref-2) { color: var(--xls-ref-2); background-color: rgb(132 48 206 / 10%); }
+::highlight(xls-ref-3) { color: var(--xls-ref-3); background-color: rgb(24 128 56 / 10%); }
+::highlight(xls-ref-4) { color: var(--xls-ref-4); background-color: rgb(213 100 0 / 10%); }
+::highlight(xls-ref-5) { color: var(--xls-ref-5); background-color: rgb(0 123 143 / 10%); }
+::highlight(xls-ref-6) { color: var(--xls-ref-6); background-color: rgb(194 24 91 / 10%); }
+::highlight(xls-ref-7) { color: var(--xls-ref-7); background-color: rgb(109 76 65 / 10%); }
 .sheet-bar { height: 40px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-top: 1px solid var(--grid-line); background: var(--chrome); }
 .sheet-tabs { display: flex; align-items: flex-end; align-self: stretch; gap: 2px; overflow-x: auto; min-width: 0; margin-inline-start: 8px; scrollbar-width: none; }
 .sheet-tab { height: 32px; border: 0; background: transparent; color: var(--icon); padding: 0 14px; border-radius: 4px 4px 0 0; white-space: nowrap; }
@@ -729,7 +769,8 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 13px; font
 .fill-handle { position: absolute; width: 8px; height: 8px; background: var(--select); border: 1px solid var(--surface); cursor: crosshair; z-index: 4; touch-action: none; }
 .fill-preview { position: absolute; border: 2px dashed var(--select); pointer-events: none; z-index: 4; }
 .ref-layer { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; pointer-events: none; z-index: 3; }
-.ref-box { position: absolute; border: 2px dashed var(--ref-color); background: rgb(22 89 214 / 8%); background: color-mix(in srgb, var(--ref-color) 10%, transparent); box-sizing: border-box; pointer-events: none; }
+.ref-box { position: absolute; border: 2px solid var(--ref-color); background: rgb(22 89 214 / 8%); background: color-mix(in srgb, var(--ref-color) 11%, transparent); box-sizing: border-box; pointer-events: none; }
+.ref-box.active { border-style: dashed; }
 .grid-probe { position: absolute; visibility: hidden; white-space: pre; padding: 0; }
 .chart-layer { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; z-index: 3; }
 .chart-frame { position: absolute; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / 15%); cursor: move; line-height: 0; }
@@ -1642,6 +1683,10 @@ body:has(#spreadsheets:not([hidden]) .sheet-bar) .snackbar { bottom: 64px; }
 .home-side { background: var(--chrome); padding: 22px 16px 16px; gap: 22px; }
 .app-title { flex-direction: row; align-items: center; gap: 10px; }
 .app-title .app-logo { width: 44px; height: 44px; }
+.app-title .clickable-logo { cursor: pointer; border-radius: 10px; transition: transform .12s ease; }
+.app-title .clickable-logo:hover { transform: scale(1.04); }
+.app-title .app-switch-button { margin-inline-start: auto; width: 32px; height: 32px; border-radius: 8px; }
+.app-title .app-switch-button .icon { width: 18px; height: 18px; }
 .app-title-text { display: flex; flex-direction: column; min-width: 0; }
 .app-code { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .01em; line-height: 1.2; }
 .app-title h1 { font-size: 19px; font-weight: 700; line-height: 1.25; }
@@ -1733,7 +1778,7 @@ dialog.attached-popover:not(.strip-popover) { max-width: min(560px, calc(100vw -
 .menu.arrowed[data-side="below"]::before { top: -6px; }
 .menu.arrowed[data-side="above"]::before { bottom: -6px; box-shadow: 1px 1px 0 rgb(0 0 0 / 6%); }
 .menu.arrowed { max-height: calc(100dvh - 24px); }
-.menu.arrowed:has(> .menu-item:nth-child(18)) { overflow: auto; }
+.menu.arrowed:has(> :nth-child(14)) { overflow: auto; }
 .menu { border-radius: 8px; }
 .sheet-form { display: grid; gap: 12px; width: min(430px, calc(100vw - 72px)); }
 .sheet-form h2 { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
@@ -1759,6 +1804,8 @@ dialog.attached-popover:not(.strip-popover) { max-width: min(560px, calc(100vw -
 .editor-bar { height: 48px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; background: var(--chrome);
   border-bottom: 1px solid var(--line); }
 [dir="rtl"] .editor-bar { padding: 0 10px; }
+.tool.bar-tool.app-logo-button { width: 32px; height: 32px; padding: 0; border-radius: 8px; flex: none; }
+.tool.bar-tool.app-logo-button .app-logo { width: 22px; height: 22px; border-radius: 5px; }
 .bar-sidebar { display: contents; }
 .title-block { display: flex; flex-direction: column; justify-content: center; min-width: 0; max-width: 220px; margin-inline: 4px 10px; }
 .title-block .file-name { font-size: 13.5px; font-weight: 700; padding: 0 3px; min-height: 0; height: 20px; border-radius: 4px; max-width: 220px; }
@@ -1865,7 +1912,9 @@ dialog.attached-popover:not(.strip-popover) { max-width: min(560px, calc(100vw -
 /* 600 px and below: the phone layout (page 12): one compact bar, the strip scrolls, panels rise from the bottom. */
 .editor.phone .editor-bar { height: 52px; padding: 0 4px; gap: 0; }
 .editor.phone .title-block { flex: 1; max-width: none; margin-inline: 4px; }
-.editor.phone .bar-space, .editor.phone .find-command, .editor.phone .insert-button { display: none; }
+.editor.phone .title-block .file-name { min-width: 0; width: 100%; }
+.editor.phone .bar-space, .editor.phone .find-command, .editor.phone .insert-button,
+.editor.phone .new-file-button, .editor.phone .open-file-button, .editor.phone .bar-sep { display: none; }
 .editor.phone .bar-tools { border: 0; padding: 0; margin: 0; }
 .editor.phone .tool.bar-tool { min-width: 44px; height: 44px; }
 .editor.phone .toolbar.strip { order: 0; height: 48px; min-height: 48px; overflow-x: auto; border-top: 0; background: var(--bg); }
