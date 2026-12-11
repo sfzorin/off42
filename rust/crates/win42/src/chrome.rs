@@ -179,6 +179,10 @@ pub(crate) enum Icon {
     Page,
     /// DOC42's Text view: code brackets.
     Code,
+    /// Show or hide the inspector: a window with its right-hand panel.
+    Inspector,
+    /// Pin a document to the top of the start window's list.
+    Pin,
 }
 
 /// Icon for a toolbar button: the command's specific icon, or the generic command icon.
@@ -194,6 +198,7 @@ pub(crate) fn icon_for(title: &str) -> Option<Icon> {
         "Undo" => Icon::Undo,
         "Redo" => Icon::Redo,
         "Print" | "Save Printer File" => Icon::Print,
+        "Inspector" => Icon::Inspector,
         "Bold" | "Toggle bold" | "Bold Selection" => Icon::Bold,
         "Italic" | "Italic Selection" => Icon::Italic,
         "Underline" | "Underline Selection" => Icon::Underline,
@@ -297,6 +302,8 @@ fn suite_name(icon: Icon) -> &'static str {
         Icon::Command => "shortcut",
         Icon::Page => "file",
         Icon::Code => "code",
+        Icon::Inspector => "inspector",
+        Icon::Pin => "pin",
     }
 }
 
@@ -441,7 +448,6 @@ mod sys {
     /// Interface text size in logical pixels for body text, panels and the toolbar.
     pub(crate) const BODY: i32 = 14;
     pub(crate) const SMALL: i32 = 13;
-    pub(crate) const TITLE: i32 = 18;
 
     pub(crate) unsafe fn text_size(dc: HDC, font: HFONT, text: &str) -> SIZE {
         let previous = SelectObject(dc, font);
@@ -973,7 +979,7 @@ mod tests {
             Icon::Play, Icon::ZoomIn, Icon::ZoomOut, Icon::Fit, Icon::RotateLeft, Icon::RotateRight,
             Icon::Rectangle, Icon::Highlight, Icon::Scan, Icon::Crop, Icon::Previous, Icon::Next, Icon::Slide,
             Icon::SelectRange, Icon::NumberFormat, Icon::Font, Icon::Folder, Icon::Globe, Icon::Command,
-            Icon::Page, Icon::Code,
+            Icon::Page, Icon::Code, Icon::Inspector, Icon::Pin,
         ];
         for icon in all {
             let marks = marks(icon);

@@ -592,6 +592,13 @@ pub struct Output {
     /// light/dark cut-off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dither: bool,
+    /// Roll printers: print darkness in the printer's own scale (see `Printer::darkness_max`); the printer's
+    /// setting when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub darkness: Option<u8>,
+    /// Roll printers with a cutter: cut after each label.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 impl Default for Output {
@@ -606,6 +613,8 @@ impl Default for Output {
             roll_gap: default_roll_gap(),
             media: String::new(),
             dither: false,
+            darkness: None,
+            cut: false,
         }
     }
 }

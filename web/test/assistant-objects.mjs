@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileSave, withoutFilePickers } from './frame.mjs';
 
 export async function checkAssistantObjects(page, {app, ready, fixtures, driver}) {
   const asset = {
@@ -43,12 +44,12 @@ export async function checkAssistantObjects(page, {app, ready, fixtures, driver}
   }
   await checkRendered();
   const {downloadBytes,open,opened} = driver(page);
-  const saved = await downloadBytes(()=>page.click('#documents .download-pill'));
-  await page.locator('#documents .toolbar button[aria-label^="Undo"]').click();
+  const saved = await downloadBytes(()=>fileSave(page, 'documents'));
+  await page.locator('#documents .bar-tools button[aria-label^="Undo"]').click();
   await body.locator('img').waitFor({state:'detached'});
   assert.equal(await body.locator('td').count(),0);
   assert.ok(!(await body.textContent()).includes(asset.credit));
-  await page.locator('#documents .toolbar button[aria-label^="Redo"]').click();
+  await page.locator('#documents .bar-tools button[aria-label^="Redo"]').click();
   await checkRendered();
   await open('documents','Objects.docx',saved.bytes);
   await opened('documents','Objects.docx');

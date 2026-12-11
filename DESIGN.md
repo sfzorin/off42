@@ -596,8 +596,19 @@ and adds no history entries.
 - Fill handle: numbers/dates continue their step, month and weekday names (system language and English) and trailing
   numbers continue; the last value shows under the outline while dragging; ⌥ on release copies.
 - Editing a formula colours each reference (same reference, same colour) in the cell, the formula bar and as a box on
-  the grid; the box's border moves it and its bottom-right square resizes it, keeping `$` markers. The function hint
-  sits under the edited cell with the current argument bold.
+  the grid (including whole-row `3:7`, whole-column `B:D` and sheet-qualified `'Лист 2'!C3` references on the active
+  sheet); on macOS the box's border moves it and its bottom-right square resizes it, keeping `$` markers, and the
+  function hint sits under the edited cell with the current argument bold. Across macOS, Windows (`win42`), Linux
+  (`egui42`), Web, iOS/iPadOS and Android (`suite42_app::sheet::formula_edit` for the Rust hosts), the grid takes
+  initial keyboard focus on open so pressing `=` (or activating `fx`, which tints in the app accent while editing a
+  formula) enters Formula Point Mode at once. While the caret in either the cell editor or the formula bar sits after
+  `=`, `(`, `,`, `;` or an operator (`+ - * / ^ & < > :`, ignoring trailing whitespace outside string or sheet quotes)
+  — or immediately after the just-pointed reference — clicking, tapping or dragging cells (`B3`, `B3:D10`), row headers
+  (`3:3`, `3:7`), column headers (`B:B`, `B:D`), the corner header (`1:1048576`) or another sheet tab (`Sheet2!B3`,
+  `'Лист 2'!3:5`, quoting spaces, non-ASCII characters, leading digits, `TRUE`/`FALSE` and cell-like sheet names)
+  inserts or replaces that reference instead of committing the draft. On hardware keyboards, arrow keys (+ `Shift`)
+  move or extend the pointed cell/range (`F2` toggles point vs. caret movement), `Return`/`Tab` commit back to the
+  origin sheet and cell, and `Escape` cancels and restores the origin sheet and cell.
 - Notes are cards (`NoteCardView`): yellow corner marker, author initials and name, edited in place; the Notes button
   shows all. Authors round-trip through .xlsx comment authors.
 - Filter popover: sort, one condition (the standard filter operators), a search over the values, the value list.

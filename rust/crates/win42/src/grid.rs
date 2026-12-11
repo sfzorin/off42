@@ -6,17 +6,18 @@ use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
 };
+use suite42_app::sheet::formula_edit::{self, PointTarget};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{SetScrollInfo, EM_SETSEL},
+        Controls::{SetScrollInfo, EM_GETSEL, EM_SETSEL},
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{
-            GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_DELETE, VK_DOWN,
-            VK_END, VK_ESCAPE, VK_F2, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT,
-            VK_SHIFT, VK_TAB, VK_UP,
+            GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_BACK, VK_CONTROL,
+            VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT,
+            VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
         },
         WindowsAndMessaging::*,
     },
@@ -38,6 +39,32 @@ const HEADER: i32 = 25;
 const ROW_HEADER: i32 = 64;
 const COMMIT: u32 = WM_APP + 0x481;
 const CANCEL: u32 = WM_APP + 0x482;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PointDrag {
+    Cells(usize, usize),
+    Rows(usize),
+    Cols(usize),
+}
+
+#[derive(Default)]
+struct FormulaPointState {
+    origin: Option<(usize, (usize, usize))>,
+    initial_bar_text: Option<String>,
+    bar_focused: bool,
+    pointed: Option<(usize, usize)>,
+    point_drag: Option<PointDrag>,
+    last_axis: Option<PointDrag>,
+    arrow_anchor: Option<(usize, usize)>,
+    arrow_cursor: Option<(usize, usize)>,
+    point_keyboard: bool,
+}
+
+impl FormulaPointState {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 struct GridState {
     x: i64,
     y: i64,
@@ -51,6 +78,7 @@ struct GridState {
     editor: HWND,
     committing: bool,
     picture_drag: Option<PictureDrag>,
+    formula: FormulaPointState,
 }
 #[derive(Clone, Copy)]
 struct PictureDrag {
@@ -114,7 +142,7 @@ unsafe fn text(
     center: bool,
 ) {
     let font = CreateFontW(
-        -14,
+        -((14.0 * super::native::grid_zoom()).round() as i32).max(6),
         0,
         0,
         0,
@@ -451,6 +479,79 @@ unsafe fn paint(hwnd: HWND) {
         let mut button = button;
         DrawFrameControl(dc, &mut button, DFC_SCROLL, DFCS_SCROLLDOWN);
     }
+    if let Some((active_edit, _)) = active_formula_edit(hwnd) {
+        let (ftext, _) = read_edit_text_and_sel(active_edit);
+        if ftext.starts_with('=') && !xs.is_empty() && !ys.is_empty() {
+            let sheets = super::native::grid_sheets();
+            let cur_name = sheets.as_ref().and_then(|(n, c)| n.get(*c).cloned());
+            let same_origin = st
+                .formula
+                .origin
+                .zip(sheets.as_ref().map(|(_, c)| *c))
+                .is_none_or(|((orig, _), cur)| orig == cur);
+            for fref in formula_edit::find_references(&ftext) {
+                let show_here = match (&fref.sheet, &cur_name) {
+                    (Some(s), Some(cur)) => s.eq_ignore_ascii_case(cur),
+                    (Some(_), None) => false,
+                    (None, _) => same_origin,
+                };
+                if !show_here {
+                    continue;
+                }
+                let range = match fref.target {
+                    PointTarget::Cells { top, left, bottom, right } => GridRange {
+                        top: top.min(ys.len() - 1),
+                        left: left.min(xs.len() - 1),
+                        bottom: bottom.min(ys.len() - 1),
+                        right: right.min(xs.len() - 1),
+                    },
+                    PointTarget::Rows { first, last } => GridRange {
+                        top: first.min(ys.len() - 1),
+                        left: 0,
+                        bottom: last.min(ys.len() - 1),
+                        right: xs.len() - 1,
+                    },
+                    PointTarget::Columns { first, last } => GridRange {
+                        top: 0,
+                        left: first.min(xs.len() - 1),
+                        bottom: ys.len() - 1,
+                        right: last.min(xs.len() - 1),
+                    },
+                };
+                for pane_kind in [(true, true), (true, false), (false, true), (false, false)] {
+                    let Some(frag) = crate::grid_geometry::pane_fragment(
+                        range,
+                        xs,
+                        ys,
+                        snap.frozen,
+                        (st.x, st.y),
+                        (ROW_HEADER, HEADER),
+                        (rc.right, rc.bottom),
+                        pane_kind,
+                    ) else {
+                        continue;
+                    };
+                    let pane_dc = SaveDC(dc);
+                    IntersectClipRect(dc, frag.clip.0, frag.clip.1, frag.clip.2, frag.clip.3);
+                    let rbox = rect_from_tuple(frag.rect);
+                    let pen = CreatePen(PS_SOLID, 2, color(fref.color));
+                    let old_pen = SelectObject(dc, pen as _);
+                    let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                    Rectangle(
+                        dc,
+                        rbox.left + 1,
+                        rbox.top + 1,
+                        (rbox.right - 1).max(rbox.left + 2),
+                        (rbox.bottom - 1).max(rbox.top + 2),
+                    );
+                    SelectObject(dc, old_brush);
+                    SelectObject(dc, old_pen);
+                    DeleteObject(pen as _);
+                    RestoreDC(dc, pane_dc);
+                }
+            }
+        }
+    }
     RestoreDC(dc, save);
     let header = RECT {
         left: 0,
@@ -557,6 +658,439 @@ unsafe fn paint(hwnd: HWND) {
     }
     EndPaint(hwnd, &ps);
 }
+fn utf16_to_byte_offset(text: &str, u16_offset: usize) -> usize {
+    let mut seen_u16 = 0usize;
+    for (byte_idx, ch) in text.char_indices() {
+        if seen_u16 >= u16_offset {
+            return byte_idx;
+        }
+        seen_u16 += ch.len_utf16();
+    }
+    text.len()
+}
+
+fn byte_to_utf16_offset(text: &str, byte_offset: usize) -> usize {
+    let mut end = byte_offset.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].encode_utf16().count()
+}
+
+unsafe fn read_edit_text_and_sel(edit: HWND) -> (String, (usize, usize)) {
+    let len = GetWindowTextLengthW(edit).max(0) as usize;
+    let mut buf = vec![0u16; len + 1];
+    let count = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+    let text = String::from_utf16_lossy(&buf[..count]);
+    let mut s_u16: u32 = 0;
+    let mut e_u16: u32 = 0;
+    SendMessageW(
+        edit,
+        EM_GETSEL,
+        (&mut s_u16 as *mut u32) as usize,
+        (&mut e_u16 as *mut u32) as isize,
+    );
+    let sb = utf16_to_byte_offset(&text, s_u16 as usize);
+    let eb = utf16_to_byte_offset(&text, e_u16 as usize);
+    (text, (sb.min(eb), sb.max(eb)))
+}
+
+unsafe fn active_formula_edit(hwnd: HWND) -> Option<(HWND, bool)> {
+    let st = state(hwnd)?;
+    if !st.editor.is_null() {
+        return Some((st.editor, true));
+    }
+    let bar = super::native::formula_bar_hwnd()?;
+    if GetFocus() == bar || st.formula.bar_focused {
+        return Some((bar, false));
+    }
+    None
+}
+
+unsafe fn ensure_formula_origin(hwnd: HWND) {
+    let Some(st) = state(hwnd) else { return };
+    if st.formula.origin.is_none() {
+        let sheet = super::native::grid_sheets().map_or(0, |(_, cur)| cur);
+        let cell = super::native::grid_snapshot()
+            .and_then(|s| s.selected)
+            .unwrap_or((0, 0));
+        st.formula.origin = Some((sheet, cell));
+    }
+}
+
+pub(super) unsafe fn formula_origin(hwnd: HWND) -> Option<(usize, (usize, usize))> {
+    state(hwnd).and_then(|st| st.formula.origin)
+}
+
+pub(super) unsafe fn is_formula_editing(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    let Some((edit, _)) = active_formula_edit(hwnd) else {
+        return false;
+    };
+    let (text, _) = read_edit_text_and_sel(edit);
+    text.starts_with('=')
+}
+
+pub(super) unsafe fn is_pointing(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    if super::native::grid_snapshot().is_none_or(|s| s.readonly) {
+        return false;
+    }
+    let Some((edit, _)) = active_formula_edit(hwnd) else {
+        return false;
+    };
+    let pointed = state(hwnd).and_then(|st| st.formula.pointed);
+    let (text, (_, caret)) = read_edit_text_and_sel(edit);
+    formula_edit::can_insert_reference(&text, caret, pointed)
+}
+
+unsafe fn cross_sheet_target_name(hwnd: HWND) -> Option<String> {
+    let (names, current) = super::native::grid_sheets()?;
+    let origin_sheet = state(hwnd)
+        .and_then(|st| st.formula.origin.map(|(s, _)| s))
+        .unwrap_or(current);
+    if origin_sheet != current {
+        names.get(current).cloned()
+    } else {
+        None
+    }
+}
+
+unsafe fn apply_pointed_reference(hwnd: HWND, target: PointTarget, replace: bool) -> bool {
+    let Some((edit, in_cell)) = active_formula_edit(hwnd) else {
+        return false;
+    };
+    ensure_formula_origin(hwnd);
+    let pointed_prev = state(hwnd).and_then(|st| st.formula.pointed);
+    let sheet_name = cross_sheet_target_name(hwnd);
+    let (text, sel) = read_edit_text_and_sel(edit);
+    if !replace && !formula_edit::can_insert_reference(&text, sel.1, pointed_prev) {
+        return false;
+    }
+    let (next, pointed_span, new_caret_byte) = formula_edit::insert_reference(
+        &text,
+        sel,
+        pointed_prev,
+        sheet_name.as_deref(),
+        target,
+        replace,
+    );
+    let new_caret_u16 = byte_to_utf16_offset(&next, new_caret_byte);
+    if let Some(st) = state(hwnd) {
+        st.formula.pointed = Some(pointed_span);
+        st.formula.point_keyboard = true;
+    }
+    SetWindowTextW(edit, crate::wide(&next).as_ptr());
+    SetFocus(edit);
+    SendMessageW(edit, EM_SETSEL, new_caret_u16, new_caret_u16 as isize);
+    if in_cell {
+        super::native::grid_sync_formula_bar_preview(&next);
+    } else {
+        super::native::grid_apply_formula_bar_live(&next);
+    }
+    InvalidateRect(hwnd, null(), 0);
+    true
+}
+
+pub(super) unsafe fn begin_cross_sheet_point(hwnd: HWND, target_sheet: usize) {
+    ensure_formula_origin(hwnd);
+    let origin_sheet = state(hwnd).and_then(|st| st.formula.origin.map(|(s, _)| s));
+    let in_cell_edit = state(hwnd).map(|st| st.editor).filter(|h| !h.is_null());
+    if let Some(st) = state(hwnd) {
+        st.formula.point_drag = None;
+        st.formula.arrow_anchor = None;
+        st.formula.arrow_cursor = None;
+    }
+    super::native::grid_select_sheet_preview(target_sheet);
+    if let Some(edit) = in_cell_edit {
+        if origin_sheet == Some(target_sheet) {
+            position_editor(hwnd);
+        } else {
+            MoveWindow(edit, -10000, -10000, 1, 1, 0);
+        }
+        let (text, (_, caret)) = read_edit_text_and_sel(edit);
+        let u16_pos = byte_to_utf16_offset(&text, caret);
+        SetFocus(edit);
+        SendMessageW(edit, EM_SETSEL, u16_pos, u16_pos as isize);
+    } else if let Some(bar) = super::native::formula_bar_hwnd() {
+        let (text, (_, caret)) = read_edit_text_and_sel(bar);
+        let u16_pos = byte_to_utf16_offset(&text, caret);
+        SetFocus(bar);
+        SendMessageW(bar, EM_SETSEL, u16_pos, u16_pos as isize);
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub(super) unsafe fn on_formula_bar_focus(hwnd: HWND, focused: bool) {
+    let Some(st) = state(hwnd) else { return };
+    st.formula.bar_focused = focused;
+    if focused {
+        if st.formula.initial_bar_text.is_none() {
+            if let Some(bar) = super::native::formula_bar_hwnd() {
+                let (text, (_, caret)) = read_edit_text_and_sel(bar);
+                st.formula.point_keyboard = formula_edit::can_insert_reference(&text, caret, None);
+                st.formula.initial_bar_text = Some(text);
+            }
+        }
+        ensure_formula_origin(hwnd);
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub(super) unsafe fn on_formula_bar_changed(hwnd: HWND) {
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub(super) unsafe fn activate_fx(hwnd: HWND) {
+    if super::native::grid_snapshot().is_none_or(|s| s.readonly) {
+        return;
+    }
+    if let Some((edit, _)) = active_formula_edit(hwnd) {
+        let (mut text, _) = read_edit_text_and_sel(edit);
+        if !text.starts_with('=') {
+            text = format!("={text}");
+            SetWindowTextW(edit, crate::wide(&text).as_ptr());
+        }
+        let end_u16 = byte_to_utf16_offset(&text, text.len());
+        if let Some(st) = state(hwnd) {
+            st.formula.pointed = None;
+            st.formula.point_keyboard = true;
+        }
+        SetFocus(edit);
+        SendMessageW(edit, EM_SETSEL, end_u16, end_u16 as isize);
+        if Some(edit) == super::native::formula_bar_hwnd() {
+            super::native::grid_apply_formula_bar_live(&text);
+        } else {
+            super::native::grid_sync_formula_bar_preview(&text);
+        }
+        InvalidateRect(hwnd, null(), 0);
+        return;
+    }
+    let Some(bar) = super::native::formula_bar_hwnd() else {
+        return;
+    };
+    ensure_formula_origin(hwnd);
+    let (orig_text, _) = read_edit_text_and_sel(bar);
+    if let Some(st) = state(hwnd) {
+        st.formula.initial_bar_text = Some(orig_text.clone());
+        st.formula.bar_focused = true;
+        st.formula.pointed = None;
+        st.formula.point_keyboard = true;
+    }
+    let next = if orig_text.starts_with('=') {
+        orig_text
+    } else {
+        format!("={orig_text}")
+    };
+    let end_u16 = byte_to_utf16_offset(&next, next.len());
+    SetWindowTextW(bar, crate::wide(&next).as_ptr());
+    SetFocus(bar);
+    SendMessageW(bar, EM_SETSEL, end_u16, end_u16 as isize);
+    super::native::grid_apply_formula_bar_live(&next);
+    InvalidateRect(hwnd, null(), 0);
+}
+
+unsafe fn step_point_arrow(hwnd: HWND, edit: HWND, key: u16, shift: bool) -> bool {
+    let Some(snap) = super::native::grid_snapshot() else {
+        return false;
+    };
+    if snap.readonly || snap.rows.is_empty() || snap.widths.is_empty() {
+        return false;
+    }
+    let Some((point_kb, pointed, origin, anchor_prev, cursor_prev)) = state(hwnd).map(|st| {
+        (
+            st.formula.point_keyboard,
+            st.formula.pointed,
+            st.formula.origin,
+            st.formula.arrow_anchor,
+            st.formula.arrow_cursor,
+        )
+    }) else {
+        return false;
+    };
+    if !point_kb {
+        return false;
+    }
+    let (text, (_, caret)) = read_edit_text_and_sel(edit);
+    if !formula_edit::can_insert_reference(&text, caret, pointed) {
+        return false;
+    }
+    let cur_sheet = super::native::grid_sheets().map_or(0, |(_, cur)| cur);
+    let base = origin
+        .filter(|(s, _)| *s == cur_sheet)
+        .map(|(_, cell)| cell)
+        .or(snap.selected)
+        .unwrap_or((0, 0));
+    let cur = cursor_prev.unwrap_or(base);
+    let (dr, dc): (isize, isize) = match key {
+        VK_UP => (-1, 0),
+        VK_DOWN => (1, 0),
+        VK_LEFT => (0, -1),
+        VK_RIGHT => (0, 1),
+        _ => return false,
+    };
+    let nr = (cur.0 as isize + dr).clamp(0, snap.rows.len().saturating_sub(1) as isize) as usize;
+    let nc = (cur.1 as isize + dc).clamp(0, snap.widths.len().saturating_sub(1) as isize) as usize;
+    let anc = if shift { anchor_prev.unwrap_or(cur) } else { (nr, nc) };
+    if let Some(st) = state(hwnd) {
+        st.formula.arrow_anchor = Some(anc);
+        st.formula.arrow_cursor = Some((nr, nc));
+    }
+    let ok = apply_pointed_reference(hwnd, PointTarget::cells(anc.0, anc.1, nr, nc), true);
+    if ok {
+        ensure_visible(hwnd, nr, nc);
+    }
+    ok
+}
+
+unsafe fn sync_edit_post_key(hwnd: HWND, edit: HWND, in_cell: bool) {
+    let (text, (_, caret)) = read_edit_text_and_sel(edit);
+    if let Some(st) = state(hwnd) {
+        st.formula.pointed = None;
+        st.formula.arrow_anchor = None;
+        st.formula.arrow_cursor = None;
+        st.formula.point_keyboard = formula_edit::can_insert_reference(&text, caret, None);
+    }
+    if in_cell {
+        super::native::grid_sync_formula_bar_preview(&text);
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub(super) unsafe fn formula_bar_mouse_down(hwnd: HWND) {
+    if let Some(st) = state(hwnd) {
+        st.formula.point_keyboard = false;
+        st.formula.pointed = None;
+    }
+}
+
+pub(super) unsafe fn formula_bar_key(hwnd: HWND, bar: HWND, msg: u32, w: WPARAM) -> Option<LRESULT> {
+    if hwnd.is_null() {
+        return None;
+    }
+    if msg == WM_KEYDOWN {
+        let key = w as u16;
+        let shift = GetKeyState(VK_SHIFT as i32) < 0;
+        let alt = GetKeyState(VK_MENU as i32) < 0;
+        if key == VK_F2 {
+            if let Some(st) = state(hwnd) {
+                st.formula.point_keyboard = !st.formula.point_keyboard;
+            }
+            return Some(0);
+        }
+        if key == VK_ESCAPE {
+            let (origin, initial) = state(hwnd)
+                .map(|st| {
+                    let o = st.formula.origin;
+                    let init = st.formula.initial_bar_text.clone();
+                    st.formula.clear();
+                    (o, init)
+                })
+                .unwrap_or((None, None));
+            if let Some(initial) = initial {
+                let _ = super::native::grid_commit_at(origin, initial);
+            } else if let Some((sheet, (r, c))) = origin {
+                super::native::grid_select_sheet_preview(sheet);
+                super::native::grid_select(r, c);
+            }
+            SetFocus(hwnd);
+            InvalidateRect(hwnd, null(), 0);
+            return Some(0);
+        }
+        if key == VK_RETURN && !alt {
+            let (text, _) = read_edit_text_and_sel(bar);
+            let origin = state(hwnd).and_then(|st| st.formula.origin);
+            if super::native::grid_commit_at(origin, text) {
+                if let Some(st) = state(hwnd) {
+                    st.formula.clear();
+                }
+                move_selection(hwnd, if shift { VK_UP } else { VK_DOWN }, false);
+                SetFocus(hwnd);
+            }
+            return Some(0);
+        }
+        if key == VK_TAB {
+            let (text, _) = read_edit_text_and_sel(bar);
+            let origin = state(hwnd).and_then(|st| st.formula.origin);
+            if super::native::grid_commit_at(origin, text) {
+                if let Some(st) = state(hwnd) {
+                    st.formula.clear();
+                }
+                move_selection(hwnd, VK_TAB, shift);
+                SetFocus(hwnd);
+            }
+            return Some(0);
+        }
+        if matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) && step_point_arrow(hwnd, bar, key, shift) {
+            return Some(0);
+        }
+    }
+    None
+}
+
+pub(super) unsafe fn formula_bar_post_mutation(hwnd: HWND, bar: HWND) {
+    if !hwnd.is_null() {
+        sync_edit_post_key(hwnd, bar, false);
+    }
+}
+
+unsafe fn finish_formula_bar_if_needed(hwnd: HWND) {
+    let origin = state(hwnd).and_then(|st| {
+        let o = st.formula.origin;
+        st.formula.clear();
+        o
+    });
+    if let Some((orig_sheet, (r, c))) = origin {
+        if super::native::grid_sheets().map(|(_, cur)| cur) != Some(orig_sheet) {
+            if let Some(bar) = super::native::formula_bar_hwnd() {
+                let (text, _) = read_edit_text_and_sel(bar);
+                let _ = super::native::grid_commit_at(Some((orig_sheet, (r, c))), text);
+            }
+        }
+    }
+}
+
+unsafe fn scroll_keep_editor(hwnd: HWND, vertical: bool, code: i32) {
+    let Some(snap) = super::native::grid_snapshot() else { return };
+    let Some(st) = state(hwnd) else { return };
+    let mut rc = RECT::default();
+    GetClientRect(hwnd, &mut rc);
+    let bar = if vertical { SB_VERT } else { SB_HORZ };
+    let range = ScrollRange {
+        total: if vertical { snap.heights.total() } else { snap.widths.total() },
+        page: i64::from(if vertical { rc.bottom - HEADER } else { rc.right - ROW_HEADER }).max(1),
+    };
+    let mut info = SCROLLINFO {
+        cbSize: size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_ALL,
+        ..zeroed()
+    };
+    GetScrollInfo(hwnd, bar, &mut info);
+    let pos = if vertical { &mut st.y } else { &mut st.x };
+    *pos = match code {
+        SB_LINEUP => pos.saturating_sub(20),
+        SB_LINEDOWN => pos.saturating_add(20),
+        SB_PAGEUP => pos.saturating_sub(range.page),
+        SB_PAGEDOWN => pos.saturating_add(range.page),
+        SB_THUMBTRACK | SB_THUMBPOSITION => range.logical_position(info.nTrackPos),
+        SB_TOP => 0,
+        SB_BOTTOM => range.maximum(),
+        _ => *pos,
+    };
+    extend_view(hwnd);
+    update_scroll(hwnd);
+    if super::native::grid_sheets().map(|(_, cur)| cur)
+        == state(hwnd).and_then(|st| st.formula.origin.map(|(s, _)| s))
+    {
+        position_editor(hwnd);
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
 unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> Option<((usize, usize), (bool, bool))> {
     if x < ROW_HEADER || y < HEADER {
         return None;
@@ -578,48 +1112,87 @@ unsafe fn finish_editor(hwnd: HWND, commit: bool) -> bool {
         return true;
     }
     let edit = st.editor;
+    let origin = st.formula.origin;
     if commit {
         let len = GetWindowTextLengthW(edit).max(0) as usize;
         let mut buf = vec![0u16; len + 1];
         let count = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
         let value = String::from_utf16_lossy(&buf[..count]);
         st.committing = true;
-        let ok = super::native::grid_commit(value);
+        let ok = super::native::grid_commit_at(origin, value);
         let Some(st) = state(hwnd) else { return ok };
         st.committing = false;
         if !ok {
             SetFocus(edit);
             return false;
         }
+    } else if let Some((orig_sheet, (r, c))) = origin {
+        if super::native::grid_sheets().map(|(_, cur)| cur) != Some(orig_sheet) {
+            super::native::grid_select_sheet_preview(orig_sheet);
+            super::native::grid_select(r, c);
+        }
     }
     let Some(st) = state(hwnd) else { return true };
+    st.formula.clear();
     st.editor = null_mut();
     DestroyWindow(edit);
+    if !commit {
+        super::native::grid_sync_formula_bar_preview(&super::native::grid_editor_text());
+    }
     InvalidateRect(hwnd, null(), 0);
     true
 }
 unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let old = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    let parent = GetParent(hwnd);
+    if msg == WM_LBUTTONDOWN {
+        if let Some(st) = state(parent) {
+            st.formula.point_keyboard = false;
+            st.formula.pointed = None;
+        }
+    }
     if msg == WM_KEYDOWN {
-        if w as u16 == VK_ESCAPE {
-            SendMessageW(GetParent(hwnd), CANCEL, 0, 0);
+        let key = w as u16;
+        let shift = GetKeyState(VK_SHIFT as i32) < 0;
+        if key == VK_ESCAPE {
+            SendMessageW(parent, CANCEL, 0, 0);
             return 0;
         }
-        if w as u16 == VK_TAB {
-            let parent = GetParent(hwnd);
+        if key == VK_F2 {
+            if let Some(st) = state(parent) {
+                st.formula.point_keyboard = !st.formula.point_keyboard;
+            }
+            return 0;
+        }
+        if key == VK_TAB {
             SendMessageW(parent, COMMIT, 0, 0);
             if IsWindow(hwnd) == 0 {
                 SendMessageW(parent, WM_KEYDOWN, VK_TAB as usize, 0);
             }
             return 0;
         }
-        if w as u16 == VK_RETURN && GetKeyState(VK_SHIFT as i32) >= 0 {
-            SendMessageW(GetParent(hwnd), COMMIT, 0, 0);
+        if key == VK_RETURN && GetKeyState(VK_MENU as i32) >= 0 {
+            SendMessageW(parent, COMMIT, 0, 0);
+            if IsWindow(hwnd) == 0 {
+                move_selection(parent, if shift { VK_UP } else { VK_DOWN }, false);
+            }
+            return 0;
+        }
+        if matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN)
+            && step_point_arrow(parent, hwnd, key, shift)
+        {
             return 0;
         }
     }
     let proc: WNDPROC = std::mem::transmute(old);
-    CallWindowProcW(proc, hwnd, msg, w, l)
+    let res = CallWindowProcW(proc, hwnd, msg, w, l);
+    if IsWindow(hwnd) != 0
+        && (msg == WM_CHAR
+            || (msg == WM_KEYDOWN && matches!(w as u16, VK_BACK | VK_DELETE)))
+    {
+        sync_edit_post_key(parent, hwnd, true);
+    }
+    res
 }
 unsafe fn begin_editor(hwnd: HWND, replace: bool) {
     let Some(snap) = super::native::grid_snapshot() else {
@@ -711,6 +1284,10 @@ unsafe fn begin_editor(hwnd: HWND, replace: bool) {
         return;
     }
     SetWindowLongPtrW(edit, GWLP_USERDATA, old);
+    let cur_sheet = super::native::grid_sheets().map_or(0, |(_, cur)| cur);
+    st.formula.clear();
+    st.formula.origin = Some((cur_sheet, (r, c)));
+    st.formula.point_keyboard = replace;
     st.editor = edit;
     SetFocus(edit);
     if !replace {
@@ -721,6 +1298,14 @@ unsafe fn position_editor(hwnd: HWND) {
     let Some(edit) = state(hwnd).map(|s| s.editor).filter(|h| !h.is_null()) else {
         return;
     };
+    if state(hwnd)
+        .and_then(|st| st.formula.origin.map(|(s, _)| s))
+        .zip(super::native::grid_sheets().map(|(_, cur)| cur))
+        .is_some_and(|(orig, cur)| orig != cur)
+    {
+        MoveWindow(edit, -10000, -10000, 1, 1, 0);
+        return;
+    }
     let Some(snap) = super::native::grid_snapshot() else {
         return;
     };
@@ -778,6 +1363,7 @@ unsafe fn position_editor(hwnd: HWND) {
     }
 }
 pub(super) unsafe fn finish_pending(hwnd: HWND) -> bool {
+    finish_formula_bar_if_needed(hwnd);
     finish_editor(hwnd, true)
 }
 /// Scroll offset that shows the span `start..end` (offsets past the frozen panes at `frozen`) in a
@@ -1008,6 +1594,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 editor: null_mut(),
                 committing: false,
                 picture_drag: None,
+                formula: FormulaPointState::default(),
             });
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(st) as isize);
             1
@@ -1030,26 +1617,102 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             0
         }
         WM_VSCROLL => {
-            scroll(hwnd, true, (w & 0xffff) as i32);
+            if is_formula_editing(hwnd) {
+                scroll_keep_editor(hwnd, true, (w & 0xffff) as i32);
+            } else {
+                scroll(hwnd, true, (w & 0xffff) as i32);
+            }
             0
         }
         WM_HSCROLL => {
-            scroll(hwnd, false, (w & 0xffff) as i32);
+            if is_formula_editing(hwnd) {
+                scroll_keep_editor(hwnd, false, (w & 0xffff) as i32);
+            } else {
+                scroll(hwnd, false, (w & 0xffff) as i32);
+            }
             0
         }
         WM_MOUSEWHEEL => {
             let delta = ((w >> 16) & 0xffff) as u16 as i16;
             let count = (delta.unsigned_abs() as usize / 120).max(1).min(12);
+            let keep = is_formula_editing(hwnd);
             for _ in 0..count {
-                scroll(hwnd, true, if delta > 0 { SB_LINEUP } else { SB_LINEDOWN })
+                let dir = if delta > 0 { SB_LINEUP } else { SB_LINEDOWN };
+                if keep {
+                    scroll_keep_editor(hwnd, true, dir);
+                } else {
+                    scroll(hwnd, true, dir);
+                }
             }
             0
         }
         WM_LBUTTONDOWN => {
+            let (x, y) = coordinate(l);
+            if is_pointing(hwnd) {
+                let Some(snap) = super::native::grid_snapshot() else {
+                    return 0;
+                };
+                if !snap.rows.is_empty() && !snap.widths.is_empty() {
+                    let (sx, sy) = state(hwnd).map_or((0, 0), |s| (s.x, s.y));
+                    let shift = GetKeyState(VK_SHIFT as i32) < 0;
+                    if x < ROW_HEADER && y < HEADER {
+                        apply_pointed_reference(hwnd, PointTarget::rows(0, 1_048_575), false);
+                        return 0;
+                    }
+                    if y < HEADER && x >= ROW_HEADER {
+                        if let Some(c) = index_at_view(&snap.widths, x, snap.frozen.1, sx, ROW_HEADER) {
+                            let start = match (shift, state(hwnd).and_then(|s| s.formula.last_axis)) {
+                                (true, Some(PointDrag::Cols(a))) => a,
+                                _ => c,
+                            };
+                            if let Some(st) = state(hwnd) {
+                                st.formula.point_drag = Some(PointDrag::Cols(start));
+                                st.formula.last_axis = Some(PointDrag::Cols(start));
+                            }
+                            apply_pointed_reference(hwnd, PointTarget::columns(start, c), false);
+                            SetCapture(hwnd);
+                            return 0;
+                        }
+                    }
+                    if x < ROW_HEADER && y >= HEADER {
+                        if let Some(r) = index_at_view(&snap.heights, y, snap.frozen.0, sy, HEADER) {
+                            let start = match (shift, state(hwnd).and_then(|s| s.formula.last_axis)) {
+                                (true, Some(PointDrag::Rows(a))) => a,
+                                _ => r,
+                            };
+                            if let Some(st) = state(hwnd) {
+                                st.formula.point_drag = Some(PointDrag::Rows(start));
+                                st.formula.last_axis = Some(PointDrag::Rows(start));
+                            }
+                            apply_pointed_reference(hwnd, PointTarget::rows(start, r), false);
+                            SetCapture(hwnd);
+                            return 0;
+                        }
+                    }
+                    if let Some((target, _)) = hit(hwnd, x, y) {
+                        let start = match (shift, state(hwnd).and_then(|s| s.formula.arrow_anchor)) {
+                            (true, Some(a)) => a,
+                            _ => target,
+                        };
+                        if let Some(st) = state(hwnd) {
+                            st.formula.point_drag = Some(PointDrag::Cells(start.0, start.1));
+                            st.formula.arrow_anchor = Some(start);
+                            st.formula.arrow_cursor = Some(target);
+                        }
+                        apply_pointed_reference(
+                            hwnd,
+                            PointTarget::cells(start.0, start.1, target.0, target.1),
+                            false,
+                        );
+                        SetCapture(hwnd);
+                        return 0;
+                    }
+                }
+            }
+            finish_formula_bar_if_needed(hwnd);
             if !finish_editor(hwnd, true) {
                 return 0;
             }
-            let (x, y) = coordinate(l);
             let Some(snap) = super::native::grid_snapshot() else {
                 return 0;
             };
@@ -1266,6 +1929,65 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_MOUSEMOVE => {
             let (px, py) = coordinate(l);
+            if let Some(pdrag) = state(hwnd).and_then(|st| st.formula.point_drag) {
+                let mut client = RECT::default();
+                GetClientRect(hwnd, &mut client);
+                match pdrag {
+                    PointDrag::Cells(ar, ac) => {
+                        if py < HEADER {
+                            scroll_keep_editor(hwnd, true, SB_LINEUP);
+                        } else if py >= client.bottom {
+                            scroll_keep_editor(hwnd, true, SB_LINEDOWN);
+                        }
+                        if px < ROW_HEADER {
+                            scroll_keep_editor(hwnd, false, SB_LINEUP);
+                        } else if px >= client.right {
+                            scroll_keep_editor(hwnd, false, SB_LINEDOWN);
+                        }
+                        let cx = px.clamp(ROW_HEADER, client.right.max(ROW_HEADER + 1) - 1);
+                        let cy = py.clamp(HEADER, client.bottom.max(HEADER + 1) - 1);
+                        if let Some((target, _)) = hit(hwnd, cx, cy) {
+                            if let Some(st) = state(hwnd) {
+                                st.formula.arrow_cursor = Some(target);
+                            }
+                            apply_pointed_reference(
+                                hwnd,
+                                PointTarget::cells(ar, ac, target.0, target.1),
+                                true,
+                            );
+                        }
+                    }
+                    PointDrag::Rows(ar) => {
+                        if py < HEADER {
+                            scroll_keep_editor(hwnd, true, SB_LINEUP);
+                        } else if py >= client.bottom {
+                            scroll_keep_editor(hwnd, true, SB_LINEDOWN);
+                        }
+                        let cy = py.clamp(HEADER, client.bottom.max(HEADER + 1) - 1);
+                        let sy = state(hwnd).map_or(0, |s| s.y);
+                        if let Some(snap) = super::native::grid_snapshot() {
+                            if let Some(r) = index_at_view(&snap.heights, cy, snap.frozen.0, sy, HEADER) {
+                                apply_pointed_reference(hwnd, PointTarget::rows(ar, r), true);
+                            }
+                        }
+                    }
+                    PointDrag::Cols(ac) => {
+                        if px < ROW_HEADER {
+                            scroll_keep_editor(hwnd, false, SB_LINEUP);
+                        } else if px >= client.right {
+                            scroll_keep_editor(hwnd, false, SB_LINEDOWN);
+                        }
+                        let cx = px.clamp(ROW_HEADER, client.right.max(ROW_HEADER + 1) - 1);
+                        let sx = state(hwnd).map_or(0, |s| s.x);
+                        if let Some(snap) = super::native::grid_snapshot() {
+                            if let Some(c) = index_at_view(&snap.widths, cx, snap.frozen.1, sx, ROW_HEADER) {
+                                apply_pointed_reference(hwnd, PointTarget::columns(ac, c), true);
+                            }
+                        }
+                    }
+                }
+                return 0;
+            }
             if let Some(drag) = state(hwnd).and_then(|st| st.picture_drag.as_mut()) {
                 drag.delta = (px - drag.start.0, py - drag.start.1);
                 InvalidateRect(hwnd, null(), 0);
@@ -1316,6 +2038,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_LBUTTONUP => {
             let (x, y) = coordinate(l);
+            if state(hwnd).and_then(|st| st.formula.point_drag.take()).is_some() {
+                ReleaseCapture();
+                return 0;
+            }
             if let Some(drag) = state(hwnd).and_then(|st| st.picture_drag.take()) {
                 ReleaseCapture();
                 if x != drag.start.0 || y != drag.start.1 {
@@ -1355,6 +2081,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_CAPTURECHANGED => {
             if let Some(st) = state(hwnd) {
+                st.formula.point_drag = None;
                 st.picture_drag = None;
                 st.drag = None;
                 st.selecting = false;
@@ -1379,7 +2106,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_COMMAND => {
             if ((w >> 16) & 0xffff) as u16 == EN_KILLFOCUS as u16 {
-                finish_editor(hwnd, true);
+                let next_focus = GetFocus();
+                let keep_for_sheet_or_grid = next_focus == hwnd
+                    || super::native::sheet_list_hwnd() == Some(next_focus);
+                if !(keep_for_sheet_or_grid && is_pointing(hwnd)) {
+                    finish_editor(hwnd, true);
+                }
             }
             0
         }
@@ -1547,5 +2279,16 @@ mod tests {
         assert_eq!(reveal(400, 160, 240, 0, 500), 160);
         // Frozen first column (0..80): the next column reveals at offset 0 behind it.
         assert_eq!(reveal(300, 80, 160, 80, 500), 0);
+    }
+
+    #[test]
+    fn utf16_and_byte_offsets_round_trip_with_cyrillic_and_emoji() {
+        let s = "='Лист 2'!B3+😀";
+        for (byte_idx, _) in s.char_indices() {
+            let u16_off = super::byte_to_utf16_offset(s, byte_idx);
+            assert_eq!(super::utf16_to_byte_offset(s, u16_off), byte_idx);
+        }
+        let end_u16 = super::byte_to_utf16_offset(s, s.len());
+        assert_eq!(super::utf16_to_byte_offset(s, end_u16), s.len());
     }
 }

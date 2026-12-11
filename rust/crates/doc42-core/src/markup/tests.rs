@@ -212,3 +212,21 @@ fn edits_everywhere_keep_the_rest() {
         }
     }
 }
+
+#[test]
+fn markdown_task_items_report_and_toggle_their_state_in_the_source() {
+    let mut s = Session::new(Kind::Markdown, "# Plan\n\n- [ ] Buy milk\n- [x] Call Анна\n- plain\n");
+    let tasks = s.tasks();
+    assert_eq!(tasks.iter().map(|t| t.checked).collect::<Vec<_>>(), vec![false, true]);
+    let text: Vec<u16> = s.text().encode_utf16().collect();
+    assert_eq!(text[tasks[0].rendered], 0x2610);
+    assert_eq!(text[tasks[1].rendered], 0x2611);
+    s.set_task(0, None).unwrap();
+    assert_eq!(s.source(), "# Plan\n\n- [x] Buy milk\n- [x] Call Анна\n- plain\n");
+    s.set_task(1, Some(false)).unwrap();
+    assert_eq!(s.source(), "# Plan\n\n- [x] Buy milk\n- [ ] Call Анна\n- plain\n");
+    s.set_task(1, Some(false)).unwrap();
+    assert_eq!(s.source(), "# Plan\n\n- [x] Buy milk\n- [ ] Call Анна\n- plain\n");
+    assert!(s.set_task(2, None).is_err());
+    assert!(Session::new(Kind::Html, "<ul><li>[ ] x</li></ul>").tasks().is_empty());
+}

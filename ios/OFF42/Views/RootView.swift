@@ -1,21 +1,24 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Sections | opened files (or a section's tools) | the open file. iPad shows the three columns side by side; on
-/// iPhone the same split view collapses into a navigation stack (sections → files → file).
+/// The document browser with the open file's editor pushed on top of it, on iPhone and iPad alike (the editor itself
+/// takes the Mac frame on iPad). The combined development build keeps a sidebar of its six sections.
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    // Keep the editor full width on larger iPhones even when landscape reports a regular size class.
-    private var navigationSizeClass: UserInterfaceSizeClass? {
-        UIDevice.current.userInterfaceIdiom == .phone ? .compact : sizeClass
-    }
+    @Environment(\.horizontalSizeClass) private var systemWidth
+    @AppStorage("appearance") private var appearance = "system"
 
     var body: some View {
         @Bindable var model = model
-        columns
-        .navigationSplitViewStyle(.balanced)
-        .environment(\.horizontalSizeClass, navigationSizeClass)
+        Group {
+            if UserDefaults.standard.bool(forKey: "OFF42KitPreview") {
+                KitPreview(app: KitApp.of(product: model.productName, section: model.section))
+            } else {
+                columns
+                    .environment(\.horizontalSizeClass, model.widthOverride ?? systemWidth)
+            }
+        }
+        .preferredColorScheme(appearance == "light" ? .light : (appearance == "dark" ? .dark : nil))
         .overlay(alignment: .top) {
             if model.busy > 0 {
                 ProgressView()
@@ -57,61 +60,124 @@ struct RootView: View {
         } message: { question in
             Text(tr("doc_convert_anyway", question.message, question.format.uppercased()))
         }
+        .alert(tr("mob_replace_title", model.saveConflict?.name ?? ""),
+               isPresented: Binding(get: { model.saveConflict != nil }, set: { if !$0 { model.saveConflict = nil } }),
+               presenting: model.saveConflict) { conflict in
+            Button(tr("mob_replace"), role: .destructive) { Task { await model.resolve(conflict, replace: true) } }
+                .accessibilityIdentifier("save-replace")
+            Button(tr("mob_keep_both")) { Task { await model.resolve(conflict, replace: false) } }
+                .accessibilityIdentifier("save-keep-both")
+            Button(tr("cancel"), role: .cancel) {}
+        } message: { _ in Text(tr("mob_replace_message")) }
         .alert(tr("close_file"), isPresented: Binding(get: { model.closing != nil }, set: { if !$0 { model.closing = nil } }), presenting: model.closing) { file in
             Button(tr("discard_button"), role: .destructive) { model.close(file) }
-            Button(tr("cancel"), role: .cancel) {}
-        } message: { file in Text(tr("discard_edits", file.name)) }
-        .onChange(of: navigationSizeClass, initial: true) { _, new in applySizeClass(new) }
+            // Cancel goes back into the file.
+            Button(tr("cancel"), role: .cancel) { if model.files.contains(where: { $0.id == file.id }) { model.path = [file.id] } }
+        } message: { file in Text(tr("discard_edits_here", file.name)) }
+        // Swiping back from the editor closes the file like its back button (saved first, or asked).
+        .onChange(of: model.path) { old, new in
+            for id in old where !new.contains(id) {
+                if let file = model.files.first(where: { $0.id == id }) { model.requestClose(file) }
+            }
+        }
     }
 
     @ViewBuilder
     private var columns: some View {
         @Bindable var model = model
         if model.sections.count == 1, let section = model.sections.first {
-            NavigationSplitView(columnVisibility: $model.columnVisibility, preferredCompactColumn: $model.compactColumn) {
-                sectionList(section)
-            } detail: {
-                NavigationStack { DetailColumn() }
+            NavigationStack(path: $model.path) {
+                sectionRoot(section)
+                    .navigationDestination(for: Int.self) { EditorScreen(id: $0) }
             }
         } else {
-            NavigationSplitView(columnVisibility: $model.columnVisibility, preferredCompactColumn: $model.compactColumn) {
+            NavigationSplitView(columnVisibility: $model.columnVisibility) {
                 Sidebar()
-            } content: {
-                if let section = model.section { sectionList(section) }
-                else { EmptyDetail(section: .documents, text: "") }
             } detail: {
-                NavigationStack { DetailColumn() }
+                NavigationStack(path: $model.path) {
+                    sectionRoot(model.section ?? .documents)
+                        .id(model.section)
+                        .navigationDestination(for: Int.self) { EditorScreen(id: $0) }
+                }
             }
         }
     }
 
     @ViewBuilder
-    private func sectionList(_ section: AppSection) -> some View {
-        if section.fileKind != nil { FileListView(section: section) }
-        else { ToolListView(section: section) }
+    private func sectionRoot(_ section: AppSection) -> some View {
+        if section.fileKind != nil {
+            // TabHome: the same files screen at both widths; at regular width its places are a docked sidebar.
+            KitScope(app: KitApp.of(product: model.productName, section: section)) { PhoneHome(section: section) }
+        } else { ToolListView(section: section) }
+    }
+}
+
+/// The one place the layout is chosen by the window's width, not the device (owner decision 2026-12-08): compact width
+/// (iPhone, iPad Slide Over and narrow Split View) shows the phone screens; regular width shows the Mac-style frame.
+/// Open files live in AppModel, so a live resize swaps the screens without losing the document.
+struct WidthSwitch<Compact: View, Regular: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @ViewBuilder var compact: () -> Compact
+    @ViewBuilder var regular: () -> Regular
+
+    var body: some View {
+        if sizeClass == .regular { regular() } else { compact() }
+    }
+}
+
+/// Sets the kit's app accent for the phone screens inside it (one accent family per app).
+struct KitScope<Content: View>: View {
+    let app: KitApp
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        Theme.app = app
+        return content().tint(Theme.accent)
+    }
+}
+
+/// The open file's editor, in its app's colour.
+private struct EditorScreen: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
+    let id: Int
+
+    var body: some View {
+        if let file = model.files.first(where: { $0.id == id }) {
+            if Self.hasWideFrame(file) {
+                // TabDoc / TabXls / TabPpt: the same screen object at both widths (it draws the wide frame at regular
+                // width), so its controller, selection and unsaved edits survive a live width change.
+                KitScope(app: KitApp.of(product: model.productName, section: AppSection.of(file.kind))) { PhoneEditor(file: file).id(file.id) }
+                    .tint(AppSection.of(file.kind).accent)
+                    .overlay(alignment: .top) { WidthToggle().padding(.top, 10) }
+                    // Applied again here: a pushed screen's hosting controller takes the width from UIKit traits.
+                    .environment(\.horizontalSizeClass, model.widthOverride ?? width)
+            } else {
+                WidthSwitch {
+                KitScope(app: KitApp.of(product: model.productName, section: AppSection.of(file.kind))) { PhoneEditor(file: file).id(file.id) }
+            } regular: {
+                FileDetailView(file: file).id(file.id)
+            }
+            .tint(AppSection.of(file.kind).accent)
+            }
+        }
     }
 
-    /// Side by side, every column shows something; in the stack only what the user navigated to.
-    private func applySizeClass(_ sizeClass: UserInterfaceSizeClass?) {
-        guard sizeClass == .regular else { return }
-        if model.section == nil { model.section = model.sections.first }
-        for section in model.sections where !section.tools.isEmpty && model.selectedTool[section] == nil {
-            model.selectedTool[section] = section.tools.first
+    /// Word processing documents, workbooks and decks have a wide frame of their own.
+    static func hasWideFrame(_ file: OpenedFile) -> Bool {
+        switch file.content {
+        case .document?, .spreadsheet?, .presentation?: return true
+        default: return false
         }
     }
 }
 
 private struct Sidebar: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        // In the iPhone stack, choosing a section shows its list rather than jumping into the file last open there.
         let selection = Binding<AppSection?>(get: { model.section }, set: { section in
-            if sizeClass == .compact, let section {
-                model.selectedFile[section] = nil
-                model.selectedTool[section] = nil
-            }
+            model.path = []
             model.section = section
         })
         List(selection: selection) {
@@ -146,107 +212,36 @@ private struct Sidebar: View {
     }
 }
 
-/// The opened files of one kind, with "Open file".
-private struct FileListView: View {
-    @Environment(AppModel.self) private var model
-    let section: AppSection
-
-    var body: some View {
-        let files = model.files(of: section)
-        List(selection: Binding(get: { model.selectedFile[section] }, set: { model.selectedFile[section] = $0 })) {
-            Section {
-                #if SCANNER_EDITION
-                ScannerActions()
-                #endif
-                if let creation = section.creation {
-                    Button { Task { await model.create(section) } } label: {
-                        Label(tr(creation.label), suite: "plus")
-                    }.accessibilityIdentifier("new-file")
-                }
-                Button {
-                    model.importing = section
-                } label: {
-                    Label(tr("open_file"), suite: "folder")
-                }
-                .accessibilityIdentifier("open-file")
-            } footer: {
-                Text(tr("formats_hint", section.formats))
-            }
-            if files.isEmpty {
-                Section {
-                    Text(tr("no_files").replacingOccurrences(of: "OFF42", with: model.productName)).foregroundStyle(.secondary)
-                } footer: {
-                    Text(tr("privacy_note").replacingOccurrences(of: "OFF42", with: model.productName))
-                }
-            } else {
-                Section {
-                    ForEach(files) { file in
-                        NavigationLink(value: file.id) {
-                            FileRow(file: file, section: section)
-                        }
-                        .accessibilityIdentifier("file-\(file.name)")
-                        .swipeActions {
-                            Button(role: .destructive) { model.requestClose(file) } label: {
-                                Label(tr("close_file"), suite: "xmark")
-                            }
-                        }
-                        .contextMenu {
-                            Button(role: .destructive) { model.requestClose(file) } label: {
-                                Label(tr("close_file"), suite: "xmark")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle(model.sections.count == 1 ? model.productName : section.title)
-        .tint(section.accent)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    model.importing = section
-                } label: {
-                    Label(tr("open_file"), suite: "folder")
-                }
-            }
-        }
-    }
-}
-
-private struct FileRow: View {
-    let file: OpenedFile
-    let section: AppSection
-
-    var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(file.name).lineLimit(2)
-                Text(ByteCountFormatter.string(fromByteCount: Int64(file.bytes.count), countStyle: .file))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        } icon: {
-            ProductIcon(section)
-        }
-    }
-}
-
-/// Barcode, label sheet and product mark tools.
+/// LBL42: barcode, label sheet and product mark tools under the app's code and caption.
 private struct ToolListView: View {
     @Environment(AppModel.self) private var model
     let section: AppSection
 
     var body: some View {
-        List(selection: Binding(get: { model.selectedTool[section] }, set: { model.selectedTool[section] = $0 })) {
+        List {
+            Section {
+                HStack(spacing: 12) {
+                    ProductIcon(section, size: 44)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(section.code(edition: model.productName)).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(section.caption(edition: model.productName)).font(.largeTitle.weight(.bold))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("browser-title")
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 4, trailing: 4))
+            }
             Section {
                 ForEach(section.tools) { tool in
-                    NavigationLink(value: tool) {
+                    Button { model.selectedTool[section] = tool } label: {
                         Label {
-                            Text(tool.title)
+                            Text(tool.title).foregroundStyle(.primary)
                         } icon: {
                             ToolIcon(symbol: tool.symbol, color: section.accent)
                         }
+                        .frame(minHeight: 44)
                     }
                     .accessibilityIdentifier("tool-\(tool.rawValue)")
                 }
@@ -255,45 +250,24 @@ private struct ToolListView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(model.sections.count == 1 ? model.productName : section.title)
-    }
-}
-
-private struct DetailColumn: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if let section = model.section {
-            Group {
-                if section.fileKind != nil {
-                    if let file = model.file(in: section) {
-                        // Reuse the document preview when switching text files. Other editors keep
-                        // their sheet, page or slide selection scoped to the individual file.
-                        FileDetailView(file: file).id(file.kind == .document ? nil : file.id)
-                    } else {
-                        EmptyDetail(section: section) { model.importing = section }
-                    }
-                } else if let tool = model.selectedTool[section] {
-                    ToolView(tool: tool).id(tool)
-                } else {
-                    EmptyDetail(section: section, text: "")
-                }
-            }
-            .tint(section.accent)
-        } else {
-            EmptyDetail(section: .documents, text: "")
+        .toolbar(model.sections.count == 1 ? .hidden : .visible, for: .navigationBar)
+        .navigationDestination(item: Binding(get: { model.selectedTool[section] }, set: { model.selectedTool[section] = $0 })) { tool in
+            ToolView(tool: tool).tint(section.accent)
         }
     }
 }
 
 private struct ToolView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let tool: Tool
 
     var body: some View {
         switch tool {
         case .codes: CodesView()
-        case .labelSheet: LabelSheetView(draft: model.labelSheet)
+        // LBL42 on a phone: the v3 label screens (LblEdit, LblData, LblBarcode, LblSheet, LblPrint, LblPrinters).
+        case .labelSheet:
+            if sizeClass == .compact { LabelPhoneScreen(draft: model.labelSheet) } else { LabelSheetView(draft: model.labelSheet) }
         case .marks: MarksView()
         }
     }
@@ -325,5 +299,24 @@ private struct NoticeView: View {
             }
         }
         .animation(.default, value: model.notice)
+    }
+}
+
+/// Test hook (OFF42_UITEST_WIDTH_TOGGLE): shows the width class the screens see (its accessibility value) and flips it
+/// at run time, as a window resize would (Split View is not scriptable). UI tests drive the switch through
+/// OFF42_UITEST_WIDTH_FILE instead, because touches over the editor's UIKit text view do not reach this button.
+private struct WidthToggle: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
+
+    var body: some View {
+        if model.showsWidthToggle {
+            Button { model.widthOverride = width == .regular ? .compact : .regular } label: {
+                Text(verbatim: "W").font(.system(size: 11)).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).opacity(0.05)
+            .accessibilityIdentifier("debug-width-toggle")
+            .accessibilityValue(width == .regular ? "regular" : "compact")
+        }
     }
 }

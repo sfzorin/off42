@@ -174,6 +174,47 @@ fun columnName(index: Int): String {
     return name.toString()
 }
 
+/** Spreadsheet column index: A → 0, Z → 25, AA → 26; null for invalid text. */
+fun columnIndex(name: String): Int? {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty() || trimmed.length > 3) return null
+    var col = 0
+    for (ch in trimmed.uppercase()) {
+        if (ch !in 'A'..'Z') return null
+        col = col * 26 + (ch - 'A' + 1)
+    }
+    return col - 1
+}
+
+/** The 0-based row and column of a cell address ("C4" → 3 to 2), or null when it is not one. */
+fun cellPosition(address: String): Pair<Int, Int>? {
+    val match = Regex("^\\$?([A-Za-z]{1,3})\\$?([0-9]{1,7})$").matchEntire(address.trim()) ?: return null
+    var col = 0
+    for (ch in match.groupValues[1].uppercase()) col = col * 26 + (ch - 'A' + 1)
+    val row = match.groupValues[2].toInt()
+    if (row < 1) return null
+    return (row - 1) to (col - 1)
+}
+
+/**
+ * AutoSum for the cell at [row]/[col] (0-based), as spreadsheet apps do it: the run of numbers directly above the
+ * cell, else the run directly to its left ("=SUM(C2:C6)"); null when neither neighbour is a number.
+ */
+fun autoSumFormula(cells: List<cc.off42.mobile.Cell>, row: Int, col: Int): String? {
+    val numbers = cells.filter { looksNumeric(it.text.trim()) }.mapTo(HashSet()) { it.row.toInt() to it.col.toInt() }
+    if (row - 1 to col in numbers) {
+        var top = row - 1
+        while (top - 1 to col in numbers) top--
+        return "=SUM(${columnName(col)}${top + 1}:${columnName(col)}$row)"
+    }
+    if (row to col - 1 in numbers) {
+        var left = col - 1
+        while (row to left - 1 in numbers) left--
+        return "=SUM(${columnName(left)}${row + 1}:${columnName(col - 1)}${row + 1})"
+    }
+    return null
+}
+
 /** Text that reads as a number is right-aligned in the grid, as in the web app. */
 fun looksNumeric(text: String): Boolean = text.isNotEmpty() && Regex("^-?[\\d.,\\s%]+$").matches(text)
 

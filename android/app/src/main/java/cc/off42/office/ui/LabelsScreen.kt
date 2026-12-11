@@ -77,7 +77,10 @@ import cc.off42.office.siteLanguage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-val CodeFormats = listOf("qr", "datamatrix", "code128", "aztec")
+/** Code types of a label sheet; EAN-13, UPC-A and Code 39 are drawn through the label template (see WideCodeFormats). */
+val CodeFormats = listOf("qr", "datamatrix", "code128", "aztec", "ean13", "upca", "code39")
+
+val GeneratorFormats = CodeFormats
 
 @Composable
 fun codeFormatTitle(format: String?): String = when (format) {
@@ -85,28 +88,10 @@ fun codeFormatTitle(format: String?): String = when (format) {
     "datamatrix" -> "Data Matrix"
     "code128" -> "Code 128"
     "aztec" -> "Aztec"
+    "ean13" -> "EAN-13"
+    "upca" -> "UPC-A"
+    "code39" -> "Code 39"
     else -> stringResource(R.string.labels_none)
-}
-
-@Composable
-fun LabelsScreen(viewModel: Off42ViewModel, wide: Boolean) {
-    val tools = rememberSaveableStateHolder()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = tab) {
-            listOf(R.string.tab_codes, R.string.tab_label_sheet, R.string.marks_title).forEachIndexed { i, title ->
-                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(stringResource(title), maxLines = 1) },
-                    modifier = Modifier.testTag("labels-tab-$i"))
-            }
-        }
-        tools.SaveableStateProvider(tab) {
-            when (tab) {
-                0 -> CodeGenerator(viewModel, wide)
-                1 -> LabelSheet(viewModel, wide)
-                else -> ProductMarks(viewModel)
-            }
-        }
-    }
 }
 
 /** Two columns on large screens (form | preview), one below the other on phones. */
@@ -127,7 +112,7 @@ fun FormAndPreview(wide: Boolean, form: @Composable () -> Unit, preview: @Compos
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CodeGenerator(viewModel: Off42ViewModel, wide: Boolean) {
+internal fun CodeGenerator(viewModel: Off42ViewModel, wide: Boolean) {
     var format by rememberSaveable { mutableStateOf("qr") }
     var content by rememberSaveable { mutableStateOf("https://off42.cc") }
     var width by rememberSaveable { mutableDoubleStateOf(30.0) }
@@ -141,9 +126,11 @@ private fun CodeGenerator(viewModel: Off42ViewModel, wide: Boolean) {
     }
     FormAndPreview(wide, form = {
         ProductHeading(Section.LABELS, R.string.code_title, MaterialTheme.typography.titleLarge)
-        Choice(stringResource(R.string.code_type), CodeFormats, format, { codeFormatTitle(it) }, { format = it })
+        Choice(stringResource(R.string.code_type), GeneratorFormats, format, { codeFormatTitle(it) }, { format = it }, Modifier.testTag("code-type"))
         OutlinedTextField(content, { content = it }, label = { Text(stringResource(R.string.code_content)) },
             modifier = Modifier.fillMaxWidth().testTag("code-value"), minLines = 1, maxLines = 4)
+        // The engine's check: EAN-13/UPC-A check digits completed, characters a code cannot hold refused.
+        LabelCodeCheck(format, content) { content = it }
         NumberField(stringResource(R.string.width_mm), width, { width = it }, Modifier.fillMaxWidth())
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(caption, { caption = it })
@@ -179,7 +166,7 @@ private fun CodeGenerator(viewModel: Off42ViewModel, wide: Boolean) {
 
 private fun result(value: Result<ByteArray>?): ByteArray? = value?.getOrNull()
 
-private const val CUSTOM = "custom"
+internal const val CUSTOM = "custom"
 
 internal data class SheetInput(
     val stock: String, val width: Double, val height: Double, val gapX: Double, val gapY: Double,
@@ -191,100 +178,13 @@ internal data class SheetInput(
 
 internal data class GeneratedLabelSheet(val input: SheetInput, val bytes: ByteArray, val count: Long, val pages: Int)
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LabelSheet(viewModel: Off42ViewModel, wide: Boolean) {
-    val stocks by produceState<List<LabelStock>>(emptyList()) { value = runCatching { engine { labelStocks() } }.getOrDefault(emptyList()) }
-    var stockId by rememberSaveable { mutableStateOf<String?>(null) }
-    var picking by remember { mutableStateOf(false) }
-    var customWidth by rememberSaveable { mutableDoubleStateOf(70.0) }
-    var customHeight by rememberSaveable { mutableDoubleStateOf(37.0) }
-    var gapX by rememberSaveable { mutableDoubleStateOf(0.0) }
-    var gapY by rememberSaveable { mutableDoubleStateOf(0.0) }
-    var first by rememberSaveable { mutableDoubleStateOf(1.0) }
-    var codeFormat by rememberSaveable { mutableStateOf<String?>("qr") }
-    var lines by rememberSaveable { mutableStateOf("Box 1 | BOX-1 | 3\nBox 2 | BOX-2\nShelf A") }
-    val share = rememberShare()
-    val stock = stocks.firstOrNull { it.id == stockId } ?: stocks.firstOrNull()
-    LaunchedEffect(stocks) { if (stockId == null) stockId = stocks.firstOrNull()?.id }
-    val statusFormat = stringResource(R.string.labels_status)
-    val input = SheetInput(stockId.orEmpty(),
-        customWidth, customHeight, gapX, gapY, first, codeFormat, lines)
-    var revision by rememberSaveable(input) { mutableIntStateOf(0) }
-    var pdf by remember(input) { mutableStateOf<ByteArray?>(null) }
-    var status by remember(input) { mutableStateOf("") }
-    var error by remember(input) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(input, revision) {
-        if (revision == 0) return@LaunchedEffect
-        error = null
-        try {
-            val result = viewModel.labelSheet?.takeIf { it.input == input } ?: engine {
-                val labels = parseLabelLines(input.lines)
-                val request = LabelSheetRequest(input.stock, input.width, input.height, input.gapX, input.gapY,
-                    input.first.toLong().toUInt(), input.code, labels)
-                val output = labelSheetPdf(request)
-                GeneratedLabelSheet(input, output, labels.sumOf { it.copies.toLong() }, pdfInfo(output).pages.toInt())
-            }
-            viewModel.labelSheet = result
-            pdf = result.bytes
-            status = String.format(statusFormat, result.count, result.pages)
-        } catch (e: Off42Exception) {
-            pdf = null
-            error = e.message
-        }
-    }
-    FormAndPreview(wide, form = {
-        ProductHeading(Section.LABELS, R.string.labels_title, MaterialTheme.typography.titleLarge)
-        OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().testTag("stock-picker")) {
-            Text(
-                if (stockId == CUSTOM) stringResource(R.string.labels_custom) else stock?.let(::stockTitle) ?: "…",
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (stockId == CUSTOM) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NumberField(stringResource(R.string.width_mm), customWidth, { customWidth = it }, Modifier.width(140.dp), invalidateOnError = true)
-                NumberField(stringResource(R.string.height_mm), customHeight, { customHeight = it }, Modifier.width(140.dp), invalidateOnError = true)
-                NumberField(stringResource(R.string.labels_gap_x), gapX, { gapX = it }, Modifier.width(140.dp), invalidateOnError = true)
-                NumberField(stringResource(R.string.labels_gap_y), gapY, { gapY = it }, Modifier.width(140.dp), invalidateOnError = true)
-            }
-        }
-        NumberField(stringResource(R.string.labels_first), first, { first = it }, Modifier.fillMaxWidth(), invalidateOnError = true)
-        Choice(stringResource(R.string.labels_code), listOf(null) + CodeFormats, codeFormat, { codeFormatTitle(it) }, { codeFormat = it })
-        OutlinedTextField(lines, { lines = it }, label = { Text(stringResource(R.string.labels_lines)) },
-            supportingText = { Text(stringResource(R.string.labels_lines_format)) },
-            modifier = Modifier.fillMaxWidth().testTag("label-lines"), minLines = 4)
-        Button(onClick = { revision++ }, enabled = input.valid, modifier = Modifier.testTag("make-sheet")) {
-            Text(stringResource(R.string.labels_make))
-        }
-    }, preview = {
-        error?.let { ErrorText(it) }
-        val bytes = pdf
-        if (bytes != null) {
-            Text(status, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("sheet-status"))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { viewModel.output("labels.pdf", bytes) }, modifier = Modifier.testTag("sheet-save")) {
-                    Text(stringResource(R.string.save_pdf))
-                }
-                OutlinedButton(onClick = { share("labels.pdf", "application/pdf", bytes) }) { Text(stringResource(R.string.share)) }
-            }
-            rememberPdfPages(bytes, bytes)?.getOrNull()?.let { pages -> PdfPage(pages, 0, maxWidth = 520.dp) }
-        }
-    })
-
-    if (picking) {
-        StockPicker(stocks, onPick = { stockId = it; picking = false }, onDismiss = { picking = false })
-    }
-}
-
-private fun stockTitle(s: LabelStock): String {
+internal fun stockTitle(s: LabelStock): String {
     fun mm(v: Double) = if (v == Math.floor(v)) v.toLong().toString() else v.toString()
     return "${s.name} — ${s.columns}×${s.rows}, ${mm(s.width)}×${mm(s.height)} mm"
 }
 
 @Composable
-private fun StockPicker(stocks: List<LabelStock>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun StockPicker(stocks: List<LabelStock>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -310,7 +210,7 @@ private fun StockPicker(stocks: List<LabelStock>, onPick: (String) -> Unit, onDi
 }
 
 @Composable
-private fun ProductMarks(viewModel: Off42ViewModel) {
+internal fun ProductMarks(viewModel: Off42ViewModel) {
     val language = siteLanguage(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
     val marks by produceState<List<ProductMark>>(emptyList(), language) {
         value = runCatching { engine { productMarks(language) } }.getOrDefault(emptyList())

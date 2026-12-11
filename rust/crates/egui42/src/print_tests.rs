@@ -6,6 +6,8 @@ use std::sync::Mutex;
 use suite42_app::{CanvasScene, PrintGeometry, PrintJob, PrintPage, SceneItem, Viewport};
 
 static PRINTED: Mutex<Vec<(Vec<String>, Vec<u8>)>> = Mutex::new(Vec::new());
+/// The tests share `PRINTED`; they run one at a time so each reads its own job.
+static SERIAL: Mutex<()> = Mutex::new(());
 fn printers() -> (Vec<String>, Option<String>) {
     (vec!["Office".into()], Some("Office".into()))
 }
@@ -103,8 +105,7 @@ fn print(background: bool) -> (Vec<String>, Vec<u8>) {
     std::fs::write(&file, "x").unwrap();
     let mut window = harness(Box::new(Printing { background, pending: None }), Some(&file), false);
     window.state_mut().set_spooler(crate::print::Spooler { printers, submit });
-    window.get_by_label("File").click();
-    window.run_steps(3);
+    crate::testing::open_main_menu(&mut window);
     window.get_all_by_label_contains("Print").last().unwrap().click();
     window.run_steps(4);
     assert_eq!(window.state().print_dialog_pages(), Some(3), "the dialog shows the job's pages");
@@ -118,6 +119,7 @@ fn print(background: bool) -> (Vec<String>, Vec<u8>) {
 
 #[test]
 fn scene_jobs_print_as_pdf_through_cups() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (args, pdf) = print(false);
     assert!(args.contains(&"fit-to-page".to_string()), "pages of scenes fit the paper: {args:?}");
     let doc = lopdf::Document::load_mem(&pdf).unwrap();
@@ -127,6 +129,7 @@ fn scene_jobs_print_as_pdf_through_cups() {
 
 #[test]
 fn background_print_jobs_open_the_dialog_when_ready() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (args, pdf) = print(true);
     assert!(args.contains(&"print-scaling=none".to_string()), "actual-size scenes stay at 100 %: {args:?}");
     assert_eq!(lopdf::Document::load_mem(&pdf).unwrap().get_pages().len(), 3);

@@ -373,9 +373,12 @@ impl suite42_app::App for Scn {
     fn supports_new(&self) -> bool {
         true
     }
-    /// SCN42 has no start window: it opens straight into its scan window.
+    /// SCN42 shares the suite's start window (Scan…, Open…, recent scans); its primary command is From Scanner.
     fn start_layout(&self) -> suite42_app::start::StartLayout {
-        suite42_app::start::StartLayout::Hidden
+        suite42_app::start::StartLayout::Create
+    }
+    fn toolbar_primary(&self) -> Option<u16> {
+        Some(19)
     }
     fn new_document(&mut self) -> Result<(), String> {
         self.invalidate_ocr();
@@ -1697,7 +1700,8 @@ mod linux_window {
             window.run_steps(3);
             assert!(window.query_all_by_label("Don't Save").next().is_none());
         }
-        window.get_by_label("Save").click();
+        // The status bar owns the file state; Ctrl+S saves.
+        window.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::COMMAND, egui::Key::S);
         window.run_steps(3);
         assert_eq!(scn42_core::ScanDocument::open_project(&project).unwrap().pages().len(), 3);
     }
@@ -1718,14 +1722,9 @@ mod linux_window {
             std::fs::write(dir.path().join(name), b"preserve").unwrap();
         }
         let mut window = egui42::testing::harness(Box::new(super::new_scn()), Some(&project), false);
-        for (command, batch) in [("Export PDF...", false), ("Export one PDF per page", true)] {
-            window.get_by_label("File").click();
-            window.run_steps(3);
-            let menu = window.get_all_by_label_contains("Save as").last().unwrap().rect();
-            window.hover_at(menu.center());
-            window.run_steps(4);
-            window.get_by_label_contains(command).click();
-            window.run_steps(3);
+        // Save As converts: the former exports are formats in the Save As window.
+        for (format, batch) in [("PDF", false), ("One PDF per page", true)] {
+            egui42::testing::save_as(&mut window, format);
             window.get_by_label("scan.pdf").click();
             window.run_steps(2);
             window.get_all_by_label("Save").last().unwrap().click();
@@ -1768,7 +1767,7 @@ mod linux_window {
         let mut window = egui42::testing::harness(Box::new(super::new_scn()), Some(&project), false);
         window.get_by_label("Recognize Text...").click();
         window.run_steps(3);
-        window.get_by_label("OK").click();
+        egui42::testing::apply_inspector_form(&mut window);
         let start = std::time::Instant::now();
         loop {
             window.run_steps(2);
@@ -1776,18 +1775,12 @@ mod linux_window {
             assert!(start.elapsed().as_secs() < 30, "recognition did not create an undoable edit");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        window.get_by_label("Save").click();
+        { use egui42::testing::egui; window.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::COMMAND, egui::Key::S); }
         window.run_steps(3);
         let reopened = scn42_core::ScanDocument::open_project(&project).unwrap();
         assert!(reopened.recognized_text().contains("1234567890"));
 
-        window.get_by_label("File").click();
-        window.run_steps(3);
-        let menu = window.get_all_by_label_contains("Save as").last().unwrap().rect();
-        window.hover_at(menu.center());
-        window.run_steps(4);
-        window.get_by_label_contains("Export PDF...").click();
-        window.run_steps(3);
+        egui42::testing::save_as(&mut window, "PDF");
         window.get_all_by_label("Save").last().unwrap().click();
         window.run_steps(3);
         let pdf = dir.path().read_dir().unwrap().filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -1797,16 +1790,21 @@ mod linux_window {
         assert!(String::from_utf8(text.stdout).unwrap().contains("1234567890"));
     }
 
-    /// SCN42 shows no start window: without a file it opens straight into the scan window.
+    /// SCN42 shares the suite's one start window (approved 2026-12-08); its first button scans into a new document
+    /// whose scan settings are open in the inspector.
     #[test]
-    fn opens_straight_into_the_scan_window() {
+    fn starts_in_the_shared_start_window_and_scan_opens_the_scan_window() {
         use egui42::testing::egui_kittest::kittest::Queryable;
         use suite42_app::App;
-        assert_eq!(super::new_scn().start_layout(), suite42_app::start::StartLayout::Hidden);
-        let window = egui42::testing::harness(Box::new(super::new_scn()), None, false);
+        assert_eq!(super::new_scn().start_layout(), suite42_app::start::StartLayout::Create);
+        let mut window = egui42::testing::harness(Box::new(super::new_scn()), None, false);
+        assert!(window.state().is_home());
+        let panel = window.get_by_label("Start panel").rect();
+        let scan = egui42::testing::tr("Scan…");
+        window.get_all_by_label(&scan).find(|n| panel.contains_rect(n.rect())).expect("Scan… button").click();
+        window.run_steps(4);
         assert!(!window.state().is_home());
-        assert!(window.query_all_by_label("Start panel").next().is_none());
-        for label in ["Title bar", "Toolbar", "Menu bar"] {
+        for label in ["Title bar", "Toolbar", "Inspector", "Status bar"] {
             assert!(window.query_all_by_label(label).next().is_some(), "{label}");
         }
     }

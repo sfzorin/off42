@@ -106,9 +106,44 @@ pub fn save(app: &str, layout: &Layout) -> Result<(), String> {
         layout,
     )
 }
+/// Where the inspector's open state is kept: a file of its own beside the window layout, so the layout format
+/// stays as it is and hosts without a stored placement (Linux) share it.
+fn inspector_location(app: &str) -> Option<PathBuf> {
+    location(app).map(|path| path.with_extension("inspector"))
+}
+fn read_flag(path: &Path) -> Option<bool> {
+    match std::fs::read(path).ok()?.as_slice() {
+        b"1" => Some(true),
+        b"0" => Some(false),
+        _ => None,
+    }
+}
+/// Whether the inspector was open when the app's last window changed it; `None` before the first change.
+pub fn load_inspector(app: &str) -> Option<bool> {
+    read_flag(&inspector_location(app)?)
+}
+/// Remember whether the inspector is open.
+pub fn save_inspector(app: &str, open: bool) -> Result<(), String> {
+    let path = inspector_location(app).ok_or("Window preferences unavailable")?;
+    std::fs::create_dir_all(path.parent().ok_or("Invalid layout location")?).map_err(|e| e.to_string())?;
+    std::fs::write(&path, if open { b"1" } else { b"0" }).map_err(|e| e.to_string())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_inspector_flag_reads_back_and_ignores_garbage() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("DOC42.inspector");
+        assert_eq!(read_flag(&path), None);
+        std::fs::write(&path, b"1").unwrap();
+        assert_eq!(read_flag(&path), Some(true));
+        std::fs::write(&path, b"0").unwrap();
+        assert_eq!(read_flag(&path), Some(false));
+        std::fs::write(&path, b"yes").unwrap();
+        assert_eq!(read_flag(&path), None);
+        assert_eq!(inspector_location("DOC42").map(|p| p.file_name().unwrap().to_owned()), Some("DOC42.inspector".into()));
+    }
     #[test]
     fn stored_layout_format_is_pinned() {
         let directory = tempfile::tempdir().unwrap();

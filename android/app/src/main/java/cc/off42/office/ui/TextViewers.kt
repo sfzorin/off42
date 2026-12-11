@@ -1,5 +1,8 @@
 package cc.off42.office.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.selection.toggleable
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -123,7 +126,7 @@ private val languageNames: Map<String, String> by lazy { sourceLanguages().assoc
 // MARK: - Plain-text and source files
 
 @Composable
-fun TextFileViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileContent.Text, state: UiState) {
+fun TextFileViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileContent.Text, state: UiState, phone: PhoneText? = null) {
     val editor = rememberCodeEditorState(file.id, content.text)
     LaunchedEffect(content.text) { editor.fileChanged(content.text) }
     val latest by rememberUpdatedState(file.id)
@@ -134,10 +137,17 @@ fun TextFileViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileCon
         delay(700)
         try { flush() } catch (e: CancellationException) { throw e } catch (e: Exception) { viewModel.notify(e.message ?: e.toString(), true) }
     }
-    DisposableEffect(file.id) { onDispose { if (editor.dirty) viewModel.editTextLater(file.id, editor.value.text) } }
+    DisposableEffect(file.id) {
+        // Undo in the top bar, Save As and leaving the file apply the typing first.
+        val hook = cc.off42.office.EditorHook(flush = { flush() }, dirty = { editor.dirty })
+        viewModel.registerEditor(file.id, hook)
+        onDispose {
+            viewModel.unregisterEditor(file.id, hook)
+            if (editor.dirty) viewModel.editTextLater(file.id, editor.value.text)
+        }
+    }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().imePadding()) {
-        DocumentSaveBar(file, flush, viewModel)
         CodeEditorPane(
             state = editor,
             language = content.language,
@@ -149,7 +159,47 @@ fun TextFileViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileCon
             onUndo = { scope.launch { flush(); viewModel.historyNow(file.id, true) } },
             onRedo = { scope.launch { flush(); viewModel.historyNow(file.id, false) } },
             modifier = Modifier.weight(1f),
+            compact = phone != null, readOnly = phone?.editing == false, find = phone?.find == true,
+            keys = if (content.language == "text" || content.language == "plain") null else { keys -> CodeSymbolKeys(keys) },
+            commands = phone?.commands,
         )
+    }
+}
+
+/** The phone screen's state for the text editors (mobile v3): editing or reading, and Find open from the app bar. */
+class PhoneText(val editing: Boolean, val find: Boolean, val list: androidx.compose.foundation.lazy.LazyListState? = null, val view: DocumentView? = null,
+                val commands: CodeCommands? = null)
+
+/** Code symbols above the keyboard (canvas TxtCode): Tab and the characters phones keep on a second page. */
+@Composable
+fun CodeSymbolKeys(keys: CodeKeys) {
+    val kit = cc.off42.office.ui.theme.LocalKit.current
+    KitToolStrip(tag = "code-keys") {
+        Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable { keys.tab() }.padding(horizontal = 10.dp)
+            .testTag("code-key-tab"), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.text_tab), color = kit.text, fontSize = 15.sp)
+        }
+        listOf("(", ")", "[", "]", "{", "}", ":", "=", "\"", "#", "_", "<", ">", "/", ";").forEach { key ->
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).clickable { keys.insert(key) }.testTag("code-key-$key"),
+                contentAlignment = Alignment.Center) {
+                Text(key, color = kit.text, fontSize = 17.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+    }
+}
+
+/** Markdown marks above the keyboard in the Text view (canvas MdSource): heading, bold, italic, link, lists, code, quote. */
+@Composable
+fun MarkdownKeys(keys: CodeKeys) {
+    KitToolStrip(tag = "markdown-keys") {
+        KitTool("textFormat", stringResource(R.string.text_heading_2), "md-heading") { keys.linePrefix("## ") }
+        KitTool("bold", stringResource(R.string.text_bold), "md-bold") { keys.wrap("**", "**") }
+        KitTool("italic", stringResource(R.string.text_italic), "md-italic") { keys.wrap("*", "*") }
+        KitTool("link", stringResource(R.string.text_insert_link), "md-link") { keys.wrap("[", "](https://)") }
+        KitTool("bulletList", stringResource(R.string.text_bulleted), "md-bullets") { keys.linePrefix("- ") }
+        KitTool("check", stringResource(R.string.text_checklist), "md-checklist") { keys.linePrefix("- [ ] ") }
+        KitTool("code", stringResource(R.string.text_code), "md-code") { keys.wrap("`", "`") }
+        KitTool("quote", stringResource(R.string.text_quote), "md-quote") { keys.linePrefix("> ") }
     }
 }
 
@@ -226,7 +276,7 @@ private fun blocksOf(viewModel: Off42ViewModel, id: Long): List<MarkupBlock> =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileContent.Markup, state: UiState) {
+fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileContent.Markup, state: UiState, phone: PhoneText? = null) {
     var view by rememberDocumentView(file)
     val views = documentViews(file.extension)
     val markupView = view == DocumentView.TEXT
@@ -254,8 +304,13 @@ fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileConte
     val flush: suspend () -> Unit = {
         if (markupView) editor.commit { viewModel.editMarkupSource(id, it) } else perform { null }
     }
+    // The hook outlives view switches: it calls the flush of the view shown now (Text or Continuous).
+    val currentFlush by rememberUpdatedState(flush)
     DisposableEffect(id) {
+        val hook = cc.off42.office.EditorHook(flush = { currentFlush() }, dirty = { editor.dirty || formatted.dirty })
+        viewModel.registerEditor(id, hook)
         onDispose {
+            viewModel.unregisterEditor(id, hook)
             if (editor.dirty) viewModel.editMarkupSourceLater(id, editor.value.text)
             formatted.pendingCommand(blocksOf(viewModel, id))?.let { viewModel.markupApplyLater(id, it) }
         }
@@ -276,8 +331,9 @@ fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileConte
         }
     }
 
+    // Phones: Preview/Text is chosen in the screen's segmented control.
+    LaunchedEffect(phone?.view) { phone?.view?.let { if (it in views) select(it) } }
     Column(Modifier.fillMaxSize().imePadding().viewShortcuts(views, ::select)) {
-        DocumentSaveBar(file, flush, viewModel)
         if (id in state.pictureFolderOffers) PictureFolderNotice(viewModel, id)
         if (markupView) {
             val indent = remember(content.kind) { sourceIndentUnit(content.source, content.kind) }
@@ -293,16 +349,38 @@ fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileConte
                 onRedo = { scope.launch { flush(); viewModel.historyNow(id, false) } },
                 modifier = Modifier.weight(1f),
                 trailing = { ViewSwitch(views, view, ::select) },
+                compact = phone != null, readOnly = phone?.editing == false, find = phone?.find == true,
+                keys = if (content.kind == "html") null else { keys -> MarkdownKeys(keys) },
+                commands = phone?.commands,
             )
         } else {
-            FormattedToolbar(formatted, content, html = content.kind == "html",
-                canUndo = formatted.dirty || id in state.previous, canRedo = !formatted.dirty && id in state.following,
-                onUndo = { scope.launch { perform { null }; viewModel.historyNow(id, true) } },
-                onRedo = { scope.launch { viewModel.historyNow(id, false) } },
-                perform = { command -> scope.launch { perform(command) } },
-                pickImageName = { uri -> viewModel.pickPicture(id, uri) })
-            HorizontalDivider()
+            // The format bar sits above the keyboard on a phone (approved page 12) and under the top bar on a tablet.
+            val wide = LocalWideLayout.current
+            val toolbar: @Composable () -> Unit = {
+                FormattedToolbar(formatted, content, html = content.kind == "html",
+                    canUndo = formatted.dirty || id in state.previous, canRedo = !formatted.dirty && id in state.following,
+                    onUndo = { scope.launch { perform { null }; viewModel.historyNow(id, true) } },
+                    onRedo = { scope.launch { viewModel.historyNow(id, false) } },
+                    perform = { command -> scope.launch { perform(command) } },
+                    pickImageName = { uri -> viewModel.pickPicture(id, uri) })
+            }
+            val reading = phone?.editing == false
+            if (wide) { toolbar(); HorizontalDivider() }
+            // A ticked task (canvas MdCheck) is one engine edit (markupSetTask swaps "[ ]" and "[x]"); a toast offers Undo.
+            var ticked by remember(id) { mutableStateOf<Pair<String, Boolean>?>(null) }
+            // An action toast stays long enough to reach its Undo (Material: at least 4–10 s).
+            LaunchedEffect(ticked) { if (ticked != null) { delay(8000); ticked = null } }
             FormattedBlocks(formatted, content.blocks, pictures, html = content.kind == "html",
+                readOnly = reading, list = phone?.list ?: rememberLazyListState(),
+                onTask = { block ->
+                    scope.launch {
+                        val index = content.blocks.indexOf(block).takeIf { it >= 0 } ?: return@launch
+                        perform { null }
+                        try {
+                            viewModel.markupToggleTask(id, index)?.let { on -> ticked = block.text.substring(block.editableStart + 1).trim() to on }
+                        } catch (e: CancellationException) { throw e } catch (e: Exception) { viewModel.notify(e.message ?: e.toString(), true) }
+                    }
+                },
                 onStart = { target, offset ->
                     scope.launch {
                         perform { null }
@@ -322,7 +400,14 @@ fun MarkupViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileConte
                 },
                 onIdle = { scope.launch { perform { null } } },
                 modifier = Modifier.weight(1f))
-            DocumentStatusBar(formatName(file.extension), views, view, select = ::select)
+            ticked?.let { (task, on) ->
+                KitToast(stringResource(if (on) R.string.task_done else R.string.task_open, task),
+                    stringResource(R.string.editor_undo) to { ticked = null; viewModel.undoRedo(id, true) },
+                    // Above the reading screen's Edit button (canvas MdCheck).
+                    Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (reading) 84.dp else 12.dp).testTag("task-toast"))
+            }
+            if (!wide && !reading) { HorizontalDivider(); toolbar() }
+            if (phone == null && (wide || formatted.target == null)) DocumentStatusBar(formatName(file.extension), views, view, select = ::select)
         }
     }
 }
@@ -639,9 +724,11 @@ private fun FormattedBlocks(
     onEnter: () -> Unit,
     onIdle: () -> Unit,
     modifier: Modifier,
+    readOnly: Boolean = false,
+    list: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    onTask: (MarkupBlock) -> Unit = {},
 ) {
     val description = stringResource(R.string.text_formatted_document)
-    val list = rememberLazyListState()
     LazyColumn(modifier.fillMaxWidth().semantics { contentDescription = description }.testTag("formatted-view"), state = list,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -661,7 +748,8 @@ private fun FormattedBlocks(
                 }
                 if (block.lists.isNotEmpty()) {
                     Spacer(Modifier.width((24 * (block.lists.size - 1)).dp))
-                    Text(if (block.marker) block.markerText else "", Modifier.widthIn(min = 24.dp).padding(end = 4.dp), style = look.style)
+                    // A task-list item shows its checkbox instead of the bullet.
+                    if (taskBox(block) == null) Text(if (block.marker) block.markerText else "", Modifier.widthIn(min = 24.dp).padding(end = 4.dp), style = look.style)
                 }
                 Column(Modifier.weight(1f)) {
                     when (block.style) {
@@ -672,15 +760,50 @@ private fun FormattedBlocks(
                             val shape = RoundedCornerShape(6.dp)
                             val boxed = if (look.monospace) Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, shape).padding(8.dp)
                                 else Modifier.fillMaxWidth()
+                            val task = taskBox(block)
                             if (target != null) Box(boxed) { EditField(formatted, block, range, look.style, onEnter, onIdle) }
+                            else if (task != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                                // A task-list item: a real checkbox (tap ticks it, in reading and in editing).
+                                TaskBox(task.second, Modifier.testTag("task-$index")) { onTask(block) }
+                                val rest = Range16(range.start + 1, block.text.length)
+                                Text(styledText(block, rest), Modifier.weight(1f).padding(start = 8.dp)
+                                    .then(if (readOnly) Modifier else Modifier.clickable { onStart(EditTarget(index), null) }),
+                                    style = look.style.copy(textDecoration = if (task.second) TextDecoration.LineThrough else null,
+                                        color = if (task.second) MaterialTheme.colorScheme.onSurfaceVariant else look.style.color))
+                            }
                             else if (block.text.substring(range.start).any { it != '\uFFFC' && !it.isWhitespace() } || block.images.isEmpty()) {
-                                Text(styledText(block, range), boxed.clickable { onStart(EditTarget(index), null) }, style = look.style)
+                                Text(styledText(block, range), boxed.then(if (readOnly) Modifier else Modifier.clickable { onStart(EditTarget(index), null) }),
+                                    style = look.style)
                             }
                             block.images.forEach { (_, src) -> PictureView(src, pictures[src], Modifier.clickable { onStart(EditTarget(index), null) }) }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/** The source range of a task-list box ("[ ]" or "[x]") and whether it is ticked, or null (the engine draws it as ☐/☑). */
+fun taskBox(block: MarkupBlock): Pair<Range16, Boolean>? {
+    val at = block.editableStart
+    val piece = block.pieces.firstOrNull { it.kind == "atom" && it.src == null && it.rendered.start == at } ?: return null
+    return when (block.text.getOrNull(at)) {
+        '\u2611' -> piece.source to true
+        '\u2610' -> piece.source to false
+        else -> null
+    }
+}
+
+/** An outline checkbox in the app accent (filled with a drawn tick when on). */
+@Composable
+private fun TaskBox(on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val kit = cc.off42.office.ui.theme.LocalKit.current
+    Box(modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).toggleable(on, role = androidx.compose.ui.semantics.Role.Checkbox) { onClick() },
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)).background(if (on) kit.accent else Color.Transparent)
+            .border(2.dp, if (on) kit.accent else kit.sub, RoundedCornerShape(4.dp)), contentAlignment = Alignment.Center) {
+            if (on) Icon(SuiteIcons.named("check"), null, Modifier.size(16.dp), tint = Color.White)
         }
     }
 }

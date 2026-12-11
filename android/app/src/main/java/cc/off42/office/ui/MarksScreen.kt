@@ -63,7 +63,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun MarksScreen(viewModel: Off42ViewModel, wide: Boolean) {
+fun MarksScreen(viewModel: Off42ViewModel, wide: Boolean, onPlace: ((ByteArray) -> Unit)? = null) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = tab) {
@@ -72,7 +72,7 @@ fun MarksScreen(viewModel: Off42ViewModel, wide: Boolean) {
                     modifier = Modifier.testTag("marks-tab-$i"))
             }
         }
-        if (tab == 0) Signatures(viewModel) else Stamps(viewModel, wide)
+        if (tab == 0) Signatures(viewModel, onPlace) else Stamps(viewModel, wide, onPlace)
     }
 }
 
@@ -110,7 +110,7 @@ private class Design(val seed: ULong, impression: ULong) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Signatures(viewModel: Off42ViewModel) {
+private fun Signatures(viewModel: Off42ViewModel, onPlace: ((ByteArray) -> Unit)?) {
     val options by produceState<SignatureOptions?>(null) { value = runCatching { engine { signatureOptions() } }.getOrNull() }
     val opts = options ?: return
     var name by rememberSaveable { mutableStateOf("") }
@@ -164,6 +164,13 @@ private fun Signatures(viewModel: Off42ViewModel) {
                     if (result != null && result.isFailure) ErrorText(result.exceptionOrNull()?.message ?: "")
                     else PngImage(result?.getOrNull(), alt, Modifier.fillMaxWidth().height(120.dp), checker = true)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // From a PDF: the signature goes into the page (drawn larger, so it stays sharp when printed).
+                        if (onPlace != null) Button(onClick = {
+                            scope.launch {
+                                runCatching { engine { signaturePng(name, design.seed, design.impression, ink, pen.toUByte(), 300.0) } }
+                                    .onSuccess(onPlace).onFailure { viewModel.notify(it.message ?: "", error = true) }
+                            }
+                        }, enabled = result?.isSuccess == true, modifier = Modifier.testTag("sig-place-$index")) { Text(stringResource(R.string.place_in_pdf)) }
                         OutlinedButton(onClick = { design.impression = randomSeed() }) { Text(stringResource(R.string.new_impression)) }
                         val fileName = "signature-${name.trim().replace(Regex("\\s+"), "-")}.png"
                         TextButton(onClick = { result?.getOrNull()?.let { viewModel.output(fileName, it) } }) {
@@ -183,7 +190,7 @@ private fun today(): String = LocalDate.now().format(DateTimeFormatter.ofPattern
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Stamps(viewModel: Off42ViewModel, wide: Boolean) {
+private fun Stamps(viewModel: Off42ViewModel, wide: Boolean, onPlace: ((ByteArray) -> Unit)?) {
     val language = siteLanguage(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
     val templates by produceState<List<StampTemplate>>(emptyList(), language) {
         value = runCatching { engine { stampTemplates(language) } }.getOrDefault(emptyList())
@@ -232,6 +239,12 @@ private fun Stamps(viewModel: Off42ViewModel, wide: Boolean) {
             else PngImage(result?.getOrNull(), template.title, Modifier.fillMaxWidth().height(280.dp).testTag("stamp-preview"), checker = true)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onPlace != null) Button(onClick = {
+                scope.launch {
+                    runCatching { engine { stampPng(template.id, snapshot, ink, impression.toULong(), 2.0) } }
+                        .onSuccess(onPlace).onFailure { viewModel.notify(it.message ?: "", error = true) }
+                }
+            }, enabled = preview?.isSuccess == true, modifier = Modifier.testTag("stamp-place")) { Text(stringResource(R.string.place_in_pdf)) }
             OutlinedButton(onClick = { impression = randomSeed().toString() }) { Text(stringResource(R.string.new_impression)) }
             Button(onClick = { saveLarge(false) }, enabled = preview?.isSuccess == true, modifier = Modifier.testTag("stamp-save")) {
                 Text(stringResource(R.string.save_png))

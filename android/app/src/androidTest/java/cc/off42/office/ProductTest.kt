@@ -1,5 +1,6 @@
 package cc.off42.office
 
+import androidx.compose.ui.test.onAllNodesWithTag
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
@@ -44,9 +45,9 @@ class ProductTest {
     }
 
     /** A composited WebView can cover a button even though it remains in the accessibility tree. */
-    private fun assertEditIconIsDrawn() {
+    private fun assertEditIconIsDrawn(tag: String = "edit-file") {
         compose.waitForIdle()
-        val bounds = node("edit-file").fetchSemanticsNode().boundsInWindow
+        val bounds = node(tag).fetchSemanticsNode().boundsInWindow
         val display = requireNotNull(instrument.uiAutomation.takeScreenshot())
         val screenshot = try { requireNotNull(display.copy(Bitmap.Config.ARGB_8888, false)) }
             finally { display.recycle() }
@@ -94,17 +95,36 @@ class ProductTest {
                 }
                 open(name)
                 node(preview).assertIsDisplayed()
-                if (product == "doc42") assertEditIconIsDrawn()
                 capture(1)
-                node("edit-file").performClick()
-                node("editor-body").assertIsDisplayed()
+                // The selection settings: the right panel on a tablet, a bottom sheet on a phone.
+                val wide = compose.onAllNodes(hasTestTag("inspector-panel"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                if (product == "doc42" && !wide) {
+                    // Phone (mobile v2): the file opens for reading; the pencil button starts typing on the page.
+                    assertEditIconIsDrawn("edit-start")
+                    node("edit-start").performClick()
+                    node("paragraph-0").performClick()
+                    node("page-field").assertIsDisplayed()
+                } else if (product == "doc42") {
+                    // Edit is in the tablet toolbar.
+                    assertEditIconIsDrawn()
+                    node("edit-file").performClick()
+                    node("editor-body").assertIsDisplayed()
+                } else {
+                    // Phone (mobile v3): a presentation opens for reading; Edit shows the tools (Text opens the slide's fields).
+                    if (!wide && product == "ppt42") node("edit-start").performClick()
+                    if (!wide) node("inspector").performClick()
+                    node(if (product == "xls42") "cell-value" else "editor-title").assertIsDisplayed()
+                }
                 capture(2)
             }
             "img42" -> {
                 val file = open("Studio materials.webp")
                 node("file-title").assertIsDisplayed()
                 capture(1)
-                compose.onNodeWithText(target.getString(R.string.image_rotate)).performClick()
+                // Rotate: in Edit on a phone (mobile v3), in the toolbar on a tablet.
+                if (compose.onAllNodesWithTag("edit-start").fetchSemanticsNodes().isNotEmpty()) node("edit-start").performClick()
+                val rotate = target.getString(R.string.image_rotate)
+                compose.onAllNodes(hasText(rotate) or hasContentDescription(rotate))[0].performClick()
                 compose.waitUntil(60000) { model.state.value.files.single().version != file.version }
                 capture(2)
             }
@@ -112,6 +132,8 @@ class ProductTest {
                 val file = open("Field guide.pdf")
                 node("pdf-page-0").performScrollTo().assertIsDisplayed()
                 capture(1)
+                // Phone (mobile v3): Edit shows the tool strip with Rotate.
+                if (compose.onAllNodesWithTag("edit-start").fetchSemanticsNodes().isNotEmpty()) node("edit-start").performClick()
                 node("pdf-rotate-0").performScrollTo().performClick()
                 compose.waitUntil(60000) { model.state.value.files.single().version != file.version }
                 node("pdf-page-0").performScrollTo().assertIsDisplayed()
@@ -120,14 +142,25 @@ class ProductTest {
             "lbl42" -> {
                 assertEquals(listOf(Section.LABELS), productSections)
                 compose.onNodeWithTag("nav-MARKS").assertDoesNotExist()
-                node("code-preview").performScrollTo().assertIsDisplayed()
+                // The start screen, then New opens the label sheet editor with the sheet laid out.
+                node("new-labels").performClick()
+                node("sheet-status").assertIsDisplayed()
                 capture(1)
-                node("labels-tab-2").performClick()
+                // A new sheet opens with its settings; on a phone they cover the tools until Done.
+                if (compose.onAllNodesWithTag("inspector-done", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
+                    node("inspector-done").performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag("inspector-sheet", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+                    }
+                }
+                node("labels-marks").performClick()
                 node("marks-grid").assertIsDisplayed()
                 capture(2)
             }
             "scn42" -> {
-                node("scan-camera").assertIsDisplayed()
+                // The start screen's Scan button; the camera button joins it once pages are scanned.
+                // Home (mobile v3): the Scan button is the FAB ("scan-document-fab"); the review keeps "scan-document" for "+".
+                node("scan-document-fab").assertIsDisplayed()
                 open("scan-1.png")
                 node("scan-page-0").assertIsDisplayed()
                 capture(1)
@@ -136,6 +169,23 @@ class ProductTest {
                 node("scan-page-1").assertIsDisplayed()
                 capture(2)
                 node("scan-pages").performScrollToIndex(0)
+                // Filters (mobile v3 ScnReview): Greyscale from the page as scanned; Original brings it back.
+                val first = model.state.value.files.first()
+                val scanned = first.bytes
+                fun page0() = model.state.value.files.first { it.id == first.id }
+                fun bitmap0() = page0().bytes.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                node("scan-filter-2").performClick()
+                compose.waitUntil(60000) {
+                    val b = bitmap0()
+                    (0 until b.width step 37).all { x -> (0 until b.height step 41).all { y -> b.getPixel(x, y).let { Color.red(it) == Color.green(it) && Color.green(it) == Color.blue(it) } } }
+                }
+                node("scan-filter-0").performClick()
+                compose.waitUntil(60000) { page0().bytes.contentEquals(scanned) }
+                // Edges: the default corners (a twentieth inside) straighten into a smaller page.
+                val before = bitmap0().let { it.width to it.height }
+                node("scan-edges").performClick()
+                node("scan-edges-apply").performClick()
+                compose.waitUntil(60000) { bitmap0().width < before.first && bitmap0().height < before.second }
                 val output = File(File(target.cacheDir, "shared").apply { mkdirs() }, "scanned.pdf")
                 Intents.init()
                 try {

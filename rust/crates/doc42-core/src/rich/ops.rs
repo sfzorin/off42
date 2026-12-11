@@ -8,6 +8,22 @@ pub use super::search::replace_all_in_paragraphs;
 pub use super::table_edit::{edit_table_structure, merge_table_rectangle, split_table_cell};
 pub use super::revisions::resolve_revision;
 
+/// Links a byte range of a paragraph to `target` (a URL or `#bookmark`), or removes its link with `None`.
+pub fn set_link(s: &mut State, paragraph: u64, range: std::ops::Range<usize>, target: Option<String>) -> Result<(), Error> {
+    super::links::set_link_in(s, paragraph, range, target)
+}
+
+/// Whether a run is superscript (1), subscript (-1) or on the baseline (0).
+pub fn text_position(style: &TextStyle) -> i8 {
+    super::extras::vertical_position(style)
+}
+
+/// Makes a run superscript (1), subscript (-1) or puts it back on the baseline (0); saved as Word `w:vertAlign`,
+/// RTF `\super`/`\sub` and OpenDocument `style:text-position`.
+pub fn set_text_position(style: &mut TextStyle, position: i8) {
+    super::extras::set_vertical_position(style, position.signum())
+}
+
 /// The paragraph's text (all runs).
 pub fn text(p: &Paragraph) -> String {
     p.runs.iter().map(|r| r.text.as_str()).collect()

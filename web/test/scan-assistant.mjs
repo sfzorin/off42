@@ -27,12 +27,15 @@ export async function checkScanAssistant(page, {app, ready, driver, fixtures}) {
   await page.goto(app+'ru/scans/');
   await ready(page);
   const scans = page.locator('#scans');
-  const launcher = scans.locator('.assistant-launcher');
+  // The assistant opens from a button beside Save PDF (a side panel, never a floating bubble); 44 px on a phone.
+  const launcher = scans.locator('.scan-head-actions .assistant-launcher');
+  assert.equal(await scans.locator('.assistant-chat > .assistant-launcher').count(), 0, 'no floating bubble');
   for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     await page.setViewportSize(viewport);
     const bounds=await launcher.boundingBox();
-    assert.ok(bounds && bounds.width>=44 && bounds.width===bounds.height &&
-      bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=viewport.width && bounds.y+bounds.height<=viewport.height);
+    const least = viewport.width < 600 ? 44 : 30;
+    assert.ok(bounds && bounds.width>=least && bounds.height>=least &&
+      bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=viewport.width && bounds.y+bounds.height<=viewport.height, JSON.stringify(bounds));
   }
   await page.setViewportSize({width:1440,height:900});
   await launcher.click();

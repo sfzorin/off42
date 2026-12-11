@@ -1,5 +1,7 @@
 package cc.off42.office.ui
 
+import androidx.compose.ui.unit.sp
+import cc.off42.office.ui.theme.LocalKit
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -188,40 +190,80 @@ fun DocumentSaveBar(file: OpenedFile, flush: suspend () -> Unit, viewModel: Off4
         }
     }
     if (choosing) SaveAsDialog(file.name, file.extension, documentSaveFormats(file.extension, saveFormats(file.kind)),
-        onDismiss = { choosing = false }) { format ->
+        onDismiss = { choosing = false }) { format, stem, options ->
         choosing = false
-        current()?.let { viewModel.saveAs(it, format) }
+        current()?.let { viewModel.saveAs(it, format, stem = stem, pdfOptions = options) }
     }
 }
 
-/** The format choice of Save As…: every format DOC42 writes here, the current one first and chosen. */
+/**
+ * Save As (mobile v3, canvas DocSaveAs; the same sheet in every app): file name, Format chips (the current format
+ * first and chosen), what the chosen format drops, the folder row and Save. The folder is chosen in the system save
+ * dialog that Save opens, so the folder row opens it too.
+ */
 @Composable
-fun SaveAsDialog(name: String, extension: String, formats: List<String>, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+fun SaveAsDialog(name: String, extension: String, formats: List<String>, onDismiss: () -> Unit,
+                 credentials: Boolean = false,
+                 onSave: (String, String, cc.off42.office.Off42ViewModel.PdfSaveOptions) -> Unit) {
     var chosen by rememberSaveable { mutableStateOf(formats.first()) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.save_as_dialog)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()).testTag("save-formats")) {
-                Text(stringResource(R.string.save_format), style = MaterialTheme.typography.labelLarge)
-                Column(Modifier.selectableGroup()) {
-                    formats.forEach { format ->
-                        Row(Modifier.fillMaxWidth().selectable(chosen == format, role = Role.RadioButton) { chosen = format }
-                            .testTag("save-$format"), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = chosen == format, onClick = null)
-                            Text(formatLabel(format), Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp))
-                        }
-                    }
-                }
-                saveLoss(extension, chosen)?.let { loss ->
-                    Text(stringResource(loss.text, name), Modifier.padding(top = 8.dp).testTag("save-loss"),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+    var stem by rememberSaveable { mutableStateOf(name.substringBeforeLast('.', name)) }
+    var smaller by rememberSaveable { mutableStateOf(false) }
+    var clean by rememberSaveable { mutableStateOf(false) }
+    var protect by rememberSaveable { mutableStateOf(false) }
+    var password by rememberSaveable { mutableStateOf("") }
+    val pdf = saveExtension(chosen) == "pdf"
+    val passwordOk = !protect || (password.length in 1..32 && password.all { it.code in 0x21..0x7e })
+    val save = {
+        if (passwordOk) onSave(chosen, stem.trim().ifEmpty { name.substringBeforeLast('.', name) },
+            if (pdf) cc.off42.office.Off42ViewModel.PdfSaveOptions(smaller, clean, if (protect) password else "")
+            else cc.off42.office.Off42ViewModel.PdfSaveOptions())
+    }
+    KitSheet(stringResource(R.string.save_as_dialog).removeSuffix("…"), "save-formats", onDismiss,
+        primary = stringResource(R.string.text_save) to save, primaryTag = "save-confirm") {
+        KitField(stem, { stem = it }, "save-name", stringResource(R.string.file_name), suffix = "." + saveExtension(chosen))
+        KitLabel(stringResource(R.string.save_format))
+        KitChoices(formats, chosen, { formatChip(it) }, { "save-$it" }) { chosen = it }
+        saveLoss(extension, chosen)?.let { loss ->
+            Text(stringResource(loss.text, name), Modifier.testTag("save-loss"), fontSize = 13.sp, color = LocalKit.current.sub)
+        }
+        // A picture with provenance: converting writes new pixels without it (same format keeps the file as it is).
+        if (credentials && saveExtension(chosen).replace("jpeg", "jpg") != extension.lowercase().replace("jpeg", "jpg")) {
+            Text(stringResource(R.string.prov_convert_note), Modifier.testTag("save-provenance-note"), fontSize = 13.sp, color = LocalKit.current.sub)
+        }
+        // PDF options (mobile v3 PdfSaveAs): a smaller file, hidden data removed, a password (AES-128).
+        if (pdf) {
+            KitLabel(stringResource(R.string.pdf_options))
+            KitSheetRow("compress", stringResource(R.string.pdf_opt_smaller), "save-pdf-smaller", stringResource(R.string.pdf_opt_smaller_note),
+                trailing = { KitSwitch(smaller, "save-pdf-smaller-switch") { smaller = it } }) { smaller = !smaller }
+            KitSheetRow("eraser", stringResource(R.string.send_strip), "save-pdf-clean", stringResource(R.string.pdf_opt_clean_note),
+                trailing = { KitSwitch(clean, "save-pdf-clean-switch") { clean = it } }) { clean = !clean }
+            KitSheetRow("lock", stringResource(R.string.pdf_opt_password), "save-pdf-protect", null,
+                trailing = { KitSwitch(protect, "save-pdf-protect-switch") { protect = it } }) { protect = !protect }
+            if (protect) {
+                KitField(password, { password = it }, "save-pdf-password", stringResource(R.string.pdf_opt_password),
+                    keyboard = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+                Text(stringResource(R.string.pdf_password_rule), Modifier.testTag("save-pdf-password-rule"), fontSize = 13.sp,
+                    color = if (passwordOk) LocalKit.current.sub else LocalKit.current.danger)
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(chosen) }, modifier = Modifier.testTag("save-confirm")) { Text(stringResource(R.string.text_save)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
+        }
+        // The last used folder; tapping it (like Save) opens the system picker there.
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val last = remember { lastSaveFolder(context) }
+        KitNavRow("folder", stringResource(R.string.folder), last ?: stringResource(R.string.folder_on_save), "save-folder", save)
+    }
+}
+
+/** The extension a Save As choice writes ("pdf-all" and "values-csv" are PDF and CSV). */
+private fun saveExtension(choice: String): String = when {
+    choice.startsWith("pdf") -> "pdf"
+    choice.endsWith("csv") -> "csv"
+    else -> choice
+}
+
+@Composable
+internal fun formatChip(choice: String): String = when (cc.off42.office.canonicalFormat(choice)) {
+    "docx" -> "Word (DOCX)"
+    "txt" -> stringResource(R.string.filter_text)
+    "md" -> "Markdown"
+    else -> formatLabel(choice).substringBefore(" (").ifEmpty { choice.uppercase() }
 }

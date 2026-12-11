@@ -466,7 +466,7 @@ impl Doc {
                 Mode::Text(d) => d.language.name.to_owned(),
                 Mode::Rich => return None,
             };
-            return Some(format!("{} · {language} · {}%", t("%d pages").replacen("%d", &pages.to_string(), 1), self.zoom_percent));
+            return Some(format!("{} · {language}", t("%d pages").replacen("%d", &pages.to_string(), 1)));
         }
         Some(match &self.mode {
             Mode::Rich => return None,
@@ -475,7 +475,7 @@ impl Doc {
             }
             Mode::Markup(m) => {
                 let words = m.rendered_text().split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
-                format!("{} {} · {} · {}%", words, t("words"), m.language().name, self.zoom_percent)
+                format!("{} {} · {}", words, t("words"), m.language().name)
             }
             Mode::Text(d) => text_modes::editor_status(d.editor(), &d.text, d.selection, d.language, &d.meta),
         })

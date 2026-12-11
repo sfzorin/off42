@@ -98,6 +98,14 @@ pub mod words {
     pub const RESTART: &str = "Applies after restart";
     pub const TEMPLATES: &str = "Templates";
     pub const VERSION: &str = "Version %@";
+    pub const FROM_TEMPLATE: &str = "New from Template…";
+    pub const PIN: &str = "Pin";
+    pub const UNPIN: &str = "Unpin";
+    pub const PINNED: &str = "Pinned";
+    pub const SEARCH_SHORT: &str = "Search";
+    pub const EMPTY_TITLE: &str = "Recent files will appear here";
+    pub const EMPTY_HINT: &str = "Drag a file into this window or open it.";
+    pub const SCAN: &str = "Scan…";
 }
 
 /// The line under the language at the bottom of the left column, as on the Mac: "Version 0.1.0".
@@ -210,6 +218,65 @@ pub fn format_modified(modified: SystemTime, now: SystemTime, translate: impl Fn
     }
 }
 
+/// A button in the start window's left column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartAction {
+    /// Creates a document at once (Ctrl+N); SCN42's is Scan….
+    New,
+    /// Opens the separate templates window (Ctrl+Shift+N).
+    FromTemplate,
+    Open,
+    OpenFolder,
+}
+
+/// The left column's buttons in order, the first one primary (approved start window, 2026-12-08): New, From
+/// Template… (apps with templates), Open…; PDF42 puts Open PDF… first and New Document second; apps without New
+/// (IMG42) start with Open… and add Open Folder….
+pub fn start_actions(app: &str, layout: StartLayout, has_templates: bool, open_folder: bool) -> Vec<StartAction> {
+    let mut out = Vec::new();
+    if layout == StartLayout::Create {
+        out.push(StartAction::New);
+        if has_templates {
+            out.push(StartAction::FromTemplate);
+        }
+    }
+    if app == "PDF42" {
+        out.insert(0, StartAction::Open);
+    } else {
+        out.push(StartAction::Open);
+    }
+    if open_folder {
+        out.push(StartAction::OpenFolder);
+    }
+    out
+}
+
+/// Title of a start-window button.
+pub fn action_title(app: &str, action: StartAction) -> &'static str {
+    match action {
+        StartAction::New if app == "SCN42" => words::SCAN,
+        StartAction::New => new_title(app),
+        StartAction::FromTemplate => words::FROM_TEMPLATE,
+        StartAction::Open if app == "PDF42" => "Open PDF…",
+        StartAction::Open => words::OPEN,
+        StartAction::OpenFolder => words::OPEN_FOLDER,
+    }
+}
+
+/// The start window's one flat list: pinned documents first (most recently pinned first), then the other recent
+/// documents, every row matching `query` (as `recent_rows`). The flag says whether the row is pinned.
+pub fn pinned_rows(recent: &[PathBuf], pinned: &[PathBuf], query: &str) -> Vec<(RecentRow, bool)> {
+    let mut paths: Vec<PathBuf> = pinned.to_vec();
+    paths.extend(recent.iter().filter(|p| !pinned.contains(p)).cloned());
+    recent_rows(&paths, query)
+        .into_iter()
+        .map(|row| {
+            let pin = pinned.contains(&row.path);
+            (row, pin)
+        })
+        .collect()
+}
+
 /// What a click or key on the start window asks the host to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartChoice {
@@ -274,6 +341,27 @@ mod tests {
         let folder_word = dir.path().file_name().unwrap().to_string_lossy().to_lowercase();
         assert_eq!(recent_rows(&paths, &folder_word).len(), 3);
         assert!(recent_rows(&paths, "report zzz").is_empty());
+    }
+
+    #[test]
+    fn start_actions_follow_the_approved_order() {
+        use StartAction::*;
+        assert_eq!(start_actions("DOC42", StartLayout::Create, true, false), [New, FromTemplate, Open]);
+        assert_eq!(start_actions("PDF42", StartLayout::Create, false, false), [Open, New]);
+        assert_eq!(start_actions("IMG42", StartLayout::OpenOnly, false, true), [Open, OpenFolder]);
+        assert_eq!(action_title("SCN42", New), "Scan…");
+        assert_eq!(action_title("PDF42", Open), "Open PDF…");
+        assert_eq!(action_title("XLS42", FromTemplate), "New from Template…");
+    }
+
+    #[test]
+    fn pinned_rows_come_first_without_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b, c] = ["a.docx", "b.docx", "c.docx"].map(|n| dir.path().join(n));
+        let rows = pinned_rows(&[a.clone(), b.clone()], &[c.clone(), b.clone()], "");
+        let names: Vec<_> = rows.iter().map(|(r, pin)| (r.name.as_str(), *pin)).collect();
+        assert_eq!(names, [("c.docx", true), ("b.docx", true), ("a.docx", false)]);
+        assert_eq!(pinned_rows(&[a.clone()], &[c.clone()], "a.doc").len(), 1);
     }
 
     #[test]

@@ -1,6 +1,7 @@
-//! The native start window (see `start_layout.rs` for its geometry). Every clickable part is an owner-drawn
-//! `BUTTON`, so Tab, Space/Enter, focus cues and accessible names stay native; the search field is an `EDIT`. The
-//! window is modal at launch: `show` returns what was chosen and the host applies it to its (still hidden) window.
+//! The native start window and the separate templates window (see `start_layout.rs` for their geometry). Every
+//! clickable part is an owner-drawn `BUTTON`, so Tab, Space/Enter, focus cues and accessible names stay native; the
+//! search field is an `EDIT`. Both are modal: `show` (at launch) and `templates` (New from Template…, from the start
+//! window or a document window) return what was chosen and the host applies it.
 use super::{draw_app_mark, msg, pick_folder, with_app};
 use crate::chrome::{self as ui, scale, Icon, Rgb};
 use crate::start_layout::{self as geo, Frame, Item, Model};
@@ -10,7 +11,7 @@ use std::collections::HashMap;
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use suite42_app::start::{self, words, RecentRow, StartLayout, StartTab, TemplateCard, TemplateFilter};
+use suite42_app::start::{self, words, RecentRow, StartAction, StartTab, TemplateCard, TemplateFilter};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
@@ -18,7 +19,7 @@ use windows_sys::Win32::{
     UI::{
         Controls::{SetScrollInfo, BST_CHECKED, NMHDR, CDDS_PREPAINT, CDIS_FOCUS, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NMCUSTOMDRAW, NM_CUSTOMDRAW, ODS_FOCUS, ODS_SELECTED, ODT_STATIC},
         HiDpi::{GetDpiForSystem, GetDpiForWindow},
-        Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_CONTROL},
+        Input::KeyboardAndMouse::{EnableWindow, GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_SHIFT},
         WindowsAndMessaging::*,
     },
 };
@@ -53,15 +54,16 @@ struct Start {
     search: HWND,
     version: HWND,
     app: &'static str,
-    layout: StartLayout,
-    open_folder: bool,
+    actions: Vec<StartAction>,
+    /// `Recent`: the start window; `New`: the templates window.
     tab: StartTab,
     scroll: i32,
     filters: Vec<TemplateFilter>,
     cards: Vec<TemplateCard>,
     note: Option<String>,
     recent: Vec<PathBuf>,
-    rows: Vec<RecentRow>,
+    pinned: Vec<PathBuf>,
+    rows: Vec<(RecentRow, bool)>,
     query: String,
     frame: Frame,
     controls: Vec<(HWND, Item)>,
@@ -69,22 +71,21 @@ struct Start {
     outcome: Option<Outcome>,
 }
 
-thread_local! { static START: RefCell<Option<Start>> = const { RefCell::new(None) }; }
+// The windows on screen, the active one last: the templates window opens over the start window.
+thread_local! { static START: RefCell<Vec<Start>> = const { RefCell::new(Vec::new()) }; }
 
-/// Runs `f` on the window's state unless it is already borrowed (a message sent while the state is in use).
+/// Runs `f` on the active window's state unless it is already borrowed (a message sent while the state is in use).
 fn with<T>(f: impl FnOnce(&mut Start) -> T) -> Option<T> {
-    START.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+    START.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.last_mut().map(f)))
+}
+
+/// Whether `h` is the active window or its pane (the start window under the templates window waits).
+fn active(h: HWND) -> bool {
+    with(|s| s.hwnd == h || s.pane == h).unwrap_or(false)
 }
 
 fn tr(source: &str) -> String {
     crate::localization::text(source)
-}
-
-fn tab_title(tab: StartTab) -> String {
-    tr(match tab {
-        StartTab::New => words::NEW_TAB,
-        StartTab::Recent => words::RECENT_TAB,
-    })
 }
 
 fn side_colour() -> Rgb {
@@ -106,6 +107,21 @@ fn surface_colour() -> Rgb {
 
 /// Shows the start window and waits for a choice.
 pub(crate) unsafe fn show() -> Outcome {
+    run(StartTab::Recent, null_mut())
+}
+
+/// Shows the templates window over `owner` (the start window or a document window) and waits for a choice:
+/// a template, the blank document, or `Exit` when it was closed.
+pub(crate) unsafe fn templates(owner: HWND) -> Outcome {
+    run(StartTab::New, owner)
+}
+
+/// Whether the app offers New from Template… (as on Linux and the Mac).
+pub(crate) fn has_templates() -> bool {
+    with_app(|a| a.supports_new() && (a.templates_pending() || !a.templates().is_empty()))
+}
+
+unsafe fn run(tab: StartTab, owner: HWND) -> Outcome {
     let instance = GetModuleHandleW(null());
     let class = wide("Suite42Start");
     let pane_class = wide("Suite42StartPane");
@@ -114,42 +130,50 @@ pub(crate) unsafe fn show() -> Outcome {
     RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: instance, hCursor: cursor, lpszClassName: class.as_ptr(), ..zeroed() });
     RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(pane_proc), hInstance: instance, hCursor: cursor, lpszClassName: pane_class.as_ptr(), ..zeroed() });
     let (app, layout, open_folder) = with_app(|a| (a.name(), a.start_layout(), a.start_open_folder()));
-    let recent = crate::recents::load(app);
-    let tab = start::default_tab(layout, !recent.is_empty());
+    let start_window = tab == StartTab::Recent;
+    let recent = if start_window { crate::recents::load(app) } else { Vec::new() };
+    let pinned = if start_window { crate::recents::load_pinned(app) } else { Vec::new() };
+    let actions = start::start_actions(app, layout, has_templates(), open_folder);
     let dpi = GetDpiForSystem().max(96) as i32;
-    let (w, h) = (scale(dpi, 940), scale(dpi, 640));
+    let (w, h) = if start_window { (scale(dpi, 940), scale(dpi, 640)) } else { (scale(dpi, 860), scale(dpi, 620)) };
     let mut work: RECT = zeroed();
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut RECT as *mut _, 0);
     let x = work.left + ((work.right - work.left - w) / 2).max(0);
     let y = work.top + ((work.bottom - work.top - h) / 2).max(0);
-    let title = wide(&tr(start::app_title(app)));
-    let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, w, h, null_mut(), null_mut(), instance, null());
+    let title = wide(&if start_window { tr(start::app_title(app)) } else { tr(words::TEMPLATES) });
+    let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, w, h, owner, null_mut(), instance, null());
     if hwnd.is_null() {
         return Outcome::Exit;
     }
     crate::theme::frame(hwnd);
+    // The suite's single-row caption, as in the editors (no menus here).
+    crate::title_bar::attach(hwnd, null_mut(), crate::title_bar::Options { icon: !start_window, background: surface_colour });
     // WS_EX_CONTROLPARENT: Tab moves through the pane's cards and rows as if they were the window's own.
     let pane = CreateWindowExW(WS_EX_CONTROLPARENT, pane_class.as_ptr(), null(), WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, 0, 0, hwnd, null_mut(), instance, null());
     let search = CreateWindowExW(WS_EX_CLIENTEDGE, wide("EDIT").as_ptr(), null(), WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32, 0, 0, 0, 0, hwnd, SEARCH_ID as HMENU, instance, null());
-    let version = CreateWindowExW(0, wide("STATIC").as_ptr(), wide(&start::version_line(tr)).as_ptr(), WS_CHILD | WS_VISIBLE | windows_sys::Win32::System::SystemServices::SS_OWNERDRAW, 0, 0, 0, 0, hwnd, VERSION_ID as HMENU, instance, null());
+    let version = if start_window {
+        CreateWindowExW(0, wide("STATIC").as_ptr(), wide(&start::version_line(tr)).as_ptr(), WS_CHILD | WS_VISIBLE | windows_sys::Win32::System::SystemServices::SS_OWNERDRAW, 0, 0, 0, 0, hwnd, VERSION_ID as HMENU, instance, null())
+    } else {
+        null_mut()
+    };
     let cue = wide(&tr(words::SEARCH));
     SendMessageW(search, EM_SETCUEBANNER, 1, cue.as_ptr() as isize);
     crate::theme::chrome(&[search, pane]);
     START.with(|s| {
-        *s.borrow_mut() = Some(Start {
+        s.borrow_mut().push(Start {
             hwnd,
             pane,
             search,
             version,
             app,
-            layout,
-            open_folder,
+            actions,
             tab,
             scroll: 0,
             filters: Vec::new(),
             cards: Vec::new(),
             note: None,
             recent,
+            pinned,
             rows: Vec::new(),
             query: String::new(),
             frame: Frame::default(),
@@ -160,6 +184,9 @@ pub(crate) unsafe fn show() -> Outcome {
     });
     reload();
     rebuild(None);
+    if !owner.is_null() {
+        EnableWindow(owner, 0);
+    }
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
     let first = with(|s| s.controls.first().map(|c| c.0)).flatten();
@@ -178,10 +205,18 @@ pub(crate) unsafe fn show() -> Outcome {
             }
             break;
         }
-        if m.message == WM_KEYDOWN && GetKeyState(VK_CONTROL as i32) < 0 && IsWindow(hwnd) != 0 {
-            let item = match m.wParam as u8 {
-                b'N' if layout == StartLayout::Create => Some(Item::New),
-                b'O' => Some(Item::Open),
+        if m.message == WM_KEYDOWN && IsWindow(hwnd) != 0 {
+            let control = GetKeyState(VK_CONTROL as i32) < 0;
+            let shift = GetKeyState(VK_SHIFT as i32) < 0;
+            let has = |action: StartAction| with(|s| s.actions.contains(&action)).unwrap_or(false);
+            let item = match m.wParam as u16 {
+                k if k == u16::from(b'N') && control && shift && start_window && has(StartAction::FromTemplate) => Some(Item::FromTemplate),
+                k if k == u16::from(b'N') && control && !shift && start_window && has(StartAction::New) => Some(Item::New),
+                k if k == u16::from(b'O') && control && start_window => Some(Item::Open),
+                k if k == VK_ESCAPE && !start_window => {
+                    finish(Outcome::Exit);
+                    continue;
+                }
                 _ => None,
             };
             if let Some(item) = item {
@@ -195,16 +230,23 @@ pub(crate) unsafe fn show() -> Outcome {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
-    let outcome = START.with(|s| s.borrow_mut().take()).and_then(|s| s.outcome).unwrap_or(Outcome::Exit);
+    let outcome = START.with(|s| s.borrow_mut().pop()).and_then(|s| s.outcome).unwrap_or(Outcome::Exit);
+    if !owner.is_null() {
+        EnableWindow(owner, 1);
+        SetForegroundWindow(owner);
+    }
     if IsWindow(hwnd) != 0 {
         DestroyWindow(hwnd);
+    }
+    if !owner.is_null() {
+        RedrawWindow(owner, null(), null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
     outcome
 }
 
 /// Asks the app for its filters, cards, note and the matching recent rows.
 unsafe fn reload() {
-    let Some((tab, recent, query)) = with(|s| (s.tab, s.recent.clone(), s.query.clone())) else { return };
+    let Some((tab, recent, pinned, query)) = with(|s| (s.tab, s.recent.clone(), s.pinned.clone(), s.query.clone())) else { return };
     let (filters, cards, note, pending) = if tab == StartTab::New {
         with_app(|a| {
             let pending = a.templates_pending();
@@ -221,7 +263,7 @@ unsafe fn reload() {
             KillTimer(hwnd, PENDING_TIMER);
         }
     }
-    let rows = if tab == StartTab::Recent { start::recent_rows(&recent, &query) } else { Vec::new() };
+    let rows = if tab == StartTab::Recent { start::pinned_rows(&recent, &pinned, &query) } else { Vec::new() };
     with(|s| {
         s.filters = filters;
         s.cards = cards;
@@ -244,38 +286,41 @@ unsafe fn measure(hwnd: HWND, text: &str, bold: bool) -> i32 {
 unsafe fn compute(hwnd: HWND) -> Option<Frame> {
     let (model, scroll) = with(|s| {
         (
-            Model { layout: s.layout, open_folder: s.open_folder, tab: s.tab, filters: s.filters.clone(), templates: s.cards.len(), rows: s.rows.len(), note: s.note.is_some() },
+            Model { actions: s.actions.clone(), tab: s.tab, filters: s.filters.clone(), templates: s.cards.len(), rows: s.rows.len(), note: s.note.is_some() },
             s.scroll,
         )
     })?;
     let mut client: RECT = zeroed();
     GetClientRect(hwnd, &mut client);
     let d = dpi(hwnd);
-    let (w, h) = (client.right * 96 / d, client.bottom * 96 / d);
-    let frame = geo::layout(&model, w, h, scroll, &|t, b| measure(hwnd, t, b), &tab_title);
+    // Everything sits under the title row.
+    let (w, h) = (client.right * 96 / d, (client.bottom - crate::title_bar::height(hwnd)) * 96 / d);
+    let frame = geo::layout(&model, w, h, scroll, &|t, b| measure(hwnd, t, b));
     Some(frame)
 }
 
 /// Accessible name (window text) of a control.
 fn label(s: &Start, item: &Item) -> String {
     match item {
-        Item::New => tr(start::new_title(s.app)),
-        Item::Open => tr(start::open_title(s.app)),
+        Item::New => tr(start::action_title(s.app, StartAction::New)),
+        Item::FromTemplate => tr(words::FROM_TEMPLATE),
+        Item::Open => tr(start::action_title(s.app, StartAction::Open)),
         Item::OpenFolder => tr(words::OPEN_FOLDER),
-        Item::Language => tr(words::LANGUAGE),
-        Item::Tab(tab) => tab_title(*tab),
         Item::Segment { filter, option } => s.filters.get(*filter).and_then(|f| f.options.get(*option)).cloned().unwrap_or_default(),
         Item::Dropdown(filter) => s.filters.get(*filter).map(|f| f.label.clone()).unwrap_or_default(),
         Item::Card(0) => tr(start::blank_title(s.app)),
         Item::Card(n) => s.cards.get(n - 1).map(|c| c.title.clone()).unwrap_or_default(),
-        Item::Recent(row) => s.rows.get(*row).map(|r| r.name.clone()).unwrap_or_default(),
+        Item::Recent(row) => s.rows.get(*row).map(|r| r.0.name.clone()).unwrap_or_default(),
+        Item::Pin(row) => {
+            let (row, pinned) = s.rows.get(*row).map(|r| (r.0.name.clone(), r.1)).unwrap_or_default();
+            format!("{} {row}", tr(if pinned { words::UNPIN } else { words::PIN }))
+        }
     }
 }
 
-/// For tabs and segments, whether this one is the selected one (`None`: not a choice).
+/// For segments, whether this one is the selected one (`None`: not a choice).
 fn selected(s: &Start, item: &Item) -> Option<bool> {
     match item {
-        Item::Tab(tab) => Some(*tab == s.tab),
         Item::Segment { filter, option } => Some(s.filters.get(*filter).is_some_and(|f| f.selected == *option)),
         _ => None,
     }
@@ -293,7 +338,7 @@ unsafe fn rebuild(focus: Option<Item>) {
     let mut controls = Vec::new();
     for (index, (placed, (text, on))) in frame.items.iter().zip(labels).enumerate() {
         let parent = if placed.pane { pane } else { hwnd };
-        // Tabs and segments are push-like radio buttons painted through NM_CUSTOMDRAW: their check state tells
+        // Segments are push-like radio buttons painted through NM_CUSTOMDRAW: their check state tells
         // screen readers which one is selected. Everything else is an owner-drawn push button.
         let style = match on {
             Some(_) => (BS_RADIOBUTTON | BS_PUSHLIKE | BS_NOTIFY) as u32,
@@ -334,17 +379,19 @@ unsafe fn rebuild(focus: Option<Item>) {
 
 /// Moves the controls to the current size and scroll position.
 unsafe fn place() {
-    let Some((hwnd, pane, search, version, tab, controls)) = with(|s| (s.hwnd, s.pane, s.search, s.version, s.tab, s.controls.clone())) else { return };
+    let Some((hwnd, pane, search, version, controls)) = with(|s| (s.hwnd, s.pane, s.search, s.version, s.controls.clone())) else { return };
     let Some(frame) = compute(hwnd) else { return };
     let d = dpi(hwnd);
     let px = |v: i32| scale(d, v);
-    let v = frame.version;
-    MoveWindow(version, px(v.x), px(v.y), px(v.w), px(v.h), 1);
+    let top = crate::title_bar::height(hwnd);
+    if let (Some(v), false) = (frame.version, version.is_null()) {
+        MoveWindow(version, px(v.x), top + px(v.y), px(v.w), px(v.h), 1);
+    }
     let pr = frame.pane;
-    MoveWindow(pane, px(pr.x), px(pr.y), px(pr.w) + GetSystemMetrics(SM_CXVSCROLL), px(pr.h), 1);
+    MoveWindow(pane, px(pr.x), top + px(pr.y), px(pr.w) + GetSystemMetrics(SM_CXVSCROLL), px(pr.h), 1);
     match frame.search {
-        Some(r) if tab == StartTab::Recent => {
-            MoveWindow(search, px(r.x), px(r.y), px(r.w), px(r.h), 1);
+        Some(r) => {
+            MoveWindow(search, px(r.x), top + px(r.y), px(r.w), px(r.h), 1);
             SendMessageW(search, WM_SETFONT, ui::font(px(ui::BODY), 400) as usize, 1);
             ShowWindow(search, SW_SHOW);
         }
@@ -354,7 +401,8 @@ unsafe fn place() {
     }
     for ((control, _), placed) in controls.iter().zip(&frame.items) {
         let r = placed.rect;
-        MoveWindow(*control, px(r.x), px(r.y), px(r.w), px(r.h), 1);
+        let y = if placed.pane { px(r.y) } else { top + px(r.y) };
+        MoveWindow(*control, px(r.x), y, px(r.w), px(r.h), 1);
     }
     let mut info = SCROLLINFO {
         cbSize: size_of::<SCROLLINFO>() as u32,
@@ -422,6 +470,28 @@ unsafe fn activate(item: Item) {
     let Some(hwnd) = with(|s| s.hwnd) else { return };
     match item {
         Item::New | Item::Card(0) => finish(Outcome::Blank),
+        Item::FromTemplate => {
+            // The separate templates window; closing it comes back here.
+            match templates(hwnd) {
+                Outcome::Exit => {}
+                outcome => finish(outcome),
+            }
+        }
+        Item::Pin(row) => {
+            let Some((app, path, pinned)) = with(|s| s.rows.get(row).map(|r| (s.app, r.0.path.clone(), r.1))).flatten() else { return };
+            match crate::recents::set_pinned(app, &path, !pinned) {
+                Ok(list) => {
+                    with(|s| s.pinned = list);
+                    reload();
+                    // Focus follows the document to its new place in the list.
+                    let at = with(|s| s.rows.iter().position(|r| r.0.path == path)).flatten();
+                    rebuild(at.map(Item::Pin));
+                }
+                Err(error) => {
+                    msg(hwnd, &tr(&error), MB_OK | MB_ICONERROR);
+                }
+            }
+        }
         Item::Card(n) => {
             if let Some(id) = with(|s| s.cards.get(n - 1).map(|c| c.id.clone())).flatten() {
                 finish(Outcome::Template(id));
@@ -443,17 +513,9 @@ unsafe fn activate(item: Item) {
             }
         }
         Item::Recent(row) => {
-            if let Some(path) = with(|s| s.rows.get(row).map(|r| r.path.clone())).flatten() {
+            if let Some(path) = with(|s| s.rows.get(row).map(|r| r.0.path.clone())).flatten() {
                 finish(Outcome::Path(path));
             }
-        }
-        Item::Tab(tab) => {
-            with(|s| {
-                s.tab = tab;
-                s.scroll = 0;
-            });
-            reload();
-            rebuild(Some(Item::Tab(tab)));
         }
         Item::Segment { filter, option } => {
             choose_filter(filter, option);
@@ -472,27 +534,6 @@ unsafe fn activate(item: Item) {
                 if index != selected {
                     choose_filter(filter, index);
                     rebuild(Some(item));
-                }
-            }
-        }
-        Item::Language => {
-            let control = with(|s| s.controls.iter().find(|c| c.1 == Item::Language).map(|c| c.0)).flatten();
-            let languages = crate::localization::LANGUAGES;
-            let names: Vec<String> = languages.iter().map(|l| l.name.to_string()).collect();
-            let current = languages.iter().position(|l| *l == crate::localization::current()).unwrap_or(0);
-            let Some(control) = control else { return };
-            if let Some(index) = popup(hwnd, control, &names, current).filter(|i| *i != current) {
-                // The language applies after a restart, as on the Mac: restart now, back at the start window.
-                let language = languages[index];
-                let result = crate::localization::save(language).and_then(|_| {
-                    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-                    std::process::Command::new(executable).arg("--language").arg(language.code).arg("--").spawn().map(|_| ()).map_err(|e| format!("Could not restart this app: {e}"))
-                });
-                match result {
-                    Ok(()) => finish(Outcome::Exit),
-                    Err(error) => {
-                        msg(hwnd, &error, MB_OK | MB_ICONERROR);
-                    }
                 }
             }
         }
@@ -528,8 +569,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     if m == WM_ERASEBKGND {
         return 1;
     }
+    if let Some(result) = crate::title_bar::handle(h, m, w, l) {
+        return result;
+    }
     if let Some(result) = crate::theme::handle(h, m, w, l) {
         return result;
+    }
+    if !active(h) {
+        // The start window waits under the templates window; it is painted again when that closes.
+        return DefWindowProcW(h, m, w, l);
     }
     match m {
         WM_PAINT => {
@@ -625,6 +673,9 @@ unsafe fn command(w: WPARAM, l: LPARAM) {
 }
 
 unsafe extern "system" fn pane_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if !active(h) {
+        return DefWindowProcW(h, m, w, l);
+    }
     match m {
         WM_ERASEBKGND => 1,
         WM_PAINT => {
@@ -717,22 +768,33 @@ unsafe fn paint_side(h: HWND) {
         let px = |v: i32| scale(d, v);
         let p = ui::palette();
         ui::fill(dc, &client, surface_colour());
+        let accent = ui::accent(app);
+        let t = crate::title_bar::height(h);
+        if with(|s| s.tab) != Some(StartTab::Recent) {
+            // The templates window: the row with its small app mark, as in the editors.
+            if t > 0 {
+                draw_app_mark(dc, RECT { left: px(12), top: px(10), right: px(12) + px(18), bottom: px(10) + px(21) }, accent, app);
+                crate::title_bar::paint(h, dc, client.right);
+                ui::fill(dc, &RECT { top: t - 1, bottom: t, ..client }, p.separator);
+            }
+            return;
+        }
+        // The tinted column runs up through the title row; the row's title and caption buttons lie over it.
         let side = RECT { right: px(geo::SIDE), ..client };
         ui::fill(dc, &side, side_colour());
         ui::fill(dc, &RECT { left: side.right, right: side.right + 1, ..client }, p.separator);
-        let accent = ui::accent(app);
-        draw_app_mark(dc, RECT { left: px(22), top: px(20), right: px(22) + px(34), bottom: px(20) + px(38) }, accent, app);
-        ui::text(dc, RECT { left: px(20), top: px(70), right: px(geo::SIDE - 20), bottom: px(100) }, &tr(start::app_title(app)), p.text, ui::font(px(22), 600), DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
-        ui::text(dc, RECT { left: px(20), top: px(104), right: px(geo::SIDE - 20), bottom: px(150) }, &tr(start::tagline(app)), p.secondary, ui::font(px(13), 400), DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+        draw_app_mark(dc, RECT { left: px(22), top: t + px(20), right: px(22) + px(34), bottom: t + px(20) + px(38) }, accent, app);
+        ui::text(dc, RECT { left: px(20), top: t + px(70), right: px(geo::SIDE - 20), bottom: t + px(100) }, &tr(start::app_title(app)), p.text, ui::font(px(22), 600), DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+        ui::text(dc, RECT { left: px(20), top: t + px(104), right: px(geo::SIDE - 20), bottom: t + px(150) }, &tr(start::tagline(app)), p.secondary, ui::font(px(13), 400), DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+        if t > 0 {
+            crate::title_bar::paint(h, dc, client.right);
+        }
     });
 }
 
 /// The pane behind its controls: drop-down captions, the note under the cards, or the empty-list text.
 unsafe fn paint_pane(h: HWND) {
-    let Some((frame, filters, note, empty)) = with(|s| {
-        let empty = if s.recent.is_empty() { words::EMPTY } else { words::NO_MATCH };
-        (s.frame.clone(), s.filters.clone(), s.note.clone(), empty)
-    }) else {
+    let Some((frame, filters, note, searching)) = with(|s| (s.frame.clone(), s.filters.clone(), s.note.clone(), !s.query.trim().is_empty())) else {
         let mut ps: PAINTSTRUCT = zeroed();
         BeginPaint(h, &mut ps);
         EndPaint(h, &ps);
@@ -754,7 +816,16 @@ unsafe fn paint_pane(h: HWND) {
             ui::text(dc, r(rect), note, p.secondary, ui::font(px(12), 400), DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
         }
         if let Some(rect) = frame.empty {
-            ui::text(dc, r(rect), &tr(empty), p.secondary, ui::font(px(ui::BODY), 400), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            let rect = r(rect);
+            if searching {
+                ui::text(dc, rect, &tr(words::NO_MATCH), p.secondary, ui::font(px(ui::BODY), 400), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                // The empty list's title and hint (also the window text of nothing: they are painted, so the
+                // list's empty state is read from the search field's neighbours by screen readers).
+                let mid = (rect.top + rect.bottom) / 2;
+                ui::text(dc, RECT { bottom: mid, ..rect }, &tr(words::EMPTY_TITLE), p.text, ui::font(px(15), 600), DT_LEFT | DT_BOTTOM | DT_SINGLELINE | DT_END_ELLIPSIS);
+                ui::text(dc, RECT { top: mid + px(4), ..rect }, &tr(words::EMPTY_HINT), p.secondary, ui::font(px(13), 400), DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
         }
     });
 }
@@ -762,8 +833,7 @@ unsafe fn paint_pane(h: HWND) {
 /// What one control draws, taken from the state before painting.
 enum Look {
     Action { title: String, icon: Icon, primary: bool },
-    Language(String),
-    Tab { title: String, on: bool },
+    Pin(bool),
     Segment { title: String, on: bool },
     Dropdown(String),
     Card { card: TemplateCard, blank: bool },
@@ -773,11 +843,10 @@ enum Look {
 unsafe fn look(item: &Item) -> Option<(Look, &'static str)> {
     with(|s| {
         let look = match item {
-            Item::New => Look::Action { title: tr(start::new_title(s.app)), icon: Icon::Plus, primary: true },
-            Item::Open => Look::Action { title: tr(start::open_title(s.app)), icon: Icon::Folder, primary: s.layout != StartLayout::Create },
+            Item::New => Look::Action { title: tr(start::action_title(s.app, StartAction::New)), icon: if s.app == "SCN42" { Icon::Scan } else { Icon::Plus }, primary: s.actions.first() == Some(&StartAction::New) },
+            Item::FromTemplate => Look::Action { title: tr(words::FROM_TEMPLATE), icon: Icon::Page, primary: false },
+            Item::Open => Look::Action { title: tr(start::action_title(s.app, StartAction::Open)), icon: Icon::Folder, primary: s.actions.first() == Some(&StartAction::Open) },
             Item::OpenFolder => Look::Action { title: tr(words::OPEN_FOLDER), icon: Icon::Folder, primary: false },
-            Item::Language => Look::Language(crate::localization::current().name.to_string()),
-            Item::Tab(tab) => Look::Tab { title: tab_title(*tab), on: *tab == s.tab },
             Item::Segment { filter, option } => {
                 let f = s.filters.get(*filter)?;
                 Look::Segment { title: f.options.get(*option)?.clone(), on: f.selected == *option }
@@ -785,7 +854,8 @@ unsafe fn look(item: &Item) -> Option<(Look, &'static str)> {
             Item::Dropdown(filter) => Look::Dropdown(geo::dropdown_text(s.filters.get(*filter)?)),
             Item::Card(0) => Look::Card { card: TemplateCard { id: String::new(), title: tr(start::blank_title(s.app)), description: tr(words::BLANK_SUBTITLE), detail: String::new() }, blank: true },
             Item::Card(n) => Look::Card { card: s.cards.get(n - 1)?.clone(), blank: false },
-            Item::Recent(row) => Look::Recent(s.rows.get(*row)?.clone()),
+            Item::Recent(row) => Look::Recent(s.rows.get(*row)?.0.clone()),
+            Item::Pin(row) => Look::Pin(s.rows.get(*row)?.1),
         };
         Some((look, s.app))
     })
@@ -897,24 +967,15 @@ unsafe fn draw_control(control: HWND, dc: HDC, rc: RECT, has_focus: bool, presse
             ui::text(dc, RECT { left: rc.left + px(16 + 18 + 10), right: rc.right - px(12), ..rc }, &title, ink, font, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             focus_ring(h / 2.0 - one, if primary { ink } else { accent });
         }
-        Look::Language(name) => {
-            ui::fill(dc, &rc, side_colour());
-            if pressed {
-                ui::paint(dc, rc, p.pressed, 255, |s| s.round_rect(0.0, 0.0, w, h, h / 2.0));
-            }
-            ui::paint(dc, rc, p.divider, 255, |s| s.round_outline(0.5 * one, 0.5 * one, w - one, h - one, h / 2.0, one));
-            let size = f64::from(px(18));
-            ui::paint(dc, rc, p.icon, 255, |s| s.icon(Icon::Globe, f64::from(px(14)), (h - size) / 2.0, size));
-            ui::text(dc, RECT { left: rc.left + px(14 + 18 + 10), right: rc.right - px(12), ..rc }, &name, p.text, ui::font(px(13), 400), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            focus_ring(h / 2.0 - one, accent);
-        }
-        Look::Tab { title, on } => {
+        Look::Pin(pinned) => {
+            // Pinned rows keep an accent pin; the others a quiet one.
             ui::fill(dc, &rc, surface_colour());
-            ui::text(dc, rc, &title, if on { p.text } else { p.secondary }, ui::font(px(15), 600), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            if on {
-                ui::fill(dc, &RECT { top: rc.bottom - px(3), ..rc }, accent);
+            if pressed || focus {
+                ui::paint(dc, rc, if pressed { p.pressed } else { p.strip }, 255, |s| s.round_rect(0.0, 0.0, w, h, 6.0 * one));
             }
-            focus_ring(4.0 * one, accent);
+            let size = f64::from(px(18));
+            ui::paint(dc, rc, if pinned { accent } else { p.secondary }, 255, |s| s.icon(Icon::Pin, (w - size) / 2.0, (h - size) / 2.0, size));
+            focus_ring(6.0 * one, accent);
         }
         Look::Segment { title, on } => {
             ui::fill(dc, &rc, surface_colour());

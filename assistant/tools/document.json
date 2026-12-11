@@ -392,6 +392,62 @@
   {
     "type": "function",
     "function": {
+      "name": "set_paragraph_indent",
+      "description": "Set the indents of the specified body paragraphs in points; only the given indents change. first_line_pt is relative to the left indent (negative makes a hanging indent).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 1},
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "left_pt": { "type": "number", "minimum": 0, "maximum": 1584 },
+          "first_line_pt": { "type": "number", "minimum": -1584, "maximum": 1584 },
+          "right_pt": { "type": "number", "minimum": 0, "maximum": 1584 }
+        },
+        "required": ["ids"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_tab_stops",
+      "description": "Replace the tab stops of the specified body paragraphs. Positions are points from the left indent; an empty list restores the default stops. Only left-aligned stops are supported.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 1},
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "stops": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "pos_pt": { "type": "number", "minimum": 0, "maximum": 5000 },
+                "align": { "type": "string", "enum": ["left"] }
+              },
+              "required": ["pos_pt"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["ids", "stops"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "replace_text",
       "description": "Replace text within one line. With id and find: replace every exact, case-sensitive occurrence of find in that paragraph. With find only: replace it in the whole document. With id only: replace the paragraph's entire text. Use insert_paragraphs for additional lines. Formatting of the replaced text is kept where possible.",
       "parameters": {
@@ -594,6 +650,242 @@
         "type": "object",
         "properties": { "on": { "type": "boolean" } },
         "required": ["on"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "add_comment",
+      "description": "Add a comment on a span of text within one paragraph (from..to). Returns {comment: id}.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer", "minimum": 1 },
+              "offset": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer", "minimum": 1 },
+              "offset": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "text": { "type": "string", "minLength": 1 },
+          "author": { "type": "string" }
+        },
+        "required": ["from", "to", "text"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "reply_comment",
+      "description": "Add a reply to the thread of comment id.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "text": { "type": "string", "minLength": 1 },
+          "author": { "type": "string" }
+        },
+        "required": ["id", "text"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "edit_comment",
+      "description": "Update the text and/or resolved state of comment id (resolving resolves its thread).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "text": { "type": "string" },
+          "resolved": { "type": "boolean" }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "delete_comment",
+      "description": "Delete comment id (deleting the root comment of a thread deletes its replies).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "list_comments",
+      "description": "List all comments in reading order with their id, author, date, text, resolved flag, start/end positions, quote and replyTo.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_link",
+      "description": "Add or update a link over from..to to url (http, https, mailto, tel or #bookmark), or omit url to remove the link.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer", "minimum": 1 },
+              "offset": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer", "minimum": 1 },
+              "offset": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          },
+          "url": { "type": "string" }
+        },
+        "required": ["from", "to"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "insert_page_break",
+      "description": "Split the paragraph at position at so the text after it starts on a new page.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer", "minimum": 1 },
+              "offset": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["id", "offset"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["at"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_page_break_before",
+      "description": "Set whether the specified paragraphs start on a new page.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1, "maxItems": 200 },
+          "on": { "type": "boolean" }
+        },
+        "required": ["ids", "on"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_spacing",
+      "description": "Set paragraph spacing before/after in points (0..1584) and line spacing as line multiple (0.5..5) or exact points (line_exact_pt).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1, "maxItems": 200 },
+          "before_pt": { "type": "number", "minimum": 0, "maximum": 1584 },
+          "after_pt": { "type": "number", "minimum": 0, "maximum": 1584 },
+          "line": { "type": "number", "minimum": 0.5, "maximum": 5 },
+          "line_exact_pt": { "type": "number", "minimum": 1, "maximum": 1584 }
+        },
+        "required": ["ids"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_checklist",
+      "description": "Turn paragraphs into checklist items or remove checklist boxes.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1, "maxItems": 200 },
+          "on": { "type": "boolean" }
+        },
+        "required": ["ids", "on"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_checked",
+      "description": "Tick or clear a checklist paragraph; omit checked to toggle.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "checked": { "type": "boolean" }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_cell_text",
+      "description": "Replace the text of a table cell (0-based row and col) in table object id; line breaks create paragraphs inside the cell.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "row": { "type": "integer", "minimum": 0 },
+          "col": { "type": "integer", "minimum": 0 },
+          "text": { "type": "string" }
+        },
+        "required": ["id", "row", "col", "text"],
         "additionalProperties": false
       }
     }

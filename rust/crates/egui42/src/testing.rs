@@ -6,7 +6,7 @@ pub use egui_kittest;
 use egui_kittest::kittest::{NodeT as _, Queryable};
 use egui_kittest::Harness;
 use std::path::{Path, PathBuf};
-use suite42_app::start::{self, StartLayout, StartTab};
+use suite42_app::start::{self, StartLayout};
 use suite42_app::App;
 
 pub const SIZE: [f32; 2] = [1280.0, 800.0];
@@ -78,61 +78,70 @@ fn texts_in(h: &Harness<'static, Host>, area: eframe::egui::Rect) -> Vec<String>
         .collect()
 }
 
-/// The title row shows the human save state and nothing of the app's status line.
+/// The header bar shows the file name (and "Modified" when there are unsaved changes) and nothing of the app's
+/// status line; the status bar owns the file state.
 #[track_caller]
 fn check_title_row(h: &Harness<'static, Host>, state: &str) {
     let title = h.get_by_label("Title bar").rect();
     let texts = texts_in(h, title);
-    let save_state = h.state().save_state();
-    assert!(texts.iter().any(|t| t == &save_state), "{state}: title row shows the save state {save_state:?}: {texts:?}");
+    let name = h.state().file_title();
+    assert!(texts.iter().any(|t| t == &name), "{state}: the header bar names the file {name:?}: {texts:?}");
+    let modified = tr("Modified");
+    assert_eq!(texts.iter().any(|t| t == &modified), h.state().modified(), "{state}: \"Modified\" in the header bar only with changes: {texts:?}");
     let status = h.state().app.status();
     for t in &texts {
-        assert!(!t.contains('|') && !t.contains("[]"), "{state}: title row shows debug text {t:?}");
-        assert!(status.trim().is_empty() || !t.contains(status.trim()), "{state}: title row shows App::status {t:?}");
+        assert!(!t.contains('|') && !t.contains("[]"), "{state}: header bar shows debug text {t:?}");
+        assert!(status.trim().is_empty() || !t.contains(status.trim()), "{state}: header bar shows App::status {t:?}");
     }
-    // Readable status fields go to the status chip, never with "|" separators or "[]".
-    if let Some(summary) = h.state().status_summary() {
-        expect(h, "Document status", state);
-        let chip = texts_in(h, h.get_by_label("Document status").rect());
-        assert!(chip.iter().any(|t| t == &summary), "{state}: status chip shows {summary:?}: {chip:?}");
-        assert!(!summary.contains('|') && !summary.contains("[]"), "{state}: status chip shows debug text {summary:?}");
+    for label in ["Main menu", "Undo", "Redo"] {
+        assert!(h.query_all_by_label(label).any(|n| title.expand(1.0).contains_rect(n.rect())), "{state}: {label:?} is in the header bar");
+    }
+    // The status bar owns the file state; readable status fields only, never "|" separators or "[]".
+    if h.state().show_status {
+        expect(h, "Status bar", state);
+        let bar = texts_in(h, h.get_by_label("Status bar").rect()).join(" ");
+        for field in h.state().status_fields() {
+            assert!(bar.contains(&field), "{state}: status bar shows {field:?}: {bar:?}");
+            assert!(!field.contains('|') && !field.contains("[]"), "{state}: status bar shows debug text {field:?}");
+        }
+        if h.state().modified() {
+            assert!(bar.contains(&modified), "{state}: the status bar says {modified:?}: {bar:?}");
+        }
     }
 }
 
-/// Every toolbar command is an icon button with its label as accessible name and tooltip; the
-/// toolbar has no text buttons. Commands that do not fit are in the More… overflow.
+/// The tool strip (36) holds the app's tools as icon buttons with their labels as accessible names and tooltips;
+/// commands that do not fit are in the More… overflow. The one text action (LBL42's Print, PPT42's slide show) is
+/// in the header bar.
 #[track_caller]
 fn check_toolbar(h: &mut Harness<'static, Host>, state: &str) {
     use eframe::egui::accesskit::Role;
-    let commands = h.state().toolbar_commands();
-    let bar = h.get_by_label("Toolbar").rect();
-    // The app's primary command is the one text button, at the right end, with its caption beside it.
-    let primary = h.state().toolbar_primary_title();
-    if let Some(title) = &primary {
-        let node = h.query_all_by_label(title).find(|n| bar.expand(1.0).contains_rect(n.rect()));
-        let node = node.unwrap_or_else(|| panic!("{state}: the primary {title:?} is on the toolbar"));
+    if let Some(title) = h.state().toolbar_primary_title() {
+        let header = h.get_by_label("Title bar").rect();
+        let node = h.query_all_by_label(&title).find(|n| header.expand(1.0).contains_rect(n.rect()));
+        let node = node.unwrap_or_else(|| panic!("{state}: the primary {title:?} is in the header bar"));
         assert_eq!(node.accesskit_node().role(), Role::Button, "{state}: primary {title:?} is a button");
-        assert!(node.rect().right() > bar.right() - 140.0, "{state}: primary {title:?} sits at the right end ({:?} in {bar:?})", node.rect());
     }
+    let commands = h.state().strip_commands();
+    if commands.is_empty() {
+        return;
+    }
+    let bar = h.get_by_label("Toolbar").rect();
+    assert!((bar.height() - crate::ui::STRIP_HEIGHT_PUB).abs() <= 1.0, "{state}: the tool strip is 36 high ({bar:?})");
     if let Some(caption) = h.state().app.toolbar_caption().filter(|c| !c.trim().is_empty()) {
-        assert!(h.query_all_by_label(&caption).any(|n| bar.expand(1.0).contains_rect(n.rect())), "{state}: the toolbar names {caption:?}");
+        assert!(h.query_all_by_label(&caption).any(|n| bar.expand(1.0).contains_rect(n.rect())), "{state}: the strip names {caption:?}");
     }
     let mut shown = Vec::new();
     for (_, title, _, _) in &commands {
-        let node = h
-            .query_all_by_label(title)
-            .find(|n| bar.expand(1.0).contains_rect(n.rect()));
+        let node = h.query_all_by_label(title).find(|n| bar.expand(1.0).contains_rect(n.rect()));
         match node {
             Some(node) => {
-                assert_eq!(node.accesskit_node().role(), Role::Button, "{state}: toolbar {title:?} is a button");
+                assert_eq!(node.accesskit_node().role(), Role::Button, "{state}: strip {title:?} is a button");
                 let r = node.rect();
-                assert!(r.width() <= 32.0 && r.height() <= 32.0, "{state}: toolbar {title:?} is an icon button, not text ({r:?})");
+                assert!(r.width() <= 32.0 && r.height() <= 32.0, "{state}: strip {title:?} is an icon button, not text ({r:?})");
                 shown.push(title.clone());
             }
-            None => assert!(
-                h.query_all_by_label("More tools").next().is_some(),
-                "{state}: toolbar command {title:?} is neither shown nor in More…"
-            ),
+            None => assert!(h.query_all_by_label("More tools").next().is_some(), "{state}: strip command {title:?} is neither shown nor in More…"),
         }
     }
     for node in h.root().children_recursive() {
@@ -141,14 +150,10 @@ fn check_toolbar(h: &mut Harness<'static, Host>, state: &str) {
             continue;
         }
         if let Some(label) = ak.label() {
-            assert!(
-                !(ak.role() == Role::Label && commands.iter().any(|c| c.1 == label)),
-                "{state}: toolbar shows the command {label:?} as text"
-            );
+            assert!(!(ak.role() == Role::Label && commands.iter().any(|c| c.1 == label)), "{state}: strip shows the command {label:?} as text");
         }
-        if ak.role() == Role::Button && ak.label() != primary {
-            let r = node.rect();
-            assert!(r.width() <= 40.0, "{state}: toolbar button {:?} is wider than an icon ({r:?})", ak.label());
+        if ak.role() == Role::Button {
+            assert!(node.rect().width() <= 40.0, "{state}: strip button {:?} is wider than an icon ({:?})", ak.label(), node.rect());
         }
     }
     // The label is the tooltip of the first command.
@@ -157,10 +162,46 @@ fn check_toolbar(h: &mut Harness<'static, Host>, state: &str) {
         h.hover_at(center);
         h.run_steps(6);
         let tips = h.query_all_by_label(title).filter(|n| !bar.expand(1.0).contains_rect(n.rect())).count();
-        assert!(tips > 0, "{state}: hovering the toolbar {title:?} shows a tooltip with its label");
-        h.hover_at(eframe::egui::pos2(SIZE[0] / 2.0, SIZE[1] - 4.0));
+        assert!(tips > 0, "{state}: hovering the strip's {title:?} shows a tooltip with its label");
+        h.hover_at(eframe::egui::pos2(SIZE[0] / 2.0, SIZE[1] / 2.0));
         h.run_steps(3);
     }
+}
+
+/// Open the header bar's main menu ☰.
+pub fn open_main_menu(h: &mut Harness<'static, Host>) {
+    h.get_by_label("Main menu").click();
+    h.run_steps(3);
+}
+
+/// Main menu › Save As…, then choose the format whose title contains `format` (a former export too).
+pub fn save_as(h: &mut Harness<'static, Host>, format: &str) {
+    open_main_menu(h);
+    // Menu items carry their shortcut in the accessible name ("Save As… Ctrl+Shift+S").
+    h.get_by_label_contains(&tr("Save As…")).click();
+    h.run_steps(3);
+    let label = tr("Format");
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::ComboBox, &label).click();
+    h.run_steps(3);
+    // An exact title first ("PDF" rather than "One PDF per page"), then a title containing `format`.
+    match h.query_all_by_label(format).last() {
+        Some(node) => node.click(),
+        None => h.get_all_by_label_contains(format).last().unwrap_or_else(|| panic!("Save As offers {format:?}")).click(),
+    }
+    h.run_steps(3);
+}
+
+/// Run the inspector form's command (its button carries the command's name).
+pub fn apply_inspector_form(h: &mut Harness<'static, Host>) {
+    let title = h.state().inspector_tabs().into_iter().find(|t| t.0 == crate::ui::InspectorTab::Form).map(|t| t.1).expect("an inspector form");
+    let pane = h.get_by_label("Inspector").rect();
+    let button = h
+        .query_all_by_label(&title)
+        .filter(|n| n.accesskit_node().role() == eframe::egui::accesskit::Role::Button && pane.contains_rect(n.rect()))
+        .last()
+        .expect("the form's command button");
+    button.click();
+    h.run_steps(3);
 }
 
 #[track_caller]
@@ -173,8 +214,7 @@ fn expect_text(h: &Harness<'static, Host>, text: &str, state: &str) {
 /// model, `sample` is a document to open, and `parts` are labels that the opened document
 /// window must show in addition to the shared chrome (for example "Sheets" or "Slides").
 pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Option<&Path>, parts: &[&str]) {
-    // Start window: the left column (app, New, Open, language) and the New / Recent tabs. SCN42 has none and
-    // opens straight into its scan window.
+    // Start window: the left column (icon, code, caption, buttons, version) and one flat recent list.
     let mut h = harness(make(), None, false);
     let layout = h.state().app.start_layout();
     if layout == StartLayout::Hidden {
@@ -183,26 +223,20 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
         assert!(h.state().home, "the start window is shown when no file was given");
         check_start_window(&mut h, sample, "start");
         shot(&mut h, &format!("{prefix}-01-home"));
-        h.get_by_label("Language").click();
-        h.run_steps(3);
-        expect(&h, "English", "language popover");
-        shot(&mut h, &format!("{prefix}-02-language"));
-        h.key_press(eframe::egui::Key::Escape);
-        h.get_by_label("Language").click();
-        h.run_steps(2);
-        h.get_by_label("Main menu").click();
-        h.run_steps(3);
-        expect(&h, "Apps", "app drawer");
-        for app in ["Documents", "Spreadsheets", "Presentations", "PDF", "Images", "Scans", "Labels"] {
-            expect(&h, app, "app drawer");
+        if h.state().has_templates {
+            h.key_press_modifiers(eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::SHIFT, eframe::egui::Key::N);
+            h.run_steps(4);
+            expect(&h, "Templates", "templates window");
+            shot(&mut h, &format!("{prefix}-02-templates"));
+            h.get_by_label("Cancel").click();
+            h.run_steps(3);
         }
-        shot(&mut h, &format!("{prefix}-03-drawer"));
     }
 
     // Document window.
     let mut h = harness(make(), sample, false);
     assert!(!h.state().home, "a document opened from the command line shows the document window");
-    for label in ["Title bar", "Menu bar", "Toolbar", "File", "Edit", "View", "Help", "Undo", "Redo", "Save"] {
+    for label in ["Title bar", "Main menu", "Undo", "Redo", "Status bar"] {
         expect(&h, label, "document");
     }
     for label in parts {
@@ -214,9 +248,8 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
             assert!(!value.trim().is_empty(), "{label} shows the document's text");
         }
     }
-    let ext = h.state().path.as_deref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_lowercase());
-    if let Some(ext) = ext {
-        expect_text(&h, &format!(".{ext}"), "format badge");
+    if let Some(name) = h.state().path.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()) {
+        expect_text(&h, &name, "file name in the header bar");
     }
     if h.state().app.name() == "PDF42" && std::env::var_os("OFF42_REQUIRE_PDFIUM").is_some() {
         let start = std::time::Instant::now();
@@ -230,14 +263,21 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
     check_title_row(&h, "document");
     check_toolbar(&mut h, "document");
     shot(&mut h, &format!("{prefix}-04-document"));
+    // The inspector (Ctrl+Alt+I) docks at the right, 272 wide.
+    if !h.state().inspector {
+        h.key_press_modifiers(eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::ALT, eframe::egui::Key::I);
+        h.run_steps(3);
+    }
+    let pane = h.get_by_label("Inspector").rect();
+    assert!((pane.width() - 272.0).abs() <= 2.0, "the inspector is 272 wide ({pane:?})");
+    shot(&mut h, &format!("{prefix}-08-inspector"));
 
     // Functional checks on a separate window so the screenshots above stay deterministic.
     let mut b = harness(make(), None, false);
-    let blank = crate::ui::tr_pub(start::blank_title(b.state().app.name()));
-    if b.state().home && b.query_all_by_label(&blank).next().is_some() {
-        b.get_all_by_label(&blank).next().unwrap().click();
+    if b.state().home && b.state().app.supports_new() {
+        b.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::N);
         b.run_steps(3);
-        assert!(!b.state().home, "the blank card opens the document window");
+        assert!(!b.state().home, "Ctrl+N on the start window opens a new document");
         check_title_row(&b, "blank document");
         check_toolbar(&mut b, "blank document");
         if b.query_all_by_label("Document text").next().is_some() {
@@ -250,9 +290,11 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
             assert!(b.state_mut().commit_text());
             assert!(b.state().app.text().contains("typed on Linux"), "typed text is committed: {:?}", b.state().snack_text());
             assert!(b.state().app.can_undo(), "a committed edit can be undone");
+            b.run_steps(2);
+            check_title_row(&b, "edited document");
             b.get_by_label("Undo").click();
             b.run_steps(3);
-            assert!(!b.state().app.text().contains("typed on Linux"), "the toolbar Undo reverts the edit");
+            assert!(!b.state().app.text().contains("typed on Linux"), "the header bar's Undo reverts the edit");
             assert!(!b.state().text.contains("typed on Linux"), "the page shows the undone text");
         }
     }
@@ -284,8 +326,8 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
         if f.query_all_by_label("Add sheet").next().is_some() {
             f.get_by_label("Add sheet").click();
             f.run_steps(3);
-            // A naming form may ask first: type a name into its labelled field and confirm.
-            let has_form = f.query_all_by_label("OK").next().is_some();
+            // A naming form may ask first, in the inspector: type a name into its labelled field and run it.
+            let has_form = f.state().inspector_tabs().iter().any(|t| t.0 == crate::ui::InspectorTab::Form);
             if has_form {
                 if f.query_all_by_label("Name").next().is_some() {
                     f.get_all_by_label("Name").last().unwrap().focus();
@@ -293,41 +335,37 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
                     f.get_all_by_label("Name").last().unwrap().type_text("Totals");
                     f.run_steps(2);
                 }
-                f.get_all_by_label("OK").next().unwrap().click();
-                f.run_steps(3);
+                apply_inspector_form(&mut f);
             }
             let after = f.state().app.grid_sheets().map_or(0, |(n, _)| n.len());
             assert_eq!(after, before + 1, "the + tab button adds a sheet ({:?}, form {has_form})", f.state().snack_text());
             f.run_steps(2);
-            assert!(f.query_all_by_label("Totals").next().is_some(), "the new sheet appears as a tab");
+            if has_form {
+                assert!(f.query_all_by_label("Totals").next().is_some(), "the new sheet appears as a tab");
+            }
         }
     }
-    h.get_by_label("File").click();
-    h.run_steps(3);
-    if h.query_all_by_label_contains("Open…").next().is_none() {
-        let labels: Vec<String> = h
-            .root()
-            .children_recursive()
-            .filter_map(|n| n.accesskit_node().label())
-            .collect();
-        panic!("File menu: no Open… item; labels: {labels:?}");
+    open_main_menu(&mut h);
+    for item in ["Open…", "Save As…", "Close Window", "Quit", "Keyboard Shortcuts", "Settings…"] {
+        let item = tr(item);
+        assert!(h.query_all_by_label_contains(&item).next().is_some(), "main menu: no {item:?} item");
     }
-    let save_as = h.get_all_by_label_contains("Save as").last().expect("Save as submenu").rect();
-    h.hover_at(save_as.center());
-    h.run_steps(4);
-    assert!(h.query_all_by_label_contains(".odt").next().is_some() || h.query_all_by_label_contains(".csv").next().is_some()
-        || h.query_all_by_label_contains(".pdf").next().is_some() || h.query_all_by_label_contains(".png").next().is_some()
-        || h.query_all_by_label_contains(".pptx").next().is_some() || h.query_all_by_label_contains(".json").next().is_some(),
-        "Save as submenu lists formats");
-    shot(&mut h, &format!("{prefix}-05-file-menu"));
+    shot(&mut h, &format!("{prefix}-05-main-menu"));
     h.key_press(eframe::egui::Key::Escape);
     h.run_steps(2);
+    if h.state().target_enabled(&suite42_app::menus::Target::Standard(suite42_app::menus::Standard::SaveAs)) {
+        h.key_press_modifiers(eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::SHIFT, eframe::egui::Key::S);
+        h.run_steps(3);
+        expect(&h, &tr("Format"), "Save As chooses the format");
+        shot(&mut h, &format!("{prefix}-09-save-as"));
+        h.get_by_label("Cancel").click();
+        h.run_steps(2);
+    }
 
     // Snackbar after an action, and the dark theme.
     let mut h = harness(make(), sample, true);
     if sample.is_some() {
         expect(&h, "Notification", "snackbar after opening");
-        // The snackbar stays clear of the sheet-tab bar.
         if let Some(tabs) = h.query_all_by_label("Sheets").next().map(|n| n.rect()) {
             let snack = h.get_by_label("Notification").rect();
             assert!(!snack.intersects(tabs), "the snackbar {snack:?} overlaps the sheet tabs {tabs:?}");
@@ -338,76 +376,52 @@ pub fn capture_states(prefix: &str, make: impl Fn() -> Box<dyn App>, sample: Opt
     shot(&mut h, &format!("{prefix}-07-home-dark"));
 }
 
-/// The start window's structure: the left column with the app's name, one line about it, New / Open and the
-/// language; the tabs the layout allows, opening on the right one; the blank card first on "New", followed by
-/// every template of the app; and the recent list with its search on "Recent".
+/// The start window's structure (approved 2026-12-08): the left column with the app's icon, code and caption, the
+/// buttons in the approved order (the first one primary) and the version; on the right one flat recent list with
+/// search, pinned files first, no tabs and no headings.
 #[track_caller]
 pub fn check_start_window(h: &mut Harness<'static, Host>, sample: Option<&Path>, state: &str) {
     use eframe::egui::accesskit::Role;
     let name = h.state().app.name();
     let layout = h.state().app.start_layout();
-    for label in ["Start panel", "Start tabs", "Main menu", "Language"] {
-        expect(h, label, state);
-    }
+    expect(h, "Start panel", state);
     let panel = h.get_by_label("Start panel").rect();
     assert!((panel.width() - 280.0).abs() <= 2.0, "{state}: the left column is 280 px wide ({panel:?})");
     let side = texts_in(h, panel);
-    for text in [start::app_title(name), start::tagline(name), start::open_title(name)] {
-        let text = crate::ui::tr_pub(text);
-        assert!(side.iter().any(|t| t.contains(&text)), "{state}: the left column shows {text:?}: {side:?}");
+    let caption = tr(crate::theme::app_info(name).title);
+    for text in [start::app_title(name).to_string(), caption] {
+        assert!(side.iter().any(|t| t == &text), "{state}: the left column shows {text:?}: {side:?}");
     }
     let version = start::version_line(crate::ui::tr_pub);
     assert!(side.iter().any(|t| t == &version), "{state}: the left column ends with {version:?}: {side:?}");
-    let new_title = crate::ui::tr_pub(start::new_title(name));
-    assert_eq!(side.iter().any(|t| t.contains(&new_title)), layout == StartLayout::Create, "{state}: primary {new_title:?} only for apps that create documents: {side:?}");
-    let folder = crate::ui::tr_pub(start::words::OPEN_FOLDER);
-    assert_eq!(side.iter().any(|t| t.contains(&folder)), h.state().app.start_open_folder(), "{state}: {folder:?} only for apps that open folders: {side:?}");
-    let tabs: Vec<(String, bool)> = h
+    let actions = start::start_actions(name, layout, h.state().has_templates, h.state().app.start_open_folder());
+    let buttons: Vec<(String, f32)> = h
         .root()
         .children_recursive()
-        .filter(|n| n.accesskit_node().role() == Role::Tab)
-        .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.accesskit_node().toggled() == Some(eframe::egui::accesskit::Toggled::True)))
+        .filter(|n| n.accesskit_node().role() == Role::Button && panel.contains_rect(n.rect()))
+        .filter_map(|n| Some((n.accesskit_node().label()?, n.rect().top())))
         .collect();
-    let wanted: Vec<String> = layout
-        .tabs()
-        .iter()
-        .map(|t| crate::ui::tr_pub(if *t == StartTab::New { start::words::NEW_TAB } else { start::words::RECENT_TAB }))
-        .collect();
-    assert_eq!(tabs.iter().map(|t| t.0.clone()).collect::<Vec<_>>(), wanted, "{state}: tabs");
-    let default = start::default_tab(layout, !h.state().recent.is_empty());
-    assert_eq!(h.state().start_tab, default, "{state}: opens on the default tab");
-    assert_eq!(tabs.iter().filter(|t| t.1).count(), 1, "{state}: exactly one tab is selected: {tabs:?}");
-    if layout == StartLayout::Create {
-        h.get_by_label(&crate::ui::tr_pub(start::words::NEW_TAB)).click();
-        h.run_steps(3);
-        assert_eq!(h.state().start_tab, StartTab::New);
-        expect(h, "Templates", state);
-        let area = h.get_by_label("Templates").rect();
-        let cards: Vec<String> = h
-            .root()
-            .children_recursive()
-            .filter(|n| n.accesskit_node().role() == Role::Button && n.accesskit_node().bounding_box().is_some() && area.expand(1.0).contains_rect(n.rect()))
-            .filter_map(|n| n.accesskit_node().label())
-            .collect();
-        let mut expected = vec![crate::ui::tr_pub(start::blank_title(name))];
-        expected.extend(h.state().app.templates().into_iter().map(|t| t.title));
-        // Cards past the window's height are still laid out; compare the ones shown with the start of the list.
-        assert!(!cards.is_empty() && cards.len() <= expected.len(), "{state}: template cards {cards:?}");
-        assert_eq!(cards[..], expected[..cards.len()], "{state}: the blank card first, then the app's templates");
+    let mut sorted = buttons.clone();
+    sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let titles: Vec<String> = sorted.into_iter().map(|b| b.0).collect();
+    let wanted: Vec<String> = actions.iter().map(|a| tr(start::action_title(name, *a))).collect();
+    assert_eq!(titles, wanted, "{state}: the left column's buttons in the approved order");
+    for gone in ["Start tabs", "Language"] {
+        assert!(h.query_all_by_label(gone).next().is_none(), "{state}: the start window has no {gone:?}");
     }
+    assert!(!h.root().children_recursive().any(|n| n.accesskit_node().role() == Role::Tab), "{state}: no tab switcher");
     if let Some(sample) = sample {
-        h.state_mut().recent = vec![sample.to_path_buf()];
+        if !h.state().recent.iter().any(|p| p == sample) {
+            h.state_mut().recent = vec![sample.to_path_buf()];
+        }
         h.run_steps(2);
     }
-    h.get_by_label(&crate::ui::tr_pub(start::words::RECENT_TAB)).click();
-    h.run_steps(3);
-    assert_eq!(h.state().start_tab, StartTab::Recent);
     expect(h, "Recent files", state);
-    expect(h, &crate::ui::tr_pub(start::words::SEARCH), state);
+    expect(h, &tr(start::words::SEARCH), state);
     if let Some(sample) = sample {
         let file = sample.file_name().unwrap().to_string_lossy().into_owned();
         expect_text(h, &file, "recent row");
-        let folder = sample.parent().unwrap().display().to_string();
-        expect_text(h, &folder, "recent row folder");
+    } else if h.state().recent.is_empty() {
+        expect_text(h, &tr(start::words::EMPTY_TITLE), "empty recent list");
     }
 }

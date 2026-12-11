@@ -7,9 +7,15 @@ import UniformTypeIdentifiers
 /// the view buttons at the right end of the status bar (⌘2 / ⌘3).
 struct MarkupDocumentView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let file: OpenedFile
     @Bindable var session: MarkupSession
-    @State private var code = CodeEditorController()
+    /// The phone screen (TextScreen) puts the views switch, Undo/Redo and the menu in the kit bars.
+    var phone = false
+    /// Scrolls the formatted view to a character position (the contents sheet) when `scrollRequest` changes.
+    var scrollRequest = 0
+    var scrollPosition = 0
+    @State var code = CodeEditorController()
     @State private var linkDialog = false
     @State private var linkText = ""
     @State private var linkAddress = ""
@@ -21,6 +27,9 @@ struct MarkupDocumentView: View {
     @State private var replaceText = ""
     @State private var pickingImage = false
     @State private var findRequest = 0
+    /// MdCheck: the toast after a task was ticked or cleared in the preview, with Undo.
+    @State private var taskToast: Bool?
+    @State private var toastTask: Task<Void, Never>?
     @AppStorage("view-markup") private var remembered = ""
 
     private var views: [DocumentViewMode] { DocumentViewMode.views(ext: file.ext) }
@@ -41,17 +50,34 @@ struct MarkupDocumentView: View {
                     .id(session.revision)
                     .ignoresSafeArea(.container, edges: .bottom)
             } else {
-                FormattingBar(session: session, isHTML: session.isHTML, link: openLinkDialog, image: { pickingImage = true },
-                              table: { tableDialog = true }, replace: { replaceDialog = true }, find: { findRequest += 1 },
-                              fail: { model.notify($0, error: true) })
-                Divider()
+                // iPad: the format strip under the toolbar, as on the Mac. iPhone: the same bar above the keyboard,
+                // with Undo and Hide keyboard at its end (approved 2026-12-08, canvas page 12).
+                if sizeClass == .regular {
+                    formattingBar
+                    Divider()
+                }
                 FormattedText(session: session, revision: session.revision, findRequest: findRequest,
-                              fail: { model.notify($0, error: true) }, link: openLinkDialog)
+                              scrollRequest: scrollRequest, scrollPosition: scrollPosition,
+                              fail: { model.notify($0, error: true) }, link: openLinkDialog,
+                              accessory: sizeClass == .regular ? nil : AnyView(keyboardBar), task: showTaskToast)
                     .ignoresSafeArea(.container, edges: .bottom)
+                    .overlay(alignment: .bottom) {
+                        if let checked = taskToast {
+                            KitToast(text: tr(checked ? "mob_task_done" : "mob_task_undone"), action: tr("editor_undo"), identifier: "task-toast") {
+                                session.undo()
+                                taskToast = nil
+                            }
+                            .padding(.bottom, 24)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("task-toast")
+                        }
+                    }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if session.showsMarkup {
+            if phone {
+                if session.showsMarkup { CodeStatusLine(controller: code, facts: TextFiles.facts(language: session.language, settings: session.settings)) }
+            } else if session.showsMarkup {
                 CodeStatusLine(controller: code, facts: TextFiles.facts(language: session.language, settings: session.settings)) {
                     ViewSwitch(views: views, current: mode, select: select)
                 }
@@ -67,18 +93,8 @@ struct MarkupDocumentView: View {
             if DocumentViewMode.initial(ext: file.ext, remembered: remembered) == .text, !session.showsMarkup { session.setShowsMarkup(true) }
         }
         .modifier(GoToLineAlert(controller: code))
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { undo() } label: { Label(tr("editor_undo"), suite: "arrow.uturn.backward") }
-                    .disabled(session.showsMarkup ? !(code.canUndo || session.canUndo) : !session.canUndo)
-                    .accessibilityIdentifier("markup-undo")
-                Button { redo() } label: { Label(tr("editor_redo"), suite: "arrow.uturn.forward") }
-                    .disabled(session.showsMarkup ? !(code.canRedo || session.canRedo) : !session.canRedo)
-                    .accessibilityIdentifier("markup-redo")
-                if session.showsMarkup { CodeViewMenu(controller: code) }
-                DocumentSaveMenu(file: file)
-            }
-        }
+        .onReceive(NotificationCenter.default.publisher(for: .markupFind)) { _ in findRequest += 1 }
+        .modifier(MarkupToolbar(shown: !phone, session: session, code: code, undo: undo, redo: redo))
         .alert(session.linkAtSelection == nil ? tr("markup_insert_link") : tr("markup_edit_link"), isPresented: $linkDialog) {
             if session.linkAtSelection == nil {
                 TextField(tr("markup_link_text"), text: $linkText).accessibilityIdentifier("link-text")
@@ -117,6 +133,27 @@ struct MarkupDocumentView: View {
         }
     }
 
+    private var formattingBar: some View {
+        FormattingBar(session: session, isHTML: session.isHTML, link: openLinkDialog, image: { pickingImage = true },
+                      table: { tableDialog = true }, replace: { replaceDialog = true }, find: { findRequest += 1 },
+                      fail: { model.notify($0, error: true) })
+    }
+
+    /// The format bar above the keyboard: the formatting commands, then Undo and Hide keyboard.
+    private var keyboardBar: some View {
+        HStack(spacing: 0) {
+            formattingBar
+            Divider().frame(height: 24)
+            KeyboardBarButton(title: tr("editor_undo"), symbol: "undo", id: "keyboard-undo") { undo() }
+            KeyboardBarButton(title: tr("editor_hide_keyboard"), symbol: "down", id: "hide-keyboard") {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+        }
+        .frame(height: 48)
+        .background(Color(.secondarySystemBackground))
+        .environment(model)
+    }
+
     private func perform(_ command: [String: Any]) {
         do { try session.perform(command) } catch { model.notify(error.engineMessage, error: true) }
     }
@@ -127,6 +164,15 @@ struct MarkupDocumentView: View {
 
     private func redo() {
         if session.showsMarkup, code.canRedo { code.redo() } else { session.redo() }
+    }
+
+    private func showTaskToast(_ checked: Bool) {
+        taskToast = checked
+        toastTask?.cancel()
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { taskToast = nil }
+        }
     }
 
     private func openLinkDialog() {
@@ -188,6 +234,22 @@ struct MarkupDocumentView: View {
             src = "data:\(mime);base64," + data.base64EncodedString()
         }
         perform(["op": "image", "at": session.selection.location, "src": src, "alt": alt])
+    }
+}
+
+private struct KeyboardBarButton: View {
+    let title: String
+    let symbol: String
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(suite: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(id)
     }
 }
 
@@ -307,23 +369,74 @@ private struct FormattingBar: View {
 /// "\n"; table cells of one row shown with tabs, same length), so its positions are the engine's positions.
 /// Typing, deleting, pasting, dictation and Return are sent as `replace` commands; the view then shows the
 /// engine's blocks again.
+/// Undo, Redo and the code menu in the navigation bar (iPad and the shared editor frame; the phone screen has its own).
+private struct MarkupToolbar: ViewModifier {
+    let shown: Bool
+    let session: MarkupSession
+    let code: CodeEditorController
+    let undo: () -> Void
+    let redo: () -> Void
+
+    func body(content: Content) -> some View {
+        if shown {
+            content.toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button { undo() } label: { Label(tr("editor_undo"), suite: "arrow.uturn.backward") }
+                        .disabled(session.showsMarkup ? !(code.canUndo || session.canUndo) : !session.canUndo)
+                        .accessibilityIdentifier("markup-undo")
+                    Button { redo() } label: { Label(tr("editor_redo"), suite: "arrow.uturn.forward") }
+                        .disabled(session.showsMarkup ? !(code.canRedo || session.canRedo) : !session.canRedo)
+                        .accessibilityIdentifier("markup-redo")
+                    if session.showsMarkup { CodeViewMenu(controller: code) }
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct FormattedText: UIViewRepresentable {
     let session: MarkupSession
     let revision: Int
     let findRequest: Int
+    var scrollRequest = 0
+    var scrollPosition = 0
     let fail: (String) -> Void
     let link: () -> Void
+    /// A bar shown above the keyboard (iPhone).
+    var accessory: AnyView? = nil
+    /// A task box was tapped and toggled (MdCheck): whether it is now ticked.
+    var task: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session) }
 
     func makeUIView(context: Context) -> FormattedTextView {
         let view = FormattedTextView(session: session)
+        if let accessory {
+            let host = UIHostingController(rootView: accessory)
+            host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 48)
+            host.view.autoresizingMask = [.flexibleWidth]
+            host.view.backgroundColor = .secondarySystemBackground
+            host.sizingOptions = []
+            context.coordinator.accessoryHost = host
+            view.inputAccessoryView = host.view
+        }
         view.accessibilityIdentifier = "markup-formatted"
         view.delegate = context.coordinator
         view.onSpan = { span in
             context.coordinator.toggle(span, in: view)
         }
         view.onLink = link
+        view.onTaskTap = { [weak coordinator = context.coordinator] index in
+            guard let coordinator else { return }
+            do {
+                let checked = try session.toggleTask(index)
+                coordinator.render(view)
+                coordinator.taskToggled?(checked)
+            } catch { coordinator.fail(error.engineMessage) }
+        }
+        context.coordinator.taskToggled = task
         // Pictures and table columns are laid out for the view's width.
         view.onResize = { [weak view, weak coordinator = context.coordinator] in
             guard let view, let coordinator, session.blocks.contains(where: { block in
@@ -337,12 +450,22 @@ private struct FormattedText: UIViewRepresentable {
 
     func updateUIView(_ view: FormattedTextView, context: Context) {
         context.coordinator.fail = fail
+        context.coordinator.taskToggled = task
         view.onLink = link
         if context.coordinator.shownRevision != revision { context.coordinator.render(view) }
         if context.coordinator.findRequest != findRequest {
             context.coordinator.findRequest = findRequest
             view.becomeFirstResponder()
             view.findInteraction?.presentFindNavigator(showingReplace: false)
+        }
+        if context.coordinator.scrollRequest != scrollRequest {
+            context.coordinator.scrollRequest = scrollRequest
+            // The heading's line at the top of the view.
+            if let position = view.position(from: view.beginningOfDocument, offset: min(scrollPosition, view.textStorage.length)) {
+                let top = view.caretRect(for: position).minY - 12
+                let limit = max(0, view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom)
+                view.setContentOffset(CGPoint(x: 0, y: min(max(top, -view.adjustedContentInset.top), limit)), animated: true)
+            }
         }
     }
 
@@ -352,7 +475,10 @@ private struct FormattedText: UIViewRepresentable {
         var shownRevision = -1
         var shown = ""
         var findRequest = 0
+        var scrollRequest = 0
         var fail: (String) -> Void = { _ in }
+        var taskToggled: ((Bool) -> Void)?
+        var accessoryHost: UIViewController?
         private var rendering = false
 
         init(session: MarkupSession) { self.session = session }
@@ -412,12 +538,19 @@ private struct FormattedText: UIViewRepresentable {
     }
 }
 
+extension FormattedTextView: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                                    shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
 /// The formatted text view: ⌘B/⌘I/⌘U (and the edit menu's B I U) become engine commands, Undo/Redo use the
 /// session's source snapshots.
 final class FormattedTextView: UITextView {
     let session: MarkupSession
     var onSpan: ((String) -> Void)?
     var onLink: (() -> Void)?
+    /// A tap on a task box (the index of the task).
+    var onTaskTap: ((Int) -> Void)?
     var onResize: (() -> Void)?
     private var laidOutWidth: CGFloat = 0
     /// The session bumps its revision on Undo/Redo; SwiftUI then redraws the view (FormattedText.updateUIView).
@@ -439,6 +572,24 @@ final class FormattedTextView: UITextView {
         keyboardDismissMode = .interactive
         backgroundColor = .systemBackground
         smartInsertDeleteType = .no
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tappedTask(_:)))
+        tap.delegate = self
+        addGestureRecognizer(tap)
+    }
+
+    /// MdCheck: a tap on a task's box (its character in the formatted text, or the one after) toggles it.
+    @objc private func tappedTask(_ gesture: UITapGestureRecognizer) {
+        guard !session.isHTML, gesture.state == .ended else { return }
+        var point = gesture.location(in: self)
+        point.x -= textContainerInset.left
+        point.y -= textContainerInset.top
+        let index = layoutManager.characterIndex(for: point, in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+        let glyph = layoutManager.glyphIndexForCharacter(at: index)
+        let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+        guard rect.insetBy(dx: -10, dy: -6).contains(point) else { return }
+        if let task = session.tasks.firstIndex(where: { Int($0.rendered) == index || Int($0.rendered) + 1 == index }) {
+            onTaskTap?(task)
+        }
     }
 
     @available(*, unavailable)

@@ -27,7 +27,9 @@ FORMAT = re.compile(r'%(?:(?P<position>[1-9]\d*)\$)?(?P<flags>[-+#0\']*)'
                     r'(?P<precision>\.(?:\d+|\*(?:[1-9]\d*\$)?))?'
                     r'(?P<length>hh|ll|h|l|q|L|z|t|j)?(?P<type>[@diuoxXfFeEgGaAcCsSpn])')
 ALLOWED = {"name@example.com", "PDF42", "DOC42", "XLS42", "IMG42", "PPT42", "SCN42", "LBL42", "PDF", "HTML", "CSV",
-           "Oswald"}
+           "Oswald", "PDF (.pdf)", "PDF/A-2b (.pdf)", "Word (.docx)", "Rich Text (.rtf)", "HTML (.html)",
+           "Excel (.xlsx)", "OpenDocument (.ods)", "Excel 2003 XML (.xml)", "CSV (.csv)", "TSV (.tsv)",
+           "PowerPoint (.pptx)", "OpenDocument (.odp)"}
 
 
 def decode_swift(text):

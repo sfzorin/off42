@@ -10,12 +10,14 @@ import { viewImage } from './apps/images';
 import { setupLabelHome, viewLabel } from './apps/lbl42';
 import { blankPdf, viewPdf } from './apps/pdf';
 import { setupSlideThemes, viewPresentation } from './apps/presentations';
+import { docTemplates, setupTemplates, sheetTemplates } from './apps/templates';
 import { viewSpreadsheet } from './apps/spreadsheets';
 import { buildScans } from './apps/scans';
 import { type Progress, startEngine } from './engine';
 import { chooseLanguage, loadLanguage, t, translatePage } from './i18n';
 import { placeIcons } from './icons';
-import { type FileApp, buildFileApp, current, fileAppFor, fileApps, openFile, route, setupDrawer } from './shell/app';
+import { type FileApp, buildFileApp, createBlank, current, fileAppFor, fileApps, openFile, pickFile, route, setupDrawer } from './shell/app';
+import { applyTheme } from './shell/settings';
 import { attempt, button, setupDialog } from './shell/ui';
 import { $, MAC, bytesText, message } from './shell/util';
 
@@ -43,8 +45,15 @@ function setupDrop(addScans: (files: File[]) => Promise<void>) {
     if (current === 'scans') return addScans(Array.from(e.dataTransfer?.files ?? []));
     const dropped = e.dataTransfer?.files[0];
     if (!dropped) return;
+    // Chromium hands over the dropped file's handle, so it can be saved in place like a file chosen with Open….
+    const item = [...(e.dataTransfer?.items ?? [])].find((i) => i.kind === 'file') as
+      (DataTransferItem & { getAsFileSystemHandle?: () => Promise<FileSystemHandle | null> }) | undefined;
+    const handle = item?.getAsFileSystemHandle?.().catch(() => null);
     const app = fileApps.find((a) => a.id === current);
-    await openFile({ name: dropped.name, bytes: new Uint8Array(await dropped.arrayBuffer()) }, fileAppFor(dropped.name) ?? app);
+    const bytes = new Uint8Array(await dropped.arrayBuffer());
+    const fileHandle = await handle;
+    await openFile({ name: dropped.name, bytes, handle: fileHandle?.kind === 'file' ? fileHandle as FileSystemFileHandle : undefined },
+      fileAppFor(dropped.name) ?? app);
   });
 }
 
@@ -64,6 +73,13 @@ function setupKeys() {
       app?.editorHost.querySelector<HTMLButtonElement>('.find-command')?.click();
       return;
     }
+    // New (⌥⌘N / Ctrl+Alt+N) and From Template… (with ⇧): browsers keep ⌘/Ctrl+N, W and T for their windows and tabs.
+    if ((e.ctrlKey || e.metaKey) && e.altKey && e.code === 'KeyN' && app && !e.isComposing) {
+      e.preventDefault();
+      if (e.shiftKey) app.showTemplates?.();
+      else if (app.blank) attempt(() => createBlank(app));
+      return;
+    }
     // The editor's ⌥⌘ / Ctrl+Alt shortcuts (DOC42: + 1, 2, 3 choose the view; browsers keep ⌘/Ctrl+digit for tabs).
     if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && app && open?.editor?.shortcut?.(e)) {
       e.preventDefault();
@@ -79,8 +95,8 @@ function setupKeys() {
         return;
       }
       if (e.shiftKey) {
-        // ⇧⌘S / Ctrl+Shift+S: Save As… in the editors that have it (DOC42).
-        if (key === 's' && open?.editor?.saveAs) {
+        // ⇧⌘S / Ctrl+Shift+S: Save As… (every editor).
+        if (key === 's' && open?.editor) {
           attempt(open.saveAs);
           e.preventDefault();
         }
@@ -91,7 +107,7 @@ function setupKeys() {
         e.preventDefault();
         return;
       }
-      if (key === 'o') app.input.click();
+      if (key === 'o') attempt(() => pickFile(app));
       else if (key === 's' && open?.editor) attempt(open.download);
       else if (key === 'p' && open?.editor?.printable) open.ctx.print();
       else return;
@@ -141,6 +157,8 @@ async function loadEngine(attempt = fetchEngine()) {
   $('engine-version').textContent = t('app.engine', { version: result.version });
   $('about-version').textContent = t('app.engine', { version: result.version });
   setupLabelHome(fileApps.find((app) => app.id === 'lbl42')!);
+  setupTemplates(fileApps.find((app) => app.id === 'documents')!, docTemplates, ['letters', 'contracts', 'reports', 'personal']);
+  setupTemplates(fileApps.find((app) => app.id === 'spreadsheets')!, sheetTemplates, ['finance', 'work', 'home']);
   void setupSlideThemes(fileApps.find((app) => app.id === 'presentations')!).catch(() => {});
   for (const app of fileApps) app.editor?.loadWhenReady?.();
   splash.classList.add('done');
@@ -152,6 +170,7 @@ async function loadEngine(attempt = fetchEngine()) {
 }
 
 async function start() {
+  applyTheme();
   const engine = fetchEngine();
   await loadLanguage(chooseLanguage());
   translatePage();

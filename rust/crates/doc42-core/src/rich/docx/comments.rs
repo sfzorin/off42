@@ -3,6 +3,93 @@ use super::*;
 use std::collections::BTreeMap;
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const CT: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
+/// Word 2013 comment states (`w15:commentEx`): which comments are done, keyed by their last paragraph's `w14:paraId`.
+const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+const W15: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
+const EXTENDED_REL: &str = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
+const EXTENDED_CT: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml";
+/// The paragraph id DOC42 gives the last paragraph of the comment at `index` when it writes comment states.
+fn para_id(index: usize) -> String {
+    format!("{:08X}", 0x0D42_0000 + index)
+}
+/// Writes `word/commentsExtended.xml` with the done state of each comment (the part a resolved comment needs), or
+/// leaves an existing part alone when no comment is resolved.
+fn write_extended(parts: &mut BTreeMap<String, Vec<u8>>, comments: &[Annotation]) -> Result<(), Error> {
+    if !comments.iter().any(|c| c.resolved) {
+        return Ok(());
+    }
+    let mut rels = String::from_utf8(parts.get("word/_rels/document.xml.rels").cloned().ok_or_else(|| bad("missing document relationships"))?).map_err(bad)?;
+    let existing = {
+        let doc = roxmltree::Document::parse(&rels).map_err(bad)?;
+        let found: Vec<String> = doc
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Relationship" && n.attribute("Type") == Some(EXTENDED_REL))
+            .map(|n| n.attribute("Target").unwrap_or("").to_owned())
+            .collect();
+        if found.len() > 1 {
+            return Err(Error::Unsupported("multiple DOCX comment state parts".into()));
+        }
+        found.into_iter().next()
+    };
+    let target = existing.clone().unwrap_or_else(|| "commentsExtendedDOC42.xml".into());
+    if target.is_empty() || target.contains(['/', '\\', ':']) || target.contains("..") {
+        return Err(Error::Unsupported("DOCX comment state target".into()));
+    }
+    let path = format!("word/{target}");
+    if existing.is_none() {
+        let mut n = 0u32;
+        let rid = loop {
+            let id = format!("rIdDOC42CommentsEx{n}");
+            if !rels.contains(&format!("Id=\"{id}\"")) {
+                break id;
+            }
+            n = n.checked_add(1).ok_or(Error::Limit)?;
+        };
+        append(&mut rels, &format!("<Relationship xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\" Id=\"{rid}\" Type=\"{EXTENDED_REL}\" Target=\"{}\"/>", esc(&target)))?;
+    }
+    let mut ct = String::from_utf8(parts.get("[Content_Types].xml").cloned().ok_or_else(|| bad("missing content types"))?).map_err(bad)?;
+    let part_name = format!("/{path}");
+    let listed = roxmltree::Document::parse(&ct).map_err(bad)?.descendants().any(|n| {
+        n.is_element() && n.tag_name().name() == "Override" && n.attribute("PartName") == Some(part_name.as_str())
+    });
+    if !listed {
+        append(&mut ct, &format!("<Override xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\" PartName=\"{part_name}\" ContentType=\"{EXTENDED_CT}\"/>"))?;
+    }
+    let mut xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w15:commentsEx xmlns:w15=\"{W15}\">");
+    for (index, c) in comments.iter().enumerate() {
+        xml.push_str(&format!("<w15:commentEx w15:paraId=\"{}\" w15:done=\"{}\"/>", para_id(index), u8::from(c.resolved)));
+    }
+    xml.push_str("</w15:commentsEx>");
+    parts.insert(path, xml.into_bytes());
+    parts.insert("word/_rels/document.xml.rels".into(), rels.into_bytes());
+    parts.insert("[Content_Types].xml".into(), ct.into_bytes());
+    Ok(())
+}
+/// Paragraph ids of comments that `word/commentsExtended.xml` marks done.
+fn read_done(parts: &BTreeMap<String, Vec<u8>>) -> Result<std::collections::HashSet<String>, Error> {
+    let mut done = std::collections::HashSet::new();
+    let Some(rels) = parts.get("word/_rels/document.xml.rels") else { return Ok(done) };
+    let rels = std::str::from_utf8(rels).map_err(bad)?;
+    let doc = roxmltree::Document::parse(rels).map_err(bad)?;
+    let Some(target) = doc
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "Relationship" && n.attribute("Type") == Some(EXTENDED_REL) && n.attribute("TargetMode").is_none())
+        .and_then(|n| n.attribute("Target"))
+    else {
+        return Ok(done);
+    };
+    let Some(bytes) = parts.get(&format!("word/{}", target.trim_start_matches('/').trim_start_matches("word/"))) else { return Ok(done) };
+    let xml = std::str::from_utf8(bytes).map_err(bad)?;
+    let part = roxmltree::Document::parse(xml).map_err(bad)?;
+    for item in part.descendants().filter(|n| n.has_tag_name((W15, "commentEx"))) {
+        if matches!(item.attribute((W15, "done")), Some("1" | "true")) {
+            if let Some(id) = item.attribute((W15, "paraId")) {
+                done.insert(id.to_ascii_uppercase());
+            }
+        }
+    }
+    Ok(done)
+}
 fn append(xml: &mut String, text: &str) -> Result<(), Error> {
     let i = xml
         .rfind("</")
@@ -77,11 +164,13 @@ pub(super) fn write(
     }) {
         append(&mut ct, &format!("<Override xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\" PartName=\"/{path}\" ContentType=\"{CT}\"/>"))?;
     }
-    let mut xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:comments xmlns:w=\"{W}\">");
-    for c in comments {
-        if c.resolved {
-            return Err(Error::Unsupported("resolved DOCX comments".into()));
-        }
+    let states = comments.iter().any(|c| c.resolved);
+    let mut xml = if states {
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:comments xmlns:w=\"{W}\" xmlns:w14=\"{W14}\">")
+    } else {
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:comments xmlns:w=\"{W}\">")
+    };
+    for (index, c) in comments.iter().enumerate() {
         if c.id > i32::MAX as u64
             || c.text
                 .chars()
@@ -104,8 +193,13 @@ pub(super) fn write(
             c.id,
             esc(&c.author)
         ));
-        for paragraph in c.text.split('\n') {
-            xml.push_str("<w:p><w:r>");
+        let last = c.text.split('\n').count() - 1;
+        for (line, paragraph) in c.text.split('\n').enumerate() {
+            if states && line == last {
+                xml.push_str(&format!("<w:p w14:paraId=\"{}\"><w:r>", para_id(index)));
+            } else {
+                xml.push_str("<w:p><w:r>");
+            }
             for (i, part) in paragraph.split('\t').enumerate() {
                 if i != 0 {
                     xml.push_str("<w:tab/>");
@@ -123,7 +217,7 @@ pub(super) fn write(
     parts.insert(path, xml.into_bytes());
     parts.insert("word/_rels/document.xml.rels".into(), rels.into_bytes());
     parts.insert("[Content_Types].xml".into(), ct.into_bytes());
-    Ok(())
+    write_extended(parts, comments)
 }
 
 #[derive(Clone)]
@@ -132,6 +226,8 @@ pub(super) struct CommentData {
     pub text: String,
     pub date: Option<String>,
     pub initials: Option<String>,
+    /// Marked done in `word/commentsExtended.xml` (Word's Resolve).
+    pub resolved: bool,
 }
 pub(super) fn read(parts: &BTreeMap<String, Vec<u8>>) -> Result<BTreeMap<u64, CommentData>, Error> {
     let Some(rels) = parts.get("word/_rels/document.xml.rels") else {
@@ -178,6 +274,7 @@ pub(super) fn read(parts: &BTreeMap<String, Vec<u8>>) -> Result<BTreeMap<u64, Co
         return Err(bad("invalid comments part"));
     }
     allowed(root, &["comment"])?;
+    let done = read_done(parts)?;
     let mut result = BTreeMap::new();
     for node in root.children().filter(|n| n.is_element()) {
         for a in node.attributes() {
@@ -193,7 +290,9 @@ pub(super) fn read(parts: &BTreeMap<String, Vec<u8>>) -> Result<BTreeMap<u64, Co
         let author = val(node, "author").unwrap_or("").to_owned();
         allowed(node, &["p"])?;
         let mut paragraphs = Vec::new();
+        let mut resolved = false;
         for p in node.children().filter(|n| n.is_element()) {
+            resolved = p.attribute((W14, "paraId")).is_some_and(|id| done.contains(&id.to_ascii_uppercase()));
             allowed(p, &["pPr", "r"])?;
             if let Some(properties) = p.children().find(|n| n.has_tag_name((W, "pPr"))) {
                 allowed(properties, &["pStyle"])?;
@@ -233,6 +332,7 @@ pub(super) fn read(parts: &BTreeMap<String, Vec<u8>>) -> Result<BTreeMap<u64, Co
             text: paragraphs.join("\n"),
             date: val(node, "date").map(str::to_owned),
             initials: val(node, "initials").map(str::to_owned),
+            resolved,
         };
         if result.insert(id, item).is_some() {
             return Err(bad("duplicate comment id"));

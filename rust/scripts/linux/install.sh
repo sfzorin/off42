@@ -32,6 +32,7 @@ Exec=$dest/$1 %f
 Icon=off42-$lower
 Terminal=false
 Categories=Office;
+StartupWMClass=off42-$lower
 MimeType=$3
 DESKTOP
 }

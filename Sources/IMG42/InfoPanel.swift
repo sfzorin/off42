@@ -37,10 +37,11 @@ final class InfoPanelController: NSViewController {
         view = scroll
     }
 
-    func show(url: URL?, loaded: LoadedImage?) {
+    func show(url: URL?, loaded: LoadedImage?, provenance: ImageProvenance? = nil) {
         _ = view
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         mapsURL = nil
+        provenanceHeader = nil; promptGrid = nil; fieldsGrid = nil; promptText = ""; disclosures.removeAll()
         guard let url else { return }
         let p = ImageLoader.properties(url)
         let exif = p[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
@@ -75,6 +76,7 @@ final class InfoPanelController: NSViewController {
         if let d = values?.contentModificationDate { file.append((L("Modified"), date.string(from: d))) }
         if let d = values?.creationDate { file.append((L("Created"), date.string(from: d))) }
         section(L("File"), file)
+        if let provenance { provenanceSection(provenance) }
 
         var camera: [(String, String)] = []
         if let taken = ImageLoader.dateTaken(url) { camera.append((L("Date Taken"), date.string(from: taken))) }
@@ -173,12 +175,143 @@ final class InfoPanelController: NSViewController {
         stack.addArrangedSubview(header)
         stack.setCustomSpacing(4, after: header)
         if let prev = stack.arrangedSubviews.dropLast().last { stack.setCustomSpacing(16, after: prev) }
+        let grid = Self.grid(rows, small: small)
+        stack.addArrangedSubview(grid)
+        grid.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        return grid
+    }
+
+    // MARK: - Provenance
+
+    /// The Provenance section's header, for the status-bar badge to scroll to.
+    private(set) weak var provenanceHeader: NSView?
+    /// Prompt and generation settings (collapsed by default) and the raw fields grouped by source (collapsed).
+    private(set) weak var promptGrid: NSView?
+    private(set) weak var fieldsGrid: NSView?
+    private(set) var promptText = ""
+    var pasteboard = NSPasteboard.general
+
+    private func provenanceSection(_ p: ImageProvenance) {
+        let header = Inspector42.header(L("Provenance"))
+        header.identifier = NSUserInterfaceItemIdentifier("IMG42.info.provenance")
+        if let prev = stack.arrangedSubviews.last { stack.setCustomSpacing(16, after: prev) }
+        stack.addArrangedSubview(header)
+        stack.setCustomSpacing(4, after: header)
+        provenanceHeader = header
+        if p.isUnknown {
+            let none = NSTextField(wrappingLabelWithString: L("No provenance information"))
+            none.font = .systemFont(ofSize: 12)
+            none.identifier = NSUserInterfaceItemIdentifier("IMG42.info.provenance.none")
+            stack.addArrangedSubview(none)
+        } else {
+            let grid = Self.grid(p.infoRows, small: false, wrapKeys: true)
+            grid.identifier = NSUserInterfaceItemIdentifier("IMG42.info.provenance.rows")
+            stack.addArrangedSubview(grid)
+            grid.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        let generation = p.generationRows
+        if !generation.isEmpty {
+            promptText = p.prompt
+            let copy = NSButton(title: L("Copy Prompt"), target: self, action: #selector(copyPrompt(_:)))
+            copy.bezelStyle = .push
+            copy.controlSize = .small
+            copy.font = .systemFont(ofSize: 11)
+            copy.isEnabled = !p.prompt.isEmpty
+            copy.identifier = NSUserInterfaceItemIdentifier("IMG42.info.provenance.copyPrompt")
+            let grid = Self.grid(generation, small: false, wrapKeys: true)
+            grid.identifier = NSUserInterfaceItemIdentifier("IMG42.info.provenance.prompt")
+            promptGrid = disclosure(L("Prompt"), content: grid, accessory: copy)
+        }
+        let groups = p.fields.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
+        if !groups.isEmpty {
+            let all = NSStackView()
+            all.orientation = .vertical
+            all.alignment = .leading
+            all.spacing = 4
+            all.identifier = NSUserInterfaceItemIdentifier("IMG42.info.provenance.fields")
+            for group in groups {
+                let title = NSTextField(labelWithString: group)
+                title.font = .systemFont(ofSize: 10.5, weight: .semibold)
+                title.textColor = .secondaryLabelColor
+                all.addArrangedSubview(title)
+                let grid = Self.grid(p.fields.filter { $0.group == group }.map { ($0.label, $0.value) }, small: true, wrapKeys: true)
+                all.addArrangedSubview(grid)
+                grid.widthAnchor.constraint(equalTo: all.widthAnchor).isActive = true
+            }
+            fieldsGrid = disclosure(L("All Fields"), content: all, accessory: nil)
+        }
+        let note = NSTextField(wrappingLabelWithString: ImageProvenance.footnote)
+        note.font = .systemFont(ofSize: 10.5)
+        note.textColor = .secondaryLabelColor
+        note.identifier = NSUserInterfaceItemIdentifier("IMG42.info.provenance.footnote")
+        stack.addArrangedSubview(note)
+        note.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+
+    /// A collapsed disclosure row (triangle, title, optional button) above `content`; returns the content.
+    private func disclosure(_ title: String, content: NSView, accessory: NSView?) -> NSView {
+        let toggle = NSButton(title: "", target: self, action: #selector(toggleDisclosure(_:)))
+        toggle.setButtonType(.pushOnPushOff)
+        toggle.bezelStyle = .disclosure
+        toggle.state = .off
+        toggle.setAccessibilityLabel(title)
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        let row = NSStackView(views: [toggle, label] + (accessory.map { [$0] } ?? []))
+        row.spacing = 4
+        if let accessory { row.setCustomSpacing(10, after: label); accessory.isHidden = true }
+        stack.addArrangedSubview(row)
+        stack.setCustomSpacing(4, after: row)
+        content.isHidden = true
+        stack.addArrangedSubview(content)
+        content.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        disclosures.append((toggle, content, accessory))
+        return content
+    }
+
+    private var disclosures: [(toggle: NSButton, content: NSView, accessory: NSView?)] = []
+
+    @objc private func toggleDisclosure(_ sender: NSButton) {
+        guard let entry = disclosures.first(where: { $0.toggle === sender }) else { return }
+        entry.content.isHidden = sender.state != .on
+        entry.accessory?.isHidden = sender.state != .on
+    }
+
+    /// The disclosure button that shows `content` (Prompt, All Fields).
+    func disclosureToggle(for content: NSView?) -> NSButton? {
+        disclosures.first { $0.content === content }?.toggle
+    }
+
+    @objc func copyPrompt(_ sender: Any?) {
+        guard !promptText.isEmpty else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(promptText, forType: .string)
+    }
+
+    /// Scrolls the panel so the Provenance header is at the top.
+    func scrollToProvenance() {
+        guard let header = provenanceHeader, let scroll = view as? NSScrollView, let document = scroll.documentView else { return }
+        view.layoutSubtreeIfNeeded()
+        let frame = header.convert(header.bounds, to: document)
+        let maxY = max(0, document.frame.height - scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, frame.minY - 12), maxY)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// `wrapKeys`: long labels (translated provenance rows) wrap right-aligned instead of being cut in the middle.
+    private static func grid(_ rows: [(String, String)], small: Bool, wrapKeys: Bool = false) -> NSGridView {
         let size: CGFloat = small ? 10.5 : 12
         let grid = NSGridView(views: rows.map { row in
-            let k = NSTextField(labelWithString: row.0)
+            let k = wrapKeys ? NSTextField(wrappingLabelWithString: row.0) : NSTextField(labelWithString: row.0)
             k.font = .systemFont(ofSize: size)
             k.textColor = .secondaryLabelColor
-            k.lineBreakMode = .byTruncatingMiddle
+            if wrapKeys {
+                k.alignment = .right
+                k.isSelectable = false
+                k.preferredMaxLayoutWidth = small ? 120 : 92
+            } else {
+                k.lineBreakMode = .byTruncatingMiddle
+            }
             k.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let v = NSTextField(wrappingLabelWithString: row.1)
             v.font = .systemFont(ofSize: size)
@@ -191,8 +324,6 @@ final class InfoPanelController: NSViewController {
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = small ? 120 : 92
         grid.rowAlignment = .firstBaseline
-        stack.addArrangedSubview(grid)
-        grid.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         return grid
     }
 

@@ -14,8 +14,16 @@ uniffi::setup_scaffolding!();
 
 mod editing;
 pub use editing::*;
+mod engine;
+pub use engine::*;
+mod pdf_image;
+pub use pdf_image::*;
 mod text;
 pub use text::*;
+mod office;
+pub use office::*;
+mod provenance;
+pub use provenance::*;
 
 // MARK: - Errors
 

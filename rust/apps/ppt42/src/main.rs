@@ -1561,6 +1561,14 @@ impl suite42_app::App for Ppt {
     fn toolbar_actions(&self) -> &'static [u16] {
         &[10, 23, 68, 33, 41]
     }
+    /// Speaker notes, shape adjustments and slide timing/transition are properties: the inspector applies them live.
+    fn input_live(&self, id: u16) -> bool {
+        matches!(id, 66 | 70 | 74)
+    }
+    /// Start Slide Show is the primary button (F5 on Windows and Linux).
+    fn toolbar_primary(&self) -> Option<u16> {
+        Some(41)
+    }
     fn list_thumbnail_size(&self) -> Option<(f64, f64)> {
         Some((720.0, 405.0))
     }

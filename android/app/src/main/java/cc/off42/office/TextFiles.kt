@@ -374,6 +374,8 @@ fun encodingLabel(encoding: String, bom: Boolean): String {
         "utf-16be" -> "UTF-16 BE"
         "windows-1251" -> "Windows-1251"
         "iso-8859-1" -> "ISO-8859-1"
+        "windows-1252" -> "Windows-1252"
+        "koi8-r" -> "KOI8-R"
         else -> encoding.uppercase()
     }
     return if (bom) "$name BOM" else name

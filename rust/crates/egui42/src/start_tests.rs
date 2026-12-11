@@ -1,9 +1,10 @@
-//! The start window on the egui host with small stand-in apps: tabs, the default tab, template cards that reach
-//! the app, the Open-only layout (IMG42) and apps without a start window (SCN42).
+//! The start window on the egui host with small stand-in apps: the approved single window (buttons on the left, one
+//! flat recent list with pins on the right), the separate templates window, the Open-only layout (IMG42) and apps
+//! without a start window.
 use crate::testing::{check_start_window, harness, harness_with_recent};
 use egui_kittest::kittest::{NodeT as _, Queryable};
 use std::path::Path;
-use suite42_app::start::{StartLayout, StartTab, TemplateCard, TemplateFilter};
+use suite42_app::start::{StartLayout, TemplateCard, TemplateFilter};
 use suite42_app::App;
 
 struct Stand {
@@ -119,54 +120,87 @@ impl App for Stand {
     }
 }
 
+/// Open the templates window from the start window's "New from Template…" button.
+fn open_templates(h: &mut egui_kittest::Harness<'static, crate::Host>) {
+    let panel = h.get_by_label("Start panel").rect();
+    h.get_all_by_label(&crate::testing::tr("New from Template…")).find(|n| panel.contains_rect(n.rect())).expect("From Template button").click();
+    h.run_steps(4);
+    assert!(h.state().templates_window, "the templates window opens");
+}
+
 #[test]
-fn creating_apps_open_on_new_with_the_blank_card_then_their_templates() {
+fn from_template_opens_the_templates_window_with_the_blank_card_then_the_templates() {
     let mut app = Stand::new("PPT42");
     app.templates = vec![("midnight", "Midnight"), ("forest", "Forest")];
     let mut h = harness(Box::new(app), None, false);
     assert!(h.state().home);
-    assert_eq!(h.state().start_tab, StartTab::New, "no recent files: the New tab");
     check_start_window(&mut h, None, "templates");
-    // A template card reaches the app and opens the document window.
-    h.get_by_label("New").click();
-    h.run_steps(3);
+    open_templates(&mut h);
+    let area = h.get_by_role_and_label(eframe::egui::accesskit::Role::List, "Templates").rect();
+    let cards: Vec<String> = h
+        .root()
+        .children_recursive()
+        .filter(|n| n.accesskit_node().role() == eframe::egui::accesskit::Role::Button && area.expand(1.0).contains_rect(n.rect()))
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert_eq!(cards, ["New Presentation", "Midnight", "Forest"], "the blank card first, then the app's templates");
+    // Choose a card, then Create.
     h.get_by_label("Forest").click();
     h.run_steps(3);
+    h.get_by_label("Create").click();
+    h.run_steps(4);
+    assert!(!h.state().templates_window, "Create closes the templates window");
     assert!(!h.state().is_home(), "a template opens the document window");
     assert!(h.state().app().text().contains("forest"), "{}", h.state().app().text());
 }
 
 #[test]
-fn the_blank_card_and_the_primary_button_make_a_new_document() {
-    let mut h = harness(Box::new(Stand::new("DOC42")), None, false);
-    let before = h.state().app().text();
-    // The blank card in the New tab carries the primary action's name, as on the Mac.
-    let cards = h.get_by_label("Templates").rect();
-    h.get_all_by_label("New Document").find(|n| cards.contains_rect(n.rect())).expect("the blank card").click();
+fn cancel_leaves_the_start_window_and_ctrl_shift_n_opens_templates() {
+    let mut app = Stand::new("DOC42");
+    app.templates = vec![("letter", "Letter")];
+    let mut h = harness(Box::new(app), None, false);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::SHIFT, eframe::egui::Key::N);
+    h.run_steps(4);
+    assert!(h.state().templates_window, "Ctrl+Shift+N opens the templates window");
+    h.get_by_label("Cancel").click();
     h.run_steps(3);
-    assert!(!h.state().is_home());
-    assert_eq!(h.state().app().text(), before, "no template was used");
-    // Back home through the app mark, then the primary "New document" button.
-    h.get_by_label("Home — Documents").click();
-    h.run_steps(3);
-    assert!(h.state().is_home());
-    // The snackbar of the first New may still say "New document": click the button in the left column.
-    let panel = h.get_by_label("Start panel").rect();
-    let blank_before = h.state().app().text();
-    h.get_all_by_label("New Document").find(|n| panel.contains_rect(n.rect())).expect("primary button").click();
-    h.run_steps(3);
-    assert!(!h.state().is_home(), "the primary button opens a new document");
-    assert_eq!(h.state().app().text(), blank_before);
+    assert!(!h.state().templates_window && h.state().is_home(), "Cancel returns to the start window");
+    assert_eq!(h.state().app().text(), "made []");
 }
 
 #[test]
-fn recent_files_make_the_window_open_on_recent() {
+fn new_creates_a_document_at_once() {
+    let mut h = harness(Box::new(Stand::new("DOC42")), None, false);
+    let panel = h.get_by_label("Start panel").rect();
+    h.get_all_by_label("New Document").find(|n| panel.contains_rect(n.rect())).expect("primary button").click();
+    h.run_steps(3);
+    assert!(!h.state().is_home(), "the primary button opens a new document without a picker");
+    assert_eq!(h.state().app().text(), "made []", "no template was used");
+    // Ctrl+N on the start window does the same.
+    let mut k = harness(Box::new(Stand::new("XLS42")), None, false);
+    k.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::N);
+    k.run_steps(3);
+    assert!(!k.state().is_home());
+}
+
+#[test]
+fn recent_files_are_one_flat_list_with_pins_first_and_search() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("Budget 2026.txt");
+    let other = dir.path().join("Notes.txt");
     std::fs::write(&file, "x").unwrap();
-    let mut h = harness_with_recent(Box::new(Stand::new("DOC42")), None, false, vec![file.clone()]);
-    assert_eq!(h.state().start_tab, StartTab::Recent, "recent files: the window opens on Recent");
+    std::fs::write(&other, "y").unwrap();
+    let mut h = harness_with_recent(Box::new(Stand::new("DOC42")), None, false, vec![file.clone(), other.clone()]);
     check_start_window(&mut h, Some(&file), "recent");
+    // Pin the second row: it moves to the top and shows as pinned.
+    let pin = crate::testing::tr("Pin");
+    assert_eq!(h.get_all_by_label(&pin).count(), 2, "every row offers a pin");
+    h.get_all_by_label(&pin).nth(1).unwrap().click();
+    h.run_steps(3);
+    assert_eq!(h.state().pinned, [other.clone()]);
+    let order: Vec<f32> = ["Notes.txt", "Budget 2026.txt"].iter().map(|n| h.get_by_label_contains(n).rect().top()).collect();
+    assert!(order[0] < order[1], "the pinned file is listed first");
+    h.get_by_label(&crate::testing::tr("Unpin"));
     // Clicking a row opens it.
     let mut opened = harness_with_recent(Box::new(Stand::new("DOC42")), None, false, vec![file.clone()]);
     opened.get_by_label_contains("Budget 2026.txt").click();
@@ -183,15 +217,13 @@ fn recent_files_make_the_window_open_on_recent() {
 }
 
 #[test]
-fn image_viewer_has_no_new_tab_and_opens_with_open() {
+fn image_viewer_starts_with_open_and_no_new() {
     let mut app = Stand::new("IMG42");
     app.new = false;
     let mut h = harness(Box::new(app), None, false);
     assert!(h.state().home);
-    assert_eq!(h.state().start_tab, StartTab::Recent);
-    assert!(h.query_all_by_label("New").next().is_none(), "IMG42 has no New tab");
-    assert!(h.query_all_by_label("Templates").next().is_none());
     assert!(h.query_all_by_label("New Document").next().is_none(), "Open… is the primary button");
+    assert!(h.query_all_by_label_contains("Template").next().is_none());
     check_start_window(&mut h, None, "open only");
 }
 
@@ -222,8 +254,7 @@ fn template_filters_change_the_cards_and_show_the_note() {
     app.filters = true;
     let mut h = harness(Box::new(app), None, false);
     check_start_window(&mut h, None, "filters");
-    h.get_by_label("New").click();
-    h.run_steps(3);
+    open_templates(&mut h);
     assert!(h.query_all_by_label("Jars").next().is_some());
     let home = h.get_by_label("Home");
     assert_eq!(home.accesskit_node().toggled(), Some(eframe::egui::accesskit::Toggled::True), "the chosen shelf is shown as selected");
@@ -231,31 +262,35 @@ fn template_filters_change_the_cards_and_show_the_note() {
     h.run_steps(4);
     assert!(h.query_all_by_label("Jars").next().is_none(), "the other shelf's cards");
     assert!(h.query_all_by_label("Moving boxes").next().is_some());
-    check_start_window(&mut h, None, "filtered");
     // The size list is a drop-down; a size the cards do not fit names them under the grid.
-    h.get_by_label("New").click();
-    h.run_steps(3);
     h.get_by_role_and_label(eframe::egui::accesskit::Role::ComboBox, "Label size").click();
     h.run_steps(3);
     h.get_by_label("30 mm").click();
     h.run_steps(4);
     h.get_by_label_contains("Do not fit 30 mm");
-    h.get_by_label("Moving boxes").click();
-    h.run_steps(3);
+    // A double click creates from the card at once. The harness runs one 0.25 s frame per queued event, so both
+    // clicks go into one frame's raw input to land inside the double-click delay.
+    let pos = h.get_by_label("Moving boxes").rect().center();
+    h.input_mut().events.push(eframe::egui::Event::PointerMoved(pos));
+    for pressed in [true, false, true, false] {
+        let event = eframe::egui::Event::PointerButton { pos, button: eframe::egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        h.input_mut().events.push(event);
+    }
+    h.run_steps(4);
+    assert!(!h.state().templates_window, "a double click closes the templates window");
     assert!(h.state().app().text().contains("moving"), "a filtered card opens its template: {}", h.state().app().text());
 }
 
-/// Cards an app works out in the background (LBL42's roll gallery): the New tab says it is preparing them, keeps
-/// asking, and shows the cards when they are ready.
+/// Cards an app works out in the background (LBL42's roll gallery): the templates window says it is preparing them,
+/// keeps asking, and shows the cards when they are ready.
 #[test]
 fn pending_templates_appear_when_ready() {
     let mut app = Stand::new("LBL42");
     app.templates = vec![("jars", "Jars")];
     app.pending.set(40);
     let mut h = harness(Box::new(app), None, false);
-    h.get_by_label("New").click();
-    h.run_steps(1);
-    assert!(h.query_all_by_label_contains("Preparing preview").next().is_some(), "the tab says the cards are coming");
+    open_templates(&mut h);
+    assert!(h.query_all_by_label_contains("Preparing preview").next().is_some(), "the window says the cards are coming");
     assert!(h.query_all_by_label("Jars").next().is_none());
     h.run_steps(60);
     assert!(h.query_all_by_label("Jars").next().is_some(), "the cards arrive without a click");

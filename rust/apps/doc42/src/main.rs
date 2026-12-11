@@ -945,6 +945,27 @@ impl App for Doc {
         self.snapshots.clear();
         Ok(())
     }
+    /// File › New from Template…: the Mac's six document templates (`suite42_app::templates`).
+    fn templates(&self) -> Vec<suite42_app::start::TemplateCard> {
+        use suite42_app::templates::{cards, DOCUMENTS, DOCUMENT_CATEGORIES};
+        cards(&DOCUMENTS, &DOCUMENT_CATEGORIES)
+    }
+    fn template_filters(&self) -> Vec<suite42_app::start::TemplateFilter> {
+        vec![suite42_app::templates::category_filter(&suite42_app::templates::DOCUMENT_CATEGORIES)]
+    }
+    fn set_template_filter(&mut self, id: &str, index: usize) {
+        suite42_app::templates::set_category(id, index);
+    }
+    /// A new untitled formatted document with the template's text (body in English, Russian or Turkish).
+    fn new_from_template(&mut self, id: &str) -> Result<(), String> {
+        let language = suite42_app::localization::current().code;
+        let html = suite42_app::templates::document_html(id, language, suite42_app::templates::today()).ok_or("Choose a template")?;
+        let doc = RichDocument::decode(html.as_bytes(), suite42_app::office::document_format("html")?).map_err(|e| e.to_string())?;
+        doc.rich_edit_projection().map_err(|e| format!("Cannot safely display this document: {e}"))?;
+        self.new_document()?;
+        self.doc = doc;
+        Ok(())
+    }
     fn rich_ruler(&self) -> Option<suite42_app::RichRuler> {
         if !self.is_rich() {
             return None;
@@ -2756,10 +2777,10 @@ impl App for Doc {
         };
         let label = self.rich_format_label();
         format!(
-            "{}{} words · {}%{review}{}{}{}",
+            // The zoom is the status bar's own control; it is not repeated here.
+            "{}{} words{review}{}{}{}",
             if label.is_empty() { String::new() } else { format!("{label} · ") },
             self.doc.statistics().words,
-            self.zoom_percent,
             if headers {
                 " · header/footer stored; body view"
             } else {
@@ -3201,6 +3222,13 @@ impl App for Doc {
     fn status_bar_zoom(&self) -> bool {
         true
     }
+    fn zoom_level(&self) -> Option<f64> {
+        Some(f64::from(self.zoom_percent) / 100.0)
+    }
+    fn set_zoom_level(&mut self, zoom: f64) -> bool {
+        self.zoom_percent = ((zoom * 100.0).round() as u16).clamp(25, 200);
+        true
+    }
     fn native_text_loaded(&mut self, raw: &[u16]) {
         self.mode_native_loaded(raw);
     }
@@ -3333,6 +3361,22 @@ mod tests {
             .fragments
             .iter()
             .any(|f| matches!(f.text, suite42_app::PrintText::PageCount)));
+    }
+    #[test]
+    fn templates_open_as_new_formatted_documents() {
+        let mut app = Doc::new();
+        let cards = app.templates();
+        assert_eq!(cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["letter", "contract", "resume", "report", "memo", "minutes"]);
+        for card in cards {
+            app.new_from_template(&card.id).unwrap();
+            assert!(app.is_rich(), "{}", card.id);
+            assert!(app.doc.statistics().words > 10, "{} has its text", card.id);
+            assert!(!app.can_undo(), "{} starts without Undo history", card.id);
+        }
+        app.new_from_template("report").unwrap();
+        let text = String::from_utf8(app.doc.encode(Format::Html).unwrap()).unwrap();
+        assert!(text.contains("Quarterly Report") && text.contains("Next steps"), "{text}");
+        assert!(app.new_from_template("missing").is_err());
     }
     #[test]
     fn spacing_dialog_preserves_relative_height_when_changing_margins() {
@@ -4436,9 +4480,8 @@ mod linux_window {
         let mut window = egui42::testing::harness(Box::new(super::Doc::new()), Some(&file), false);
         window.state_mut().set_spooler(egui42::Spooler { printers: fake_printers, submit: fake_submit });
         assert!(window.state().app().status().starts_with("Word · "), "{}", window.state().app().status());
-        // File > Print… (Ctrl+P) opens the print dialog over the PDF pages, which are the Pages view's layout.
-        window.get_by_label("File").click();
-        window.run_steps(3);
+        // Main menu › Print… (Ctrl+P) opens the print dialog over the PDF pages, which are the Pages view's layout.
+        egui42::testing::open_main_menu(&mut window);
         window.get_all_by_label_contains("Print").last().unwrap().click();
         window.run_steps(3);
         assert_eq!(window.state().print_dialog_pages(), Some(expected));
@@ -4560,13 +4603,8 @@ mod linux_window {
         assert_eq!(std::fs::read_to_string(&source).unwrap(), "Externally edited");
 
         for attempt in 0..2 {
-            window.get_by_label("File").click();
-            window.run_steps(3);
-            let menu = window.get_all_by_label_contains("Save as").last().unwrap().rect();
-            window.hover_at(menu.center());
-            window.run_steps(4);
-            window.get_by_label_contains("UTF-8 text").click();
-            window.run_steps(3);
+            // Save As converts: the format is chosen in the Save As window.
+            egui42::testing::save_as(&mut window, "UTF-8 text");
             window.get_by_label("neighbour.txt").click();
             window.run_steps(3);
             window.get_all_by_label("Save").last().unwrap().click();

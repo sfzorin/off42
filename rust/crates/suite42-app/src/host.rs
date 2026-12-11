@@ -217,6 +217,18 @@ pub trait App {
     fn command_specs(&self) -> Vec<CommandSpec> {
         vec![]
     }
+    /// Section of a command inside its menu: the shared menu table (`menus`) puts a separator where the section
+    /// changes between neighbouring commands of the same menu.
+    fn command_section(&self, _id: u16) -> u8 {
+        0
+    }
+    /// Whether the input form of command `id` edits properties of the selection or document and so applies live in
+    /// the inspector as the person changes a field (each change replaces the previous one; the whole edit stays one
+    /// Undo step). Only commands whose `input_action` pushes exactly one Undo step may answer `true`. Other forms are
+    /// one-off commands with parameters that run on their button.
+    fn input_live(&self, _id: u16) -> bool {
+        false
+    }
     /// Keep less frequent menu commands out of the primary toolbar.
     fn toolbar_command_visible(&self, _id:u16)->bool {true}
     /// A toolbar command that opens a menu of commands instead of running itself (LBL42's Shape: Frame, Line |
@@ -512,6 +524,16 @@ pub trait App {
     fn view_actions(&self) -> &'static [(u16, &'static str)] {
         &[]
     }
+    /// A badge in the status bar after the status text (`app_info::StatusBadge`); `None` shows none.
+    fn status_badge(&self) -> Option<crate::app_info::StatusBadge> {
+        None
+    }
+    /// The badge was clicked. Hosts then reveal the section the badge names (`StatusBadge::reveals`).
+    fn status_badge_clicked(&mut self) {}
+    /// Sections the app adds to the inspector's Document tab, after the host's document rows.
+    fn info_sections(&self) -> Vec<crate::app_info::InfoSection> {
+        Vec::new()
+    }
     fn live_rich_sidebar(&self) -> bool {
         false
     }
@@ -620,6 +642,15 @@ pub trait App {
     fn pdf_page_source(&self) -> Result<Option<(std::sync::Arc<[u8]>, usize)>, String> { Ok(None) }
     fn image_zoom(&self) -> Option<f64> {
         None
+    }
+    /// The app's own zoom (1.0 = 100 %) when it zooms its pages itself (DOC42 pages, PDF42, IMG42), so the status
+    /// bar shows it and its Zoom In/Out commands drive it. `None`: the host zooms what it draws.
+    fn zoom_level(&self) -> Option<f64> {
+        None
+    }
+    /// Set the app's own zoom (View › Actual Size sets 1.0). False when the app has no zoom of its own.
+    fn set_zoom_level(&mut self, _zoom: f64) -> bool {
+        false
     }
     fn can_save(&self) -> bool {
         true

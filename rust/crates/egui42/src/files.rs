@@ -22,9 +22,25 @@ pub struct SaveChoice {
     pub title: String,
     pub extension: String,
     pub note: Option<String>,
+    /// A file action that writes this format (formerly an Export… item; Save As converts, there is no Export).
+    pub action: Option<u16>,
+    /// The action writes numbered files from the chosen stem (`stem-001.pdf`, …).
+    pub prefix: bool,
+    /// Settings the action asks for, shown in the dialog under the format: (label, value, choices).
+    pub fields: Vec<(String, String, Vec<String>)>,
+    /// The name the app suggests for this format's file (PDF42's "report-1" for the current page).
+    pub stem: Option<String>,
+}
+
+impl SaveChoice {
+    pub fn format(title: String, extension: String, note: Option<String>) -> Self {
+        SaveChoice { title, extension, note, action: None, prefix: false, fields: Vec::new(), stem: None }
+    }
 }
 
 pub struct FileDialog {
+    /// The name's stem before any format with its own suggested name was chosen.
+    base_stem: Option<String>,
     pub purpose: Purpose,
     pub title: String,
     pub dir: PathBuf,
@@ -57,6 +73,7 @@ impl FileDialog {
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| PathBuf::from("/"));
         let mut dialog = FileDialog {
+            base_stem: None,
             purpose,
             title,
             dir_input: dir.display().to_string(),
@@ -86,10 +103,20 @@ impl FileDialog {
     pub fn choose_format(&mut self, index: usize) {
         let Some(choice) = self.formats.get(index) else { return };
         self.format = index;
+        self.filename_prefix = choice.prefix;
         let ext = choice.extension.to_ascii_lowercase();
         let name = self.name.trim();
         if !name.is_empty() {
-            self.name = Path::new(name).with_extension(&ext).to_string_lossy().into_owned();
+            // A name the person has not changed follows the format's suggested name; a typed name is kept.
+            let current = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let suggested = self.formats.iter().filter_map(|f| f.stem.clone()).any(|s| s == current);
+            let base = self.base_stem.get_or_insert_with(|| current.clone()).clone();
+            let stem = match &choice.stem {
+                Some(stem) if current == base || suggested => stem.clone(),
+                None if suggested => base,
+                _ => current,
+            };
+            self.name = format!("{stem}.{ext}");
         }
         self.extensions = vec![ext];
         self.selected = None;
@@ -99,6 +126,13 @@ impl FileDialog {
     /// The chosen format's line about what it does not keep.
     pub fn note(&self) -> Option<&str> {
         self.formats.get(self.format).and_then(|f| f.note.as_deref())
+    }
+
+    /// The chosen format's file action and its settings, when the format is written by one.
+    pub fn chosen_action(&self) -> Option<(u16, Vec<String>, bool)> {
+        let choice = self.formats.get(self.format)?;
+        let values = choice.fields.iter().map(|f| f.1.clone()).collect();
+        choice.action.map(|id| (id, values, !choice.fields.is_empty()))
     }
 
     pub fn saving(&self) -> bool {
@@ -284,6 +318,26 @@ impl FileDialog {
                             ui.add_space(4.0);
                             ui.add(egui::Label::new(RichText::new(note).size(12.5).color(p.muted)).wrap());
                         }
+                        // The format's own settings (quality, pages, …) belong to the dialog, not to a form before it.
+                        let format = self.format;
+                        if let Some(choice) = self.formats.get_mut(format) {
+                            for (i, (label, value, choices)) in choice.fields.iter_mut().enumerate() {
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    let caption = ui.label(label.as_str());
+                                    if choices.is_empty() {
+                                        ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY)).labelled_by(caption.id);
+                                    } else {
+                                        let combo = egui::ComboBox::from_id_salt(("off42-save-setting", format, i)).selected_text(tr(value)).width(320.0).show_ui(ui, |ui| {
+                                            for c in choices.iter() {
+                                                ui.selectable_value(value, c.clone(), tr(c));
+                                            }
+                                        });
+                                        combo.response.labelled_by(caption.id);
+                                    }
+                                });
+                            }
+                        }
                     }
                 }
                 ui.add_space(12.0);
@@ -319,7 +373,16 @@ impl FileDialog {
             outcome = Outcome::Cancel;
         }
         if let Some(path) = modal.inner {
-            if self.purpose == Purpose::SaveAs {
+            let action = self.chosen_action().is_some();
+            if self.purpose == Purpose::SaveAs && action && self.filename_prefix {
+                outcome = Outcome::Chosen(path, None);
+            } else if self.purpose == Purpose::SaveAs && action {
+                match std::fs::symlink_metadata(&path) {
+                    Ok(_) => self.error = Some(tr("A file already exists at %@.").replace("%@", &path.display().to_string())),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => outcome = Outcome::Chosen(path, None),
+                    Err(error) => self.error = Some(error.to_string()),
+                }
+            } else if self.purpose == Purpose::SaveAs {
                 match crate::existing_identity(&path) {
                     Ok(Some(identity)) => self.replace = Some((path, identity)),
                     Ok(None) => outcome = Outcome::Chosen(path, None),
@@ -380,7 +443,7 @@ mod tests {
     #[test]
     fn save_as_format_choice_changes_extension_and_shows_the_loss_line() {
         let start = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let choice = |title: &str, extension: &str, note: Option<&str>| SaveChoice { title: title.into(), extension: extension.into(), note: note.map(str::to_owned) };
+        let choice = |title: &str, extension: &str, note: Option<&str>| SaveChoice::format(title.into(), extension.into(), note.map(str::to_owned));
         let formats = vec![
             choice("Markdown", "md", None),
             choice("UTF-8 text", "txt", Some("Plain text keeps only the text; all formatting is dropped.")),

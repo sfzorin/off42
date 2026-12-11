@@ -4,7 +4,11 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
-mac-bridge = []
+mac-bridge = ["c2pa-verify"]
+# Checks C2PA (Content Credentials) signatures: ECDSA P-256/384/521, RSASSA-PSS and Ed25519, all pure Rust.
+# Without it src/provenance.rs still reads the credentials and checks their hashes, but reports signatures as not
+# verified. The iOS store build leaves it off (cleartext-only engine); see off42-mobile/Cargo.toml.
+c2pa-verify = ["dep:p256", "dep:p384", "dep:p521", "dep:rsa", "dep:ed25519-dalek"]
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "gif", "webp"] }
@@ -18,6 +22,15 @@ resvg = "=0.45.1"
 roxmltree = "0.20"
 tempfile = "3"
 suite42-core = { path = "../suite42-core" }
+# Image provenance (src/provenance.rs): PNG zTXt/iTXt text, C2PA hashes, JSON generator settings and assertions.
+flate2 = "1"
+sha2 = "0.11"
+serde_json = "1"
+p256 = { version = "0.14", optional = true, default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.14", optional = true, default-features = false, features = ["ecdsa"] }
+p521 = { version = "0.14", optional = true, default-features = false, features = ["ecdsa"] }
+rsa = { version = "0.10", optional = true, default-features = false, features = ["std", "encoding"] }
+ed25519-dalek = { version = "3", optional = true, default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 base64 = "0.22"

@@ -22,6 +22,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import cc.off42.office.ui.theme.LocalPaper
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -81,6 +88,12 @@ class PdfPages private constructor(private val file: File, private val renderer:
         withContext(Dispatchers.IO) { renderer.openPage(index).use { it.width.toFloat() / it.height.toFloat() } }
     }
 
+    /** Page width and height in points, or null once closed. */
+    suspend fun size(index: Int): Pair<Float, Float>? = lock.withLock {
+        if (closed) return@withLock null
+        withContext(Dispatchers.IO) { renderer.openPage(index).use { it.width.toFloat() to it.height.toFloat() } }
+    }
+
     /** The page at a pixel width, or null once closed. */
     suspend fun render(index: Int, widthPx: Int): Bitmap? = lock.withLock {
         if (closed) return@withLock null
@@ -121,6 +134,11 @@ class PdfPages private constructor(private val file: File, private val renderer:
     }
 }
 
+/** Search hits drawn over the pages, [current] stronger. */
+class PdfHighlights(val hits: List<cc.off42.mobile.PdfSearchHit>, val current: Int)
+
+val LocalPdfHighlights = androidx.compose.runtime.compositionLocalOf<PdfHighlights?> { null }
+
 /** Opens PDF bytes for rendering while the composable is shown. */
 @Composable
 fun rememberPdfPages(key: Any, bytes: ByteArray): Result<PdfPages>? {
@@ -132,76 +150,113 @@ fun rememberPdfPages(key: Any, bytes: ByteArray): Result<PdfPages>? {
     return current
 }
 
+/** Signatures and stamps for a PDF, in a bottom sheet over it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PdfViewer(viewModel: Off42ViewModel, file: OpenedFile, info: PdfInfo, busy: Boolean) {
-    val share = rememberShare()
-    if (info.encrypted) {
-        Text(stringResource(R.string.pdf_encrypted), Modifier.padding(16.dp).testTag("pdf-encrypted"))
-        return
-    }
-    var artwork by rememberSaveable(file.id) { mutableStateOf(false) }
-    if (artwork) {
-        ModalBottomSheet(onDismissRequest = { artwork = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.section_marks), style = MaterialTheme.typography.titleMedium)
-                        Text(file.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    TextButton(onClick = { artwork = false }, modifier = Modifier.testTag("close-pdf-artwork")) {
-                        Text(stringResource(R.string.back))
-                    }
+fun PdfArtworkSheet(viewModel: Off42ViewModel, file: OpenedFile, onPlace: ((ByteArray) -> Unit)? = null, onClose: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.section_marks), style = MaterialTheme.typography.titleMedium)
+                    Text(file.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                BoxWithConstraints(Modifier.fillMaxSize()) { MarksScreen(viewModel, wide = maxWidth >= 640.dp) }
+                TextButton(onClick = onClose, modifier = Modifier.testTag("close-pdf-artwork")) {
+                    Text(stringResource(R.string.back))
+                }
             }
-        }
-    }
-    val pages = rememberPdfPages(file.id, file.bytes)
-    LazyColumn(Modifier.fillMaxSize().testTag("pdf-pages"), contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        item {
-            Column(Modifier.fillMaxWidth()) {
-                SaveAsRow(listOf("pdf"), extra = {
-                    OutlinedButton(onClick = { artwork = true }, modifier = Modifier.testTag("pdf-artwork")) {
-                        Text(stringResource(R.string.section_marks))
-                    }
-                    OutlinedButton(onClick = { share(file.name, "application/pdf", file.bytes) }) {
-                        Text(stringResource(R.string.share))
-                    }
-                }) { viewModel.output(file.name, file.bytes, file) }
-                PdfInfoTable(info)
-            }
-        }
-        when (val result = pages) {
-            null -> item { CircularProgressIndicator(Modifier.padding(24.dp)) }
-            else -> result.fold(
-                onSuccess = { renderer ->
-                    items(renderer.count, key = { it }) { index ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            PdfPage(renderer, index)
-                            if (info.editable) {
-                                Row {
-                                    androidx.compose.material3.TextButton(modifier = Modifier.testTag("pdf-rotate-$index"), enabled = !busy, onClick = { viewModel.editPdfPage(file, index, false) }) {
-                                        Text(stringResource(R.string.image_rotate))
-                                    }
-                                    androidx.compose.material3.TextButton(modifier = Modifier.testTag("pdf-extract-$index"), enabled = !busy, onClick = { viewModel.editPdfPage(file, index, true) }) {
-                                        Text(stringResource(R.string.pdf_extract_page))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                onFailure = { e -> item { ErrorText(e.message ?: e.toString(), Modifier.padding(16.dp)) } },
-            )
+            BoxWithConstraints(Modifier.fillMaxSize()) { MarksScreen(viewModel, wide = maxWidth >= 640.dp, onPlace = onPlace) }
         }
     }
 }
 
+/**
+ * The pages of a PDF on the desk with the page number in the status bar. On a phone the page tools (rotate,
+ * extract, pen, text, highlight, rectangle, signatures and stamps) sit along the bottom, as the markup strip on the
+ * Mac (approved pages 8 and 12); on a tablet they are in the toolbar ([tools] false). With a markup tool chosen, or
+ * a signature being placed, the page it works on is shown alone with the markup overlay.
+ */
 @Composable
-private fun PdfInfoTable(info: PdfInfo) {
+fun PdfViewer(viewModel: Off42ViewModel, file: OpenedFile, info: PdfInfo, busy: Boolean, pages: Result<PdfPages>?,
+              list: androidx.compose.foundation.lazy.LazyListState, page: Int, tools: Boolean, markup: PdfMarkupState,
+              phone: Boolean = false, onArtwork: () -> Unit) {
+    if (info.encrypted) {
+        Text(stringResource(R.string.pdf_encrypted), Modifier.padding(16.dp).testTag("pdf-encrypted"))
+        return
+    }
+    val count = pages?.getOrNull()?.count ?: info.pages.toInt()
+    val renderer = pages?.getOrNull()
+    Column(Modifier.fillMaxSize()) {
+    if (markup.active && renderer != null) PdfMarkupPage(viewModel, file, renderer, markup, Modifier.weight(1f))
+    else LazyColumn(Modifier.weight(1f).fillMaxWidth().background(LocalPaper.current.desk).testTag("pdf-pages"), state = list,
+        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        when (val result = pages) {
+            null -> item { CircularProgressIndicator(Modifier.padding(24.dp)) }
+            else -> result.fold(
+                onSuccess = { renderer -> items(renderer.count, key = { it }) { index -> PdfPage(renderer, index) } },
+                onFailure = { e -> item { ErrorText(e.message ?: e.toString(), Modifier.padding(16.dp)) } },
+            )
+        }
+    }
+    val shown = if (markup.active) markup.page else page
+    // Phones (mobile v3 PdfRead): the page count is a pill over the pages; the tools are a kit strip while editing.
+    if (phone) {
+        if (tools) KitToolStrip(tag = "pdf-tools") {
+            if (markup.active) { KitTool("check", stringResource(R.string.done), "pdf-markup-done") { markup.finish() }; KitToolDivider() }
+            if (info.editable) {
+                PdfTool.entries.forEach { tool ->
+                    KitTool(tool.icon, stringResource(tool.label), tool.tag, active = markup.tool == tool, enabled = !busy) {
+                        markup.choose(tool, if (markup.active) markup.page else page)
+                    }
+                }
+            }
+            KitTool("sign", stringResource(R.string.section_marks), "pdf-artwork", onClick = onArtwork)
+            if (info.editable) {
+                KitToolDivider()
+                KitTool("rotate", stringResource(R.string.image_rotate), "pdf-rotate-$page", enabled = !busy && !markup.active) {
+                    viewModel.editPdfPage(file, page, false)
+                }
+                KitTool("pageRemove", stringResource(R.string.pdf_extract_page), "pdf-extract-$page", enabled = !busy && !markup.active) {
+                    viewModel.editPdfPage(file, page, true)
+                }
+            }
+        }
+        return@Column
+    }
+    if (count > 0) EditorStatusBar(stringResource(R.string.pdf_page, shown + 1, count)) {
+        if (markup.active) TextButton(onClick = { markup.finish() }, modifier = Modifier.testTag("pdf-markup-done")) {
+            Text(stringResource(R.string.done))
+        }
+    }
+    if (tools) {
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp).testTag("pdf-tools"),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (info.editable) {
+                IconButton(onClick = { viewModel.editPdfPage(file, page, false) }, enabled = !busy && !markup.active, modifier = Modifier.testTag("pdf-rotate-$page")) {
+                    Icon(SuiteIcons.named("rotate"), stringResource(R.string.image_rotate))
+                }
+                IconButton(onClick = { viewModel.editPdfPage(file, page, true) }, enabled = !busy && !markup.active, modifier = Modifier.testTag("pdf-extract-$page")) {
+                    Icon(SuiteIcons.named("pageRemove"), stringResource(R.string.pdf_extract_page))
+                }
+                PdfTool.entries.forEach { tool ->
+                    IconToggleButton(markup.tool == tool, { markup.choose(tool, if (markup.active) markup.page else page) }, enabled = !busy,
+                        modifier = Modifier.testTag(tool.tag)) {
+                        Icon(SuiteIcons.named(tool.icon), stringResource(tool.label))
+                    }
+                }
+            }
+            IconButton(onClick = onArtwork, modifier = Modifier.testTag("pdf-artwork")) {
+                Icon(SuiteIcons.named("sign"), stringResource(R.string.section_marks))
+            }
+        }
+    }
+    }
+}
+
+@Composable
+internal fun PdfInfoTable(info: PdfInfo) {
     val rows = buildList {
         add(stringResource(R.string.pdf_pages) to info.pages.toString())
         info.metadata.forEach { add(it.key to it.value) }
@@ -235,6 +290,23 @@ fun PdfPage(pages: PdfPages, index: Int, maxWidth: androidx.compose.ui.unit.Dp =
                 val image = remember(bitmap) { bitmap?.asImageBitmap() }
                 if (image != null) Image(image, contentDescription = null, modifier = Modifier.fillMaxSize())
                 else CircularProgressIndicator()
+                // Search hits (mobile v3 PdfSearch): the engine's rects in points from the bottom left.
+                val highlights = LocalPdfHighlights.current
+                val rects = highlights?.hits?.withIndex()?.filter { it.value.page.toInt() == index }.orEmpty()
+                if (rects.isNotEmpty()) {
+                    val points by produceState<Pair<Float, Float>?>(null, pages, index) { value = pages.size(index) }
+                    points?.let { (w, h) ->
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxSize().testTag("pdf-hits-$index")) {
+                            rects.forEach { (n, hit) ->
+                                val colour = if (n == highlights!!.current) Color(0x88FF9800) else Color(0x55FFEB3B)
+                                hit.rects.forEach { r ->
+                                    drawRect(colour, androidx.compose.ui.geometry.Offset((r.x0 / w * size.width).toFloat(), ((h - r.y1) / h * size.height).toFloat()),
+                                        androidx.compose.ui.geometry.Size(((r.x1 - r.x0) / w * size.width).toFloat(), ((r.y1 - r.y0) / h * size.height).toFloat()))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

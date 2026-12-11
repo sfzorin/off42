@@ -1014,6 +1014,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
                 "/header",
                 "/footer",
                 "/comments",
+                // Word 2013 comment states (done), read and written by `comments.rs`.
+                "/commentsExtended",
                 "/footnotes",
                 "/endnotes",
                 "/stylesWithEffects",
@@ -1515,7 +1517,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<State, Error> {
             end,
             author: item.author,
             text: item.text,
-            resolved: false,
+            resolved: item.resolved,
             date: item.date,
             initials: item.initials,
         });

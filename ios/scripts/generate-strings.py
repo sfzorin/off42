@@ -27,7 +27,20 @@ OUT = ROOT / "ios" / "OFF42" / "Localizable.xcstrings"
 IOS_LOCALIZATION = {"zh-Hans": "zh-Hans", "zh-Hant": "zh-Hant"}
 
 IOS_ARGS = {"slide_n": [("number", "d")], "text_line_number": [("count", "d")],
-            "text_line_column": [("line", "d"), ("column", "d")], "text_selected": [("count", "d")]}
+            "text_line_column": [("line", "d"), ("column", "d")], "text_selected": [("count", "d")],
+            "slide_of": [("number", "d"), ("count", "d")], "editor_bad_cell": [("cell", "s")],
+            "discard_edits_here": [("name", "s")], "sheet_delete_confirm": [("name", "s")],
+            "sheet_new_name": [("number", "d")],
+            # Phone screens (mobile v2).
+            "mob_average": [("value", "s")], "mob_sum": [("value", "s")], "mob_copy_name": [("name", "s")],
+            "mob_delete_title": [("count", "d")], "mob_filter_hint": [("column", "s")], "mob_modified": [("date", "s")],
+            "mob_opened": [("date", "s")], "mob_page_of": [("number", "d"), ("count", "d")], "mob_find_of": [("number", "d"), ("count", "d")], "mob_name_taken": [("name", "s")],
+            # Mobile v3 kit and home.
+            "mob_device_usage": [("used", "s"), ("total", "s")], "mob_files_found": [("count", "d")],
+            "mob_in_name": [("count", "d")], "mob_replace_title": [("name", "s")], "mob_encoding_detected": [("name", "s")], "mob_in_text": [("count", "d")], "mob_selected_count": [("count", "d")],
+            "mob_filter_title": [("column", "s"), ("header", "s")], "mob_sheet_menu_title": [("name", "s")],
+            "mob_pdf_field_n": [("number", "d")], "mob_scan_corner": [("number", "d")], "mob_table_row": [("number", "d")], "mob_ppt_slide_of": [("number", "d"), ("count", "d")], "mob_ppt_slides_n": [("count", "d")], "mob_lbl_problem": [("number", "d"), ("message", "s")], "mob_words_n": [("count", "d")], "mob_cells_n": [("count", "d")], "mob_lbl_labels_n": [("count", "d")], "mob_lbl_row": [("number", "d")], "mob_lbl_place": [("number", "d")], "mob_encoding_failed": [("encoding", "s"), ("reason", "s")], "mob_pdf_delete_pages": [("count", "d")],
+            "mob_thumbnails_size": [("size", "s")]}
 
 
 def android_module():

@@ -42,6 +42,7 @@ export const readTools = new Set([
   'read_range',
   'read_table',
   'find',
+  'list_comments',
   'get_sheet_info',
   'read_cells',
   'find_cells',

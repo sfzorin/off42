@@ -15,6 +15,10 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     let positionValue = StatusValue("")
     let sizeValue = StatusValue("", toolTip: L("Dimensions"))
     let stateValue = StatusValue("")
+    /// AI generation / Content Credentials of the current file (Provenance.swift); a click opens Info › Provenance.
+    let provenanceBadge = ProvenanceBadge()
+    let provenanceStore = ProvenanceStore()
+    private(set) var provenance: ImageProvenance?
     let messageLabel = NSTextField(wrappingLabelWithString: "")
     let messageIcon = NSImageView()
     let splitController = NSSplitViewController()
@@ -174,7 +178,8 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         message.isHidden = true
         message.identifier = NSUserInterfaceItemIdentifier("message")
 
-        for v in [positionValue, sizeValue, stateValue] { statusBar.leading.addArrangedSubview(v) }
+        for v in [positionValue, sizeValue, provenanceBadge, stateValue] { statusBar.leading.addArrangedSubview(v) }
+        provenanceBadge.onClick = { [weak self] in self?.showProvenanceInfo() }
         statusBar.zoom.setRange(0.05, 16)
         statusBar.zoom.onChange = { [weak self] z in
             guard let self else { return }
@@ -327,6 +332,8 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         window?.title = "IMG42"
         window?.subtitle = ""
         window?.isDocumentEdited = false
+        provenance = nil
+        provenanceBadge.show(nil)
         recovery.noteChange()
         updateControlAvailability()
         showMessage(L("No images"))
@@ -358,7 +365,10 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             pendingRecovery = nil
             applyRecovered(pending.restored, recordID: pending.recordID)
         }
-        if !inspectorItem.isCollapsed, inspectorContainer.children.first === infoPanel { infoPanel.show(url: result.url, loaded: result) }
+        requestProvenance(result.url)
+        if !inspectorItem.isCollapsed, inspectorContainer.children.first === infoPanel {
+            infoPanel.show(url: result.url, loaded: result, provenance: provenance)
+        }
         recovery.noteChange()
         updateSubtitle()
         preloadNeighbours()
@@ -478,6 +488,28 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     func freezeDisplayedAnimationFrame() { stopAnimation() }
 
     // MARK: - Status bar
+
+    /// Reads the file's provenance off the main thread (cached per file version, so a saved file is read again) and
+    /// updates the badge and an open Info panel.
+    func requestProvenance(_ url: URL) {
+        let target = url.standardizedFileURL
+        if provenance != nil, provenanceStore.cached(url) == provenance { return }
+        provenance = nil
+        provenanceBadge.show(nil)
+        provenanceStore.request(url) { [weak self] result in
+            guard let self, self.loaded?.url.standardizedFileURL == target else { return }
+            let changed = self.provenance != result
+            self.provenance = result
+            self.provenanceBadge.show(result)
+            if changed, self.inspectorShows === self.infoPanel { self.infoPanel.show(url: self.url, loaded: self.loaded, provenance: result) }
+        }
+    }
+
+    /// The badge's click: Info, scrolled to Provenance.
+    @objc func showProvenanceInfo() {
+        toggleInspector(infoPanel, forceShow: true)
+        infoPanel.scrollToProvenance()
+    }
 
     @objc func toggleStatusBarAction(_ sender: Any?) {
         statusBar.isHidden.toggle()
@@ -626,7 +658,7 @@ final class ImageWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             ])
         }
         inspectorTabs.selectedSegment = panel === adjustPanel ? 1 : 0
-        if panel === infoPanel { infoPanel.show(url: url, loaded: loaded) }
+        if panel === infoPanel { infoPanel.show(url: url, loaded: loaded, provenance: provenance) }
         if panel === adjustPanel { adjustPanel.set(adjustments); adjustPanel.histogram.show(displayed) }
         if inspectorItem.isCollapsed { inspectorItem.isCollapsed = false }
         if remember { rememberPanels() }

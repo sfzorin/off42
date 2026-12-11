@@ -130,6 +130,10 @@ targets:
       - path: ../android/app/src/androidTest/assets/fixtures
         type: folder
         buildPhase: resources
+      # IMG42 provenance: the engine's signed C2PA fixtures (read only).
+      - path: ../rust/crates/img42-core/tests/fixtures/provenance
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: OFF42
       - framework: ../rust/build/apple/Off42MobileFFI.xcframework

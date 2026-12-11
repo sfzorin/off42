@@ -8,6 +8,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import cc.off42.office.typesOnPage
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -28,18 +31,23 @@ import cc.off42.office.R
 import java.io.ByteArrayInputStream
 
 @Composable
-fun DocumentViewer(viewModel: Off42ViewModel, file: OpenedFile, content: FileContent.Document) {
-    var view by rememberDocumentView(file)
+fun DocumentViewer(file: OpenedFile, content: FileContent.Document, viewState: androidx.compose.runtime.MutableState<DocumentView>,
+                   rendered: RenderedPages, list: androidx.compose.foundation.lazy.LazyListState, viewModel: Off42ViewModel? = null) {
+    var view by viewState
     val views = documentViews(file.extension)
-    Column(Modifier.fillMaxSize().viewShortcuts(views) { view = it }) {
-        DocumentSaveBar(file, {}, viewModel)
+    // Word, OpenDocument and RTF files are typed on in the Continuous view; Pages shows the print layout.
+    val typing = view == DocumentView.CONTINUOUS && typesOnPage(file.extension) && viewModel != null
+    Column(Modifier.fillMaxSize().then(if (typing) Modifier.imePadding() else Modifier).viewShortcuts(views) { view = it }) {
         val info = content.info
         val description = stringResource(R.string.doc_preview)
         val preview = Modifier.weight(1f).semantics { contentDescription = description }.testTag("doc-preview")
-        if (view == DocumentView.PAGES) DocumentPages(file, content.html, preview)
+        if (view == DocumentView.PAGES) DocumentPages(content.html, preview, rendered, list)
+        else if (typing && viewModel != null) PageTyping(viewModel, file, preview)
         else DocumentPreview(documentViewHtml(content.html, view), preview)
         val stats = stringResource(R.string.doc_stats, info.words.toString(), info.characters.toString(), info.paragraphs.toString())
-        DocumentStatusBar(formatName(file.extension) + " · " + stats, views, view, labelTag = "doc-stats") { view = it }
+        // While typing on a phone the format bar sits right above the keyboard; the status bar returns with it closed.
+        val keyboard = imeShown()
+        if (!(typing && keyboard && !LocalWideLayout.current)) DocumentStatusBar(formatName(file.extension) + " · " + stats, views, view, labelTag = "doc-stats") { view = it }
     }
 }
 
@@ -82,3 +90,7 @@ internal fun DocumentPreview(html: String, modifier: Modifier) {
         },
     )
 }
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun imeShown(): Boolean = androidx.compose.foundation.layout.WindowInsets.isImeVisible

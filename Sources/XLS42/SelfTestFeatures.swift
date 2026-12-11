@@ -38,6 +38,81 @@ extension SelfTest {
         check("references: no function names", FormulaReferences.find("=LOG10(A1)+ATAN2(1,2)").map(\.text) == ["A1"])
         check("relabel keeps $", FormulaReferences.relabel("$B$2:C4", to: CellRange(CellRef("D5")!, CellRef("E8")!)) == "$D$5:E8")
         check("relabel single", FormulaReferences.relabel("B$2", to: CellRange(CellRef("C7")!, CellRef("C7")!)) == "C$7")
+        let axisRefs = FormulaReferences.find("=SUM(3:7, B:D) + 'Лист 2'!2:2")
+        check("references: whole rows and columns", axisRefs.map(\.text) == ["3:7", "B:D", "2:2"] && axisRefs.map(\.axis) == [.rows, .columns, .rows], "\(axisRefs.map(\.text))")
+        check("point mode: operators, spaces and quotes",
+              FormulaReferences.canInsert(in: "=", at: 1, pointed: nil)
+              && FormulaReferences.canInsert(in: "= ", at: 2, pointed: nil)
+              && FormulaReferences.canInsert(in: "=A1 + ", at: 6, pointed: nil)
+              && FormulaReferences.canInsert(in: "=SUM(A1; ", at: 9, pointed: nil)
+              && FormulaReferences.canInsert(in: "=B2", at: 3, pointed: NSRange(location: 1, length: 2))
+              && !FormulaReferences.canInsert(in: "=B2", at: 3, pointed: nil)
+              && !FormulaReferences.canInsert(in: "=\"=", at: 3, pointed: nil))
+
+        // Formula point-mode controller & window event flow (cells, ranges, rows, columns, formula bar, cross-sheet, arrows).
+        do {
+            _ = NSApplication.shared
+            let doc = SheetDocument()
+            doc.fileType = "org.openxmlformats.spreadsheetml.sheet"
+            doc.workbook.sheets = [Sheet(name: "Main"), Sheet(name: "Лист 2")]
+            let wc = SheetWindowController()
+            wc.suppressAlerts = true
+            wc.document = doc
+            wc.setInput("10", at: CellRef("B1")!)
+            wc.setInput("25", at: CellRef("B2")!)
+            wc.setInput("5", at: CellRef("C3")!, sheet: 1)
+            check("initial first responder is grid", wc.window?.initialFirstResponder === wc.grid)
+
+            wc.grid.select(CellRef("A1")!)
+            if let eq = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: wc.window?.windowNumber ?? 0, context: nil,
+                                         characters: "=", charactersIgnoringModifiers: "=", isARepeat: false, keyCode: 24) {
+                wc.grid.keyDown(with: eq)
+            }
+            check("typing = enters formula point mode", wc.grid.isEditing && wc.grid.editorText == "=" && wc.grid.canInsertReference)
+
+            // Hit-test and dispatch a mouse click onto B2 while editing: verify hitView refuses firstResponder (so AppKit
+            // keeps the field editor attached) and inserts B2 without committing.
+            wc.window?.contentView?.layoutSubtreeIfNeeded()
+            let b2Center = NSPoint(x: wc.grid.rect(CellRef("B2")!).midX, y: wc.grid.rect(CellRef("B2")!).midY)
+            let b2InWindow = wc.grid.convert(b2Center, to: nil)
+            let hit = wc.window?.contentView?.hitTest(b2InWindow)
+            if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: b2InWindow, modifierFlags: [], timestamp: 0,
+                                             windowNumber: wc.window?.windowNumber ?? 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1),
+               let up = NSEvent.mouseEvent(with: .leftMouseUp, location: b2InWindow, modifierFlags: [], timestamp: 0,
+                                           windowNumber: wc.window?.windowNumber ?? 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 0) {
+                (hit ?? wc.grid).mouseDown(with: down)
+                (hit ?? wc.grid).mouseUp(with: up)
+            }
+            check("window mouse click in formula mode inserts B2 without committing",
+                  hit?.acceptsFirstResponder == false && wc.grid.isEditing && wc.grid.editorText == "=B2" && wc.formulaBarString == "=B2", wc.grid.editorText)
+
+            // Formula bar editing + row/column pointing + cross-sheet pointing.
+            wc.grid.cancelEdit()
+            wc.grid.select(CellRef("A5")!)
+            wc.grid.setEditorText("=SUM( ")
+            check("formula bar trailing space keeps point mode", wc.grid.isEditing && wc.grid.canInsertReference)
+            wc.grid.pointAxis(columns: false, from: 0, to: 1)
+            wc.grid.finishPointing()
+            check("row header pointing inserts 1:2", wc.grid.editorText == "=SUM( 1:2", wc.grid.editorText)
+            wc.grid.setEditorText("=SUM(1:2) + ")
+            wc.switchToSheet(1)
+            check("switching sheet tab keeps formula editing active", wc.grid.isEditing && wc.sheetIndex == 1)
+            wc.grid.insertReference(CellRange(CellRef("C3")!, CellRef("C3")!))
+            check("cross-sheet pointing quotes sheet name", wc.grid.editorText == "=SUM(1:2) + 'Лист 2'!C3", wc.grid.editorText)
+            let committed = wc.grid.commitEdit(move: (1, 0))
+            check("cross-sheet commit writes to origin cell and returns to origin sheet",
+                  committed && !wc.grid.isEditing && wc.sheetIndex == 0 && doc.workbook.sheets[0][CellRef("A5")!].value == .number(40) && wc.grid.active == CellRef("A6")!,
+                  "\(doc.workbook.sheets[0][CellRef("A5")!].input) -> \(doc.workbook.sheets[0][CellRef("A5")!].value)")
+
+            // Arrow-key pointing right after '='.
+            wc.grid.select(CellRef("A1")!)
+            wc.grid.beginEdit(initial: "=")
+            _ = wc.grid.handleEditorCommand(#selector(NSResponder.moveRight(_:)), textView: nil)
+            _ = wc.grid.handleEditorCommand(#selector(NSResponder.moveDownAndModifySelection(_:)), textView: nil)
+            check("arrow-key pointing selects B1:B2", wc.grid.editorText == "=B1:B2", wc.grid.editorText)
+            wc.grid.cancelEdit()
+        }
 
         // Function catalog: every entry is implemented, described and translated.
         let calc = Calculator(Workbook())

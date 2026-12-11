@@ -7,9 +7,9 @@ import { call, json } from '../engine';
 import { fontFile } from '../fonts';
 import { language, t } from '../i18n';
 import { icon } from '../icons';
-import { type Context, type Editor, fileAppFor, fullScreenItem, openFile } from '../shell/app';
+import { type Context, type Editor, fileAppFor, fullScreenItem, openFile, statusZoom } from '../shell/app';
 import { type Box, type ChangePhase, ObjectLayer, type Rail, colorButton, colorWell, numberField, row, section, stepper, thumbRail } from '../shell/kit';
-import { type MenuItem, SEP, ask, attempt, busy, dropdown, errorNote, notify, showMenu, tool } from '../shell/ui';
+import { type MenuItem, SEP, ask, attempt, busy, errorNote, notify, showMenu, tool, showAttached } from '../shell/ui';
 import { MIME, bytesText, download, message, number, percent, shortcut, today } from '../shell/util';
 import { chooseMark, renderMark, type Mark, type StampTemplate } from '../shared/marks';
 import { signWithCertificate } from './pdf-sign';
@@ -173,7 +173,7 @@ function formDialog(title: string, fields: Field[], ok: string, options: { intro
       dialog.close();
     };
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
     (inputs.values().next().value as HTMLElement | undefined)?.focus();
   });
 }
@@ -249,6 +249,7 @@ export async function viewPdf(ctx: Context): Promise<Editor> {
   let markColour: Colour = [1, 0.85, 0];
   let lineWidth = 2;
   let zoom = 0; // 0: fit width, -1: fit page, otherwise percent
+  let zoomStatus: { sync: () => void } | undefined;
   let scale = 1;
   let current = 0;
   const texts = new Map<number, Promise<PageText>>();
@@ -318,6 +319,7 @@ export async function viewPdf(ctx: Context): Promise<Editor> {
 
   const layout = () => {
     scale = fitScale();
+    zoomStatus?.sync();
     state.pages.forEach((p, i) => {
       const v = views[i];
       if (!v) return;
@@ -497,7 +499,6 @@ export async function viewPdf(ctx: Context): Promise<Editor> {
   // MARK: Zoom
   const LEVELS = [25, 50, 75, 100, 125, 150, 200, 300, 400];
   const zoomLabel = el('span', { className: 'zoom-label' });
-  const zoomButton = el('button', { type: 'button', className: 'tool with-text zoom-button', title: t('menu.zoom'), aria: { label: t('menu.zoom') } }, zoomLabel, icon('down', 'icon small'));
   const setZoom = (z: number) => {
     const anchor = current;
     zoom = z;
@@ -518,7 +519,11 @@ export async function viewPdf(ctx: Context): Promise<Editor> {
     { label: t('pdf.fitPage'), radio: true, checked: zoom === -1, run: () => setZoom(-1) },
     ...LEVELS.map((z) => ({ label: percent(z), radio: true, checked: zoom === z, run: () => setZoom(z) })),
   ];
-  dropdown(zoomButton, zoomItems, { label: t('menu.zoom') });
+  // The status bar zoom: −, slider, +, and the zoom (a click fits the page width, the default view).
+  const zoomControl = statusZoom({ levels: LEVELS, label: zoomLabel, current: () => scale * 100, set: (z) => setZoom(z),
+    fit: () => setZoom(0), fitTitle: t('pdf.fitWidth') });
+  zoomStatus = zoomControl;
+  const zoomButton = zoomControl.element;
   zoomLabel.textContent = t('pdf.fitWidth');
   stage.addEventListener('wheel', (e) => {
     if (!e.ctrlKey && !e.metaKey) return;
@@ -1390,7 +1395,7 @@ export async function viewPdf(ctx: Context): Promise<Editor> {
     // Saving waits for edits still on their way to the engine (a form value committed by the same click).
     download: () => serial(async () => {
       const bytes = await call<Uint8Array>('pdfSave', handle, true);
-      ctx.save(bytes, 'pdf');
+      if (!(await ctx.save(bytes, 'pdf'))) return;
       savedHandle = handle;
       state.dirty = false;
       ctx.changed();

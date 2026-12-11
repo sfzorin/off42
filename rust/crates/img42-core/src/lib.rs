@@ -4,6 +4,10 @@ mod mac_bridge;
 mod exif_metadata;
 mod recovery;
 mod smart_lasso;
+mod photo_tools;
+pub use photo_tools::{photo_metadata, strip_location, PhotoMetadata};
+pub mod provenance;
+pub use provenance::{carry_provenance, provenance, remove_metadata, MetadataRemoval, Provenance, ProvenanceAction, ProvenanceField, SignatureStatus, Verdict, VerdictSource};
 use image::{ImageFormat, ImageReader, Limits};
 use std::{
     fmt,
@@ -260,6 +264,8 @@ pub struct ImageDocument {
     png_color: Vec<([u8; 4], Vec<u8>)>,
     tiff_text: Vec<(tiff::tags::Tag, String)>,
     icc: Option<Vec<u8>>,
+    /// The opened file when it carries provenance metadata (C2PA, XMP, IPTC, PNG text), for saves.
+    source: Option<provenance::carry::Source>,
     current: Raster,
     saved: Raster,
     undo: Vec<Raster>,
@@ -281,7 +287,8 @@ impl ImageDocument {
             exif: None,
             png_color: Vec::new(),
             tiff_text: Vec::new(),
-            icc: None,
+            source: None,
+icc: None,
             saved: raster.clone(),
             current: raster,
             undo: Vec::new(),
@@ -557,6 +564,16 @@ impl ImageDocument {
             Raster::new(w, h, image.into_rgba8().into_raw())?.orient(orientation)
         };
         raster.dpi = Self::raster_dpi(bytes, format)?;
+        let source = provenance::carry::worth_keeping(bytes).map(|_| provenance::carry::Source {
+            bytes: Arc::from(bytes),
+            fingerprint: provenance::carry::fingerprint(
+                raster.width,
+                raster.height,
+                raster.dpi,
+                &raster.pixels,
+                raster.pixels16.as_deref(),
+            ),
+        });
         Ok(Self {
             exif,
             png_color: if format == ImageFormat::Png {
@@ -565,7 +582,8 @@ impl ImageDocument {
                 Vec::new()
             },
             tiff_text: Vec::new(),
-            icc,
+            source,
+icc,
             saved: raster.clone(),
             current: raster,
             undo: Vec::new(),
@@ -966,6 +984,7 @@ impl ImageDocument {
                     png_color: Vec::new(),
                     tiff_text,
                     icc,
+                    source: None,
                     saved: raster.clone(),
                     current: raster,
                     undo: Vec::new(),
@@ -1010,7 +1029,8 @@ impl ImageDocument {
                     exif: None,
                     png_color: Vec::new(),
                     tiff_text: Vec::new(),
-                    icc: None,
+                    source: None,
+icc: None,
                     saved: raster.clone(),
                     current: raster,
                     undo: Vec::new(),
@@ -1818,7 +1838,32 @@ impl ImageDocument {
     pub fn save_snapshot_format(&self, format: &str) -> Result<(Vec<u8>, SaveState), Error> {
         self.save_snapshot_format_quality(format, 90)
     }
+    /// Encodes a snapshot and carries the opened file's provenance forward (see
+    /// [`provenance::carry_provenance`]): unchanged pixels saved in the opened file's format (JPEG, PNG, WebP) give
+    /// back the opened bytes with all their metadata, including Content Credentials; otherwise an XMP packet records
+    /// the digital source type (AI content becomes `compositeWithTrainedAlgorithmicMedia` after an edit), the
+    /// original generator, the history and the prompt, and PNG → PNG keeps the generator text chunks.
     pub fn save_snapshot_format_quality(
+        &self,
+        format: &str,
+        quality: u8,
+    ) -> Result<(Vec<u8>, SaveState), Error> {
+        let (bytes, state) = self.encode_snapshot_quality(format, quality)?;
+        let Some(source) = &self.source else { return Ok((bytes, state)) };
+        let edited = self.pixels_changed();
+        Ok((provenance::carry_provenance(&source.bytes, &bytes, edited)?, state))
+    }
+    /// Whether the pixels, size or resolution differ from the opened file (provenance carrying only).
+    fn pixels_changed(&self) -> bool {
+        let Some(source) = &self.source else { return true };
+        let c = &self.current;
+        provenance::carry::fingerprint(c.width, c.height, c.dpi, &c.pixels, c.pixels16.as_deref()) != source.fingerprint
+    }
+    /// Encodes without provenance: EXIF (without orientation), ICC profile, PNG colour chunks and resolution only.
+    pub fn save_snapshot_format_without_provenance(&self, format: &str, quality: u8) -> Result<(Vec<u8>, SaveState), Error> {
+        self.encode_snapshot_quality(format, quality)
+    }
+    fn encode_snapshot_quality(
         &self,
         format: &str,
         quality: u8,
@@ -2054,7 +2099,8 @@ mod tests {
             exif: None,
             png_color: Vec::new(),
             tiff_text: Vec::new(),
-            icc: None,
+            source: None,
+icc: None,
             current: r.clone(),
             saved: r,
             undo: vec![],
@@ -2087,7 +2133,8 @@ mod tests {
             exif: None,
             png_color: vec![(*b"gAMA", 45455u32.to_be_bytes().to_vec())],
             tiff_text: vec![],
-            icc: Some(profile.clone()),
+            source: None,
+icc: Some(profile.clone()),
             current: raster.clone(),
             saved: raster,
             undo: vec![],
@@ -2244,7 +2291,8 @@ mod tests {
             exif: Some(exif_metadata::Metadata::parse(raw.into_inner()).unwrap()),
             png_color: Vec::new(),
             tiff_text: vec![],
-            icc: Some(profile.clone()),
+            source: None,
+icc: Some(profile.clone()),
             current: raster.clone(),
             saved: raster,
             undo: vec![],
@@ -2354,7 +2402,8 @@ mod tests {
             exif: None,
             png_color: Vec::new(),
             tiff_text: Vec::new(),
-            icc: None,
+            source: None,
+icc: None,
             current: raster.clone(),
             saved: raster,
             undo: vec![],
@@ -2615,7 +2664,8 @@ mod tests {
             exif: None,
             png_color: Vec::new(),
             tiff_text: Vec::new(),
-            icc: None,
+            source: None,
+icc: None,
             current: raster.clone(),
             saved: raster,
             undo: vec![],

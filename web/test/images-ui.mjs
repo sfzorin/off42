@@ -3,6 +3,8 @@
 // Undo/Redo chain, and downloads reopened through the engine. Run by ui.mjs; `node test/images-ui.mjs` runs only
 // these steps against dist/ (after `npm run build`).
 import assert from 'node:assert/strict';
+import { fileSave, saveAsFormat, withoutFilePickers } from './frame.mjs';
+import { provenanceFixtures } from './provenance-fixtures.mjs';
 
 const W = 200, H = 100;
 const RED = [220, 30, 30, 255], BLUE = [30, 60, 220, 255];
@@ -128,7 +130,8 @@ export async function checkImageEditor(page, { app, ready, driver }) {
   shot = await shown('400 × 200');
   assert.ok(close(at(shot, 10, 10), RED, 0) && close(at(shot, 390, 190), BLUE, 0), 'nearest-neighbour keeps exact colours');
 
-  // Adjust colour: the slider previews without a history step; Reset restores; Apply makes one step.
+  // Adjust colour (its own inspector tab): the slider previews without a history step; Reset restores; Apply makes one step.
+  await page.click('#images .inspector-tabs [role="tab"]:text-is("Adjust colour")');
   const brightness = page.locator('#images .image-adjust input[type="range"][aria-label="Brightness"]');
   await brightness.evaluate((input) => { input.value = '120'; input.dispatchEvent(new Event('input')); });
   await page.waitForFunction(() => {
@@ -228,17 +231,17 @@ export async function checkImageEditor(page, { app, ready, driver }) {
   assert.deepEqual(shot.data, signed.data, 'Redo restores every step exactly');
 
   // Downloads: PNG keeps the exact pixels; JPEG asks for the quality; WebP is lossless.
-  const saved = await downloadBytes(() => page.click('#images .download-pill'));
+  const saved = await downloadBytes(() => fileSave(page, 'images'));
   assert.equal(saved.name, 'halves.png');
   await page.waitForSelector('#images .save-state:text-is("Saved")');
   const jpegLow = await downloadBytes(async () => {
-    await menu('images', ['File', 'Download as', 'JPEG']);
+    await saveAsFormat(page, 'images', 'JPEG');
     const quality = page.locator('dialog.image-quality');
     await quality.locator('input[type="range"]').evaluate((input) => { input.value = '20'; input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('change')); });
     await quality.locator('.pill-button').click();
   });
   const jpegHigh = await downloadBytes(async () => {
-    await menu('images', ['File', 'Download as', 'JPEG']);
+    await saveAsFormat(page, 'images', 'JPEG');
     await page.locator('dialog.image-quality .pill-button').click();
   });
   assert.ok(jpegLow.bytes[0] === 0xff && jpegLow.bytes.length < jpegHigh.bytes.length, `quality 20 (${jpegLow.bytes.length} B) < 90 (${jpegHigh.bytes.length} B)`);
@@ -320,7 +323,8 @@ export async function checkImagePhone(page, { app, ready, driver }) {
   // Panels start closed on a phone and open over the canvas.
   assert.equal(await page.locator('#images .workspace.with-inspector').count(), 0);
   await page.click('#images .strip-panel-toggle.inspector');
-  await page.waitForSelector('#images .workspace.with-inspector .image-adjust');
+  await page.waitForSelector('#images .workspace.with-inspector .inspector-tabs [role="tab"]');
+  await page.waitForSelector('#images .workspace.with-inspector .image-adjust', { state: 'attached' });
   const panel = await page.locator('#images .workspace-inspector').boundingBox();
   assert.ok(panel.width <= 390, 'the inspector fits the phone width');
   await page.click('#images .strip-panel-toggle.inspector');
@@ -330,6 +334,187 @@ export async function checkImagePhone(page, { app, ready, driver }) {
   await toolButton('pen').click();
   await drag([20, 50], [180, 50]);
   await page.waitForFunction(() => !document.querySelector('#images .tool[aria-label="Undo"]').disabled);
+}
+
+/**
+ * Provenance (AI generated, by whom, when) on the engine's fixtures: the status bar badge text, icon and signature
+ * mark, the Info tab's Provenance rows, the collapsed prompt with Copy, all fields, the footnote, no badge without
+ * metadata, a click on the badge opening Info, and a re-encoded download that no longer carries the credentials.
+ */
+export async function checkImageProvenance(page, { app, ready, driver }) {
+  const { open, opened, downloadBytes } = driver(page);
+  const f = provenanceFixtures();
+  const badge = page.locator('#images .status-bar .image-provenance');
+  const rows = () => page.$$eval('#images .image-provenance-rows > dt', (dts) => Object.fromEntries(dts.map((dt) =>
+    [dt.textContent, dt.nextElementSibling.textContent])));
+  const load = async ({ name, bytes }, lang = 'en') => {
+    await page.goto(app + lang + '/images/');
+    await ready(page);
+    await open('images', name, bytes);
+    await opened('images', name);
+    // The engine worker reads the provenance after the picture is shown: wait for the Info rows.
+    await page.waitForFunction(() => document.querySelector('#images .image-provenance-rows dt'));
+    return rows();
+  };
+  const footnote = /^Information comes from the file's metadata\. Invisible watermarks \(such as SynthID\) are not checked/;
+
+  // C2PA, AI-generated, valid signature: accent badge with the organisation and the check mark.
+  let info = await load(f.aiC2pa);
+  assert.equal(await badge.locator('.image-provenance-text').textContent(), 'AI-generated · Example Imaging AI');
+  assert.deepEqual(await badge.evaluate((b) => [b.hidden, b.classList.contains('ai'), b.dataset.signature,
+    b.querySelector('.image-provenance-mark:not([hidden]) svg') !== null, b.querySelector('.image-provenance-mark').getAttribute('aria-label')]),
+  [false, true, 'valid', true, 'Signature verified · Example Imaging AI Signer']);
+  assert.match(await badge.getAttribute('title'), /^Signature verified · Example Imaging AI Signer\n/);
+  assert.equal(info['Verdict'], 'AI-generated');
+  assert.equal(info['Source'], 'Content Credentials (C2PA)');
+  assert.equal(info['Created with'], 'Example Imaging AI 2.1 · ExampleDiffusion 3.0');
+  assert.equal(info['Organisation'], 'Example Imaging AI');
+  assert.equal(info['Signed by'], 'Example Imaging AI Signer');
+  assert.equal(info['Certificate issuer'], 'OFF42 Test Root');
+  assert.equal(info['Title'], 'Lighthouse at dusk');
+  assert.equal(info['Signature'], 'Verified');
+  assert.match(info['Date'], /2026/);
+  assert.match(info['Actions'], /^Created · ExampleDiffusion 3\.0 · AI · /);
+  assert.equal(info['Parent images'], undefined);
+  assert.match(await page.textContent('#images .image-provenance-footnote'), footnote);
+  assert.equal(await page.locator('#images .image-provenance-prompt').count(), 0, 'no prompt section without a prompt');
+  // All fields, grouped by source: collapsed until opened.
+  const fields = page.locator('#images .image-provenance-fields');
+  assert.equal(await fields.evaluate((d) => d.open), false);
+  await fields.locator('summary').click();
+  assert.deepEqual(await fields.locator('h4').allTextContents(), ['C2PA']);
+  await fields.locator('dt[title="c2pa.algorithm"] + dd:text-is("ES256")').waitFor();
+  // A click on the badge opens the inspector at Info, with the Provenance part in view.
+  await page.click('#images .inspector-tabs [role="tab"]:text-is("Adjust colour")');
+  await page.waitForSelector('#images .image-provenance-info', { state: 'hidden' });
+  await badge.click();
+  await page.waitForSelector('#images .workspace.with-inspector .inspector-tabs [role="tab"][aria-selected="true"]:text-is("Info")');
+  await page.locator('#images .image-provenance-info').waitFor({ state: 'visible' });
+
+  // Values get the width: the label column takes at most 40% and "Verified" stays on one line.
+  const layout = await page.$eval('#images .image-provenance-rows', (dl) => {
+    const dts = [...dl.querySelectorAll(':scope > dt')];
+    const sig = dts.find((dt) => dt.textContent === 'Signature').nextElementSibling.querySelector('.image-provenance-signature > span');
+    return { label: Math.max(...dts.map((dt) => dt.getBoundingClientRect().width)) / dl.getBoundingClientRect().width,
+      lines: Math.round(sig.getBoundingClientRect().height / (parseFloat(getComputedStyle(sig).fontSize) * 1.45)) };
+  });
+  assert.ok(layout.label <= 0.41, `label column ${layout.label}`);
+  assert.equal(layout.lines, 1, 'the signature state does not wrap');
+
+  // The same credentials in PNG (ES256) and WebP (PS256).
+  for (const file of [f.aiC2paPng, f.aiC2paWebp]) {
+    info = await load(file);
+    assert.equal(await badge.locator('.image-provenance-text').textContent(), 'AI-generated · Example Imaging AI', file.name);
+    assert.equal(info['Signature'], 'Verified', file.name);
+  }
+
+  // Tampered pixels: the AI declaration stays, the badge says the file changed after signing, in the danger colour.
+  info = await load(f.tampered);
+  assert.equal(await badge.locator('.image-provenance-text').textContent(), 'AI-generated · Changed after signing');
+  assert.deepEqual(await badge.evaluate((b) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--warn)';
+    b.parentElement.append(probe);
+    const warn = getComputedStyle(probe).color;
+    probe.remove();
+    return [b.dataset.signature, b.querySelector('.image-provenance-mark').getAttribute('aria-label'),
+      b.querySelector('.image-provenance-mark svg') !== null, getComputedStyle(b).color === warn];
+  }), ['invalid', 'Changed after signing', true, true]);
+  assert.equal(info['Verdict'], 'AI-generated');
+  assert.equal(info['Signature'], 'Does not match: The image was modified after it was signed (content hash mismatch)');
+
+  // An assertion edited after signing: the engine's reason with its assertion name, in the interface language.
+  info = await load(f.tamperedAssertion);
+  assert.equal(info['Signature'], 'Does not match: The assertion c2pa.actions.v2 was modified after signing');
+
+  // Russian: rows, signature reason and the raw fields' labels are localised; "Подтверждена" stays on one line.
+  info = await load(f.tampered, 'ru');
+  assert.equal(await badge.locator('.image-provenance-text').textContent(), 'Создано ИИ · Файл изменён после подписи');
+  assert.equal(info['Подпись'], 'Не сходится: Изображение изменено после подписи (хеш содержимого не совпадает)');
+  info = await load(f.aiC2pa, 'ru');
+  assert.equal(info['Вердикт'], 'Создано ИИ');
+  assert.equal(info['Подпись'], 'Подтверждена');
+  assert.equal(await page.$eval('#images .image-provenance-rows .image-provenance-signature > span', (span) =>
+    Math.round(span.getBoundingClientRect().height / (parseFloat(getComputedStyle(span).fontSize) * 1.45))), 1,
+  '«Подтверждена» is not broken inside the word');
+  await page.click('#images .image-provenance-fields summary');
+  const ruFields = await page.$$eval('#images .image-provenance-fields dt', (dts) => Object.fromEntries(dts.map((dt) => [dt.title, [dt.textContent, dt.nextElementSibling.textContent]])));
+  assert.deepEqual(ruFields['c2pa.status'], ['Content Credentials', 'Подтверждена']);
+  assert.equal(ruFields['c2pa.algorithm'][0], 'Алгоритм подписи');
+  assert.equal(ruFields['c2pa.generator'][0], 'Генератор заявления');
+  assert.equal(ruFields['c2pa.signer'][0], 'Подписал');
+  assert.equal(ruFields['c2pa.action'][0], 'Действие');
+
+  // AI edit of a parent image: actions with human names, the parent count.
+  info = await load(f.aiEdit);
+  assert.equal(await badge.locator('.image-provenance-text').textContent(), 'Edited with AI · Example Imaging AI');
+  assert.equal(info['Parent images'], '1');
+  assert.deepEqual(await page.locator('#images .image-provenance-actions li').allTextContents(),
+    ['Opened', 'Edited — Generative fill · Example Generative Fill 5 · AI']);
+  assert.equal(info['Title'], 'Harbour (edited)');
+
+  // Signed camera capture: neutral badge.
+  info = await load(f.capture);
+  assert.equal(await badge.locator('.image-provenance-text').textContent(), 'Camera capture · Example Camera Firmware 1.0');
+  assert.equal(await badge.evaluate((b) => b.classList.contains('ai')), false);
+  assert.equal(info['Signature'], 'Verified');
+
+  // IPTC/XMP only: AI-generated from unsigned metadata, no signature mark or row.
+  info = await load(f.iptc);
+  assert.equal(await badge.locator('.image-provenance-text').textContent(), 'AI-generated · Made with Example AI');
+  assert.deepEqual(await badge.evaluate((b) => [b.dataset.signature, b.querySelector('.image-provenance-mark').hidden]), ['none', true]);
+  assert.equal(info['Source'], 'IPTC / XMP metadata');
+  assert.equal(info['Created with'], 'Example Image Model');
+  assert.equal(info['Signature'], undefined);
+
+  // Stable Diffusion PNG text: the prompt and settings collapsed, with Copy.
+  info = await load(f.stableDiffusion);
+  assert.equal(await badge.locator('.image-provenance-text').textContent(), 'AI-generated · Stable Diffusion WebUI');
+  assert.equal(info['Source'], 'Generator settings in the PNG');
+  assert.equal(info['Created with'], 'Stable Diffusion WebUI · v1-5-pruned-emaonly');
+  // A raw PNG text keyword has no interface string: the engine's label (the keyword) is kept.
+  await page.click('#images .image-provenance-fields summary');
+  assert.equal(await page.textContent('#images .image-provenance-fields dt[title="png.parameters"]'), 'parameters');
+  assert.equal(await page.textContent('#images .image-provenance-fields dt[title="gen.steps"]'), 'Steps');
+  const prompt = page.locator('#images .image-provenance-prompt');
+  assert.equal(await prompt.evaluate((d) => d.open), false, 'the prompt is collapsed by default');
+  await prompt.locator('summary').click();
+  const settings = await prompt.locator('dt').evaluateAll((dts) => Object.fromEntries(dts.map((dt) => [dt.textContent, dt.nextElementSibling.textContent])));
+  assert.deepEqual(settings, { Prompt: 'a lighthouse at dusk, oil painting, "dramatic" sky', 'Negative prompt': 'blurry, lowres',
+    Seed: '1234567890', Sampler: 'DPM++ 2M (Karras)' });
+  if (page.context().browser()?.browserType().name() === 'chromium') {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(app).origin });
+    await prompt.locator('button.image-provenance-copy').click();
+    await page.waitForSelector('.snackbar:has-text("Prompt copied")');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+      'a lighthouse at dusk, oil painting, "dramatic" sky\nNegative prompt: blurry, lowres');
+  }
+
+  // Camera EXIF: camera capture with make and model.
+  info = await load(f.camera);
+  assert.equal(await badge.locator('.image-provenance-text').textContent(), 'Camera capture · Canon EOS R6');
+  assert.equal(info['Source'], 'EXIF');
+  assert.equal(info['Camera'], 'Canon EOS R6');
+  assert.match(info['Date'], /2026/);
+
+  // No metadata: no badge; Info says nothing is known (never "not AI") and keeps the footnote.
+  for (const file of [f.plainPng, f.plainJpeg]) {
+    info = await load(file);
+    assert.equal(await badge.evaluate((b) => b.hidden), true, file.name);
+    assert.deepEqual(info, { Verdict: 'No provenance information' }, file.name);
+    assert.match(await page.textContent('#images .image-provenance-footnote'), footnote);
+  }
+
+  // Saving an edited picture re-encodes it: the downloaded file has no credentials, and Info says so.
+  await load(f.aiC2pa);
+  await page.click('#images .tool[aria-label="Rotate clockwise"]');
+  await page.waitForSelector('#images .image-dimensions:text-is("16 × 24")');
+  const saved = await downloadBytes(() => fileSave(page, 'images'));
+  assert.equal(saved.name, 'c2pa-ai.jpg');
+  await page.waitForSelector('#images .image-provenance-note:not([hidden])');
+  assert.equal(await page.textContent('#images .image-provenance-note'), 'The saved file does not carry this information.');
+  assert.equal(await badge.evaluate((b) => b.hidden), true);
+  assert.deepEqual(await rows(), { Verdict: 'No provenance information' });
 }
 
 // Standalone: node test/images-ui.mjs [--dir dist]
@@ -363,8 +548,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   });
   let failed = false;
   for (const [name, check, options] of [['editor', checkImageEditor, {}], ['filmstrip', checkImageFilmstrip, {}],
-    ['phone', checkImagePhone, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]]) {
+    ['phone', checkImagePhone, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
+    ['provenance', checkImageProvenance, {}]]) {
     const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 }, ...options });
+    await context.addInitScript(withoutFilePickers);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));

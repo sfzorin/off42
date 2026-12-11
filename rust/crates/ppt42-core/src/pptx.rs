@@ -8,6 +8,20 @@ use std::{
 };
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
+/// `p:pic/p:blipFill/a:srcRect` as fractions (left, top, right, bottom); `None` without one, for an all-zero one, or
+/// for one that leaves nothing of the image to show.
+fn picture_crop(pic: roxmltree::Node<'_, '_>) -> Option<[f64; 4]> {
+    let fill = pic.children().find(|n| n.is_element() && n.tag_name().name() == "blipFill")?;
+    let rect = fill.children().find(|n| n.is_element() && n.tag_name().name() == "srcRect")?;
+    let mut crop = [0.0; 4];
+    for (slot, name) in ["l", "t", "r", "b"].into_iter().enumerate() {
+        if let Some(value) = rect.attribute(name) {
+            crop[slot] = value.trim().parse::<f64>().ok().filter(|v| v.is_finite())? / 100_000.0;
+        }
+    }
+    let shown = |a: f64, b: f64| 1.0 - a - b > 1e-6 && 1.0 - a.max(0.0) - b.max(0.0) > 1e-6 && a > -100.0 && b > -100.0;
+    (crop != [0.0; 4] && shown(crop[0], crop[2]) && shown(crop[1], crop[3])).then_some(crop)
+}
 #[derive(Clone)]
 struct ObjectSource {
     object_id: u64,
@@ -21,6 +35,8 @@ struct ObjectSource {
     rich_safe: bool,
     outline_role: Option<OutlineRole>,
     chart_part: Option<String>,
+    /// A picture's `a:srcRect` (left, top, right, bottom) as fractions of the image; negative values pad.
+    crop: Option<[f64; 4]>,
 }
 #[derive(Clone)]
 struct SlideSource {
@@ -56,6 +72,12 @@ impl Source {
     /// First visual element the portable scene cannot place on this slide.
     pub fn unsupported_visual(&self, slide: u64) -> Option<&str> {
         self.slides.iter().find(|entry| entry.slide_id == slide)?.unsupported_visual.as_deref()
+    }
+    /// The part of a picture's image the slide shows (`a:srcRect`): left, top, right and bottom insets as fractions
+    /// of the image (negative values add space). `None` when the whole image is shown.
+    pub fn picture_crop(&self, slide: u64, object: u64) -> Option<[f64; 4]> {
+        self.slides.iter().find(|entry| entry.slide_id == slide)?
+            .objects.iter().find(|entry| entry.object_id == object)?.crop
     }
     pub fn outline_role(&self, slide: u64, object: u64) -> Option<OutlineRole> {
         self.slides.iter().find(|entry| entry.slide_id == slide)?
@@ -1173,6 +1195,7 @@ pub fn import(bytes: &[u8]) -> Result<(Presentation, Source), String> {
                 rich_safe: node.tag_name().name() == "sp" && rich_edit_safe(node),
                 outline_role,
                 chart_part,
+                crop: if node.tag_name().name() == "pic" { picture_crop(node) } else { None },
             });
         }
         let (animations, animations_editable) = match local(tree.root_element(), "timing") {
@@ -1230,7 +1253,12 @@ pub fn import(bytes: &[u8]) -> Result<(Presentation, Source), String> {
         let unsupported_visual = tree.descendants().filter(|n| n.is_element()).find_map(|n| {
             let name = n.tag_name().name();
             if matches!(name, "gradFill" | "pattFill" | "custGeom" | "videoFile" | "audioFile" | "oleObj")
-                || (name == "srcRect" && n.attributes().any(|a| a.value() != "0"))
+                // A picture's own crop is drawn (see `picture_crop`); a crop anywhere else is not.
+                || (name == "srcRect"
+                    && n.attributes().any(|a| a.value() != "0")
+                    && !(n.parent_element().is_some_and(|p| p.tag_name().name() == "blipFill")
+                        && n.ancestors().nth(2).is_some_and(|a| a.tag_name().name() == "pic")
+                        && picture_crop(n.ancestors().nth(2).unwrap()).is_some()))
                 || (name == "blipFill" && !n.ancestors().any(|a| a.is_element() && a.tag_name().name() == "pic"))
             {
                 return Some(name.to_owned());

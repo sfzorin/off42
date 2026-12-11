@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readTools, sheetAfterCommand, toolCommand, toolResult } from '../src/assistant-context.ts';
 import { validate } from '../../assistant/eval/lib/schema.mjs';
 import * as off42 from '../src/wasm/off42_wasm.js';
+import { provenanceFixtures } from './provenance-fixtures.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..');
@@ -410,6 +411,36 @@ check('assistant preview keeps stable paragraph ids and a single live Undo', () 
   off42.editApply(id,JSON.stringify(commands));assert.equal(outline(id),outline(draft));
   off42.editUndo(id);assert(!outline(id).includes('Budget'));
   off42.editClose(draft);off42.editClose(id);
+});
+
+check('imageProvenance reads C2PA (valid and tampered), IPTC, PNG generator text and camera EXIF; nothing else is unknown', () => {
+  const f = provenanceFixtures();
+  const read = (file) => JSON.parse(off42.imageProvenance(new Uint8Array(file.bytes)));
+  const pick = (p) => [p.verdict, p.source, p.signature];
+  let p = read(f.aiC2pa);
+  assert.deepEqual(pick(p), ['ai_generated', 'c2pa', 'valid']);
+  assert.deepEqual([p.organisation, p.signer, p.issuer, p.model, p.title, p.when],
+    ['Example Imaging AI', 'Example Imaging AI Signer', 'OFF42 Test Root', 'ExampleDiffusion 3.0', 'Lighthouse at dusk', '2026-11-30T10:00:00Z']);
+  for (const file of [f.aiC2paPng, f.aiC2paWebp]) assert.deepEqual(pick(read(file)), ['ai_generated', 'c2pa', 'valid'], file.name);
+  p = read(f.tampered);
+  assert.deepEqual(pick(p), ['ai_generated', 'c2pa', 'invalid']);
+  assert.match(p.signatureDetail, /content hash mismatch/);
+  p = read(f.aiEdit);
+  assert.deepEqual([...pick(p), p.ingredients, p.actions.map((a) => a.action)], ['ai_edited', 'c2pa', 'valid', 1, ['c2pa.opened', 'c2pa.edited']]);
+  assert.deepEqual(pick(read(f.capture)), ['camera_capture', 'c2pa', 'valid']);
+  p = read(f.iptc);
+  assert.deepEqual([...pick(p), p.organisation, p.generator], ['ai_generated', 'iptc', 'none', 'Made with Example AI', 'Example Image Model']);
+  p = read(f.stableDiffusion);
+  assert.deepEqual([...pick(p), p.generator, p.seed, p.sampler], ['ai_generated', 'png_text', 'none', 'Stable Diffusion WebUI', '1234567890', 'DPM++ 2M (Karras)']);
+  assert.equal(p.prompt, 'a lighthouse at dusk, oil painting, "dramatic" sky');
+  p = read(f.camera);
+  assert.deepEqual([...pick(p), p.fields.find((x) => x.key === 'exif.model')?.value], ['camera_capture', 'exif', 'none', 'Canon EOS R6']);
+  for (const file of [f.plainPng, f.plainJpeg, { name: 'empty', bytes: new Uint8Array(0) }]) {
+    p = read(file);
+    assert.deepEqual([...pick(p), p.fields.length], ['unknown', 'none', 'none', 0], file.name);
+  }
+  // Every fixture is also a picture the image editor opens.
+  for (const file of Object.values(f)) off42.imgClose(off42.imgOpen(new Uint8Array(file.bytes)));
 });
 
 console.log(`\n${passed} checks passed`);

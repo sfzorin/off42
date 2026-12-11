@@ -5,7 +5,7 @@
 import { el } from '../dom';
 import { call, json } from '../engine';
 import { t } from '../i18n';
-import { errorNote } from '../shell/ui';
+import { errorNote, showAttached } from '../shell/ui';
 import { message } from '../shell/util';
 import { pdfDate, readPkcs12, signCms } from './pdf-cms';
 
@@ -59,7 +59,7 @@ export function signWithCertificate(handle: number, page: number, name: string):
       }
     };
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
     file.focus();
   });
 }

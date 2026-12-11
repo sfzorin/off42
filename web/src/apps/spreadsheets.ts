@@ -8,7 +8,7 @@ import { language, t } from '../i18n';
 import { icon } from '../icons';
 import { type Context, EditSession, type Editor, editorAssistant, fullScreenItem, historyControls, isMod, toggleTool, zoomControl } from '../shell/app';
 import { colorButton, colorWell, numberField, row, section, segmented, stepper } from '../shell/kit';
-import { type MenuItem, SEP, ask, closeMenus, dropdown, notify, openMenus, showMenu, tool } from '../shell/ui';
+import { type MenuItem, SEP, ask, closeMenus, dropdown, notify, openMenus, showMenu, tool, showAttached } from '../shell/ui';
 import { MAC, MIME, download, message, number, shortcut } from '../shell/util';
 import { cssFont, fontPreviewNode, loadDocumentFonts } from './documents';
 import english from './spreadsheet-functions/en.json';
@@ -83,6 +83,96 @@ export function parseRange(text: string) {
   const q = parseRef(b);
   if (!p || !q || p.r < 0 || q.r < 0) return null;
   return { r0: Math.min(p.r, q.r), r1: Math.max(p.r, q.r), c0: Math.min(p.c, q.c), c1: Math.max(p.c, q.c) };
+}
+
+/** Formats an optional cross-sheet qualifier (`Sheet2!` or `'Лист 2'!`). */
+export function sheetPrefix(name: string | null | undefined): string {
+  if (!name) return '';
+  const plain = /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !/^(true|false)$/i.test(name)
+    && !(/^[A-Za-z]{1,3}[1-9][0-9]{0,6}$/.test(name) && (parseRef(name)?.c ?? 99999) < 16384 && (parseRef(name)?.r ?? 9999999) < 1048576);
+  return plain ? `${name}!` : `'${name.replace(/'/g, "''")}'!`;
+}
+
+/** True when clicking/pointing at `caret` in `text` should insert or replace a formula reference. */
+export function canInsertReference(text: string, caret: number, pointedSpan: { start: number; end: number } | null = null): boolean {
+  if (!text.startsWith('=') || caret <= 0 || caret > text.length) return false;
+  let inDouble = false, inSingle = false;
+  for (let i = 0; i < caret; i++) {
+    const ch = text[i];
+    if (inDouble) {
+      if (ch === '"') { if (text[i + 1] === '"' && i + 1 < caret) { i++; continue; } inDouble = false; }
+    } else if (inSingle) {
+      if (ch === "'") { if (text[i + 1] === "'" && i + 1 < caret) { i++; continue; } inSingle = false; }
+    } else if (ch === '"') inDouble = true;
+    else if (ch === "'") inSingle = true;
+  }
+  if (inDouble || inSingle) return false;
+  if (pointedSpan && pointedSpan.end === caret && pointedSpan.end <= text.length) return true;
+  return /[=(,;+\-*/^&<>:]\s*$/.test(text.slice(0, caret));
+}
+
+export type HighlightRef = { sheet: string | null; kind: 'cells' | 'rows' | 'cols'; r0: number; c0: number; r1: number; c1: number; color: string };
+const REF_COLOURS = ['#1659D6', '#D33A2C', '#8430CE', '#188038', '#E8710A', '#0B8FA6', '#C2185B', '#795548'];
+
+/** Finds all cell, range, whole-row (`3:7`) and whole-column (`B:D`) references outside string literals. */
+export function findFormulaReferences(text: string): HighlightRef[] {
+  if (!text.startsWith('=')) return [];
+  let masked = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '"') {
+      if (quoted && text[i + 1] === '"') { masked += '  '; i++; continue; }
+      quoted = !quoted;
+      masked += '"';
+      continue;
+    }
+    masked += quoted ? ' ' : text[i];
+  }
+  const re = /(?<![\p{L}\p{N}_.$!])((?:'(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_.]*)!)?(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})?|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[1-9][0-9]{0,6}:\$?[1-9][0-9]{0,6})(?![\p{L}\p{N}_(])/gu;
+  const colors = new Map<string, string>();
+  const out: HighlightRef[] = [];
+  for (const m of masked.matchAll(re)) {
+    let sheet: string | null = null;
+    if (m[1]) {
+      sheet = text.slice(m.index!, m.index! + m[1].length - 1);
+      if (sheet.startsWith("'") && sheet.endsWith("'")) sheet = sheet.slice(1, -1).replace(/''/g, "'");
+    }
+    const clean = m[2].replace(/\$/g, '').toUpperCase();
+    let parsed: Omit<HighlightRef, 'sheet' | 'color'> | null = null;
+    let canonical = clean;
+    const range = parseRange(clean);
+    if (range && range.c1 < 16384 && range.r1 < 1048576) {
+      parsed = { kind: 'cells', ...range };
+      canonical = range.r0 === range.r1 && range.c0 === range.c1 ? `${columnName(range.c0)}${range.r0 + 1}`
+        : `${columnName(range.c0)}${range.r0 + 1}:${columnName(range.c1)}${range.r1 + 1}`;
+    } else if (clean.includes(':')) {
+      const [a, b] = clean.split(':');
+      if (/^[A-Z]{1,3}$/.test(a) && /^[A-Z]{1,3}$/.test(b)) {
+        const ca = parseRef(a)?.c ?? -1, cb = parseRef(b)?.c ?? -1;
+        if (ca >= 0 && cb >= 0 && ca < 16384 && cb < 16384) {
+          const c0 = Math.min(ca, cb), c1 = Math.max(ca, cb);
+          parsed = { kind: 'cols', r0: 0, r1: 1048575, c0, c1 };
+          canonical = `${columnName(c0)}:${columnName(c1)}`;
+        }
+      } else if (/^[1-9][0-9]{0,6}$/.test(a) && /^[1-9][0-9]{0,6}$/.test(b)) {
+        const ra = Number(a) - 1, rb = Number(b) - 1;
+        if (ra >= 0 && rb >= 0 && ra < 1048576 && rb < 1048576) {
+          const r0 = Math.min(ra, rb), r1 = Math.max(ra, rb);
+          parsed = { kind: 'rows', r0, r1, c0: 0, c1: 16383 };
+          canonical = `${r0 + 1}:${r1 + 1}`;
+        }
+      }
+    }
+    if (!parsed) continue;
+    const key = `${(sheet ?? '').toLowerCase()}!${canonical}`;
+    let color = colors.get(key);
+    if (!color) {
+      color = REF_COLOURS[colors.size % REF_COLOURS.length];
+      colors.set(key, color);
+    }
+    out.push({ sheet, color, ...parsed });
+  }
+  return out;
 }
 
 // MARK: - Function catalogue (Insert ▸ Function, the formula hint)
@@ -267,7 +357,7 @@ function formDialog(title: string, content: HTMLElement[], ok: string, options: 
       resolve(result);
     });
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
     (dialog.querySelector('input, select, textarea') as HTMLElement | null)?.focus();
   });
 }
@@ -339,6 +429,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   const note = el('span', { className: 'sheet-note' });
   const chip = el('span', { className: 'status-chip', hidden: true });
   const zoomTarget = el('div', { className: 'grid-zoom' });
+  const refLayer = el('div', { className: 'ref-layer' });
   const chartLayer = el('div', { className: 'chart-layer' });
   const fillHandle = el('div', { className: 'fill-handle', hidden: !editable, title: t('xls.fillHandle') });
   const fillPreview = el('div', { className: 'fill-preview', hidden: true });
@@ -409,8 +500,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       th.classList.add('hl');
       marked.push(th);
     }
-    nameBox.textContent = rangeRef();
-    if (document.activeElement !== valueBox) valueBox.textContent = inputOf(focus.r, focus.c);
+    nameBox.textContent = formulaOrigin ? ref(formulaOrigin.r, formulaOrigin.c) : rangeRef();
+    if (document.activeElement !== valueBox && !formulaEdited && !editing) valueBox.textContent = inputOf(focus.r, focus.c);
     const parts = [];
     if (numbers) parts.push(t('sheet.sum', { sum: number(Math.round(sum * 1e10) / 1e10) }));
     if (filled > 1) parts.push(t('sheet.count', { count: number(filled) }));
@@ -509,7 +600,12 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       scroll.scrollTo(0, 0);
       selectedChart = null;
       select({ r: 0, c: 0 });
+      if (!editing && !formulaEdited && scroll.isConnected && scroll.offsetParent !== null
+        && !document.activeElement?.closest('dialog, input, select, textarea, [contenteditable]')) {
+        scroll.focus({ preventScroll: true });
+      }
     }
+    drawReferences();
     renderTabs();
     const notes = [];
     if (sheet.truncated) notes.push(t('sheet.truncated', { rows: number(MAX_ROWS), columns: number(MAX_COLS) }));
@@ -568,6 +664,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       }
     }
     drawCharts();
+    drawReferences();
   }
 
   const buildTable = () => {
@@ -596,6 +693,30 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       if (target.closest('.col-resize, .row-resize')) return resizeStart(e, target);
       const th = target.closest('th');
       if (th) {
+        if (pointing()) {
+          e.preventDefault();
+          keepEditor = true;
+          const prefix = crossSheetPrefix();
+          if (th.classList.contains('corner')) {
+            insertReference(`${prefix}1:1048576`);
+            pointAxisAnchor = null;
+          } else if (th.dataset.col) {
+            const c = Number(th.dataset.col);
+            const start = e.shiftKey && lastAxisAnchor?.kind === 'cols' ? lastAxisAnchor.index : c;
+            pointAxisAnchor = { kind: 'cols', index: start };
+            lastAxisAnchor = pointAxisAnchor;
+            insertReference(`${prefix}${columnName(Math.min(start, c))}:${columnName(Math.max(start, c))}`);
+            dragging = 'cols';
+          } else if (th.dataset.row) {
+            const r = Number(th.dataset.row);
+            const start = e.shiftKey && lastAxisAnchor?.kind === 'rows' ? lastAxisAnchor.index : r;
+            pointAxisAnchor = { kind: 'rows', index: start };
+            lastAxisAnchor = pointAxisAnchor;
+            insertReference(`${prefix}${Math.min(start, r) + 1}:${Math.max(start, r) + 1}`);
+            dragging = 'rows';
+          }
+          return;
+        }
         if (editing || formulaEdited) commitEdit();
         scroll.focus({ preventScroll: true });
         selectedChart = null;
@@ -618,11 +739,17 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       }
       const pos = at(target);
       if (!pos) return;
-      // While a formula is typed, a click puts the cell's reference into it (Excel's point mode).
-      if (editing && pointing()) {
+      // While a formula is typed (in-cell or in the formula bar), a click puts the cell's reference into it (Excel's point mode).
+      if (pointing()) {
         e.preventDefault();
-        insertReference(ref(pos.r, pos.c));
-        pointAnchor = pos;
+        const start = e.shiftKey && (pointAnchor ?? arrowAnchor) ? (pointAnchor ?? arrowAnchor)! : pos;
+        pointAnchor = start;
+        arrowAnchor = start;
+        arrowCursor = pos;
+        pointAxisAnchor = null;
+        const body = start.r === pos.r && start.c === pos.c ? ref(pos.r, pos.c)
+          : `${ref(Math.min(start.r, pos.r), Math.min(start.c, pos.c))}:${ref(Math.max(start.r, pos.r), Math.max(start.c, pos.c))}`;
+        insertReference(crossSheetPrefix() + body);
         keepEditor = true;
         dragging = 'cells';
         return;
@@ -634,7 +761,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       select(pos, e.shiftKey);
       dragging = 'cells';
     });
-    // A click that points at a cell must not take the focus from the cell editor.
+    // A click that points at a cell or header must not take the focus from the cell editor or formula bar.
     table.addEventListener('mousedown', (e) => {
       if (keepEditor) e.preventDefault();
       keepEditor = false;
@@ -644,21 +771,30 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
       const target = e.target as HTMLElement;
       if (dragging === 'cols') {
         const th = target.closest('th[data-col]') as HTMLElement | null;
-        if (th) select({ r: size.rows - 1, c: Number(th.dataset.col) }, true);
+        if (!th) return;
+        const c = Number(th.dataset.col);
+        if (pointAxisAnchor?.kind === 'cols') {
+          insertReference(`${crossSheetPrefix()}${columnName(Math.min(pointAxisAnchor.index, c))}:${columnName(Math.max(pointAxisAnchor.index, c))}`, true);
+        } else select({ r: size.rows - 1, c }, true);
         return;
       }
       if (dragging === 'rows') {
         const th = target.closest('th[data-row]') as HTMLElement | null;
-        if (th) select({ r: Number(th.dataset.row), c: size.cols - 1 }, true);
+        if (!th) return;
+        const r = Number(th.dataset.row);
+        if (pointAxisAnchor?.kind === 'rows') {
+          insertReference(`${crossSheetPrefix()}${Math.min(pointAxisAnchor.index, r) + 1}:${Math.max(pointAxisAnchor.index, r) + 1}`, true);
+        } else select({ r, c: size.cols - 1 }, true);
         return;
       }
       const pos = at(target);
       if (!pos) return;
-      if (editing && pointAnchor) {
+      if (pointAnchor) {
         const a = pointAnchor;
+        arrowCursor = pos;
         const text = a.r === pos.r && a.c === pos.c ? ref(a.r, a.c)
           : `${ref(Math.min(a.r, pos.r), Math.min(a.c, pos.c))}:${ref(Math.max(a.r, pos.r), Math.max(a.c, pos.c))}`;
-        insertReference(text, true);
+        insertReference(crossSheetPrefix() + text, true);
         return;
       }
       select(pos, true);
@@ -687,8 +823,9 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     window.addEventListener('pointerup', () => {
       dragging = null;
       pointAnchor = null;
+      pointAxisAnchor = null;
     });
-    zoomTarget.replaceChildren(table, chartLayer, fillHandle, fillPreview);
+    zoomTarget.replaceChildren(table, refLayer, chartLayer, fillHandle, fillPreview);
   };
 
   // MARK: Resizing columns and rows
@@ -857,9 +994,15 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
 
   // MARK: Sheet tabs
 
-  const showSheet = (i: number) => afterEdit(async () => {
-    apply(await load((i + snap.sheets.length) % snap.sheets.length), false);
-  });
+  const showSheet = (i: number) => {
+    const target = (i + snap.sheets.length) % snap.sheets.length;
+    if ((editing || formulaEdited) && (activeDraft()?.text ?? '').startsWith('=')) {
+      return switchSheetInFormula(target);
+    }
+    return afterEdit(async () => {
+      apply(await load(target), false);
+    });
+  };
   let dragTab: number | null = null;
   function renderTabs() {
     tabs.replaceChildren(...snap.sheets.map((sheet, i) => {
@@ -867,6 +1010,9 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
         aria: { selected: String(i === sheetIndex) } }, i === sheetIndex && snap.sheet.protected ? icon('lock', 'icon small') : null,
       sheet.name);
       b.tabIndex = i === sheetIndex ? 0 : -1;
+      b.addEventListener('mousedown', (e) => {
+        if (e.button === 0 && (editing || formulaEdited) && (activeDraft()?.text ?? '').startsWith('=')) e.preventDefault();
+      });
       b.addEventListener('click', () => i !== sheetIndex && showSheet(i));
       if (editable) {
         b.addEventListener('dblclick', () => renameSheet(i));
@@ -987,29 +1133,147 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   // Typing replaces the cell, F2 or a double click edits its input, the formula bar edits it too.
   let editing: { input: HTMLInputElement; td: HTMLTableCellElement; r: number; c: number; typed: boolean; original: string } | null = null;
   let formulaEdited = false;
+  let formulaOrigin: { sheet: number; r: number; c: number; original: string } | null = null;
+  let switchingFormulaSheet = false;
   let pendingCommit: Promise<boolean> | null = null;
   let pointAnchor: { r: number; c: number } | null = null;
+  let pointAxisAnchor: { kind: 'rows' | 'cols'; index: number } | null = null;
+  let lastAxisAnchor: { kind: 'rows' | 'cols'; index: number } | null = null;
+  let arrowAnchor: { r: number; c: number } | null = null;
+  let arrowCursor: { r: number; c: number } | null = null;
+  let pointKeyboard = false;
   /** Where the last inserted reference sits in the edited text, so dragging replaces it. */
   let pointed: { start: number; end: number } | null = null;
-  const pointing = () => {
-    if (!editing) return false;
-    const { value, selectionStart } = editing.input;
-    if (!value.startsWith('=')) return false;
-    const before = value.slice(0, selectionStart ?? value.length);
-    return /[=(,;+\-*/^&<>:]\s*$/.test(before) || (pointed !== null && pointed.end === (selectionStart ?? -1));
+
+  const caretIn = (node: HTMLElement) => {
+    const s = document.getSelection();
+    if (!s || !s.anchorNode || !node.contains(s.anchorNode)) return (node.textContent ?? '').length;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    range.setEnd(s.anchorNode, s.anchorOffset);
+    return range.toString().length;
   };
+  const setValueBoxCaret = (offset: number) => {
+    valueBox.focus({ preventScroll: true });
+    const s = document.getSelection();
+    if (!s) return;
+    let node = valueBox.firstChild;
+    if (!node) {
+      node = document.createTextNode('');
+      valueBox.append(node);
+    }
+    const clamped = Math.max(0, Math.min(offset, node.textContent?.length ?? 0));
+    const range = document.createRange();
+    range.setStart(node, clamped);
+    range.collapse(true);
+    s.removeAllRanges();
+    s.addRange(range);
+  };
+  const activeDraft = (): { text: string; caret: number; inFormulaBar: boolean } | null => {
+    if (editing) {
+      return { text: editing.input.value, caret: editing.input.selectionStart ?? editing.input.value.length, inFormulaBar: false };
+    }
+    if (formulaEdited || document.activeElement === valueBox) {
+      const text = valueBox.textContent ?? '';
+      return { text, caret: document.activeElement === valueBox ? caretIn(valueBox) : text.length, inFormulaBar: true };
+    }
+    return null;
+  };
+  const crossSheetPrefix = () => (formulaOrigin && formulaOrigin.sheet !== sheetIndex ? sheetPrefix(snap.sheet.name) : '');
+  const pointing = () => {
+    if (!editable) return false;
+    const draft = activeDraft();
+    return !!draft && canInsertReference(draft.text, draft.caret, pointed);
+  };
+  function drawReferences() {
+    refLayer.replaceChildren();
+    const draft = activeDraft();
+    const isFormula = !!draft && draft.text.startsWith('=');
+    fxButton.classList.toggle('active', isFormula);
+    if (!isFormula || !table) return;
+    const originSheet = formulaOrigin?.sheet ?? sheetIndex;
+    const refs = findFormulaReferences(draft!.text).filter((r) =>
+      r.sheet ? r.sheet.toLowerCase() === snap.sheet.name.toLowerCase() : originSheet === sheetIndex);
+    for (const r of refs) {
+      let x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+      if (r.kind === 'cells') {
+        const rows = visibleRows.filter((row) => row >= r.r0 && row <= r.r1);
+        const colsIn = visibleCols.filter((col) => col >= r.c0 && col <= r.c1);
+        if (!rows.length || !colsIn.length) continue;
+        const a = box(rows[0], colsIn[0]), b = box(rows.at(-1)!, colsIn.at(-1)!);
+        x0 = a.x; y0 = a.y; x1 = b.x + b.w; y1 = b.y + b.h;
+      } else if (r.kind === 'rows') {
+        const rows = visibleRows.filter((row) => row >= r.r0 && row <= r.r1);
+        if (!rows.length || !visibleCols.length) continue;
+        const a = box(rows[0], visibleCols[0]), b = box(rows.at(-1)!, visibleCols.at(-1)!);
+        x0 = a.x; y0 = a.y; x1 = b.x + b.w; y1 = b.y + b.h;
+      } else {
+        const colsIn = visibleCols.filter((col) => col >= r.c0 && col <= r.c1);
+        if (!colsIn.length || !visibleRows.length) continue;
+        const a = box(visibleRows[0], colsIn[0]), b = box(visibleRows.at(-1)!, colsIn.at(-1)!);
+        x0 = a.x; y0 = a.y; x1 = b.x + b.w; y1 = b.y + b.h;
+      }
+      if (x1 <= x0 || y1 <= y0) continue;
+      const overlay = el('div', { className: 'ref-box' });
+      overlay.style.setProperty('--ref-color', r.color);
+      Object.assign(overlay.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+      refLayer.append(overlay);
+    }
+  }
   function insertReference(text: string, replace = false) {
-    if (!editing) return;
-    const input = editing.input;
-    const at = input.selectionStart ?? input.value.length;
+    const draft = activeDraft();
+    if (!draft) return;
+    if (!formulaOrigin) formulaOrigin = { sheet: sheetIndex, r: editing?.r ?? focus.r, c: editing?.c ?? focus.c, original: editing?.original ?? inputOf(focus.r, focus.c) };
+    const at = draft.caret;
     const start = replace && pointed ? pointed.start : (pointed && pointed.end === at ? pointed.start : at);
     const end = replace && pointed ? pointed.end : (pointed && pointed.end === at ? pointed.end : at);
-    input.value = input.value.slice(0, start) + text + input.value.slice(end);
+    const next = draft.text.slice(0, start) + text + draft.text.slice(end);
     pointed = { start, end: start + text.length };
-    input.setSelectionRange(pointed.end, pointed.end);
-    input.focus();
-    valueBox.textContent = input.value;
-    showHint(input.value, pointed.end);
+    pointKeyboard = true;
+    if (editing) {
+      editing.input.value = next;
+      editing.input.setSelectionRange(pointed.end, pointed.end);
+      editing.input.focus();
+      valueBox.textContent = next;
+    } else {
+      formulaEdited = true;
+      valueBox.textContent = next;
+      setValueBoxCaret(pointed.end);
+    }
+    showHint(next, pointed.end);
+    drawReferences();
+  }
+  async function switchSheetInFormula(targetSheet: number) {
+    const draft = activeDraft();
+    if (!draft) return;
+    if (!formulaOrigin) {
+      formulaOrigin = { sheet: sheetIndex, r: editing?.r ?? focus.r, c: editing?.c ?? focus.c, original: editing?.original ?? inputOf(focus.r, focus.c) };
+    }
+    const savedPointed = pointed;
+    const savedPointKeyboard = pointKeyboard;
+    switchingFormulaSheet = true;
+    try {
+      if (editing) {
+        const done = editing;
+        editing = null;
+        done.td.classList.remove('editing');
+        fillCell(done.td, done.r, done.c);
+      }
+      formulaEdited = true;
+      valueBox.textContent = draft.text;
+      arrowAnchor = null;
+      arrowCursor = null;
+      pointAxisAnchor = null;
+      apply(await load(targetSheet), false);
+      pointed = savedPointed;
+      pointKeyboard = savedPointKeyboard;
+      nameBox.textContent = ref(formulaOrigin.r, formulaOrigin.c);
+      setValueBoxCaret(draft.caret);
+      showHint(draft.text, draft.caret);
+      drawReferences();
+    } finally {
+      switchingFormulaSheet = false;
+    }
   }
   function showHint(text: string, caret: number) {
     const call = callAt(text, caret);
@@ -1032,53 +1296,123 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const td = cell(focus.r, focus.c)!;
     anchor = { ...focus };
     select(focus);
+    const original = inputOf(focus.r, focus.c);
     const input = el('input', { className: 'cell-editor', value: text, spellcheck: false, aria: { label: t('sheet.cell', { cell: ref(focus.r, focus.c) }) } });
-    editing = { input, td, r: focus.r, c: focus.c, typed, original: inputOf(focus.r, focus.c) };
+    editing = { input, td, r: focus.r, c: focus.c, typed, original };
+    formulaOrigin = { sheet: sheetIndex, r: focus.r, c: focus.c, original };
     pointed = null;
+    pointAnchor = null;
+    pointAxisAnchor = null;
+    arrowAnchor = null;
+    arrowCursor = null;
+    pointKeyboard = typed && canInsertReference(text, text.length, null);
     td.classList.add('editing');
     td.replaceChildren(input);
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
     valueBox.textContent = text;
     showHint(text, text.length);
+    drawReferences();
+    input.addEventListener('pointerdown', () => { pointKeyboard = false; });
     input.addEventListener('input', () => {
       valueBox.textContent = input.value;
       pointed = null;
-      showHint(input.value, input.selectionStart ?? input.value.length);
+      arrowAnchor = null;
+      arrowCursor = null;
+      const caret = input.selectionStart ?? input.value.length;
+      pointKeyboard = canInsertReference(input.value, caret, null);
+      showHint(input.value, caret);
+      drawReferences();
     });
     input.addEventListener('keyup', () => showHint(input.value, input.selectionStart ?? input.value.length));
     input.addEventListener('keydown', editorKey);
     input.addEventListener('blur', () => {
-      // A click on a cell while pointing keeps the editor open.
+      // A click on a cell, header or sheet tab while pointing keeps the editor open.
       setTimeout(() => {
-        if (editing?.input === input && document.activeElement !== input && !pointAnchor) commitEdit();
+        if (editing?.input === input && document.activeElement !== input && !pointAnchor && !pointAxisAnchor && !switchingFormulaSheet) commitEdit();
       }, 0);
     });
+  };
+  const clearPointState = () => {
+    pointed = null;
+    pointAnchor = null;
+    pointAxisAnchor = null;
+    lastAxisAnchor = null;
+    arrowAnchor = null;
+    arrowCursor = null;
+    pointKeyboard = false;
   };
   const finishEdit = () => {
     if (!editing) return null;
     const done = editing;
     editing = null;
-    pointed = null;
+    clearPointState();
     hint.hidden = true;
     done.td.classList.remove('editing');
     fillCell(done.td, done.r, done.c);
     return done;
   };
-  const commitEdit = () => {
+  const commitEdit = (advanceMove?: [number, number]) => {
     const done = finishEdit();
-    if (!done && !formulaEdited) return;
+    if (!done && !formulaEdited) {
+      formulaOrigin = null;
+      drawReferences();
+      return;
+    }
+    const origin = formulaOrigin ?? { sheet: sheetIndex, r: done?.r ?? focus.r, c: done?.c ?? focus.c, original: done ? done.original : inputOf(focus.r, focus.c) };
     formulaEdited = false;
-    const { r, c } = done ?? focus;
+    formulaOrigin = null;
+    clearPointState();
+    hint.hidden = true;
+    drawReferences();
+    const { r, c } = origin;
+    const targetSheet = origin.sheet;
     const text = done ? done.input.value : valueBox.textContent ?? '';
-    if (text === (done ? done.original : inputOf(r, c))) return;
-    const target = cell(r, c)!;
-    target.textContent = text;
-    const write = send(withSheet({ command: 'set_cells', range: ref(r, c), values: [[text]] }));
+    const switched = targetSheet !== sheetIndex;
+    if (text === origin.original) {
+      if (switched) {
+        void session.run(async () => {
+          apply(await load(targetSheet), false);
+          select({ r, c });
+          if (advanceMove) move(advanceMove[0], advanceMove[1]);
+        });
+      } else if (advanceMove) {
+        move(advanceMove[0], advanceMove[1]);
+      }
+      return;
+    }
+    const target = !switched ? cell(r, c) : undefined;
+    if (target) target.textContent = text;
+    const write = session.run(async () => {
+      const body = { command: 'set_cells', sheet: targetSheet, range: ref(r, c), values: [[text]] };
+      try {
+        await session.apply(body);
+      } catch (error) {
+        const msg = message(error);
+        if (!(snap.external && NEEDS_DETACH.test(msg))) {
+          notify(msg, 'warn');
+          return false;
+        }
+        if (!(await ask(t('xls.detachAsk'), t('xls.detachOk')))) return false;
+        try {
+          await session.apply({ command: 'detach_original' });
+          await session.apply(body);
+        } catch (again) {
+          notify(message(again), 'warn');
+          apply(await load(targetSheet), !switched);
+          return false;
+        }
+      }
+      apply(await load(targetSheet), !switched);
+      if (switched) select({ r, c });
+      if (switched && advanceMove) move(advanceMove[0], advanceMove[1]);
+      return true;
+    });
     pendingCommit = write;
+    if (!switched && advanceMove) move(advanceMove[0], advanceMove[1]);
     const settled = (accepted: boolean) => {
       if (pendingCommit === write) pendingCommit = null;
-      if (accepted || cell(r, c) !== target) return;
+      if (accepted || !target || cell(r, c) !== target) return;
       if (editing?.td !== target && target.textContent === text) target.textContent = shown.get(key(r, c)) ?? '';
       if (focus.r === r && focus.c === c && !formulaEdited && !editing) valueBox.textContent = inputOf(r, c);
       ctx.changed();
@@ -1087,7 +1421,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   };
   // A click may already have committed on blur. A shortcut can arrive while the input is still focused.
   const afterEdit = <T>(action: () => Promise<T>) => {
-    const returnFocus = !!editing && document.activeElement === editing.input;
+    const returnFocus = (!!editing && document.activeElement === editing.input) || (formulaEdited && document.activeElement === valueBox);
     commitEdit();
     if (returnFocus) scroll.focus({ preventScroll: true });
     const write = pendingCommit;
@@ -1096,8 +1430,22 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     });
   };
   const cancelEdit = () => {
+    const origin = formulaOrigin;
     formulaEdited = false;
+    formulaOrigin = null;
+    clearPointState();
     finishEdit();
+    hint.hidden = true;
+    drawReferences();
+    if (origin && origin.sheet !== sheetIndex) {
+      void session.run(async () => {
+        apply(await load(origin.sheet), false);
+        select({ r: origin.r, c: origin.c });
+        valueBox.textContent = inputOf(origin.r, origin.c);
+        scroll.focus({ preventScroll: true });
+      });
+      return;
+    }
     valueBox.textContent = inputOf(focus.r, focus.c);
     scroll.focus({ preventScroll: true });
   };
@@ -1114,39 +1462,100 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     select({ r, c }, extend);
     reveal();
   };
+  const stepArrowPoint = (dr: number, dc: number, extend: boolean): boolean => {
+    if (!pointKeyboard || !pointing()) return false;
+    const base = (!formulaOrigin || formulaOrigin.sheet === sheetIndex)
+      ? { r: formulaOrigin?.r ?? focus.r, c: formulaOrigin?.c ?? focus.c }
+      : { ...focus };
+    const cur = arrowCursor ?? base;
+    let r = cur.r, c = cur.c;
+    do { r += dr; } while (dr && hiddenRows.has(r) && r > 0 && r < size.rows - 1);
+    do { c += dc; } while (dc && hiddenCols.has(c) && c > 0 && c < size.cols - 1);
+    const next = clampFocus({ r: Math.max(0, Math.min(size.rows - 1, r)), c: Math.max(0, Math.min(size.cols - 1, c)) });
+    const anc = extend ? (arrowAnchor ?? cur) : next;
+    arrowAnchor = anc;
+    arrowCursor = next;
+    cell(next.r, next.c)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const body = anc.r === next.r && anc.c === next.c ? ref(next.r, next.c)
+      : `${ref(Math.min(anc.r, next.r), Math.min(anc.c, next.c))}:${ref(Math.max(anc.r, next.r), Math.max(anc.c, next.c))}`;
+    insertReference(crossSheetPrefix() + body, true);
+    return true;
+  };
   function editorKey(e: KeyboardEvent) {
     const arrows: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
+    if (e.key === 'F2') {
+      pointKeyboard = !pointKeyboard;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (arrows[e.key] && stepArrowPoint(arrows[e.key][0], arrows[e.key][1], e.shiftKey)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (e.key === 'Enter' || e.key === 'Tab' || (editing?.typed && arrows[e.key] && !pointing())) {
       const [dr, dc] = e.key === 'Enter' ? [e.shiftKey ? -1 : 1, 0] : e.key === 'Tab' ? [0, e.shiftKey ? -1 : 1] : arrows[e.key];
-      commitEdit();
+      commitEdit([dr, dc]);
       scroll.focus({ preventScroll: true });
-      move(dr, dc);
     } else if (e.key === 'Escape') {
       cancelEdit();
     } else return;
     e.preventDefault();
     e.stopPropagation();
   }
+  valueBox.addEventListener('pointerdown', () => { pointKeyboard = false; });
   valueBox.addEventListener('keydown', (e) => {
+    const arrows: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
+    if (e.key === 'F2') {
+      pointKeyboard = !pointKeyboard;
+      e.preventDefault();
+      return;
+    }
+    if (arrows[e.key] && stepArrowPoint(arrows[e.key][0], arrows[e.key][1], e.shiftKey)) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Enter') {
-      commitEdit();
+      commitEdit([e.shiftKey ? -1 : 1, 0]);
       scroll.focus({ preventScroll: true });
-      move(1, 0);
     } else if (e.key === 'Escape') {
       cancelEdit();
     } else return;
     e.preventDefault();
   });
-  const caretIn = (node: HTMLElement) => {
-    const s = document.getSelection();
-    return s && s.anchorNode && node.contains(s.anchorNode) ? s.anchorOffset : (node.textContent ?? '').length;
-  };
   valueBox.addEventListener('keyup', () => showHint(valueBox.textContent ?? '', caretIn(valueBox)));
-  valueBox.addEventListener('input', () => { formulaEdited = true; showHint(valueBox.textContent ?? '', caretIn(valueBox)); });
-  valueBox.addEventListener('focus', () => editing && commitEdit());
+  valueBox.addEventListener('input', () => {
+    if (!formulaOrigin) formulaOrigin = { sheet: sheetIndex, r: focus.r, c: focus.c, original: inputOf(focus.r, focus.c) };
+    formulaEdited = true;
+    pointed = null;
+    arrowAnchor = null;
+    arrowCursor = null;
+    const text = valueBox.textContent ?? '';
+    const caret = caretIn(valueBox);
+    pointKeyboard = canInsertReference(text, caret, null);
+    showHint(text, caret);
+    drawReferences();
+  });
+  valueBox.addEventListener('focus', () => {
+    if (editing) {
+      const draft = editing.input.value;
+      formulaOrigin = formulaOrigin ?? { sheet: sheetIndex, r: editing.r, c: editing.c, original: editing.original };
+      finishEdit();
+      valueBox.textContent = draft;
+      formulaEdited = draft !== formulaOrigin.original;
+      drawReferences();
+    } else if (!formulaOrigin) {
+      formulaOrigin = { sheet: sheetIndex, r: focus.r, c: focus.c, original: inputOf(focus.r, focus.c) };
+    }
+  });
   valueBox.addEventListener('blur', () => {
-    commitEdit();
-    hint.hidden = true;
+    setTimeout(() => {
+      if (document.activeElement !== valueBox && !pointAnchor && !pointAxisAnchor && !switchingFormulaSheet) {
+        commitEdit();
+        hint.hidden = true;
+      }
+    }, 0);
   });
 
   // MARK: Formatting commands
@@ -1719,6 +2128,29 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
   const formatLabel = el('span', { className: 'xls-select-label' });
   const inspectorFormat = el('button', { type: 'button', className: 'xls-select', aria: { label: t('format.numberFormats') } }, formatLabel, icon('down', 'icon small'));
   dropdown(inspectorFormat, formatItems, { label: t('format.numberFormats') });
+  // Number tab as on the Mac: decimal places (0–10) and the thousands separator rewrite the number placeholders of the
+  // active cell's code through the engine (date, time and text codes are kept); the code itself can be typed. Each change
+  // is one `set_number_format` on the selection (one Undo step).
+  const numberParts = (code: string) => {
+    const first = (code.split(';')[0] ?? '').replace(/"[^"]*"|\\.|\[[^\]]*\]/g, '');
+    const mantissa = first.toUpperCase().split('E')[0];
+    const places = (mantissa.split('.')[1] ?? '').match(/^[0#?]*/)?.[0].length ?? 0;
+    const numeric = !code || code === 'General' || (!/[dmyhs@]/i.test(first.replace(/E[+-]/i, '')) && /[0#?]/.test(first));
+    return { places: Math.min(10, places), thousands: /#,##/.test(first), numeric };
+  };
+  // Quick clicks queue up: each change composes from the code the previous one left.
+  let composing: Promise<unknown> = Promise.resolve();
+  const composeNumber = (change: { places?: number; thousands?: boolean }) => (composing = composing.then(async () => {
+    const code = activeStyle()?.format || 'General';
+    const now = numberParts(code);
+    const next = await call<string>('numberFormatCode', code, change.places ?? now.places, change.thousands ?? now.thousands, false);
+    if (next && next !== code) await numberFormat(next);
+  }).catch(() => undefined));
+  const decimalsField = stepper({ value: 0, min: 0, max: 10, label: t('xls.decimalPlaces'), onChange: (v) => void composeNumber({ places: v }) });
+  const thousandsCheck = checkbox(t('xls.thousands'));
+  thousandsCheck.input.addEventListener('change', () => void composeNumber({ thousands: thousandsCheck.input.checked }));
+  const formatCode = el('input', { type: 'text', className: 'xls-text xls-format-code', dir: 'ltr', spellcheck: false, aria: { label: t('xls.formatCode') } });
+  formatCode.addEventListener('change', () => void numberFormat(formatCode.value.trim() || 'General'));
   const widthField = numberField({ value: DEFAULT_WIDTH, min: 2, max: 1785, unit: 'px', onChange: (v) => {
     const { c0, c1 } = bounds();
     void send(withSheet({ command: 'set_column_width', column: columnName(c0), count: c1 - c0 + 1, width: v }));
@@ -1752,7 +2184,8 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     section(t('xls.alignment'), [row(t('xls.horizontal'), hAlign, { wide: true }), row(t('xls.vertical'), vAlign, { wide: true }),
       wrapCheck.node, mergeCheck.node]),
     section(t('xls.borders'), [borderRow]),
-    section(t('xls.number'), [row(t('xls.format'), inspectorFormat)]),
+    section(t('xls.number'), [row(t('xls.format'), inspectorFormat), row(t('xls.decimalPlaces'), decimalsField),
+      thousandsCheck.node, row(t('xls.formatCode'), formatCode)]),
     section(t('xls.size'), [row(t('xls.columnWidth'), widthField), row(t('xls.rowHeight'), heightField)]),
     section(t('xls.conditional'), [ruleList, addRule], { collapsed: true }),
   ];
@@ -1785,6 +2218,12 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     wrapCheck.input.checked = !!style?.wrap;
     mergeCheck.input.checked = isMerged();
     formatLabel.textContent = formatName(style?.format ?? '');
+    const parts = numberParts(style?.format ?? '');
+    decimalsField.set(parts.places);
+    thousandsCheck.input.checked = parts.thousands;
+    decimalsField.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input').forEach((c) => (c.disabled = !parts.numeric));
+    thousandsCheck.input.disabled = !parts.numeric;
+    if (document.activeElement !== formatCode) formatCode.value = style?.format || 'General';
     const { r0, c0 } = bounds();
     widthField.set(widths[c0] ?? DEFAULT_WIDTH);
     heightField.set(heights.get(r0) ?? DEFAULT_HEIGHT);
@@ -1888,7 +2327,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     await pdfCopy(await session.save(format), format, true);
   });
   const convert = async (to: string) => {
-    ctx.save(await session.save(to), to);
+    if (!(await ctx.save(await session.save(to), to))) return;
     await markSaved();
   };
   const editMenu = (): MenuItem[] => [...history.items(), SEP,

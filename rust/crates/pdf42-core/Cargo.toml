@@ -8,6 +8,8 @@ lopdf = "0.47"
 flate2 = "1"
 getrandom = "0.4"
 suite42-pdf-text = { path = "../suite42-pdf-text" }
+# Picture downsampling for "Reduce File Size" (src/compression.rs): JPEG decode and encode only.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [dev-dependencies]
 ttf-parser = "0.21"

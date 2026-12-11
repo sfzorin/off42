@@ -1,14 +1,20 @@
-// The app shell: app list, drawer, routing, top bar, recent files, the file-app home screen and editor frame,
-// printing, zoom, edit sessions and history controls.
+// The app shell: app list, drawer, routing, recent files, the start window, the editor frame (toolbar row, tool
+// strip, inspector with tabs, the assistant panel, status bar), Save/Save As, printing, zoom, edit sessions and
+// history controls.
 import { type EditorAction, fileAssistant, surfaceAssistant } from '../assistant';
 import { type Selection as AssistantSelection } from '../assistant-context';
 import { el } from '../dom';
 import { searchCommands } from './command-search';
 import { call, json } from '../engine';
 import { LANGUAGES, language, switchLanguage, t } from '../i18n';
+import { canSaveInPlace, chooseSaveTarget, forgetStored, keepCopy, loadHandle, loadThumb, permitted, pickWithHandles, readCopy,
+  saveHandle, saveThumb, thumbnail, writeHandle } from './files';
+import { showSettings } from './settings';
 import { appLogo, icon } from '../icons';
 import products from '../products.json';
-import { type MenuItem, type MenuSpec, SEP, ask, attempt, busy, button, closeMenus, dropdown, menubar, notify, setupDialog, showAbout, tool } from './ui';import { $, MAC, MIME, bytesText, download, extension, message, percent, rtl, shortcut, stem } from './util';
+import { type MenuItem, type MenuSpec, SEP, anchorFor, ask, busy, button, closeMenus, dropdown, menubar, notify, placeAttached,
+  setupDialog, showAbout, showAttached, showMenu, showSheet, tool } from './ui';
+import { $, MAC, MIME, download, extension, message, percent, rtl, shortcut, stem } from './util';
 
 // MARK: - Apps, drawer and routing
 
@@ -139,10 +145,11 @@ export function topBar(): HTMLElement {
 
 // MARK: - Recent files
 //
-// Only names, sizes and times are stored (localStorage, this browser only). The bytes of files opened in this tab
-// stay in memory, so those reopen at once; older entries ask for the file again.
+// Names, sizes, times and pins are stored in this browser's localStorage. Where the browser can (Chromium), the file's
+// handle is kept in IndexedDB, so the file reopens from disk after the browser asks for permission; elsewhere a copy of
+// the file is kept in the origin-private file system. Files opened in this tab also stay in memory and reopen at once.
 
-export type Recent = { app: AppId; name: string; size: number; at: number };
+export type Recent = { app: AppId; name: string; size: number; at: number; id?: string; pinned?: boolean; stored?: 'handle' | 'copy' };
 export const RECENT_KEY = 'off42.recent';
 export const sessionFiles = new Map<string, Uint8Array>();
 export const recentKey = (r: { app: string; name: string; size: number }) => `${r.app}\u0000${r.name}\u0000${r.size}`;
@@ -167,22 +174,76 @@ export function saveRecent(list: Recent[]) {
 
 export let memoryRecent: Recent[] | null = null;
 export const recentList = () => memoryRecent ?? loadRecent();
+const listeners = new Set<() => void>();
+const recentChanged = () => listeners.forEach((f) => f());
 
-export function remember(app: AppId, file: OpenFile) {
-  const entry: Recent = { app, name: file.name, size: file.bytes.length, at: Date.now() };
-  const list = [entry, ...recentList().filter((r) => recentKey(r) !== recentKey(entry))];
+function updateRecent(change: (list: Recent[]) => Recent[]) {
+  const list = change(recentList());
   saveRecent(list);
-  if (loadRecent().length === 0) memoryRecent = list;
+  if (loadRecent().length === 0 && list.length) memoryRecent = list;
+  else if (memoryRecent) memoryRecent = list;
+  recentChanged();
+}
+
+/** Adds a file to the top of the recent list, keeping its handle (Chromium) or a private copy (other browsers). */
+export function remember(app: AppId, file: OpenFile) {
+  const previous = recentList().find((r) => (file.recentId && r.id === file.recentId) || recentKey(r) === recentKey({ app, name: file.name, size: file.bytes.length }));
+  const id = previous?.id ?? file.recentId ?? crypto.randomUUID();
+  file.recentId = id;
+  const entry: Recent = { app, name: file.name, size: file.bytes.length, at: Date.now(), id, pinned: previous?.pinned,
+    stored: file.handle ? 'handle' : previous?.stored === 'copy' ? 'copy' : undefined };
+  // A file saved again under the same name without a handle (a download, a private copy) replaces its older entry:
+  // there is no folder to tell the two apart.
+  const replaced = (r: Recent) => !file.handle && r.stored !== 'handle' && r.app === app && r.name === file.name;
+  for (const r of recentList()) if (r.id && r.id !== id && replaced(r)) void forgetStored(r.id);
+  updateRecent((list) => [entry, ...list.filter((r) => r !== previous && r.id !== id && recentKey(r) !== recentKey(entry) && !replaced(r))]);
   sessionFiles.delete(recentKey(entry));
   sessionFiles.set(recentKey(entry), file.bytes);
   while (sessionFiles.size > 12) sessionFiles.delete(sessionFiles.keys().next().value!);
+  const mark = (stored: Recent['stored']) => updateRecent((list) => list.map((r) => (r.id === id ? { ...r, stored } : r)));
+  if (file.handle) void saveHandle(id, file.handle);
+  else void keepCopy(id, file.bytes).then((kept) => kept && mark('copy'));
+  const type = MIME[extension(file.name)];
+  if (app === 'images' && type) void thumbnail(file.bytes, type).then((url) => { if (url) void saveThumb(id, url).then(recentChanged); });
 }
 
 export function forget(entry: Recent) {
-  const list = recentList().filter((r) => recentKey(r) !== recentKey(entry));
-  saveRecent(list);
-  if (memoryRecent) memoryRecent = list;
+  updateRecent((list) => list.filter((r) => !(recentKey(r) === recentKey(entry) || (entry.id && r.id === entry.id))));
   sessionFiles.delete(recentKey(entry));
+  if (entry.id) void forgetStored(entry.id);
+}
+
+export function setPinned(entry: Recent, pinned: boolean) {
+  updateRecent((list) => list.map((r) => (r === entry || (entry.id && r.id === entry.id) || recentKey(r) === recentKey(entry) ? { ...r, pinned } : r)));
+}
+
+/** The bytes of a recent file without asking the person again, when this browser has them: memory, handle or copy. */
+async function recentBytes(entry: Recent): Promise<OpenFile | null> {
+  const handle = entry.id && entry.stored === 'handle' ? await loadHandle(entry.id) : undefined;
+  const memory = sessionFiles.get(recentKey(entry));
+  if (memory) return { name: entry.name, bytes: memory, handle, recentId: entry.id };
+  if (handle && (await permitted(handle, 'read'))) {
+    try {
+      const file = await handle.getFile();
+      return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), handle, recentId: entry.id };
+    } catch {
+      return null; // Moved or deleted since.
+    }
+  }
+  if (entry.id && entry.stored === 'copy') {
+    const bytes = await readCopy(entry.id);
+    if (bytes) return { name: entry.name, bytes, recentId: entry.id };
+  }
+  return null;
+}
+
+/** Opens a recent file: from this browser when it can, otherwise the Open dialog asks for it again. */
+export async function reopen(app: FileApp, entry: Recent) {
+  const file = await recentBytes(entry);
+  if (file) return openFile(file, app);
+  // The browser gives a page no access to a file it has not been handed again.
+  notify(t('home.reopen', { name: entry.name }));
+  return pickFile(app);
 }
 
 export function whenText(at: number): string {
@@ -199,21 +260,55 @@ export function whenText(at: number): string {
     year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' }).format(date);
 }
 
-// MARK: - File apps: home screen and editor
+// MARK: - Installing an app (Chromium: the address bar's Install button, the start window and File ▸ Install)
 
-/** A file to show; `blank` is a new file (File ▸ New, the start screen's New cards), `theme` the slide theme it starts in. */
-export type OpenFile = { name: string; bytes: Uint8Array; blank?: boolean; theme?: string };
+type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+let installPrompt: InstallPrompt | null = null;
+const installListeners = new Set<() => void>();
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e as InstallPrompt;
+  installListeners.forEach((f) => f());
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  installListeners.forEach((f) => f());
+});
+export const canInstall = () => !!installPrompt && !matchMedia('(display-mode: standalone)').matches;
+export async function install() {
+  const prompt = installPrompt;
+  if (!prompt) return;
+  await prompt.prompt();
+  await prompt.userChoice.catch(() => null);
+  installPrompt = null;
+  installListeners.forEach((f) => f());
+}
+
+// MARK: - File apps: start window and editor
+
+/**
+ * A file to show; `blank` is a new file (File ▸ New, the start window's New), `theme` the slide theme it starts in,
+ * `handle` the file on disk it was opened from or saved to (Chromium), `recentId` its entry in the recent list.
+ */
+export type OpenFile = { name: string; bytes: Uint8Array; blank?: boolean; theme?: string; handle?: FileSystemFileHandle; recentId?: string };
 export type Context = {
   file: OpenFile; kind: string;
   assistantActions: () => EditorAction[];
-  /** The file name without extension as currently shown in the title row (Rename changes it). */
+  /** The file name without extension as currently shown in the title (Rename changes it). */
   stem: () => string;
-  save: (data: Uint8Array | string, ext: string) => void;
+  /**
+   * Saves `data` in format `ext`: into the open file when it is that format and the browser can write files, else to a
+   * place the person chooses (Chromium) or as a download. Resolves false when the person cancelled.
+   */
+  save: (data: Uint8Array | string, ext: string) => Promise<boolean>;
   print: () => void;
-  /** Editors that edit report their state: shown as "Edited"/"Saved" next to the file name; menus are rebuilt. */
+  /** Editors that edit report their state: shown as "Edited"/"Saved" in the title and status bar; menus are rebuilt. */
   changed: () => void;
   showSidebar: (shown: boolean) => void;
+  /** Shows the inspector (docked, or floating on narrow windows), closing the assistant that shares its place. */
+  showInspector?: () => void;
 };
+
 export type Editor = {
   body: HTMLElement;
   assistant?: HTMLElement;
@@ -230,12 +325,16 @@ export type Editor = {
   fileItems?: MenuItem[];
   menus?: MenuSpec[];
   actions?: HTMLElement[];
+  /** Toolbar row buttons before Insert ▾ (PPT42: Slide ▾). */
+  startActions?: HTMLElement[];
+  /** The editor's primary action at the right of the toolbar row, before search and Share (PPT42: ▶ Play ▾). */
+  endActions?: HTMLElement[];
   badge?: { text: string; title: string };
   printable?: (current: () => boolean) => Node | Promise<Node | undefined>;
   keydown?: (e: KeyboardEvent) => void;
   dispose?: () => void;
   /** Download in the file's own format (the edited content); without it Download returns the file as opened. */
-  download?: () => Promise<void>;
+  download?: () => Promise<unknown>;
   /** Changes since the file was opened, created or last downloaded. */
   dirty?: () => boolean;
   pendingEdits?: () => boolean;
@@ -266,18 +365,23 @@ export type SaveAs = {
   note?: string;
 };
 
+
 export type FileApp = {
   id: AppId; logo: string; extensions: string[]; formats: string;
   view: (ctx: Context) => Promise<Editor>;
   section: HTMLElement; home: HTMLElement; editorHost: HTMLElement; input: HTMLInputElement; search: HTMLInputElement;
   renderRecent: () => void;
-  /** Shows the start screen again: its tab follows the recent files (Recent when there are some, else New). */
+  /** Shows the start window again (its recent list refreshed). */
   showHome: () => void;
-  /** The start screen's New tab (the blank card); apps with templates (LBL42) fill it with their chooser. */
+  /**
+   * The templates window's content: the blank card, then the app's templates (PPT42 themes; LBL42 fills it with its
+   * chooser). Apps whose templates window has more than the blank card offer From Template….
+   */
   newPane?: HTMLElement;
+  /** Opens the templates window (From Template…, ⇧ Ctrl/⌘+Alt+N). */
+  showTemplates?: () => void;
   editor?: { editor: Editor | null; ctx: Context; download: () => unknown; saveAs: () => unknown; loadWhenReady?: () => Promise<void> };
-  /** File ▸ New and the Blank tile (documents and spreadsheets). */
-  /** `menu` names File ▸ New, the start screen's New button and its blank card; `bytes` makes the new file (PDF). */
+  /** `menu` names File ▸ New and the start window's New button; `bytes` makes the new file (PDF). */
   blank?: { menu: () => string; untitled: () => string; ext: string; bytes?: () => Uint8Array };
   /** Files the app opens by their whole name rather than an extension (DOC42: `Makefile`, `.gitignore`…). */
   accepts?: (name: string) => boolean;
@@ -299,7 +403,7 @@ export async function openFile(file: OpenFile, app = fileAppFor(file.name)) {
   await openEditor(app, file);
 }
 
-/** A new file, empty or in a slide theme (not added to the recent files: it is not on the device until downloaded). */
+/** A new file, empty or in a slide theme (not in the recent list until it is saved). */
 export async function createBlank(app: FileApp, options: { theme?: string } = {}) {
   if (!app.blank) return;
   navigate(app.id);
@@ -308,7 +412,7 @@ export async function createBlank(app: FileApp, options: { theme?: string } = {}
     ...options });
 }
 
-/** Before an editor with changes that were not downloaded is replaced or closed: asks whether to discard them. */
+/** Before an editor with unsaved changes is replaced or closed: asks whether to discard them. */
 export async function mayDiscard(app: FileApp): Promise<boolean> {
   const open = app.editor;
   await open?.editor?.settle?.();
@@ -325,21 +429,30 @@ export async function openPicked(input: HTMLInputElement, app: FileApp) {
   await openFile(file, fileAppFor(file.name) ?? app);
 }
 
-type HomeTab = 'new' | 'recent';
+/** Open…: the File System Access dialog where the browser has it (the file can then be saved in place), else the file input. */
+export async function pickFile(app: FileApp) {
+  if (!canSaveInPlace()) return app.input.click();
+  const picked = await pickWithHandles(app.accepts ? null : app.extensions);
+  const file = picked?.[0];
+  if (file) await openFile(file, fileAppFor(file.name) ?? app);
+}
 
-/** A start-screen action in the left column: a label and, when it has one, the keyboard shortcut. */
-function homeAction(label: string, iconName: string, className: string, run: () => unknown, keys?: string): HTMLButtonElement {
+/** A start-window action in the left column, with its keyboard shortcut as a hint. */
+function homeAction(label: string, iconName: string, className: string, run: () => unknown, keys?: string, aria?: string): HTMLButtonElement {
   const b = button(label, run, { icon: iconName, className });
-  if (keys) b.append(el('span', { className: 'home-key', textContent: keys, dir: 'ltr' }));
-  if (keys) b.setAttribute('aria-keyshortcuts', MAC ? 'Meta+O' : 'Control+O');
+  if (keys) b.title = `${label} (${keys})`;
+  if (aria) b.setAttribute('aria-keyshortcuts', aria);
   return b;
 }
 
+export const newShortcut = () => (MAC ? '⌥⌘N' : 'Ctrl+Alt+N');
+export const templateShortcut = () => (MAC ? '⇧⌥⌘N' : 'Ctrl+Shift+Alt+N');
+
 /**
- * The start screen, the same in every app (DESIGN.md, "Start screen"). Left column: the app's icon and name, one line
- * about it, New… (primary) and Open…, the language picker at the bottom. Right: the tabs New (the blank card, then the
- * app's templates) and Recent (search and the recent files); Recent is chosen when there are recent files. The app that
- * creates nothing (Images, as on the Mac) has Open… as its primary action and only the recent files, under a heading.
+ * The start window, the same in all seven apps (DESIGN.md, "Start window"). Left: the app's icon, code and caption
+ * ("DOC42 · Documents"), New (creates at once), From Template… (apps with templates), Open File…, and at the bottom the
+ * privacy line, Install and the settings. Right: one flat Recent list with a search field, pinned files first, each a
+ * card with a picture, name, date and where the browser keeps it. No tabs and no headings beyond "Recent".
  */
 export function buildFileApp(app: FileApp) {
   const info = appInfo(app.id);
@@ -347,120 +460,110 @@ export function buildFileApp(app: FileApp) {
     // Apps that also open files by name (DOC42: Makefile, .gitignore) cannot filter the picker by extension.
     accept: app.accepts ? '' : app.extensions.map((e) => `.${e}`).join(',') });
   app.input.addEventListener('change', () => openPicked(app.input, app));
-  const pick = () => app.input.click();
+  const pick = () => pickFile(app);
   const blank = app.blank;
+  const code = products[app.id];
 
-  // MARK: Left column
-  const openAction = homeAction(t('menu.open'), 'open', `${blank ? 'outline-button' : 'pill-button'} home-open`, pick, shortcut('O'));
-  const languageButton = el('button', { type: 'button', className: 'home-language language-button', title: t('app.language'),
-    aria: { label: t('app.language') } }, icon('globe'),
-  el('span', { textContent: LANGUAGES.find(([code]) => code === language)?.[1] ?? language }), icon('down', 'icon small'));
-  dropdown(languageButton, languageItems, { label: t('app.language') });
-  const side = el('aside', { className: 'home-side' },
-    el('div', { className: 'app-title' }, appLogo(info.logo, 64),
-      el('div', { className: 'app-title-text' }, el('h1', { textContent: info.name() }),
-        el('p', { className: 'home-tagline', textContent: t(`home.about.${app.id}`) }))),
-    el('div', { className: 'home-actions' },
-      blank ? homeAction(blank.menu(), 'plus', 'pill-button home-new', () => createBlank(app)) : openAction,
-      blank ? openAction : null),
-    el('p', { className: 'home-formats', textContent: app.formats, dir: 'ltr' }),
-    el('div', { className: 'home-side-end' }, languageButton));
-
-  // MARK: Right side: New and Recent
-  app.search = el('input', { type: 'search', placeholder: t('home.search'), aria: { label: t('home.search') } });
-  const search = el('label', { className: 'search-field home-search' }, icon('search'), app.search);
-  const list = el('ul', { className: 'recent-list' });
-  const empty = el('p', { className: 'recent-empty' });
-  const head = el('div', { className: 'recent-head', aria: { hidden: 'true' } },
-    el('span', { className: 'recent-title', textContent: t('home.name') }),
-    el('span', { className: 'col-when', textContent: t('home.opened') }),
-    el('span', { className: 'col-size', textContent: t('home.size') }), el('span'));
-  const recentPane = el('section', { id: `${app.id}-pane-recent`, className: 'home-pane recent-pane', dataset: { pane: 'recent' } },
-    head, list, empty);
-
-  let tabs: HTMLElement;
-  let select = (_tab: HomeTab) => {};
-  /** The tab the viewer picked on this visit of the start screen; until then it follows the recent files. */
-  let picked: HomeTab | null = null;
+  // MARK: Templates window (built empty; the blank card comes first, apps add their templates)
   if (blank) {
-    // As on the Mac: the blank card is named after the New action, with "Start with an empty file" under it.
     const blankCard = el('button', { type: 'button', className: 'new-card blank-tile', aria: { label: blank.menu() } },
       el('span', { className: 'new-card-art' }, el('span', { className: 'blank-sheet' }, icon('plus', 'icon blank-plus'))),
       el('span', { className: 'new-card-label', textContent: blank.menu() }),
       el('span', { className: 'new-card-text', textContent: t('home.startEmpty') }));
-    blankCard.addEventListener('click', () => busy(blankCard, () => createBlank(app)));
+    blankCard.addEventListener('click', () => busy(blankCard, async () => { closeTemplates(); await createBlank(app); }));
     app.newPane = el('section', { id: `${app.id}-pane-new`, className: 'home-pane new-pane', dataset: { pane: 'new' } },
       el('div', { className: 'new-cards' }, blankCard));
-    const order: HomeTab[] = ['new', 'recent'];
-    const buttons = order.map((tab) => {
-      const b = el('button', { type: 'button', role: 'tab', id: `${app.id}-tab-${tab}`, className: 'home-tab', dataset: { tab },
-        textContent: tab === 'new' ? t('home.new') : t('home.recent'), aria: { controls: `${app.id}-pane-${tab}` } });
-      b.addEventListener('click', () => { picked = tab; select(tab); });
-      b.addEventListener('keydown', (e) => {
-        const keys = rtl() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
-        if (e.key !== keys[0] && e.key !== keys[1] && e.key !== 'Home' && e.key !== 'End') return;
-        e.preventDefault();
-        const next = e.key === 'Home' ? 'new' : e.key === 'End' ? 'recent' : tab === 'new' ? 'recent' : 'new';
-        picked = next;
-        select(next);
-        buttons[order.indexOf(next)].focus();
-      });
-      return b;
-    });
-    tabs = el('div', { className: 'kit-segmented home-tabs', role: 'tablist', aria: { label: t('home.view') } }, ...buttons);
-    for (const [pane, tab] of [[app.newPane, 'new'], [recentPane, 'recent']] as const) {
-      pane.setAttribute('role', 'tabpanel');
-      pane.setAttribute('aria-labelledby', `${app.id}-tab-${tab}`);
-    }
-    select = (tab) => {
-      buttons.forEach((b, i) => {
-        b.setAttribute('aria-selected', String(order[i] === tab));
-        b.tabIndex = order[i] === tab ? 0 : -1;
-      });
-      app.newPane!.hidden = tab !== 'new';
-      recentPane.hidden = tab !== 'recent';
-      app.home.dataset.tab = tab;
-    };
-  } else {
-    tabs = el('h2', { className: 'home-heading', id: `${app.id}-recent-heading`, textContent: t('home.recent') });
-    recentPane.setAttribute('aria-labelledby', tabs.id);
   }
+  let templates: HTMLDialogElement | null = null;
+  const closeTemplates = () => templates?.close();
+  app.showTemplates = () => {
+    if (!app.newPane) return;
+    navigate(app.id);
+    const title = t('home.templates');
+    const close = el('button', { type: 'button', className: 'icon-button', title: t('common.cancel'), aria: { label: t('common.cancel') } }, icon('close'));
+    templates = el('dialog', { className: 'templates-window', aria: { label: title } },
+      el('header', { className: 'templates-head' }, el('h2', { textContent: title }), close), app.newPane);
+    app.newPane.hidden = false;
+    close.addEventListener('click', closeTemplates);
+    templates.addEventListener('close', () => {
+      app.newPane?.remove();
+      templates?.remove();
+      templates = null;
+    }, { once: true });
+    app.section.append(templates); // inside the app's screen, so its styles and the app's handlers still apply
+    showSheet(templates);
+    templates.classList.add('wide');
+    placeAttached(templates, null);
+  };
 
-  // Images: thumbnails of the pictures still in this tab's memory (object URLs, released on the next render).
-  let thumbnails: string[] = [];
+  // MARK: Left column
+  const hasTemplates = () => !!app.newPane && app.newPane.querySelectorAll('.new-card, .lbl-card, .lbl-choose').length > 1
+    || app.id === 'lbl42' || app.id === 'presentations'; // their templates are drawn by the core after start
+  const newAction = blank ? homeAction(blank.menu(), 'plus', 'pill-button home-new', () => createBlank(app), newShortcut(),
+    MAC ? 'Meta+Alt+N' : 'Control+Alt+N') : null;
+  const templateAction = blank ? homeAction(t('home.fromTemplate'), 'pages', 'outline-button home-template', () => app.showTemplates?.()) : null;
+  const openAction = homeAction(t('home.openFile'), 'folder', `${blank && app.id !== 'pdf' ? 'outline-button' : 'pill-button'} home-open`, pick,
+    shortcut('O'), MAC ? 'Meta+O' : 'Control+O');
+  // PDF42 opens PDFs first (its New makes a blank one-page document); IMG42 creates nothing in the browser.
+  const actions = app.id === 'pdf' ? [openAction, newAction] : [newAction, templateAction, openAction];
+  if (app.id === 'pdf' && newAction) newAction.className = 'outline-button home-new';
+  const installButton = homeAction(t('home.install', { app: code }), 'download', 'outline-button home-install', install);
+  const syncInstall = () => { installButton.hidden = !canInstall(); };
+  installListeners.add(syncInstall);
+  syncInstall();
+  const appsButton = el('button', { type: 'button', className: 'icon-button menu-button', title: t('home.apps'), aria: { label: t('home.apps') } }, icon('grid'));
+  appsButton.addEventListener('click', openDrawer);
+  const settingsButton = el('button', { type: 'button', className: 'icon-button settings-button', title: t('settings.title'), aria: { label: t('settings.title') } }, icon('settings'));
+  settingsButton.addEventListener('click', () => showSettings(settingsButton));
+  const side = el('aside', { className: 'home-side' },
+    el('div', { className: 'app-title' }, appLogo(info.logo, 44),
+      el('div', { className: 'app-title-text' }, el('span', { className: 'app-code', textContent: code, dir: 'ltr' }),
+        el('h1', { textContent: info.name() }))),
+    el('div', { className: 'home-actions' }, ...actions),
+    el('div', { className: 'home-side-end' },
+      el('p', { className: 'home-privacy', textContent: t('home.privacyShort') }),
+      installButton,
+      el('div', { className: 'home-side-tools' }, appsButton, settingsButton,
+        el('span', { className: 'home-formats', textContent: app.formats, dir: 'ltr', title: app.formats }))));
+
+  // MARK: Right side: one flat Recent list
+  app.search = el('input', { type: 'search', placeholder: t('home.search'), aria: { label: t('home.search') } });
+  const search = el('label', { className: 'search-field home-search' }, icon('search'), app.search);
+  const heading = el('h2', { className: 'home-heading', id: `${app.id}-recent-heading`, textContent: t('home.recent') });
+  const list = el('ul', { className: 'recent-list recent-grid', aria: { labelledby: heading.id } });
+  const empty = el('p', { className: 'recent-empty' });
+  const emptyOpen = button(t('home.openFile'), pick, { icon: 'folder', className: 'outline-button' });
+  const emptyBox = el('div', { className: 'recent-empty-box' }, icon('history', 'icon big'), empty, emptyOpen);
+
+  let generation = 0;
   app.renderRecent = () => {
     const query = app.search.value.trim().toLocaleLowerCase();
     const mine = recentList().filter((r) => r.app === app.id);
+    // Pinned files first, then the rest by the time they were opened.
+    const ordered = [...mine.filter((r) => r.pinned), ...mine.filter((r) => !r.pinned)];
     app.home.classList.toggle('no-recent-files', mine.length === 0);
-    if (!picked) select(mine.length ? 'recent' : 'new');
-    const shown = query ? mine.filter((r) => r.name.toLocaleLowerCase().includes(query)) : mine;
-    thumbnails.forEach((url) => URL.revokeObjectURL(url));
-    thumbnails = [];
-    const thumbs = app.id === 'images' && shown.some((entry) => sessionFiles.has(recentKey(entry)));
-    list.classList.toggle('thumbs', thumbs);
-    head.hidden = thumbs;
-    list.replaceChildren(...shown.map((entry) => {
-      const bytes = thumbs ? sessionFiles.get(recentKey(entry)) : undefined;
-      const url = bytes ? URL.createObjectURL(new Blob([bytes as BlobPart], { type: MIME[extension(entry.name)] ?? '' })) : undefined;
-      if (url) thumbnails.push(url);
-      return recentRow(app, entry, thumbs ? url ?? '' : undefined);
-    }));
+    const shown = query ? ordered.filter((r) => r.name.toLocaleLowerCase().includes(query)) : ordered;
+    const run = ++generation;
+    list.replaceChildren(...shown.map((entry) => recentCard(app, entry, () => run === generation)));
     empty.textContent = mine.length === 0 ? t('home.noRecent') : shown.length === 0 ? t('home.noMatch', { query: app.search.value.trim() }) : '';
-    empty.hidden = shown.length > 0;
+    emptyBox.hidden = shown.length > 0;
+    emptyOpen.hidden = mine.length > 0;
+    templateAction && (templateAction.hidden = !hasTemplates());
   };
-  app.showHome = () => {
-    picked = null;
-    app.renderRecent();
-  };
+  app.showHome = () => app.renderRecent();
+  // Apps add their templates once the core has drawn them (PPT42's themes, LBL42's catalogue).
+  if (app.newPane && templateAction) {
+    new MutationObserver(() => { templateAction.hidden = !hasTemplates(); })
+      .observe(app.newPane, { childList: true, subtree: true });
+  }
   app.search.addEventListener('input', app.renderRecent);
+  listeners.add(() => { if (!app.home.hidden) app.renderRecent(); });
 
   app.home = el('div', { className: 'home' },
-    topBar(),
     el('div', { className: 'home-body' }, side,
       el('main', { className: 'home-main' },
-        el('div', { className: 'home-main-head' }, tabs, search),
-        app.newPane, recentPane,
-        el('p', { className: 'privacy-line' }, icon('lock'), el('span', { textContent: t('home.privacy') })))));
+        el('div', { className: 'home-main-head' }, heading, search),
+        list, emptyBox)));
   app.editorHost = el('div', { className: 'editor', hidden: true });
   app.section = el('section', { id: app.id, className: `screen file-screen app-${info.logo}`, hidden: true },
     app.home, app.editorHost, app.input);
@@ -468,31 +571,55 @@ export function buildFileApp(app: FileApp) {
   app.showHome();
 }
 
-/** A row of the recent files; `thumbnail` (Images) draws the row as a card with the picture, or the app icon when ''. */
-export function recentRow(app: FileApp, entry: Recent, thumbnail?: string): HTMLElement {
-  const inMemory = sessionFiles.has(recentKey(entry));
-  const picture = thumbnail ? el('img', { src: thumbnail, alt: '', decoding: 'async' }) : appLogo(appInfo(app.id).logo, thumbnail === undefined ? 22 : 40);
-  const open = el('button', { type: 'button', className: 'recent-open', title: inMemory ? entry.name : t('home.reopen', { name: entry.name }) },
-    el('span', { className: thumbnail === undefined ? 'recent-icon' : 'recent-icon recent-thumb' }, picture),
-    el('span', { className: 'recent-name' }, el('span', { className: 'name', textContent: entry.name, dir: 'auto' }),
-      el('span', { className: 'recent-meta', textContent: `${whenText(entry.at)} · ${bytesText(entry.size)}` })),
-    el('span', { className: 'col-when', textContent: whenText(entry.at) }),
-    el('span', { className: 'col-size', textContent: bytesText(entry.size) }));
-  const reopen = () => {
+/** The picture of a recent file: an image's thumbnail, else a page, sheet or slide drawn in outline. */
+function recentArt(app: FileApp, entry: Recent, current: () => boolean): HTMLElement {
+  const art = el('span', { className: `recent-art art-${app.id}` });
+  const sketch = el('span', { className: 'recent-sketch' }, ...Array.from({ length: app.id === 'spreadsheets' ? 0 : 7 }, (_, i) =>
+    el('i', { className: i === 0 ? 'line head' : 'line' })));
+  art.append(sketch);
+  if (app.id === 'images') {
     const bytes = sessionFiles.get(recentKey(entry));
-    if (bytes) return openFile({ name: entry.name, bytes }, app);
-    // The browser gives a page no access to a file it has not been handed again.
-    notify(t('home.reopen', { name: entry.name }));
-    app.input.click();
-  };
-  open.addEventListener('click', () => attempt(reopen));
+    const show = (src: string) => current() && art.replaceChildren(el('img', { src, alt: '', decoding: 'async' }));
+    if (entry.id) void loadThumb(entry.id).then((url) => url && show(url));
+    else if (bytes) void thumbnail(bytes, MIME[extension(entry.name)] ?? '').then((url) => url && show(url));
+  }
+  return art;
+}
+
+/** Where this browser keeps a recent file: on disk (handle), a private copy, this tab's memory, or nowhere. */
+function recentWhere(entry: Recent): { text: string; again: boolean } {
+  if (entry.stored === 'handle') return { text: t('recent.onComputer'), again: false };
+  if (entry.stored === 'copy') return { text: t('recent.inBrowser'), again: false };
+  if (sessionFiles.has(recentKey(entry))) return { text: t('recent.inBrowser'), again: false };
+  return { text: t('recent.chooseAgain'), again: true };
+}
+
+/** A card of the recent list: picture, name, date · location (pinned files show a red pushpin by the date). */
+export function recentCard(app: FileApp, entry: Recent, current: () => boolean): HTMLElement {
+  const where = recentWhere(entry);
+  const meta = el('span', { className: `recent-meta${where.again ? ' again' : ''}` },
+    entry.pinned ? el('span', { className: 'recent-pin', title: t('recent.pinned'), aria: { label: t('recent.pinned') } }, icon('pin')) : null,
+    el('span', { textContent: `${whenText(entry.at)} · ${where.text}` }));
+  const open = el('button', { type: 'button', className: 'recent-open',
+    title: where.again ? t('home.reopen', { name: entry.name }) : entry.name },
+  el('span', { className: 'recent-thumb' }, recentArt(app, entry, current)),
+  el('span', { className: 'recent-name' }, el('span', { className: 'name', textContent: entry.name, dir: 'auto' }), meta));
+  open.addEventListener('click', () => busy(open, () => reopen(app, entry)));
   const more = el('button', { type: 'button', className: 'icon-button recent-more', title: t('recent.actions', { name: entry.name }),
     aria: { label: t('recent.actions', { name: entry.name }) } }, icon('more'));
-  dropdown(more, () => [
-    { label: t('menu.open'), icon: 'folder', run: reopen },
-    { label: t('recent.remove'), icon: 'close', run: () => { forget(entry); app.renderRecent(); } },
-  ], { alignEnd: true });
-  return el('li', { className: 'recent-row' }, open, more);
+  const items = (): MenuItem[] => [
+    { label: t('menu.open'), icon: 'folder', run: () => reopen(app, entry) },
+    { label: entry.pinned ? t('recent.unpin') : t('recent.pin'), icon: 'pin', run: () => setPinned(entry, !entry.pinned) },
+    SEP,
+    { label: t('recent.remove'), icon: 'close', run: () => forget(entry) },
+  ];
+  dropdown(more, items, { alignEnd: true });
+  const row = el('li', { className: `recent-row${entry.pinned ? ' pinned' : ''}` }, open, more);
+  row.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showMenu(items(), more, 0, { focus: 'first', alignEnd: true });
+  });
+  return row;
 }
 
 export async function closeEditor(app: FileApp) {
@@ -503,6 +630,7 @@ export async function closeEditor(app: FileApp) {
   app.editorHost.replaceChildren();
   app.editorHost.hidden = true;
   app.home.hidden = false;
+  document.title = `${products[app.id]} · ${appInfo(app.id).name()}`;
   app.showHome();
 }
 
@@ -524,20 +652,46 @@ export function menuActions(specs: MenuSpec[]): EditorAction[] {
   return result;
 }
 
+/** Where a save goes when Save As, Share or the assistant chose it rather than the open file. */
+type SaveTarget = { stem: string; handle?: FileSystemFileHandle | null; share?: boolean };
+
+/** A toolbar button of the shell (icon, optional text and chevron), with its name as tooltip. */
+function barButton(iconName: string, label: string, className: string, text?: string, chevron = false): HTMLButtonElement {
+  const b = el('button', { type: 'button', className: `tool bar-tool ${className}${text ? ' with-text' : ''}`, title: label, aria: { label } }, icon(iconName));
+  if (text) b.append(el('span', { textContent: text }));
+  if (chevron) b.append(icon('down', 'icon small'));
+  return b;
+}
+
+const narrowLayout = matchMedia('(max-width: 900px)');
+const phoneLayout = matchMedia('(max-width: 600px)');
+
+/**
+ * The editor frame (DESIGN.md, "Editor frame", web): ONE toolbar row — sidebar, the file name with its state under
+ * it, the menus, Undo/Redo and Insert ▾, then search, Share, the assistant and the inspector at the end; under it the
+ * editor's tool strip (36 px, extra tools fold into More ▾ when the window is narrow); the workspace with the
+ * sidebar, the page and the inspector (272 px, tabs); the status bar (28 px): position and counters, the file's state
+ * (dot · state · name, where), the view switch and the zoom. At 900 px and below the menus move into the ☰ button and
+ * the panels float over the page; at 600 px and below the phone layout applies.
+ */
 export async function openEditor(app: FileApp, file: OpenFile) {
+  document.querySelector<HTMLDialogElement>('dialog.templates-window[open]')?.close();
   app.editor?.editor?.dispose?.();
-  const info = appInfo(app.id);
+  const code = products[app.id];
   const kind = extension(file.name);
   const formatName = kind ? `.${kind}` : file.name;
+  /** The file on disk this editor writes to (Chromium), and how the last save went. */
+  let handle = file.handle;
+  let lastSave: 'file' | 'download' | null = null;
+  let target: SaveTarget | null = null;
+
   const nameInput = el('input', { className: 'file-name', value: stem(file.name), spellcheck: false, aria: { label: t('editor.fileName') } });
-  nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1));
   let previousName = nameInput.value;
-  const fitName = () => { nameInput.size = Math.max(4, Math.min(40, nameInput.value.length + 1)); };
   nameInput.addEventListener('focus', () => { previousName = nameInput.value; });
-  nameInput.addEventListener('input', fitName);
+  nameInput.addEventListener('input', () => updateState());
   nameInput.addEventListener('blur', () => {
     nameInput.value = nameInput.value.trim() || previousName;
-    fitName();
+    updateState();
   });
   nameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === 'Escape') {
@@ -547,6 +701,8 @@ export async function openEditor(app: FileApp, file: OpenFile) {
     }
   });
   const saveState = el('span', { className: 'save-state', role: 'status' });
+  const titleBlock = el('div', { className: 'title-block' }, nameInput, saveState);
+
   const ctx: Context = {
     file, kind,
     assistantActions: () => {
@@ -557,162 +713,245 @@ export async function openEditor(app: FileApp, file: OpenFile) {
           nameInput.value=name.trim();
           nameInput.dispatchEvent(new Event('input'));
         }},
-        ...(state.editor?.assistantActions?.() ?? []), ...menuActions(specs())
+        ...(state.editor?.assistantActions?.() ?? []), ...menuActions(specs()),
+        // The formats of File ▸ Save As… (a copy in another format), as direct commands for the assistant.
+        ...(state.editor?.exports ?? []).map((x): EditorAction => ({ id: 'export_' + x.ext,
+          label: `${t('menu.saveAs')} › ${x.label} (.${x.ext})`, run: () => x.run() })),
+        ...(state.editor?.extraExports ?? []).map((x): EditorAction => ({ id: x.label, label: `${t('menu.saveAs')} › ${x.label}`, run: () => x.run() })),
       ];
     },
     stem: () => nameInput.value.trim() || stem(file.name),
-    // Names without an extension (Makefile, .gitignore) download under their own name.
-    save: (data, ext) => download(data, ext ? `${ctx.stem()}.${ext}` : ctx.stem(), MIME[ext] ?? 'application/octet-stream'),
+    save: (data, ext) => writeOut(data, ext),
     print: () => printEditor(app),
     changed: () => render(),
     showSidebar: shown => {
-      dockedPanels.sidebar = shown;
-      if (compact.matches && (shown || overlayPanel === 'sidebar')) overlayPanel = shown ? 'sidebar' : undefined;
+      docked.sidebar = shown;
+      if (narrowLayout.matches && (shown || overlay === 'sidebar')) overlay = shown ? 'sidebar' : undefined;
+      syncPanels();
+    },
+    showInspector: () => {
+      if (assistantOpen) closeAssistant();
+      if (narrowLayout.matches) overlay = 'inspector'; else docked.inspector = true;
       syncPanels();
     },
   };
+
+  /** Writes the editor's content: Save As / Share target, the open file (same format), a chosen place, or a download. */
+  const writeOut = async (data: Uint8Array | string, ext: string): Promise<boolean> => {
+    const mime = MIME[ext] ?? 'application/octet-stream';
+    const chosen = target;
+    const own = ext === kind;
+    if (chosen?.share) {
+      const shared = new File([data as BlobPart], ext ? `${chosen.stem}.${ext}` : chosen.stem, { type: mime });
+      await navigator.share({ files: [shared], title: shared.name }).catch((error) => {
+        if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
+      });
+      return false;
+    }
+    const name = ext ? `${chosen?.stem ?? ctx.stem()}.${ext}` : chosen?.stem ?? ctx.stem();
+    if (canSaveInPlace()) {
+      let to = chosen ? chosen.handle ?? null : own ? handle ?? null : null;
+      if (!to) to = await chooseSaveTarget(name, ext, mime, ext.toUpperCase());
+      if (!to) return false;
+      if (!(await writeHandle(to, data))) {
+        notify(t('files.noPermission', { name }), 'warn');
+        return false;
+      }
+      if (own && app.editor === state) {
+        const renamed = handle !== to;
+        handle = to;
+        file.handle = to;
+        lastSave = 'file';
+        if (renamed) {
+          nameInput.value = stem(to.name);
+          const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+          remember(app.id, { name: to.name, bytes, handle: to, recentId: file.recentId });
+        }
+        updateState();
+      }
+      notify(t('files.savedTo', { name: to.name }));
+      return true;
+    }
+    download(data, name, mime);
+    if (own && app.editor === state) {
+      lastSave = 'download';
+      updateState();
+    }
+    return true;
+  };
+
   const downloadOriginal = () => ctx.save(file.bytes, kind);
-  // Download in the file's own format: the edited content once the editor edits, otherwise the file as opened.
-  const downloadCurrent = (): unknown => (state.editor?.saveAs?.note ? saveAs() : (state.editor?.download ?? downloadOriginal)());
-  // Save As… (DOC42): the format list with the loss line; the own format is Download under the chosen name, another
-  // format is downloaded converted and then becomes the open file (name, format badge and tools follow it).
+  // Save in the file's own format: the edited content once the editor edits, otherwise the file as opened.
+  const saveCurrent = (): unknown => (state.editor?.saveAs?.note ? saveAs() : (state.editor?.download ?? downloadOriginal)());
+  /** Runs a save with a target chosen in Save As or Share; the editor's own code then calls `ctx.save`. */
+  const withTarget = async (chosen: SaveTarget, run: () => unknown) => {
+    target = chosen;
+    try {
+      await run();
+    } finally {
+      target = null;
+    }
+  };
+
+  // Save As… (all seven apps): name, format and place. The own format saves under the new name (and becomes the open
+  // file); in DOC42 another format converts the open file; elsewhere it writes a copy in that format.
   const saveAs = async (): Promise<unknown> => {
-    const spec = state.editor?.saveAs;
-    if (!spec || app.editor !== state) return;
-    await state.editor?.settle?.();
-    const choice = await saveAsDialog(spec, ctx.stem(), kind ? `${ctx.stem()}.${kind}` : ctx.stem());
+    if (!state.editor || app.editor !== state) return;
+    await state.editor.settle?.();
+    const editor = state.editor;
+    const spec = editor.saveAs;
+    const formats: SaveFormat[] = spec ? spec.formats : [
+      { ext: kind, label: editor.exports.find((x) => x.ext === kind)?.label ?? kind.toUpperCase() },
+      ...editor.exports.filter((x) => x.ext !== kind).map((x) => ({ ext: x.ext, label: x.label, copy: true })),
+      ...(editor.extraExports ?? []).map((x, i) => ({ ext: `extra:${i}`, label: x.label, copy: true })),
+    ];
+    const choice = await saveAsSheet({ formats, current: spec?.current ?? kind, note: spec?.note }, ctx.stem(),
+      kind ? `${ctx.stem()}.${kind}` : ctx.stem());
     if (!choice || app.editor !== state) return;
-    if (spec.formats.find((f) => f.ext === choice.ext)?.copy) {
+    const format = formats.find((f) => f.ext === choice.ext);
+    if (choice.ext.startsWith('extra:')) return withTarget(choice, () => editor.extraExports![Number(choice.ext.slice(6))].run());
+    if (!spec) {
+      if (choice.ext === kind) {
+        await withTarget(choice, saveCurrent);
+        if (!canSaveInPlace() && app.editor === state) nameInput.value = choice.stem;
+        updateState();
+        return;
+      }
+      const run = editor.exports.find((x) => x.ext === choice.ext)?.run;
+      return run && withTarget(choice, run);
+    }
+    if (format?.copy) {
       // PDF: written as a copy under the chosen name; the open file keeps its name, format and unsaved state.
       const bytes = await spec.write(choice.ext);
-      if (bytes && app.editor === state) download(bytes, `${choice.stem}.${choice.ext}`, MIME[choice.ext] ?? 'application/octet-stream');
+      if (bytes && app.editor === state) await withTarget(choice, () => writeOut(bytes, choice.ext));
       return;
     }
-    nameInput.value = choice.stem;
-    fitName();
-    if (choice.ext === spec.current && !spec.note) return downloadCurrent();
+    if (choice.ext === spec.current && !spec.note) {
+      await withTarget(choice, saveCurrent);
+      if (!canSaveInPlace() && app.editor === state) nameInput.value = choice.stem;
+      updateState();
+      return;
+    }
     const bytes = await spec.write(choice.ext);
     if (!bytes || app.editor !== state) return;
     const name = choice.ext ? `${choice.stem}.${choice.ext}` : choice.stem;
-    ctx.save(bytes, choice.ext);
-    if (fileAppFor(name) === app) await openEditor(app, { name, bytes });
+    let written: FileSystemFileHandle | undefined;
+    if (canSaveInPlace()) {
+      const to = choice.handle ?? await chooseSaveTarget(name, choice.ext, MIME[choice.ext] ?? 'application/octet-stream', choice.ext.toUpperCase());
+      if (!to || !(await writeHandle(to, bytes))) return;
+      written = to;
+    } else download(bytes, name, MIME[choice.ext] ?? 'application/octet-stream');
+    const opened: OpenFile = { name: written?.name ?? name, bytes, handle: written };
+    if (fileAppFor(opened.name) === app) {
+      remember(app.id, opened);
+      await openEditor(app, opened);
+    }
   };
-  const state: NonNullable<FileApp['editor']> = { editor: null, ctx, download: downloadCurrent, saveAs };
-  app.editor = state;
-  const pick = () => app.input.click();
-  const close = () => closeEditor(app);
+  /** Revert to Saved: the file as it is on disk (or as it was opened), after asking when there are changes. */
+  const revert = async () => {
+    if (!(await mayDiscard(app)) || app.editor !== state) return;
+    let bytes = file.bytes;
+    if (handle && (await permitted(handle, 'read'))) bytes = new Uint8Array(await (await handle.getFile()).arrayBuffer());
+    await openEditor(app, { ...file, name: handle?.name ?? file.name, bytes, handle });
+  };
+  const share = () => withTarget({ stem: ctx.stem(), share: true }, saveCurrent);
+  const canShareFiles = () => {
+    try {
+      return typeof navigator.share === 'function' && !!navigator.canShare?.({ files: [new File([''], 'x.txt', { type: 'text/plain' })] });
+    } catch {
+      return false;
+    }
+  };
 
-  const home = el('button', { type: 'button', className: 'logo-button', title: t('bar.home', { app: info.name() }),
-    aria: { label: t('bar.home', { app: info.name() }) } }, appLogo(info.logo, 30));
-  home.addEventListener('click', () => attempt(close));
-  const back = el('button', { type: 'button', className: 'icon-button back-button', title: t('bar.back', { app: info.name() }),
-    aria: { label: t('bar.back', { app: info.name() }) } }, icon(rtl() ? 'next' : 'back'));
-  back.addEventListener('click', () => attempt(close));
-  const downloadPill = el('button', { type: 'button', className: 'download-pill', title: `${t('menu.download')} (${formatName})` },
-    icon('download'), el('span', { textContent: t('editor.download') }));
-  downloadPill.addEventListener('click', () => busy(downloadPill, downloadCurrent));
-  const more = el('button', { type: 'button', className: 'icon-button overflow-button', title: t('bar.more'), aria: { label: t('bar.more') } }, icon('more'));
-  const commandSearch = el('button', { type: 'button', className: 'icon-button find-command',
-    title: `${t('bar.findCommand')} (${MAC ? '⇧⌘K' : 'Alt+Q'})`,
-    aria: { label: t('bar.findCommand'), keyshortcuts: MAC ? 'Meta+Shift+K' : 'Alt+Q' } }, icon('search'));
+  const state: NonNullable<FileApp['editor']> = { editor: null, ctx, download: saveCurrent, saveAs };
+  app.editor = state;
+  const pick = () => pickFile(app);
+  const close = () => closeEditor(app);
+  const saveLabel = () => (canSaveInPlace() ? t('menu.download') : t('menu.downloadFile'));
+
+  // MARK: The toolbar row
+  const commandSearch = barButton('search', `${t('bar.findCommand')} (${MAC ? '⇧⌘K' : 'Alt+Q'})`, 'find-command');
+  commandSearch.setAttribute('aria-keyshortcuts', MAC ? 'Meta+Shift+K' : 'Alt+Q');
+  commandSearch.setAttribute('aria-label', t('bar.findCommand')); // the shortcut is in the tooltip and aria-keyshortcuts
   const availableCommands = () => app.editor === state && current === app.id ? menuActions(specs()) : [];
   commandSearch.onclick = event => searchCommands(availableCommands,
     event.detail === 0 && document.activeElement instanceof HTMLElement ? document.activeElement : commandSearch);
-  const titleRow = el('div', { className: 'title-row' }, nameInput,
-    el('span', { className: 'format-badge', textContent: formatName, dir: 'ltr' }));
-  const privacy = el('span', { className: 'privacy-state' }, icon('lock'), el('span', { textContent: t('editor.onDevice') }));
+  const shareButton = barButton('share', t('bar.share'), 'share-button');
+  dropdown(shareButton, () => [
+    ...(canShareFiles() ? [{ label: t('menu.share'), icon: 'share', gesture: true, run: share }] : []),
+    { label: saveLabel(), icon: 'download', shortcut: shortcut('S'), run: saveCurrent },
+    { label: t('menu.saveAs'), icon: 'download', shortcut: MAC ? '⇧⌘S' : 'Ctrl+Shift+S', run: saveAs },
+    ...(state.editor?.printable ? [SEP, { label: t('menu.print'), icon: 'print', shortcut: shortcut('P'), run: ctx.print }] : []),
+  ], { alignEnd: true, label: t('bar.share') });
+  const assistantButton = barButton('assistant', t('ai.title'), 'assistant-launcher');
+  assistantButton.setAttribute('aria-pressed', 'false');
+  assistantButton.setAttribute('aria-expanded', 'false');
+  const insertButton = barButton('plus', t('menu.insert'), 'insert-button', t('menu.insert'), true);
+  dropdown(insertButton, () => specs().find((s) => s.label === t('menu.insert'))?.items() ?? [], { label: t('menu.insert') });
+  const menusButton = barButton('menu', t('editor.menu'), 'menus-button');
+  // Narrow windows and phones: the menus in one list, grouped under the menu names.
+  dropdown(menusButton, () => specs().flatMap((spec, i) => [...(i ? [SEP] : []), { heading: spec.label }, ...spec.items()]),
+    { label: t('editor.menu') });
+  const menubarSlot = el('div', { className: 'menubar-slot' });
+  const mainTools = el('div', { className: 'bar-tools' });
   const actions = el('div', { className: 'editor-actions' });
-  const bar = el('div', { className: 'menubar-slot' });
-  const toolbar = el('div', { className: 'toolbar', role: 'toolbar', aria: { label: t('editor.toolbar') } });
-  const body = el('div', { className: 'editor-body' }, el('div', { className: 'loading' }, el('span', { className: 'spinner' }),
-    el('span', { textContent: t('files.opening', { name: file.name }) })));
 
-  const fileMenu = (): MenuItem[] => {
-    const editor = state.editor;
-    const exports: MenuItem[] = (editor?.exports ?? []).map((x) => ({ label: x.label, hint: `.${x.ext}`, actionId:'export_'+x.ext, run: x.run }));
-    const extra: MenuItem[] = (editor?.extraExports ?? []).map((x) => ({ label: x.label, run: x.run }));
-    const downloadAs = [...exports, ...(exports.length && extra.length ? [SEP] : []), ...extra];
-    return [
-      ...(app.blank ? [{ label: app.blank.menu(), gesture: true, icon: 'newFile', run: () => createBlank(app) }] : []),
-      { label: t('menu.open'), gesture: true, icon: 'folder', shortcut: shortcut('O'), run: pick },
-      SEP,
-      { label: t('menu.download'), hint: formatName, icon: 'download', actionId:'download', shortcut: shortcut('S'), run: downloadCurrent, disabled: !editor },
-      editor?.saveAs
-        ? { label: t('menu.saveAs'), icon: 'download', actionId: 'save_as', shortcut: MAC ? '⇧⌘S' : 'Ctrl+Shift+S', run: saveAs }
-        : { label: t('menu.downloadAs'), submenu: () => downloadAs, disabled: !downloadAs.length },
-      { label: t('menu.rename'), icon: 'rename', run: () => { nameInput.focus(); nameInput.select(); }, disabled: !editor },
-      ...(editor?.fileItems?.length || editor?.printable ? [SEP] : []),
-      ...(editor?.fileItems ?? []),
-      ...(editor?.printable ? [{ label: t('menu.print'), icon: 'print', actionId:'print', shortcut: shortcut('P'), run: ctx.print }] : []),
-      SEP,
-      { label: t('files.close'), gesture: true, icon: 'close', run: close },
-    ];
+  // MARK: The status bar: position and counters, the file's state, the views and the zoom.
+  const fileDot = el('span', { className: 'file-dot' });
+  const fileStateLabel = el('span', { className: 'file-state-label' });
+  const fileName = el('span', { className: 'file-state-name', dir: 'auto' });
+  const formatBadge = el('span', { className: 'format-badge', textContent: kind ? formatName : '', dir: 'ltr' });
+  const fileWhere = el('span', { className: 'file-state-where' });
+  const fileState = el('span', { className: 'file-state', role: 'status' }, fileDot, fileStateLabel, fileName, formatBadge, fileWhere);
+  const statusSpace = el('span', { className: 'doc-status-space' });
+  const status = el('footer', { className: 'status-bar doc-status shell-status' }, fileState, statusSpace);
+  const statusStart: Node[] = [];
+  const statusEnd: Node[] = [];
+  /** Puts the editor's own status items (and the zoom found in its tools) into the shell's status bar. */
+  const layStatus = () => {
+    status.replaceChildren(...statusStart, fileState, statusSpace, ...statusEnd);
   };
-  const helpMenu = (): MenuItem[] => [
-    { label: t('app.site'), icon: 'info', run: showAbout },
-    { label: t('menu.website'), gesture: true, icon: 'external', run: () => window.open(`/${language}/`, '_blank', 'noopener') },
-  ];
-  const specs = (): MenuSpec[] => [
-    { label: t('menu.file'), items: fileMenu },
-    ...(state.editor?.menus ?? []),
-    { label: t('menu.help'), items: helpMenu },
-  ];
-  // Phone: the same commands in one overflow menu, grouped under the menu names.
-  dropdown(more, () => specs().flatMap((spec, i) => [...(i ? [SEP] : []), { heading: spec.label }, ...spec.items()]),
-    { alignEnd: true, label: t('bar.more') });
-
-  const render = () => {
+  const updateState = () => {
     const editor = state.editor;
-    bar.replaceChildren(menubar(specs()));
-    actions.replaceChildren(...(editor?.actions ?? []), commandSearch, downloadPill, more);
-    commandSearch.disabled = !editor;
-    downloadPill.disabled = !editor;
-    titleRow.querySelector('.read-only')?.remove();
-    if (editor?.badge) titleRow.append(el('span', { className: 'read-only', textContent: editor.badge.text, title: editor.badge.title }));
-    titleRow.append(privacy);
-    // "Edited" until the changes are downloaded, then "Saved"; nothing before the first edit.
     const edited = !!editor?.edited?.();
     const dirty = !!editor?.dirty?.();
+    // The title: "Edited" until the changes are saved, then "Saved"; nothing before the first edit.
     saveState.textContent = edited ? t(dirty ? 'edit.edited' : 'edit.saved') : '';
     saveState.className = `save-state${dirty ? ' dirty' : ''}`;
     saveState.hidden = !edited;
-    titleRow.append(saveState);
-    // The strip: runs of tools between separators become capsule groups, as in the macOS apps.
-    const groups: HTMLElement[] = [];
-    let group: HTMLElement | null = null;
-    const items: (HTMLElement | 'sep')[] = [
-      ...(editor?.sidebar ? [panelButtons.sidebar, 'sep' as const] : []),
-      ...(editor?.toolbar ?? []),
-      ...(editor?.inspector ? ['sep' as const, el('span', { className: 'strip-spacer' }), panelButtons.inspector] : []),
-    ];
-    for (const item of items) {
-      if (item === 'sep') { group = null; continue; }
-      if (item.classList.contains('strip-spacer')) { groups.push(item); group = null; continue; }
-      if (!group) { group = el('div', { className: 'tool-group' }); groups.push(group); }
-      group.append(item);
-    }
-    toolbar.replaceChildren(...groups);
-    toolbar.hidden = !editor || items.length === 0;
+    const label = dirty ? t('edit.edited') : edited && lastSave === 'file' ? t('status.savedToFile')
+      : edited && lastSave === 'download' ? t('status.downloaded') : edited ? t('edit.saved') : '';
+    fileStateLabel.textContent = label ? `${label} · ` : '';
+    fileName.textContent = ctx.stem();
+    fileWhere.textContent = `, ${handle ? t('status.onComputer') : t('status.inTab')}`;
+    fileState.dataset.state = dirty ? 'dirty' : edited ? 'saved' : 'clean';
+    fileState.title = `${ctx.stem()}${kind ? formatName : ''}`;
+    document.title = `${ctx.stem()} — ${code}`;
   };
-  // Docked panels remember the user's preference. A narrower workspace opens one overlay at a time.
+
+  // MARK: Panels: sidebar and inspector docked on wide windows (remembered), floating one at a time when narrow.
   type Panel = 'sidebar' | 'inspector';
-  const compact = matchMedia('(max-width: 760px)');
   const panelKey = (side: Panel) => `off42.panel.${app.id}.${side}`;
   const dockedByDefault = (side: Panel) => {
     try { return localStorage.getItem(panelKey(side)) !== '0'; } catch { return true; }
   };
-  const dockedPanels = { sidebar: dockedByDefault('sidebar'), inspector: dockedByDefault('inspector') };
-  let overlayPanel: Panel | undefined;
+  const docked = { sidebar: dockedByDefault('sidebar'), inspector: dockedByDefault('inspector') };
+  let overlay: Panel | undefined;
+  let assistantOpen = false;
   const workspace = el('div', { className: 'workspace' });
   const panelToggle = (side: Panel) => {
     const label = t(side === 'sidebar' ? 'kit.sidebar' : 'kit.inspector');
-    const b = el('button', { type: 'button', className: `tool strip-panel-toggle ${side}`, title: label, aria: { label, pressed: 'false' } },
-      icon(side === 'sidebar' ? 'panel' : 'inspector'));
+    const b = barButton(side === 'sidebar' ? 'sidebar' : 'inspector', label, `strip-panel-toggle ${side}`);
+    b.setAttribute('aria-pressed', 'false');
     b.addEventListener('click', () => {
-      if (compact.matches) overlayPanel = overlayPanel === side ? undefined : side;
+      if (side === 'inspector' && assistantOpen) {
+        closeAssistant();
+        if (!narrowLayout.matches) docked.inspector = true;
+        else overlay = 'inspector';
+      } else if (narrowLayout.matches) overlay = overlay === side ? undefined : side;
       else {
-        dockedPanels[side] = !dockedPanels[side];
-        try { localStorage.setItem(panelKey(side), dockedPanels[side] ? '1' : '0'); } catch { /* storage unavailable */ }
+        docked[side] = !docked[side];
+        try { localStorage.setItem(panelKey(side), docked[side] ? '1' : '0'); } catch { /* storage unavailable */ }
       }
       syncPanels();
     });
@@ -720,21 +959,151 @@ export async function openEditor(app: FileApp, file: OpenFile) {
   };
   const panelButtons = { sidebar: panelToggle('sidebar'), inspector: panelToggle('inspector') };
   const syncPanels = () => {
+    const editor = state.editor;
+    const narrow = narrowLayout.matches;
+    app.editorHost.classList.toggle('narrow', narrow);
+    app.editorHost.classList.toggle('phone', phoneLayout.matches);
     for (const side of ['sidebar', 'inspector'] as const) {
-      const shown = !!state.editor?.[side] && (compact.matches ? overlayPanel === side : dockedPanels[side]);
+      const shown = !!editor?.[side] && !(side === 'inspector' && assistantOpen) && (narrow ? overlay === side : docked[side]);
       workspace.classList.toggle(`with-${side}`, shown);
       panelButtons[side].setAttribute('aria-pressed', String(shown));
     }
+    workspace.classList.toggle('with-assistant', assistantOpen);
+    assistantButton.setAttribute('aria-pressed', String(assistantOpen));
+    assistantButton.setAttribute('aria-expanded', String(assistantOpen));
   };
-  const layoutChanged = () => { overlayPanel = undefined; syncPanels(); };
+  const layoutChanged = () => { overlay = undefined; syncPanels(); fitStrip(); };
 
+  // MARK: The assistant: a panel in the inspector's place (web only); its edits are undone like any other.
+  let assistantDialog: HTMLDialogElement | null = null;
+  const closeAssistant = () => assistantDialog?.open && assistantDialog.querySelector<HTMLButtonElement>('header .icon-button')?.click();
+  assistantButton.addEventListener('click', () => {
+    const inner = state.editor?.assistant?.querySelector<HTMLButtonElement>('.assistant-launcher-inner');
+    inner?.click();
+  });
+
+  // MARK: The tool strip: the editor's tools in capsule groups; at 900 px and below the extra ones fold into More ▾.
+  const toolbar = el('div', { className: 'toolbar strip', role: 'toolbar', aria: { label: t('editor.toolbar') } });
+  const moreButton = barButton('more', t('bar.more'), 'strip-more');
+  const overflow = el('div', { className: 'strip-overflow' });
+  moreButton.hidden = true;
+  moreButton.setAttribute('aria-haspopup', 'dialog');
+  moreButton.addEventListener('click', () => {
+    const open = document.querySelector<HTMLDialogElement>('dialog.strip-popover[open]');
+    if (open) return open.close();
+    const dialog = el('dialog', { className: 'strip-popover', aria: { label: t('bar.more') } }, overflow);
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    showAttached(dialog, moreButton);
+  });
+  let groups: HTMLElement[] = [];
+  const fitStrip = () => {
+    toolbar.replaceChildren(...groups, moreButton);
+    moreButton.hidden = true;
+    overflow.replaceChildren();
+    // Phones scroll the strip sideways instead (page 12).
+    if (!toolbar.isConnected || toolbar.hidden || !groups.length || phoneLayout.matches) return;
+    if (toolbar.scrollWidth <= toolbar.clientWidth + 1) return;
+    moreButton.hidden = false;
+    const moved: HTMLElement[] = [];
+    for (let i = groups.length - 1; i > 0 && toolbar.scrollWidth > toolbar.clientWidth + 1; i--) {
+      moved.unshift(groups[i]);
+      groups[i].remove();
+    }
+    overflow.replaceChildren(...moved);
+  };
+  const stripObserver = new ResizeObserver(() => fitStrip());
+
+  const fileMenu = (): MenuItem[] => {
+    const editor = state.editor;
+    const recent = recentList().filter((r) => r.app === app.id).slice(0, 10);
+    return [
+      ...(app.blank ? [{ label: t('menu.new'), gesture: true, icon: 'newFile', shortcut: newShortcut(), run: () => createBlank(app) }] : []),
+      ...(app.showTemplates && app.newPane && (app.id === 'lbl42' || app.newPane.querySelectorAll('.new-card').length > 1)
+        ? [{ label: t('home.fromTemplate'), icon: 'pages', run: () => app.showTemplates!() }] : []),
+      { label: t('menu.open'), gesture: true, icon: 'folder', shortcut: shortcut('O'), run: pick },
+      { label: t('menu.recent'), icon: 'history', disabled: !recent.length,
+        submenu: () => recent.map((r) => ({ label: r.name, run: () => reopen(app, r) })) },
+      SEP,
+      { label: saveLabel(), hint: formatName, icon: 'download', actionId: 'download', shortcut: shortcut('S'), run: saveCurrent, disabled: !editor },
+      { label: t('menu.saveAs'), icon: 'download', actionId: 'save_as', shortcut: MAC ? '⇧⌘S' : 'Ctrl+Shift+S', run: saveAs, disabled: !editor },
+      { label: t('menu.revert'), icon: 'history', run: revert, disabled: !editor?.dirty?.() },
+      { label: t('menu.rename'), icon: 'rename', run: () => { nameInput.focus(); nameInput.select(); }, disabled: !editor },
+      ...(editor?.fileItems?.length || editor?.printable ? [SEP] : []),
+      ...(editor?.fileItems ?? []),
+      ...(editor?.printable ? [{ label: t('menu.print'), icon: 'print', actionId:'print', shortcut: shortcut('P'), run: ctx.print }] : []),
+      ...(canInstall() ? [SEP, { label: t('menu.install', { app: code }), gesture: true, icon: 'download', run: install }] : []),
+      SEP,
+      { label: t('files.close'), gesture: true, icon: 'close', actionId: 'close', run: close },
+    ];
+  };
+  const viewItems = (): MenuItem[] => [
+    { label: t('menu.showStatusBar'), checked: !status.hidden, run: () => { status.hidden = !status.hidden; } },
+    { label: t('menu.showToolStrip'), checked: !toolbar.classList.contains('user-hidden'),
+      run: () => { toolbar.classList.toggle('user-hidden'); toolbar.hidden = toolbar.classList.contains('user-hidden') || !groups.length; fitStrip(); } },
+    { label: `${t('settings.title')}…`, icon: 'settings', run: () => showSettings(anchorFor(null) ?? menusButton) },
+  ];
+  const helpMenu = (): MenuItem[] => [
+    { label: t('app.site'), icon: 'info', run: showAbout },
+    { label: t('menu.website'), gesture: true, icon: 'external', run: () => window.open(`/${language}/`, '_blank', 'noopener') },
+  ];
+  const specs = (): MenuSpec[] => {
+    const own = state.editor?.menus ?? [];
+    const view = own.find((m) => m.label === t('menu.view'));
+    const menus = view ? own.map((m) => (m === view ? { label: m.label, items: () => [...m.items(), SEP, ...viewItems()] } : m))
+      : [...own.slice(0, 1), { label: t('menu.view'), items: viewItems }, ...own.slice(1)];
+    return [{ label: t('menu.file'), items: fileMenu }, ...menus, { label: t('menu.help'), items: helpMenu }];
+  };
+
+  const render = () => {
+    const editor = state.editor;
+    menubarSlot.replaceChildren(menubar(specs()));
+    commandSearch.disabled = !editor;
+    shareButton.disabled = !editor;
+    // The editor's tools: Undo/Redo move to the toolbar row, Print stays in the File and Share menus, the word count
+    // goes to the status bar's start and the zoom to its end; the rest are the strip.
+    const strip: (HTMLElement | 'sep')[] = [];
+    const main: HTMLElement[] = [];
+    for (const item of editor?.toolbar ?? []) {
+      if (item === 'sep') strip.push(item);
+      else if (item.dataset.tool === 'undo' || item.dataset.tool === 'redo') main.push(item);
+      else if (item.dataset.tool === 'print') continue;
+      else if (item.dataset.tool === 'stats') { if (!statusStart.includes(item)) statusStart.push(item); }
+      else if (item.classList.contains('zoom-button')) { if (!statusEnd.includes(item)) statusEnd.push(item); }
+      else strip.push(item);
+    }
+    const hasInsert = specs().some((s) => s.label === t('menu.insert'));
+    mainTools.replaceChildren(...main, ...(main.length ? [el('span', { className: 'bar-sep' })] : []),
+      ...(editor?.startActions ?? []), ...(hasInsert && editor ? [insertButton] : []), ...(editor?.actions ?? []));
+    actions.replaceChildren(...(editor?.endActions ?? []), commandSearch, shareButton, ...(editor?.assistant ? [assistantButton] : []),
+      ...(editor?.inspector ? [panelButtons.inspector] : []));
+    // The strip: runs of tools between separators become capsule groups, as in the macOS apps.
+    groups = [];
+    let group: HTMLElement | null = null;
+    for (const item of strip) {
+      if (item === 'sep') { group = null; continue; }
+      if (!group) { group = el('div', { className: 'tool-group' }); groups.push(group); }
+      group.append(item);
+    }
+    toolbar.hidden = !editor || groups.length === 0 || toolbar.classList.contains('user-hidden');
+    fitStrip();
+    layStatus();
+    updateState();
+    const badge = titleBlock.querySelector('.read-only');
+    badge?.remove();
+    if (editor?.badge) saveState.before(el('span', { className: 'read-only', textContent: editor.badge.text, title: editor.badge.title }));
+  };
+
+  const body = el('div', { className: 'editor-body' }, el('div', { className: 'loading' }, el('span', { className: 'spinner' }),
+    el('span', { textContent: t('files.opening', { name: file.name }) })));
+  const sidebarSlot = el('div', { className: 'bar-sidebar' });
   app.editorHost.replaceChildren(
-    el('header', { className: 'editor-bar' }, back, home,
-      el('div', { className: 'editor-titles' }, titleRow, bar), actions),
-    toolbar, body);
+    el('header', { className: 'editor-bar' }, sidebarSlot, titleBlock, menusButton, menubarSlot, mainTools,
+      el('span', { className: 'bar-space' }), actions),
+    toolbar, body, status);
   app.home.hidden = true;
   app.editorHost.hidden = false;
   render();
+  stripObserver.observe(toolbar);
 
   const load = async () => {
     delete state.loadWhenReady;
@@ -743,17 +1112,15 @@ export async function openEditor(app: FileApp, file: OpenFile) {
       if (app.editor !== state) return editor.dispose?.();
       state.editor = editor;
       const center = el('div', { className: 'workspace-center' }, editor.body);
-      workspace.replaceChildren(
-        ...(editor.sidebar ? [el('aside', { className: 'workspace-sidebar', aria: { label: t('kit.sidebar') } }, editor.sidebar)] : []),
-        center,
-        ...(editor.inspector ? [el('aside', { className: 'workspace-inspector', aria: { label: t('kit.inspector') } }, editor.inspector)] : []));
-      if (editor.sidebar || editor.inspector) {
-        syncPanels();
-        compact.addEventListener('change', layoutChanged);
-        const dispose = editor.dispose;
-        editor.dispose = () => { compact.removeEventListener('change', layoutChanged); dispose?.(); };
+      // Status bars the editor drew itself: their items join the shell's (start before the file's state, end after).
+      for (const bar of editor.body.querySelectorAll<HTMLElement>('.status-bar')) {
+        const space = bar.querySelector('.doc-status-space');
+        const items = [...bar.childNodes];
+        const at = space ? items.indexOf(space) : items.length;
+        statusStart.push(...items.slice(0, at));
+        statusEnd.push(...items.slice(at + 1));
+        bar.remove();
       }
-      body.replaceChildren(editor.sidebar || editor.inspector ? workspace : editor.body);
       if (!editor.assistant) {
         const kinds = {documents:'document_view', spreadsheets:'spreadsheet_view', presentations:'presentation', images:'image', pdf:'pdf'} as const;
         const kind = kinds[app.id as keyof typeof kinds];
@@ -766,12 +1133,58 @@ export async function openEditor(app: FileApp, file: OpenFile) {
           editor.assistant = panel.element;
         }
       }
-      if (editor.assistant) {
-        body.append(editor.assistant);
-        const unlift = liftAssistant(body, editor.assistant);
-        const dispose = editor.dispose;
-        editor.dispose = () => { unlift(); dispose?.(); };
+      // Tools whose assistant belongs to the whole screen (LBL42 creates labels from the start window too): while a
+      // file is open, that same chat moves into the inspector slot and returns to the screen afterwards.
+      if (!editor.assistant) {
+        const shared = app.section.querySelector<HTMLElement>(':scope > .assistant-chat');
+        if (shared) {
+          editor.assistant = shared;
+          const dispose = editor.dispose;
+          editor.dispose = () => {
+            shared.querySelector('.assistant-launcher-inner')?.classList.replace('assistant-launcher-inner', 'assistant-launcher');
+            app.section.append(shared);
+            dispose?.();
+          };
+        }
       }
+      let assistantSlot: HTMLElement | null = null;
+      assistantOpen = false;
+      if (editor.assistant) {
+        // The chat's own round launcher is replaced by the toolbar's assistant button.
+        editor.assistant.querySelector('.assistant-launcher')?.classList.replace('assistant-launcher', 'assistant-launcher-inner');
+        assistantDialog = editor.assistant.querySelector('dialog');
+        assistantSlot = el('aside', { className: 'workspace-assistant', aria: { label: t('ai.title') } }, editor.assistant);
+        if (assistantDialog) {
+          const watch = new MutationObserver(() => {
+            assistantOpen = !!assistantDialog?.open;
+            syncPanels();
+          });
+          watch.observe(assistantDialog, { attributes: true, attributeFilter: ['open'] });
+          // A screen-wide chat (LBL42) may already be open when the file opens: it stays open, now in the panel.
+          assistantOpen = assistantDialog.open;
+          const dispose = editor.dispose;
+          editor.dispose = () => { watch.disconnect(); dispose?.(); };
+        }
+      }
+      const inspector = editor.inspector ? tabbedInspector(editor.inspector, app.id) : null;
+      workspace.replaceChildren(
+        ...(editor.sidebar ? [el('aside', { className: 'workspace-sidebar', aria: { label: t('kit.sidebar') } }, editor.sidebar)] : []),
+        center,
+        ...(inspector ? [el('aside', { className: 'workspace-inspector', aria: { label: t('kit.inspector') } }, inspector.element)] : []),
+        ...(assistantSlot ? [assistantSlot] : []));
+      sidebarSlot.replaceChildren(...(editor.sidebar ? [panelButtons.sidebar] : []));
+      syncPanels();
+      narrowLayout.addEventListener('change', layoutChanged);
+      phoneLayout.addEventListener('change', layoutChanged);
+      const dispose = editor.dispose;
+      editor.dispose = () => {
+        narrowLayout.removeEventListener('change', layoutChanged);
+        phoneLayout.removeEventListener('change', layoutChanged);
+        stripObserver.disconnect();
+        inspector?.dispose();
+        dispose?.();
+      };
+      body.replaceChildren(workspace);
       render();
     } catch (error) {
       if (app.editor !== state) return;
@@ -786,38 +1199,137 @@ export async function openEditor(app: FileApp, file: OpenFile) {
 }
 
 /**
- * The Save As dialog: the file name, the format list (the current format chosen) and, for a format that drops some of
- * the file's formatting, one line saying what is lost (for PDF: that the window stays with `fileName`). The name's extension follows the format. Resolves with the
- * choice, or null when cancelled.
+ * The inspector with tabs (DESIGN.md, "Inspector pattern"): the editor's inspector sections become tabs over one
+ * pane; a tab appears only while its section is shown. With a single section there are no tabs. Opening a section
+ * from a command (`kit` `reveal`) chooses its tab.
  */
-function saveAsDialog(spec: SaveAs, name: string, fileName: string): Promise<{ stem: string; ext: string } | null> {
+function tabbedInspector(content: HTMLElement, appId: string) {
+  const key = `off42.inspector.${appId}`;
+  let chosen: string | null = null;
+  try { chosen = localStorage.getItem(key); } catch { /* storage unavailable */ }
+  const tabs = el('div', { className: 'inspector-tabs kit-segmented', role: 'tablist', aria: { label: t('kit.inspector') } });
+  const element = el('div', { className: 'inspector' }, tabs, content);
+  let titles = '';
+  const sections = () => [...content.querySelectorAll<HTMLElement>(':scope > .kit-section, :scope > * > .kit-section')]
+    .filter((s) => !s.hidden && !s.parentElement?.hidden);
+  const title = (s: HTMLElement) => s.querySelector('.kit-section-header > span')?.textContent ?? '';
+  let known: Set<string> | null = null;
+  const sync = () => {
+    const list = sections();
+    // A section that appears with a tool or a selection (IMG42's Crop, a selected shape) comes forward, as the Mac's
+    // inspector follows the current tool; the first layout keeps the tab chosen last time.
+    const fresh = known ? list.filter((s) => !known!.has(title(s))) : [];
+    if (fresh.length) chosen = title(fresh[0]);
+    known = new Set(list.map(title));
+    const tabbed = list.length > 1;
+    element.classList.toggle('tabbed', tabbed);
+    const active = list.find((s) => title(s) === chosen) ?? list[0];
+    for (const s of content.querySelectorAll<HTMLElement>('.kit-section')) s.classList.toggle('tab-hidden', tabbed && s !== active);
+    if (active && tabbed) active.classList.remove('collapsed');
+    const names = list.map(title).join('\u0000');
+    tabs.hidden = !tabbed;
+    if (names !== titles) {
+      titles = names;
+      tabs.replaceChildren(...list.map((s) => {
+        const b = el('button', { type: 'button', role: 'tab', textContent: title(s) });
+        b.addEventListener('click', () => select(title(s)));
+        return b;
+      }));
+    }
+    [...tabs.children].forEach((b) => {
+      const on = b.textContent === title(active!);
+      b.setAttribute('aria-selected', String(on));
+      b.setAttribute('aria-checked', String(on));
+      (b as HTMLElement).tabIndex = on ? 0 : -1;
+    });
+  };
+  const select = (name: string) => {
+    chosen = name;
+    try { localStorage.setItem(key, name); } catch { /* storage unavailable */ }
+    sync();
+  };
+  tabs.addEventListener('keydown', (e) => {
+    const buttons = [...tabs.querySelectorAll<HTMLButtonElement>('button')];
+    const at = buttons.findIndex((b) => b.getAttribute('aria-selected') === 'true');
+    const [forward, back] = rtl() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+    const step = e.key === forward ? 1 : e.key === back ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = buttons[(at + step + buttons.length) % buttons.length];
+    select(next.textContent ?? '');
+    next.focus();
+  });
+  // A command that opens a section (Page Setup…) chooses its tab before it focuses a field there.
+  content.addEventListener('kit-reveal', (e) => {
+    const s = (e.target as HTMLElement).closest<HTMLElement>('.kit-section');
+    if (s) select(title(s));
+  });
+  let frame = 0;
+  const observer = new MutationObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(sync);
+  });
+  observer.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  sync();
+  return { element, dispose: () => observer.disconnect() };
+}
+
+/**
+ * Save As, the same sheet in all seven apps: the name, the format (the current one chosen; a line says what a format
+ * drops) and where — a place on the computer (Chromium; chosen here or after Save) or the Downloads folder (Safari,
+ * Firefox, whose button then says Download). Resolves with the choice, or null when cancelled.
+ */
+function saveAsSheet(spec: { formats: SaveFormat[]; current: string; note?: string }, name: string, fileName: string)
+  : Promise<SaveTarget & { ext: string } | null> {
   return new Promise((resolve) => {
     const title = t('menu.saveAs').replace(/…$/, '');
     const nameInput = el('input', { type: 'text', value: name, spellcheck: false, className: 'save-as-name', aria: { label: t('editor.fileName') } });
     const ext = el('span', { className: 'save-as-ext', dir: 'ltr' });
     const select = el('select', { className: 'save-as-format', aria: { label: t('stats.format') } },
-      ...spec.formats.map((f) => el('option', { value: f.ext, textContent: f.ext ? `${f.label} (.${f.ext})` : f.label })));
-    select.value = spec.current;
+      ...spec.formats.map((f) => el('option', { value: f.ext,
+        textContent: f.ext && !f.ext.startsWith('extra:') && f.label.toLowerCase() !== f.ext ? `${f.label} (.${f.ext})` : f.label })));
+    select.value = spec.formats.some((f) => f.ext === spec.current) ? spec.current : spec.formats[0]?.ext ?? '';
     const note = spec.note ? el('p', { className: 'save-as-note', textContent: spec.note }) : null;
     const loss = el('p', { className: 'save-as-loss', role: 'status' });
+    let chosen: FileSystemFileHandle | null = null;
+    const where = canSaveInPlace()
+      ? el('button', { type: 'button', className: 'save-as-where outline-button', textContent: t('saveAs.choosePlace') })
+      : el('span', { className: 'save-as-where muted', textContent: t('saveAs.downloads') });
+    const realExt = () => (select.value.startsWith('extra:') ? '' : select.value);
     const show = () => {
       const format = spec.formats.find((f) => f.ext === select.value);
-      ext.textContent = select.value ? `.${select.value}` : '';
-      const line = format?.copy ? t('doc.lossPdf', { file: fileName }) : format?.loss;
+      ext.textContent = realExt() ? `.${realExt()}` : '';
+      const line = format?.copy && format.ext === 'pdf' && spec.formats.some((f) => f.ext === spec.current && !f.copy)
+        ? t('doc.lossPdf', { file: fileName }) : format?.loss;
       loss.textContent = line ?? '';
       loss.hidden = !line;
+      if (chosen && extension(chosen.name) !== realExt()) {
+        chosen = null;
+        where.textContent = t('saveAs.choosePlace');
+      }
     };
     select.addEventListener('change', show);
     show();
-    const ok = el('button', { type: 'submit', className: 'pill-button', textContent: t('saveAs.save') });
-    const cancel = el('button', { type: 'button', className: 'tool with-text', textContent: t('common.cancel') });
-    const form = el('form', { className: 'slide-dialog-form' }, el('h2', { textContent: title }),
-      el('label', { className: 'text-dialog-row' }, el('span', { textContent: t('editor.fileName') }),
+    if (where instanceof HTMLButtonElement) {
+      where.addEventListener('click', async () => {
+        const e = realExt();
+        const picked = await chooseSaveTarget(`${nameInput.value.trim() || name}${e ? `.${e}` : ''}`, e, MIME[e] ?? 'application/octet-stream', e.toUpperCase());
+        if (!picked) return;
+        chosen = picked;
+        nameInput.value = stem(picked.name);
+        where.textContent = picked.name;
+      });
+    }
+    const ok = el('button', { type: 'submit', className: 'pill-button', textContent: canSaveInPlace() ? t('saveAs.save') : t('saveAs.download') });
+    const cancel = el('button', { type: 'button', className: 'outline-button', textContent: t('common.cancel') });
+    const form = el('form', { className: 'sheet-form' }, el('h2', { textContent: title }),
+      el('label', { className: 'sheet-row' }, el('span', { textContent: t('editor.fileName') }),
         el('span', { className: 'save-as-file' }, nameInput, ext)),
-      el('label', { className: 'text-dialog-row' }, el('span', { textContent: t('stats.format') }), select),
+      el('label', { className: 'sheet-row' }, el('span', { textContent: t('stats.format') }), select),
+      el('div', { className: 'sheet-row' }, el('span', { textContent: t('saveAs.where') }), where),
       note, loss, el('div', { className: 'dialog-actions' }, cancel, ok));
-    const dialog = el('dialog', { className: 'slide-dialog text-dialog save-as-dialog', aria: { label: title } }, form);
-    let result: { stem: string; ext: string } | null = null;
+    const dialog = el('dialog', { className: 'save-as-dialog', aria: { label: title } }, form);
+    let result: SaveTarget & { ext: string } | null = null;
     dialog.addEventListener('close', () => {
       dialog.remove();
       resolve(result);
@@ -825,29 +1337,13 @@ function saveAsDialog(spec: SaveAs, name: string, fileName: string): Promise<{ s
     cancel.onclick = () => dialog.close();
     form.onsubmit = (e) => {
       e.preventDefault();
-      result = { stem: nameInput.value.trim() || name, ext: select.value };
+      result = { stem: nameInput.value.trim() || name, ext: select.value, handle: chosen };
       dialog.close();
     };
-    document.body.append(dialog);
-    dialog.showModal();
-    select.focus();
+    showSheet(dialog);
+    nameInput.focus();
+    nameInput.select();
   });
-}
-
-/** Keeps the assistant's launcher above the editor's status bar (the view buttons and zoom stay uncovered). */
-function liftAssistant(body: HTMLElement, chat: HTMLElement) {
-  const bars = [...body.querySelectorAll<HTMLElement>('.status-bar')];
-  if (!bars.length) return () => {};
-  const place = () => {
-    const bottom = body.getBoundingClientRect().bottom;
-    const lift = Math.max(0, ...bars.filter((b) => b.offsetParent).map((b) => bottom - b.getBoundingClientRect().top));
-    chat.style.bottom = lift ? `${Math.ceil(lift)}px` : '';
-  };
-  const observer = new ResizeObserver(place);
-  bars.forEach((b) => observer.observe(b));
-  observer.observe(body);
-  place();
-  return () => observer.disconnect();
 }
 
 // MARK: - Printing: the editor puts printable content in #print-root, print CSS hides everything else.
@@ -878,29 +1374,65 @@ window.addEventListener('afterprint', () => {
 
 // MARK: - Shared editor pieces
 
-/** A zoom menu button for the toolbar plus View menu commands. `0` means "fit" where `fit` is offered. */
-export function zoomControl(levels: number[], initial: number, apply: (zoom: number) => void, fit = false) {
+/**
+ * The status bar's zoom (DESIGN.md, "Status bar"): −, a mini slider over the zoom levels, +, then the percentage; a
+ * click on the percentage fits (the page, slide or image). `current` is the effective zoom in percent.
+ */
+export function statusZoom(o: { levels: number[]; label: HTMLElement; current: () => number; set: (zoom: number) => void;
+  fit: () => void; fitTitle: string }) {
+  const { levels } = o;
+  const step = (direction: number) => {
+    const now = o.current();
+    const next = direction > 0 ? levels.find((z) => z > now + 0.5) : [...levels].reverse().find((z) => z < now - 0.5);
+    if (next) o.set(next);
+  };
+  const out = el('button', { type: 'button', className: 'tool zoom-step zoom-out', title: t('menu.zoomOut'), aria: { label: t('menu.zoomOut') } }, icon('zoomOut'));
+  const into = el('button', { type: 'button', className: 'tool zoom-step zoom-in', title: t('menu.zoomIn'), aria: { label: t('menu.zoomIn') } }, icon('zoomIn'));
+  out.addEventListener('click', () => step(-1));
+  into.addEventListener('click', () => step(1));
+  const slider = el('input', { type: 'range', className: 'zoom-slider', min: '0', max: String(levels.length - 1), step: '1',
+    title: t('menu.zoom'), aria: { label: t('menu.zoom') } });
+  slider.addEventListener('input', () => o.set(levels[Number(slider.value)]));
+  const fit = el('button', { type: 'button', className: 'tool with-text zoom-fit', title: o.fitTitle, aria: { label: `${t('menu.zoom')}: ${o.fitTitle}` } }, o.label);
+  fit.addEventListener('click', () => o.fit());
+  const element = el('div', { className: 'zoom-button status-zoom', role: 'group', aria: { label: t('menu.zoom') } }, out, slider, into, fit);
+  const sync = () => {
+    const now = o.current();
+    let nearest = 0;
+    levels.forEach((z, i) => { if (Math.abs(z - now) < Math.abs(levels[nearest] - now)) nearest = i; });
+    slider.value = String(nearest);
+    slider.setAttribute('aria-valuetext', percent(Math.round(now)));
+    out.disabled = now <= levels[0] + 0.5;
+    into.disabled = now >= levels.at(-1)! - 0.5;
+  };
+  return { element, sync };
+}
+
+/**
+ * The zoom of an editor: the status bar control (`button`) plus View menu commands. `0` means "fit" where `fit` is
+ * offered; `fitTo` computes a fitting percentage (DOC42: the page width) for editors without a fit mode, else a click on
+ * the percentage returns to 100 %.
+ */
+export function zoomControl(levels: number[], initial: number, apply: (zoom: number) => void, fit = false, fitTo?: () => number) {
   let value = initial;
   const label = el('span', { className: 'zoom-label' });
-  const button = el('button', { type: 'button', className: 'tool with-text zoom-button', title: t('menu.zoom'), aria: { label: t('menu.zoom') } },
-    label, icon('down', 'icon small'));
   const set = (zoom: number) => {
     value = zoom;
     label.textContent = zoom === 0 ? t('menu.fit') : percent(zoom);
     apply(zoom);
+    control.sync();
   };
   const step = (direction: number) => {
     const now = value === 0 ? 100 : value;
     const next = direction > 0 ? levels.find((z) => z > now) : [...levels].reverse().find((z) => z < now);
     if (next) set(next);
   };
-  dropdown(button, () => [
-    ...(fit ? [{ label: t('menu.fit'), checked: value === 0, radio: true, run: () => set(0) }] : []),
-    ...levels.map((z) => ({ label: percent(z), checked: value === z, radio: true, run: () => set(z) })),
-  ], { label: t('menu.zoom') });
+  const control = statusZoom({ levels, label, current: () => (value === 0 ? 100 : value), set,
+    fit: () => (fit ? set(0) : set(fitTo ? Math.max(levels[0], Math.min(levels.at(-1)!, Math.round(fitTo()))) : 100)),
+    fitTitle: fit || fitTo ? t('menu.fit') : t('menu.actualSize') });
   set(initial);
   return {
-    button,
+    button: control.element,
     action: (): EditorAction => ({id:'set_zoom', label:t('menu.zoom'), value:[...(fit ? [0] : []), ...levels].join(', '),
       run:input => {
         const target=Number(input);
@@ -912,6 +1444,7 @@ export function zoomControl(levels: number[], initial: number, apply: (zoom: num
       { label: t('menu.zoomOut'), icon: 'zoomOut', run: () => step(-1), disabled: value !== 0 && value <= levels[0] },
       fit ? { label: t('menu.fit'), checked: value === 0, radio: true, run: () => set(0) }
         : { label: t('menu.actualSize'), checked: value === 100, radio: true, run: () => set(100) },
+      ...(fitTo ? [{ label: t('menu.fit'), run: () => control.element.querySelector<HTMLButtonElement>('.zoom-fit')!.click() }] : []),
     ],
   };
 }
@@ -938,7 +1471,8 @@ export class EditSession {
   private constructor(readonly id: number) {}
 
   static async open(file: OpenFile, kind: 'document' | 'spreadsheet', format: string) {
-    return new EditSession(file.blank ? await call<number>('editNew', kind) : await call<number>('editOpen', file.bytes, format));
+    // A blank file starts empty; a new file from a template (blank, with bytes) opens its content.
+    return new EditSession(file.blank && !file.bytes.length ? await call<number>('editNew', kind) : await call<number>('editOpen', file.bytes, format));
   }
 
   /** Runs `task` after every task queued before it. */

@@ -65,6 +65,12 @@ pub enum Icon {
     Command,
     /// DOC42's Text view: code brackets.
     Code,
+    Sidebar,
+    Inspector,
+    Share,
+    Pin,
+    Settings,
+    Keyboard,
 }
 
 /// The suite icon (design/icons/suite-icons.json) drawn for each interface icon.
@@ -129,10 +135,16 @@ fn suite_name(icon: Icon) -> &'static str {
         Printer => "print",
         Command => "shortcut",
         Code => "code",
+        Sidebar => "sidebar",
+        Inspector => "inspector",
+        Share => "share",
+        Pin => "pin",
+        Settings => "settings",
+        Keyboard => "key",
     }
 }
 
-const ALL: [Icon; 58] = {
+const ALL: [Icon; 64] = {
     use Icon::*;
     [
         Menu, Search, Globe, Help, Plus, Minus, Upload, Download, Folder, NewFile, Undo, Redo,
@@ -140,7 +152,7 @@ const ALL: [Icon; 58] = {
         AlignRight, Justify, Bullets, Numbers, Table, Image, ZoomIn, ZoomOut, Close, Check, Info,
         Lock, More, Outline, List, Rotate, Trash, Copy, Scan, Text, Comment, Slide, Shape, Play,
         Sort, Filter, Function, Merge, Link, Page, SelectRange, NumberFormat, Chart, Barcode, Stamp,
-        Printer, Command, Code,
+        Printer, Command, Code, Sidebar, Inspector, Share, Pin, Settings, Keyboard,
     ]
 };
 
@@ -159,9 +171,21 @@ pub fn rasterize(icon: Icon, pixels: u32) -> Option<egui::ColorImage> {
     ))
 }
 
+/// A suite icon by its name in design/icons/suite-icons.json (for icons an app names, such as a status badge's).
+pub fn rasterize_named(name: &str, pixels: u32) -> Option<egui::ColorImage> {
+    let source = crate::suite_icons::svg(name, "white")?;
+    let tree = resvg::usvg::Tree::from_str(&source, &resvg::usvg::Options::default()).ok()?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(pixels, pixels)?;
+    let scale = pixels as f32 / 24.0;
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    Some(egui::ColorImage::from_rgba_premultiplied([pixels as usize, pixels as usize], pixmap.data()))
+}
+
 #[derive(Default)]
 pub struct Icons {
     textures: HashMap<Icon, TextureHandle>,
+    /// Suite icons loaded by name on first use (`named`).
+    named: HashMap<&'static str, Option<TextureHandle>>,
 }
 
 impl Icons {
@@ -181,6 +205,15 @@ impl Icons {
             Some(t) => egui::Image::new((t.id(), Vec2::splat(size))),
             None => egui::Image::new((egui::TextureId::default(), Vec2::splat(size))),
         }
+    }
+    /// Paint a suite icon given by name, loading it on first use; false when the set has no such icon.
+    pub fn paint_named(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, name: &'static str, color: Color32) -> bool {
+        let texture = self.named.entry(name).or_insert_with(|| {
+            rasterize_named(name, PIXELS).map(|image| ctx.load_texture(format!("icon-{name}"), image, egui::TextureOptions::LINEAR))
+        });
+        let Some(t) = texture else { return false };
+        painter.image(t.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), color);
+        true
     }
     pub fn paint(&self, painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         if let Some(t) = self.textures.get(&icon) {
@@ -336,5 +369,14 @@ mod suite_icon_tests {
             let ink = image.pixels.iter().filter(|p| p.a() > 80).count();
             assert!(ink > 40, "{icon:?} renders almost blank ({ink} px)");
         }
+    }
+
+    #[test]
+    fn badge_icons_draw_by_name() {
+        for name in ["camera", "magic", "pen", "warn", "seal"] {
+            let image = rasterize_named(name, 48).unwrap_or_else(|| panic!("{name} is not in the suite set"));
+            assert!(image.pixels.iter().filter(|p| p.a() > 80).count() > 40, "{name} renders almost blank");
+        }
+        assert!(rasterize_named("no-such-icon", 48).is_none());
     }
 }

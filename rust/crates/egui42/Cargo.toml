@@ -25,6 +25,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 # Page count of PDF print jobs (the print dialog's range).
 lopdf = "0.47"
 
+# XDG desktop portal (system file chooser and print dialog with preview); already in the lock through accesskit.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+
 [dev-dependencies]
 # The crate's own start-window tests use the headless harness without the `kittest` feature.
 egui_kittest = { version = "0.37", features = ["eframe"] }

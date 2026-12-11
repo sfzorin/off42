@@ -1,5 +1,8 @@
 package cc.off42.office.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.sp
 import android.util.Base64
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.height
@@ -36,25 +39,41 @@ import cc.off42.office.OpenedFile
 import cc.off42.office.R
 import cc.off42.office.officeSaveFormats
 
+/**
+ * The slides drawn by the engine as PPT42 draws them (approved page 12): one under another on a phone, the
+ * selected one large on a tablet (thumbnails in the sidebar). Until the pictures are ready, or when the engine
+ * cannot draw the deck, the slides are shown as text cards.
+ */
 @Composable
-fun PresentationViewer(viewModel: Off42ViewModel, file: OpenedFile, slides: List<Slide>, current: Int, selectSlide: (Int) -> Unit) {
-    LazyVerticalGrid(
+fun PresentationViewer(file: OpenedFile, slides: List<Slide>, current: Int, rendered: RenderedPages, wide: Boolean,
+                       list: androidx.compose.foundation.lazy.LazyListState, selectSlide: (Int) -> Unit) {
+    val pages = rendered.pages
+    val label = stringResource(R.string.slide_of, current + 1, slides.size)
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    val slideLabel: (Int) -> String = { resources.getString(R.string.slide_number, it + 1) }
+    Column(Modifier.fillMaxSize()) {
+    if (pages != null && pages.count == slides.size && slides.isNotEmpty()) {
+        SlidePictures(pages, current, wide, slideLabel, list, selectSlide, Modifier.weight(1f))
+    } else LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 320.dp),
-        modifier = Modifier.fillMaxSize().testTag("slides"),
+        modifier = Modifier.weight(1f).fillMaxWidth().testTag("slides"),
         contentPadding = PaddingValues(bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column {
-                SaveAsRow(officeSaveFormats(saveFormats(file.kind))) { viewModel.saveAs(file, it) }
-                Text(stringResource(R.string.slides_outline_note), Modifier.padding(horizontal = 16.dp),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        item(span = { GridItemSpan(maxLineSpan) }) { androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 4.dp)) }
         itemsIndexed(slides) { index, slide ->
             SlideCard(index, slide, index == current) { selectSlide(index) }
         }
+    }
+    // Tablet frame (mobile v3 TabPpt): the speaker notes of the slide under it.
+    if (wide) slides.getOrNull(current)?.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+        val kit = cc.off42.office.ui.theme.LocalKit.current
+        androidx.compose.material3.HorizontalDivider(color = kit.line)
+        Text("${stringResource(R.string.slides_notes_title)}: $notes", Modifier.fillMaxWidth().background(kit.bg)
+            .heightIn(min = 72.dp, max = 160.dp).padding(16.dp).testTag("ppt-notes-panel"), color = kit.text, fontSize = 15.sp)
+    }
+    EditorStatusBar(label)
     }
 }
 

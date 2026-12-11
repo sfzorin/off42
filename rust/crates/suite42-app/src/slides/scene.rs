@@ -96,6 +96,40 @@ pub fn draw_object(
     selected: bool,
     handles: bool,
 ) -> Result<(), String> {
+    draw_object_cropped(items, o, selected, handles, None)
+}
+
+/// The part of a picture shown in its frame for a crop of (left, top, right, bottom) fractions of the image
+/// (negative values add space, as in PPTX `a:srcRect`): the image pixels to keep, as (x, y, width, height), and the
+/// frame they fill in slide coordinates. `None` when nothing of the image is visible.
+pub fn crop_frame(
+    o: &SlideObject,
+    pixels: (u32, u32),
+    [l, t, r, b]: [f64; 4],
+) -> Option<((u32, u32, u32, u32), (f64, f64, f64, f64))> {
+    let axis = |start: f64, end: f64, size: u32, at: f64, extent: f64| {
+        let span = 1.0 - start - end;
+        let (from, to) = (start.max(0.0), 1.0 - end.max(0.0));
+        if !(span > 1e-6 && to - from > 1e-6) || size == 0 {
+            return None;
+        }
+        let first = ((from * f64::from(size)).floor() as u32).min(size - 1);
+        let last = ((to * f64::from(size)).ceil() as u32).clamp(first + 1, size);
+        Some(((first, last - first), (at + (from - start) / span * extent, (to - from) / span * extent)))
+    };
+    let ((x, w), (fx, fw)) = axis(l, r, pixels.0, o.x, o.width)?;
+    let ((y, h), (fy, fh)) = axis(t, b, pixels.1, o.y, o.height)?;
+    Some(((x, y, w, h), (fx, fy, fw, fh)))
+}
+
+/// [`draw_object`] with a picture crop (see [`crop_frame`]), such as the one a PPTX picture's source gives.
+pub fn draw_object_cropped(
+    items: &mut Vec<SceneItem>,
+    o: &SlideObject,
+    selected: bool,
+    handles: bool,
+    crop: Option<[f64; 4]>,
+) -> Result<(), String> {
     let stroke = if selected { [0, 100, 220] } else { o.stroke };
     let object_start = items.len();
     if let Some(preset) = &o.preset {
@@ -224,16 +258,27 @@ pub fn draw_object(
             }
             ppt42_core::ObjectKind::Picture => {
                 let image = decode_image(&o.media).map_err(|e| format!("Picture {}: {e}", o.id))?;
-                let pixels = image.to_rgba8();
-                items.push(SceneItem::ImageScaled {
-                    x: o.x,
-                    y: o.y,
-                    width: o.width,
-                    height: o.height,
-                    pixel_width: pixels.width(),
-                    pixel_height: pixels.height(),
-                    rgba: pixels.into_raw(),
-                });
+                let mut pixels = image.to_rgba8();
+                let mut frame = (o.x, o.y, o.width, o.height);
+                if let Some(crop) = crop {
+                    if let Some(((x, y, w, h), shown)) = crop_frame(o, pixels.dimensions(), crop) {
+                        pixels = image::imageops::crop_imm(&pixels, x, y, w, h).to_image();
+                        frame = shown;
+                    } else {
+                        pixels = image::RgbaImage::new(0, 0);
+                    }
+                }
+                if pixels.width() > 0 && pixels.height() > 0 {
+                    items.push(SceneItem::ImageScaled {
+                        x: frame.0,
+                        y: frame.1,
+                        width: frame.2,
+                        height: frame.3,
+                        pixel_width: pixels.width(),
+                        pixel_height: pixels.height(),
+                        rgba: pixels.into_raw(),
+                    });
+                }
                 if selected {
                     items.push(SceneItem::Path {
                         points: vec![

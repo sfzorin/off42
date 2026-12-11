@@ -6,14 +6,17 @@ import { el } from '../dom';
 import { call, json } from '../engine';
 import { t } from '../i18n';
 import { icon } from '../icons';
-import { type Context, type Editor } from '../shell/app';
-import { colorButton, numberField, ObjectLayer, pair, row, section, segmented, slider, stepper, thumbRail, type Box } from '../shell/kit';
-import { ask, busy, dropdown, notify, tool, type MenuItem, SEP } from '../shell/ui';
+import { type Context, type Editor, statusZoom } from '../shell/app';
+import { colorButton, numberField, ObjectLayer, pair, reveal, row, section, segmented, slider, stepper, thumbRail, type Box } from '../shell/kit';
+import { ask, busy, notify, tool, type MenuItem, SEP, showAttached } from '../shell/ui';
 import { download, extension, MAC, message, MIME, percent, shortcut, stem } from '../shell/util';
 import { chooseMark } from '../shared/marks';
+import { type Provenance, provenanceView, type SaveLoss, saveLoss } from './image-provenance';
 
 type Info = { width: number; height: number; dirty: boolean; canUndo: boolean; canRedo: boolean; deep: boolean; dpi: [number, number] | null };
-type Pic = { id: number; name: string; ext: string; bytes: Uint8Array; info: Info; edited: boolean };
+/** `prov` describes the file's bytes `provOf` (as opened, then as last saved); `provSaved` what saving did to it. */
+type Pic = { id: number; name: string; ext: string; bytes: Uint8Array; info: Info; edited: boolean;
+  prov?: Provenance; provOf?: Uint8Array; provOpened?: Provenance; provSaved?: SaveLoss };
 type ToolId = 'select' | 'crop' | 'pen' | 'highlighter' | 'line' | 'arrow' | 'rect' | 'ellipse' | 'text' | 'eraser';
 type Adjust = Record<(typeof ADJUSTMENTS)[number]['key'], number>;
 
@@ -64,6 +67,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
   const position = el('span', { className: 'slide-position image-position', dir: 'ltr', hidden: true });
 
   let zoom = 0; // 0 = fit
+  let zoomStatus: { sync: () => void } | undefined;
   let scale = 1;
   const width = () => pic()?.info.width ?? 1;
   const height = () => pic()?.info.height ?? 1;
@@ -80,6 +84,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
     canvas.classList.toggle('pixelated', scale > 2);
     layer.layout();
     zoomLabel.textContent = zoom === 0 ? `${t('menu.fit')} · ${percent(Math.round(scale * 100))}` : percent(zoom);
+    zoomStatus?.sync();
     if (textBox.parentNode) placeTextBox();
   };
   new ResizeObserver(() => { if (zoom === 0) layout(); }).observe(stage);
@@ -618,7 +623,30 @@ export async function viewImage(ctx: Context): Promise<Editor> {
     onChange: (v) => { colour = v ?? colour; colourButton.set(colour); } })),
   row(t('images.width'), numberField({ value: lineWidth, min: 1, max: 100, unit: 'px', onChange: (v) => { lineWidth = v; if (current !== 'text') sizeStepper.set(v); } })),
   row(t('images.fontSize'), numberField({ value: fontSize, min: 4, max: 512, unit: 'px', onChange: (v) => { fontSize = v; if (current === 'text') sizeStepper.set(v); } }))]);
-  const inspector = el('div', { className: 'image-inspector' }, section(t('images.info'), [infoBody]), cropSection, adjustSection, styleSection);
+  // Provenance (AI generated, by whom, when): a badge in the status bar; a click opens Info at its Provenance part.
+  const provenance = provenanceView(() => {
+    ctx.showInspector?.();
+    reveal(infoSection);
+    requestAnimationFrame(() => provenance.element.scrollIntoView({ block: 'nearest' }));
+  });
+  const infoSection = section(t('images.info'), [infoBody, provenance.element]);
+  const statusBar = el('div', { className: 'status-bar' }, provenance.badge, el('span', { className: 'doc-status-space' }));
+  body.append(statusBar);
+  const showProvenance = () => { const p = pic(); if (p) provenance.show(p.prov ?? null, p.provSaved ?? null); };
+  /** Reads the provenance of `bytes` in the engine worker, once per file version; `saved` marks a newly written file. */
+  const readProvenance = async (p: Pic, bytes: Uint8Array, saved = false) => {
+    if (p.provOf === bytes) return;
+    let next: Provenance | undefined;
+    try { next = await json<Provenance>('imageProvenance', bytes); } catch { next = undefined; }
+    if (closed) return;
+    p.provOf = bytes;
+    p.prov = next;
+    // Saving re-encodes the pixels: say when the new file lost what the opened one declared, or keeps it unsigned.
+    if (saved) p.provSaved = saveLoss(p.provOpened, next);
+    else p.provOpened = next;
+    if (p === pic()) showProvenance();
+  };
+  const inspector = el('div', { className: 'image-inspector' }, infoSection, cropSection, adjustSection, styleSection);
   function showInspector() {
     cropSection.hidden = placing?.kind !== 'crop';
     styleSection.hidden = !(drawing() || current === 'text');
@@ -664,7 +692,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
     dialog.addEventListener('close', () => { dialog.remove(); resolve(); });
     document.body.append(dialog);
     show();
-    dialog.showModal();
+    showAttached(dialog);
   });
   const qualityDialog = (ext: string) => new Promise<number | null>((resolve) => {
     const dialog = el('dialog', { className: 'dialog image-dialog image-quality', aria: { label: t('images.quality') } });
@@ -679,15 +707,17 @@ export async function viewImage(ctx: Context): Promise<Editor> {
     ok.addEventListener('click', () => { result = value; dialog.close(); });
     dialog.addEventListener('close', () => { dialog.remove(); resolve(result); });
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
   });
   const save = (ext: string, mark: boolean, quality = 90) => run(async () => {
     commitText();
     const p = pic();
     const bytes = !p.edited && ext === p.ext ? p.bytes : await call<Uint8Array>('imgSave', p.id, ext, quality, mark);
     if (closed) return;
-    if (index === 0) ctx.save(bytes, ext); else download(bytes, `${stem(p.name)}.${ext}`, MIME[ext] ?? 'application/octet-stream');
-    if (mark) { p.info.dirty = false; changed(); }
+    if (index === 0) {
+      if (!(await ctx.save(bytes, ext))) return;
+    } else download(bytes, `${stem(p.name)}.${ext}`, MIME[ext] ?? 'application/octet-stream');
+    if (mark) { p.info.dirty = false; changed(); void readProvenance(p, bytes, true); }
   });
   const exportAs = async (ext: string) => {
     let quality = 90;
@@ -738,7 +768,9 @@ export async function viewImage(ctx: Context): Promise<Editor> {
         const id = await call<number>('imgOpen', bytes);
         const info = await json<Info>('imgInfo', id);
         if (closed) { void call('imgClose', id); return; }
-        pics.push({ id, name: f.name, ext: extension(f.name), bytes, info, edited: false });
+        const added: Pic = { id, name: f.name, ext: extension(f.name), bytes, info, edited: false };
+        pics.push(added);
+        void readProvenance(added, bytes);
       } catch (error) { notify(`${f.name}: ${message(error)}`, 'warn'); }
     }
     rail.refresh(pics.length);
@@ -778,12 +810,11 @@ export async function viewImage(ctx: Context): Promise<Editor> {
   const undoButton = tool('undo', t('edit.undo'), undo);
   const redoButton = tool('redo', t('edit.redo'), redo);
   const zoomLabel = el('span', { className: 'zoom-label' });
-  const zoomButton = el('button', { type: 'button', className: 'tool with-text zoom-button', title: t('menu.zoom'), aria: { label: t('menu.zoom') } },
-    zoomLabel, icon('down', 'icon small'));
-  dropdown(zoomButton, () => [
-    { label: t('menu.fit'), checked: zoom === 0, radio: true, run: () => setZoom(0) },
-    ...ZOOMS.map((z) => ({ label: percent(z), checked: zoom === z, radio: true, run: () => setZoom(z) })),
-  ], { label: t('menu.zoom') });
+  // The status bar zoom: −, slider, +, and the percentage (a click fits the image).
+  const zoomControl = statusZoom({ levels: ZOOMS, label: zoomLabel, current: () => scale * 100, set: (z) => setZoom(z),
+    fit: () => setZoom(0), fitTitle: t('menu.fit') });
+  zoomStatus = zoomControl;
+  const zoomButton = zoomControl.element;
   const signButton = tool('signatures', t('images.sign'), placeMark);
   const resizeButton = tool('resize', t('images.resize'), resizeDialog);
   const prevButton = tool('prev', t('images.previous'), () => select(index - 1));
@@ -803,6 +834,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
       [t('images.format'), p.ext.toUpperCase()], ...(p.info.dpi ? [[t('images.resolution'), `${p.info.dpi[0]} dpi`] as [string, string]] : []),
       ...(p.info.deep ? [[t('images.depth'), '16 bit'] as [string, string]] : [])];
     infoBody.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v, dir: 'auto' })]));
+    showProvenance();
     layout();
   }
   const transforms = [['rotate_left', 'images.rotateLeft', 'rotateLeft'], ['rotate', 'images.rotate', 'refresh'],
@@ -879,6 +911,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
   const first = await call<number>('imgOpen', ctx.file.bytes);
   try {
     pics.push({ id: first, name: ctx.file.name, ext: ctx.kind, bytes: ctx.file.bytes, info: await json<Info>('imgInfo', first), edited: false });
+    void readProvenance(pics[0], ctx.file.bytes);
     rail.refresh(1);
     await paint();
   } catch (error) { dispose(); throw error; }
@@ -891,7 +924,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
 
   return {
     assistantState: () => ({ dimensions: dimensions.textContent, zoom: zoom === 0 ? 'fit' : zoom, actualSize: zoom === 100, tool: current,
-      images: pics.length, current: index + 1, edited: pic().edited, dirty: pic().info.dirty, canUndo: pic().info.canUndo, canRedo: pic().info.canRedo }),
+      images: pics.length, current: index + 1, edited: pic().edited, provenance: provenance.badge.hidden ? null : provenance.badge.textContent, dirty: pic().info.dirty, canUndo: pic().info.canUndo, canRedo: pic().info.canRedo }),
     assistantActions: () => [
       ...transforms.map(([id, key]) => ({ id, label: t(key), run: () => edit({ op: id }) })),
       { id: 'undo', label: t('edit.undo'), disabled: undoButton.disabled, run: undo },
@@ -915,7 +948,7 @@ export async function viewImage(ctx: Context): Promise<Editor> {
     body, sidebar, inspector,
     toolbar: [prevButton, position, nextButton, 'sep', ...toolDefs.map((d) => toolButtons.get(d.id)!), signButton, 'sep', colourButton, sizeStepper, 'sep',
       ...transformButtons, resizeButton, 'sep', undoButton, redoButton, 'sep',
-      tool('zoomOut', t('menu.zoomOut'), () => stepZoom(-1)), zoomButton, tool('zoomIn', t('menu.zoomIn'), () => stepZoom(1)), dimensions],
+      dimensions, zoomButton],
     menus: [{ label: t('menu.edit'), items: editMenu }, { label: t('menu.view'), items: viewMenu }, { label: t('images.image'), items: imageMenu }],
     fileItems: [{ label: `${t('images.addImages')}…`, icon: 'folder', gesture: true, run: () => picker.click() }],
     exports: formats.map((ext) => ({ ext, label: ext.toUpperCase() + (ext === 'webp' ? ` (${t('images.lossless')})` : ''), run: () => exportAs(ext) })),

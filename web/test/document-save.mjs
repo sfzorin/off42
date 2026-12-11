@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { withoutFilePickers } from './frame.mjs';
 import { readFile } from 'node:fs/promises';
 
 export async function checkDocumentSaveQueue(existingPage) {
   const page = await existingPage.context().browser().newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+  await page.addInitScript(withoutFilePickers);
   // Markdown opens in the markup editor (.md-block), Word files in the rich editor ([data-para]).
   const first = page.locator('#documents .doc-page :is([data-para], .md-block)').first();
   const input = page.locator('#file-input-documents');
@@ -18,7 +20,7 @@ export async function checkDocumentSaveQueue(existingPage) {
   async function open(name, buffer) {
     await input.setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
     await page.waitForFunction(stem => document.querySelector('#documents .file-name')?.value === stem, name.replace(/\.[^.]+$/, ''));
-    await page.locator('#documents .download-pill[title*=".' + name.split('.').pop() + '"]:enabled').waitFor();
+    await page.locator('#documents .format-badge:text-is(".' + name.split('.').pop() + '")').waitFor();
     await page.locator('#documents .doc-page').waitFor();
   }
   async function download(action) {

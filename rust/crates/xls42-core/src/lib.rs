@@ -718,9 +718,9 @@ impl Workbook {
                 "Duplicating sheets with shared or array formulas is not yet supported safely",
             ));
         }
-        if !sheet.charts.is_empty() || !sheet.pivots.is_empty() || !sheet.tables.is_empty() {
+        if !sheet.pivots.is_empty() || !sheet.tables.is_empty() {
             return Err(Error::Invalid(
-                "Duplicate chart and pivot sheets after removing their objects",
+                "Duplicate pivot and table sheets after removing their objects",
             ));
         }
         if self.has_external_source() {
@@ -753,6 +753,16 @@ impl Workbook {
             image.source = None;
             image.id = st.next_id;
             st.next_id = st.next_id.checked_add(1).ok_or(Error::Limit)?;
+        }
+        // Charts are copied with new ids; series of the copied sheet's own data follow the copy (as in Excel).
+        for chart in &mut sheet.charts {
+            chart.id = st.next_id;
+            st.next_id = st.next_id.checked_add(1).ok_or(Error::Limit)?;
+            for series in &mut chart.series {
+                if series.sheet == id {
+                    series.sheet = sheet.id;
+                }
+            }
         }
         let new_id = sheet.id;
         st.sheets.push(sheet);

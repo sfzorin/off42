@@ -28,6 +28,11 @@ pub struct Printer {
     pub default_width_mm: f64,
     pub default_height_mm: f64,
     pub default_gap_mm: f64,
+    /// Highest print darkness the command language sets (ZPL `~SD` 0–30, TSPL `DENSITY` 0–15); 0 when this
+    /// profile does not set darkness.
+    pub darkness_max: u8,
+    /// Whether the command file can ask the printer's cutter to cut after each label.
+    pub cutter: bool,
 }
 
 pub const PRINTERS: [Printer; 6] = [
@@ -66,6 +71,12 @@ const fn p(
         default_width_mm: 50.0,
         default_height_mm: 30.0,
         default_gap_mm,
+        darkness_max: match language {
+            Language::Zpl => 30,
+            Language::Tspl => 15,
+            _ => 0,
+        },
+        cutter: matches!(language, Language::Zpl | Language::Tspl | Language::BrotherRaster),
     }
 }
 
@@ -141,14 +152,54 @@ impl Printer {
         }
     }
 
-    pub(crate) fn encode(&self, r: &Raster, w: f64, h: f64, gap: f64, media: &str, page: usize, last: bool) -> Result<Vec<u8>, String> {
+    /// Checks a darkness and cutter request against this profile.
+    pub fn check_settings(&self, darkness: Option<u8>, cut: bool) -> Result<(), String> {
+        if let Some(d) = darkness {
+            if self.darkness_max == 0 {
+                return Err(format!("{} files do not set the print darkness here; set it on the printer.", self.name));
+            }
+            if d > self.darkness_max {
+                return Err(format!("{} darkness is 0–{}.", self.name, self.darkness_max));
+            }
+        }
+        if cut && !self.cutter {
+            return Err(format!("{} files cannot ask for a cut here; set the cutter on the printer.", self.name));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode(&self, r: &Raster, w: f64, h: f64, gap: f64, media: &str, page: usize, last: bool, darkness: Option<u8>, cut: bool) -> Result<Vec<u8>, String> {
         let continuous = gap <= 0.0;
+        self.check_settings(darkness, cut)?;
         Ok(match self.language {
-            Language::Zpl => zpl(r, continuous),
-            Language::Tspl => tspl(r, w, h, if continuous { 0.0 } else { gap }),
+            Language::Zpl => {
+                let mut out = darkness.map(|d| format!("~SD{d:02}").into_bytes()).unwrap_or_default();
+                let mut label = zpl(r, continuous);
+                if cut {
+                    // Cutter mode: the printer cuts after each label.
+                    label.splice(3..3, b"^MMC".iter().copied());
+                }
+                out.extend(label);
+                out
+            }
+            Language::Tspl => {
+                let mut out = tspl(r, w, h, if continuous { 0.0 } else { gap });
+                if let Some(d) = darkness {
+                    let text = String::from_utf8_lossy(&out[..out.len().min(64)]).into_owned();
+                    let at = text.find("DENSITY 8\r\n").ok_or("TSPL header")?;
+                    out.splice(at..at + "DENSITY 8".len(), format!("DENSITY {d}").into_bytes());
+                }
+                if cut {
+                    let text = String::from_utf8_lossy(&out[..out.len().min(80)]).into_owned();
+                    let at = text.find("CLS\r\n").ok_or("TSPL header")?;
+                    out.splice(at..at, b"SET CUTTER 1\r\n".iter().copied());
+                }
+                out
+            }
             Language::Ezpl => ezpl(r, w, h, if continuous { 0.0 } else { gap }),
             Language::Sbpl => sbpl(r, continuous)?,
-            Language::BrotherRaster => brother(r, media, page, last)?,
+            Language::BrotherRaster => brother(r, media, page, last, cut)?,
         })
     }
 }
@@ -228,7 +279,7 @@ fn sbpl(r: &Raster, continuous: bool) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn brother(r: &Raster, media: &str, page: usize, last: bool) -> Result<Vec<u8>, String> {
+fn brother(r: &Raster, media: &str, page: usize, last: bool, cut: bool) -> Result<Vec<u8>, String> {
     let (_, kind, width, length, _, _) = brother_media(media)?;
     // QL rows are always 90 bytes (720 dots); on 62 mm media the 696-dot print area starts 12 dots in.
     const ROW: usize = 90;
@@ -251,7 +302,12 @@ fn brother(r: &Raster, media: &str, page: usize, last: bool) -> Result<Vec<u8>, 
     }
     out.extend([0x1b, 0x69, 0x61, 0x01, 0x1b, 0x69, 0x21, 0x00, 0x1b, 0x69, 0x7a, 0x8e, kind, width, length]);
     out.extend(lines.to_le_bytes());
-    out.extend([if page == 0 { 0 } else { 1 }, 0x00, 0x1b, 0x69, 0x4d, 0x00, 0x1b, 0x69, 0x64, if kind == 0x0a { 0x23 } else { 0 }, 0x00, 0x4d, 0x00]);
+    // ESC i M: bit 6 is auto cut; ESC i A 1 cuts after every label.
+    out.extend([if page == 0 { 0 } else { 1 }, 0x00, 0x1b, 0x69, 0x4d, if cut { 0x40 } else { 0x00 }]);
+    if cut {
+        out.extend([0x1b, 0x69, 0x41, 0x01]);
+    }
+    out.extend([0x1b, 0x69, 0x64, if kind == 0x0a { 0x23 } else { 0 }, 0x00, 0x4d, 0x00]);
     for y in 0..r.height as usize {
         out.extend([0x67, 0x00, 0x5a]);
         out.extend(&rows[y * ROW..(y + 1) * ROW]);
@@ -280,7 +336,7 @@ mod tests {
         assert!(e.starts_with(b"^Q30,0,0\r\n^W50\r\n^P1\r\n^R0\r\n~GG14"));
         let s = String::from_utf8(sbpl(&raster(), true).unwrap()).unwrap();
         assert!(s.contains("\x1bGH002001FF000000000000000001000000000000"), "{s:?}");
-        let b = brother(&raster(), "", 0, true).unwrap();
+        let b = brother(&raster(), "", 0, true, false).unwrap();
         assert_eq!(&b[..2], &[0x1b, 0x40]);
         assert_eq!(b.len(), 2 + 15 + 4 + 13 + 2 * 93 + 1);
         assert_eq!(*b.last().unwrap(), 0x1a);
@@ -292,5 +348,24 @@ mod tests {
         assert!(ql.check_label(62.0, 29.0, "62x29").is_err());
         assert!(ql.check_label(58.0, 22.0, "62x29").is_ok());
         assert!(find("zebra-zd421-203").unwrap().check_label(120.0, 30.0, "").is_err());
+    }
+
+    #[test]
+    fn darkness_and_cut_reach_the_command_files() {
+        let zebra = find("zebra-zd421-203").unwrap();
+        let z = String::from_utf8(zebra.encode(&raster(), 50.0, 30.0, 3.0, "", 0, true, Some(18), true).unwrap()).unwrap();
+        assert!(z.starts_with("~SD18^XA^MMC^MNY"), "{z}");
+        assert_eq!(zebra.encode(&raster(), 50.0, 30.0, 3.0, "", 0, true, None, false).unwrap(), zpl(&raster(), false));
+        assert!(zebra.encode(&raster(), 50.0, 30.0, 3.0, "", 0, true, Some(31), false).is_err());
+        let tsc = find("tsc-te200-203").unwrap();
+        let t = tsc.encode(&raster(), 50.0, 30.0, 3.0, "", 0, true, Some(12), true).unwrap();
+        assert!(t.starts_with(b"SIZE 50,30 mm\r\nGAP 3 mm,0 mm\r\nDENSITY 12\r\nSET CUTTER 1\r\nCLS\r\n"));
+        let ql = find("brother-ql800-300").unwrap();
+        let cut = ql.encode(&raster(), 58.0, 22.0, 3.0, "", 0, true, None, true).unwrap();
+        let plain = ql.encode(&raster(), 58.0, 22.0, 3.0, "", 0, true, None, false).unwrap();
+        assert!(cut.windows(4).any(|w| w == [0x1b, 0x69, 0x4d, 0x40]) && cut.windows(4).any(|w| w == [0x1b, 0x69, 0x41, 0x01]));
+        assert_eq!(cut.len(), plain.len() + 4);
+        assert!(ql.encode(&raster(), 58.0, 22.0, 3.0, "", 0, true, Some(3), false).is_err());
+        assert!(find("godex-g500-203").unwrap().check_settings(None, true).is_err());
     }
 }

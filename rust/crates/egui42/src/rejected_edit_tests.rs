@@ -173,6 +173,7 @@ fn rejected_text_survives_commands_background_cancel_and_failed_save() {
         },
         source("x.png"),
         None,
+        None,
     );
     assert_draft(&window);
 
@@ -189,7 +190,7 @@ fn rejected_text_survives_commands_background_cancel_and_failed_save() {
 
     window
         .state_mut()
-        .file_chosen(Purpose::Open, source("missing-document.rs"), None);
+        .file_chosen(Purpose::Open, source("missing-document.rs"), None, None);
     window.run_steps(3);
     window.get_by_label("Don't Save").click();
     window.run_steps(3);
@@ -243,6 +244,116 @@ fn rejected_formula_survives_enter_cell_click_and_sheet_change() {
     assert_draft(&window);
 }
 
+#[derive(Default)]
+struct FormulaGridApp {
+    sheet: usize,
+    selected: (usize, usize),
+    cells: std::collections::BTreeMap<(usize, usize, usize), String>,
+}
+
+impl App for FormulaGridApp {
+    fn name(&self) -> &'static str { "XLS42" }
+    fn extension(&self) -> &'static str { "xlsx" }
+    fn format_name(&self) -> &'static str { "Spreadsheet" }
+    fn actions(&self) -> &'static [(u16, &'static str)] { &[] }
+    fn items(&self) -> Vec<String> { Vec::new() }
+    fn text(&self) -> String {
+        self.cells.get(&(self.sheet, self.selected.0, self.selected.1)).cloned().unwrap_or_default()
+    }
+    fn status(&self) -> String { String::new() }
+    fn dirty(&self) -> bool { false }
+    fn can_undo(&self) -> bool { false }
+    fn can_redo(&self) -> bool { false }
+    fn supports_new(&self) -> bool { true }
+    fn open(&mut self, _: &Path) -> Result<(), String> { Ok(()) }
+    fn new_document(&mut self) -> Result<(), String> { Ok(()) }
+    fn save(&mut self, _: &Path) -> Result<(), String> { Ok(()) }
+    fn edit(&mut self, s: String) -> Result<(), String> {
+        self.cells.insert((self.sheet, self.selected.0, self.selected.1), s);
+        Ok(())
+    }
+    fn action(&mut self, _: u16) -> Result<(), String> { Ok(()) }
+    fn select(&mut self, _: usize) {}
+    fn table(&self) -> Option<Vec<Vec<String>>> {
+        Some((0..4).map(|r| (0..4).map(|c| self.cells.get(&(self.sheet, r, c)).cloned().unwrap_or_default()).collect()).collect())
+    }
+    fn selected_cell(&self) -> Option<(usize, usize)> { Some(self.selected) }
+    fn select_cell(&mut self, row: usize, column: usize) { self.selected = (row, column); }
+    fn grid_sheets(&self) -> Option<(Vec<String>, usize)> {
+        Some((vec!["Main".into(), "Лист 2".into()], self.sheet))
+    }
+    fn select_grid_sheet(&mut self, sheet: usize) { self.sheet = sheet; }
+}
+
+#[test]
+fn rejected_formula_point_mode_enters_on_equals_arrows_and_cross_sheet() {
+    let mut app = FormulaGridApp::default();
+    app.cells.insert((0, 0, 1), "10".into());
+    app.cells.insert((1, 2, 2), "25".into());
+    let mut window = harness(Box::new(app), Some(&source("ui.rs")), false);
+
+    // Pressing '=' directly on the grid (without clicking the formula bar) enters formula point mode.
+    window.event(egui::Event::Text("=".into()));
+    window.run_steps(3);
+    assert_eq!(window.state().text, "=");
+    assert!(window.state().text_edited);
+
+    // ArrowRight points to B1 on the current sheet.
+    window.key_press(Key::ArrowRight);
+    window.run_steps(2);
+    assert_eq!(window.state().text, "=B1");
+
+    // Typing '+' on the keyboard (without re-clicking the formula bar!) appends '+' and re-arms point mode.
+    window.event(egui::Event::Text("+".into()));
+    window.run_steps(2);
+    assert_eq!(window.state().text, "=B1+");
+
+    // Clicking a row header ("нажать на строчки") inserts a whole-row reference 3:3, and clicking a column header replaces it with C:C.
+    let grid_min = window.get_by_label("Cells").rect().min;
+    let click_at = |w: &mut egui_kittest::Harness<'_, Host>, pos: egui::Pos2| {
+        w.input_mut().events.push(egui::Event::PointerMoved(pos));
+        w.step();
+        w.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        w.step();
+        w.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        w.run_steps(2);
+    };
+    click_at(&mut window, grid_min + egui::Vec2::new(20.0, 24.0 * 3.0 + 12.0));
+    assert_eq!(window.state().text, "=B1+3:3");
+    click_at(&mut window, grid_min + egui::Vec2::new(46.0 + 250.0, 12.0));
+    assert_eq!(window.state().text, "=B1+C:C");
+
+    window.event(egui::Event::Text("+".into()));
+    window.run_steps(2);
+    assert_eq!(window.state().text, "=B1+C:C+");
+
+    window.get_by_label("Лист 2").click();
+    window.run_steps(3);
+    assert_eq!(window.state().text, "=B1+C:C+");
+    assert_eq!(window.state().app.grid_sheets().unwrap().1, 1);
+
+    // Clicking cell C3 on 'Лист 2' inserts a quoted cross-sheet reference, and Enter commits back to Main!A1.
+    click_at(&mut window, grid_min + egui::Vec2::new(46.0 + 250.0, 24.0 * 3.0 + 12.0));
+    assert_eq!(window.state().text, "=B1+C:C+'Лист 2'!C3");
+    window.key_press(Key::Enter);
+    window.run_steps(3);
+    assert!(!window.state().text_edited);
+    assert_eq!(window.state().app.grid_sheets().unwrap().1, 0);
+    assert_eq!(window.state().app.selected_cell(), Some((1, 0)));
+    window.state_mut().app.select_cell(0, 0);
+    assert_eq!(window.state().app.text(), "=B1+C:C+'Лист 2'!C3");
+}
+
 #[test]
 fn rejected_slide_text_survives_blur_and_thumbnail_selection() {
     let app = RejectingDocument {
@@ -274,14 +385,14 @@ fn escape_cancels_review_and_preserves_rejected_paragraph() {
     window.run_steps(3);
     window.event(egui::Event::Text("rejected".into()));
     window.run_steps(2);
-    assert_eq!(window.state().save_state(), "Edited");
+    assert!(window.state().modified(), "the draft marks the document modified");
     shortcut(&mut window, Key::N);
     window.get_by_label("Don't Save");
     update.set(true);
     window.key_press(Key::Escape);
     window.run_steps(3);
     assert!(window.state().pending_document.is_none());
-    assert_eq!(window.state().save_state(), "Edited");
+    assert!(window.state().modified(), "the draft marks the document modified");
     let (id, draft) = window
         .state_mut()
         .document_body

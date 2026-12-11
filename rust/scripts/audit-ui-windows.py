@@ -36,6 +36,15 @@ u.GetWindowLongW.restype=c.c_long
 u.GetParent.argtypes, u.GetParent.restype = [w.HWND], w.HWND
 u.GetMenu.argtypes, u.GetMenu.restype = [w.HWND], w.HMENU
 u.GetMenuState.argtypes, u.GetMenuState.restype = [w.HMENU, w.UINT, w.UINT], w.UINT
+u.GetPropW.argtypes, u.GetPropW.restype = [w.HWND, w.LPCWSTR], w.HANDLE
+
+
+def window_menu(hwnd):
+    """The document window's menu bar. It is drawn in the one title row (`title_bar.rs`), detached from the window,
+    which keeps it in the OFF42Menu property; the property is removed during a slide show, as `GetMenu` was."""
+    return u.GetPropW(hwnd, "OFF42Menu")
+
+
 u.IsWindowVisible.argtypes = [w.HWND]
 u.IsWindowEnabled.argtypes = [w.HWND]
 u.SetForegroundWindow.argtypes = [w.HWND]
@@ -113,11 +122,55 @@ def wait_for(predicate, description, process, timeout=25):
     raise AssertionError(f"Timed out waiting for {description}. Windows: {snapshot}")
 
 
+# Forms the document window used to ask for in a modal Suite42InputDialog are shown in its inspector pane
+# (Suite42Inspector, a child window) with the same control ids: fields from 100, OK 1, Cancel 2. The pane's window
+# text is the form's title while the form is shown, so `modal` finds it by title and `gone` sees it close.
+INSPECTOR_TITLES = {}
+
+
+def inspector_forms(pid):
+    found = []
+    for top in windows(pid):
+        found.extend(h for h in windows(pid, top) if classname(h) == "Suite42Inspector")
+    return found
+
+
 def modal(process, title=None, native_class=None):
-    return wait_for(lambda: next((h for h in windows(process.pid)
-        if u.IsWindowEnabled(h) and (title is None or text(h) == title)
-        and (native_class is None or classname(h) == native_class)), None),
-        title or native_class or "modal", process)
+    def find():
+        candidates = list(windows(process.pid))
+        if native_class == "Suite42InputDialog":
+            candidates += inspector_forms(process.pid)
+        for h in candidates:
+            kind = classname(h)
+            matches_class = native_class is None or kind == native_class or (native_class == "Suite42InputDialog" and kind == "Suite42Inspector")
+            if u.IsWindowEnabled(h) and (title is None or text(h) == title) and matches_class:
+                if kind == "Suite42Inspector":
+                    INSPECTOR_TITLES[h] = text(h)
+                return h
+        return None
+    return wait_for(find, title or native_class or "modal", process)
+
+
+def modified(main):
+    """The document has unsaved changes: the status bar ends with "Modified" (the title is only "File — APP")."""
+    found = []
+
+    @c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def collect(hwnd, _):
+        if classname(hwnd).lower() == "static":
+            found.append(text(hwnd))
+        return True
+    u.EnumChildWindows(main, collect, 0)
+    return any(t.rstrip().endswith("Modified") for t in found)
+
+
+def gone(dialog):
+    """A dialog was closed, or the inspector left the form it showed."""
+    if gone(dialog):
+        return True
+    if classname(dialog) == "Suite42Inspector":
+        return not u.IsWindowVisible(dialog) or text(dialog) != INSPECTOR_TITLES.get(dialog)
+    return False
 
 
 def command(hwnd, identifier):
@@ -126,7 +179,7 @@ def command(hwnd, identifier):
 
 def save_as(main):
     # Older downloadable previews used 18, which collided with image crop/PDF tools.
-    identifier = 65507 if u.GetMenuState(u.GetMenu(main), 65507, 0) != 0xFFFFFFFF else 18
+    identifier = 65507 if u.GetMenuState(window_menu(main), 65507, 0) != 0xFFFFFFFF else 18
     command(main, identifier)
 
 
@@ -170,8 +223,29 @@ def fill_prompt(process, main, identifier, title, values):
         assert control, f"Missing field {index} in {title}"
         set_text(control, value)
     click(dialog, 1)
-    wait_for(lambda: not u.IsWindow(dialog), title + " applied and closed", process)
+    wait_for(lambda: gone(dialog), title + " applied and closed", process)
     return dialog
+
+
+def find_prompt(process, main, identifier, title, values):
+    """Edit › Find (7) / Replace (8) on the inspector's Find tab, with the values the old Find next / Replace all
+    dialogs took: Find, [Replace with], Match case, Whole words, Regular expression, then the direction or action."""
+    command(main, identifier)
+    pane = wait_for(lambda: next((h for h in inspector_forms(process.pid) if u.GetDlgItem(h, 192)), None), title + " in the inspector", process)
+    replace = identifier == 8
+    set_text(u.GetDlgItem(pane, 192), values[0])
+    rest = list(values[1:])
+    if replace:
+        set_text(u.GetDlgItem(pane, 193), rest.pop(0))
+    for index, value in enumerate((rest[:3] + ["No"] * 3)[:3]):
+        box = u.GetDlgItem(pane, 180 + index)
+        assert box, f"Missing find option {index}"
+        if (u.SendMessageW(box, 0xF0, 0, 0) == 1) != (value == "Yes"):  # BM_GETCHECK
+            u.SendMessageW(box, 0xF5, 0, 0)  # BM_CLICK
+    action = rest[3] if len(rest) > 3 else ("Replace All" if replace else "Next")
+    button = {"Next": 195, "Previous": 196, "Replace": 197, "Replace All": 194}[action]
+    click(pane, button)
+    return pane
 
 
 def open_fixture(process,main,path):
@@ -182,7 +256,7 @@ def open_fixture(process,main,path):
     def opened():
         return (
             not u.IsWindowVisible(picker)
-            and text(main).startswith(path.name + " - ")
+            and text(main).startswith(path.name + " — ")
             and u.IsWindowEnabled(main)
         )
 
@@ -258,7 +332,7 @@ def choose_file(process, path, format_name=None, keep_preview=False, open_previe
     click(dialog, 1)
     if preview[0]is not None and not keep_preview:
         window=preview[0]
-        wait_for(lambda:not u.IsWindow(dialog)and u.IsWindowEnabled(window),"label preview after Save",process)
+        wait_for(lambda:gone(dialog)and u.IsWindowEnabled(window),"label preview after Save",process)
         click(window,2)
         wait_for(lambda:not u.IsWindow(window),"label preview closed",process)
     return dialog
@@ -361,11 +435,12 @@ def png_pixels(path):
 # The suite's start window (class Suite42Start): shown at launch without a file, for New Window and after a
 # language restart; not for SCN42, not for File > New, not with a file on the command line and not over recovery data.
 START_ACTIONS = {
-    "DOC42": ("New Document", "Open Document…", False),
-    "XLS42": ("New Spreadsheet", "Open Spreadsheet…", False),
-    "PPT42": ("New Presentation", "Open Presentation…", False),
+    "DOC42": ("New Document", "Open…", False),
+    "XLS42": ("New Spreadsheet", "Open…", False),
+    "PPT42": ("New Presentation", "Open…", False),
     "PDF42": ("New Document", "Open PDF…", False),
-    "IMG42": (None, "Open Image…", True),
+    "IMG42": (None, "Open…", True),
+    "SCN42": ("Scan…", "Open…", False),
 }
 RESOURCES = Path(__file__).resolve().parents[1] / "crates" / "suite42-app" / "resources"
 _START_CATALOGS = {}
@@ -415,8 +490,9 @@ def recent_rows(start):
 
 
 def check_start_window(process, start, app, language="en", tab=None):
-    """Assert the start window's left column (actions, language, version line) and its tabs; return its controls."""
-    BS_TYPEMASK, BS_RADIOBUTTON, BS_PUSHLIKE, BM_GETCHECK = 0xF, 0x4, 0x1000, 0xF0
+    """Assert the start window's left column (actions top to bottom, the version line at the bottom, no Language
+    button: the language lives in Settings) and its custom caption; return its controls. `tab` is accepted for older
+    callers: the approved start window has no New/Recent tabs (templates open in their own window)."""
     new_title, open_title, open_folder = START_ACTIONS[app]
     assert text(start) == app, ("start window title", text(start))
     own = lambda: [h for h in windows_for_dialog(start) if u.GetParent(h) == start]
@@ -424,33 +500,26 @@ def check_start_window(process, start, app, language="en", tab=None):
         name = translated(language, title)
         return next((h for h in own() if classname(h).lower() == "button" and text(h) == name), None)
     controls = {}
-    wanted = ([("new", new_title)] if new_title else []) + [("open", open_title)] + ([("folder", "Open Folder…")] if open_folder else []) + [("language", "Language")]
+    wanted = ([("new", new_title)] if new_title else []) + [("open", open_title)] + ([("folder", "Open Folder…")] if open_folder else [])
     for key, title in wanted:
         controls[key] = wait_for(lambda: find(title), f"start window {key} action '{translated(language, title)}'", process)
-    tab_names = (["Recent"] if new_title is None else ["New", "Recent"])
-    tabs = {}
-    for title in tab_names:
-        control = wait_for(lambda: find(title), f"start window tab '{translated(language, title)}'", process)
-        style = u.GetWindowLongW(control, -16)
-        assert style & BS_TYPEMASK == BS_RADIOBUTTON and style & BS_PUSHLIKE, (app, title, "tab is not a push-like radio button", hex(style))
-        tabs[title] = control
-    checked = [title for title, control in tabs.items() if u.SendMessageW(control, BM_GETCHECK, 0, 0) == 1]
-    assert len(checked) == 1, (app, "exactly one start-window tab reports the checked state", checked)
-    if tab is not None:
-        assert checked == [tab], (app, "selected tab", checked, tab)
+    template_action = find("New from Template…")
+    if template_action:
+        controls["template"] = template_action
+        wanted.insert(1, ("template", "New from Template…"))
+    assert find("Language") is None, (app, "the start window no longer carries a Language button (moved to Settings)")
+    for title in ["Minimize", "Maximize", "Close"]:
+        assert any(text(h) == translated(language, title) for h in own()), (app, "start window caption button", title)
     template = translated(language, "Version %@")
     pattern = re.compile(r"\d+\.\d+\.\d+".join(re.escape(part) for part in template.split("%@")))
     version = wait_for(lambda: next((h for h in own() if classname(h).lower() == "static" and u.GetDlgCtrlID(h) == 998), None), "start window version line", process)
     assert pattern.fullmatch(text(version)), (app, "version line", text(version), template)
-    # Left column: the actions top to bottom, the language at the bottom and the version under it, all left of the tabs.
+    # Left column: the actions top to bottom and the version line under them.
     order = [controls[key] for key, _ in wanted]
     tops = [window_rect(h).top for h in order]
     assert tops == sorted(tops) and len(set(tops)) == len(tops), (app, "left column order", tops)
-    first_tab = min(window_rect(h).left for h in tabs.values())
-    assert all(window_rect(h).right <= first_tab for h in order + [version]), (app, "left column overlaps the tabs")
-    assert window_rect(version).top >= window_rect(controls["language"]).bottom, (app, "version line is not under the language")
+    assert window_rect(version).top >= window_rect(order[-1]).bottom, (app, "version line is not under the actions")
     controls["version"] = version
-    controls.update({"tab:" + title: control for title, control in tabs.items()})
     return controls
 
 
@@ -543,7 +612,7 @@ def audit_generators(process, main, binary, output, results, local_app_data):
 
     command(main, 65497)
     settings = finish_prompt(process, "Create Stamp", ["ru.ooo", "Red ink"])
-    wait_for(lambda: not u.IsWindow(settings), "stamp settings replaced by its text fields", process)
+    wait_for(lambda: gone(settings), "stamp settings replaced by its text fields", process)
     finish_prompt(process, "Create Stamp", [])
     pick_variant("Choose a Stamp", lambda name: not name.startswith("Sergey Zorin "), timeout=120)
     stamp = wait_for(lambda: next(iter(library.glob("Stamp - *.png")), None), "stamp kept in the library", process)
@@ -728,7 +797,7 @@ def audit_technical_objects(process, main, binary, output, results):
         and all(u.GetDlgItem(h, identifier) for identifier in (2, 6, 7))), None),
         "unsaved document Save/Discard/Cancel confirmation", process)
     click(confirmation, 7)
-    wait_for(lambda: saved.name in text(main) and " * - " not in text(main) and u.IsWindowEnabled(main), "technical document reopened from saved bytes", process)
+    wait_for(lambda: saved.name in text(main) and not modified(main) and u.IsWindowEnabled(main), "technical document reopened from saved bytes", process)
     editor_value("PCB-0008")
     results["checks"].append("technical object insertion, recipe editing, Undo/Redo and edit after saved-document reopen")
 
@@ -1000,7 +1069,7 @@ def audit_pdf_text_exports(process, main, binary, output, results):
     choose_file(process, source)
     wait_for(lambda: source.name in text(main) and u.IsWindowEnabled(main), "text export source opened", process)
     command(main, 11)  # Delete the first page without saving the PDF.
-    wait_for(lambda: " * - " in text(main) and any("Page 1 of 2" in text(h) for h in windows(process.pid, main)), "current PDF page deletion", process)
+    wait_for(lambda: modified(main) and any("Page 1 of 2" in text(h) for h in windows(process.pid, main)), "current PDF page deletion", process)
     caption = text(main)
     command(main, 86)
     settings = modal(process, title="Export PDF Text", native_class="Suite42InputDialog")
@@ -1042,7 +1111,7 @@ def audit_pdf_text_exports(process, main, binary, output, results):
     wait_for(lambda: u.IsWindowEnabled(main), "text file picker cancelled", process)
     assert source.read_bytes() == original and text(main) == caption
     command(main, 4)
-    wait_for(lambda: " * - " not in text(main), "export leaves page Undo intact", process)
+    wait_for(lambda: not modified(main), "export leaves page Undo intact", process)
     results["checks"].append("native TXT/RTF/HTML/DOCX exports use current unsaved pages in requested order, retain page boundaries, cancel without changes and preserve PDF source/history")
 
 
@@ -1091,7 +1160,7 @@ def audit_rich_format(process,main,binary,output,results):
     def selection():
         packed=u.SendMessageW(edit,0xB0,0,0);return packed&0xffff,(packed>>16)&0xffff
     def find(query):
-        fill_prompt(process,main,7,'Find next',[query])
+        find_prompt(process,main,7,'Find next',[query])
         wait_for(lambda:copied_selection(edit)==query,'native formatting selection '+query,process)
         return selection()
     def runs(state):
@@ -1104,10 +1173,10 @@ def audit_rich_format(process,main,binary,output,results):
         return [run for paragraph in paragraphs for run in paragraph['runs']]
     baseline=saved('rich-format-before.doc42')
     _,end=find('After');u.SendMessageW(edit,0xB1,end,end)
-    assert u.GetMenuState(u.GetMenu(main),300,0)&3==0,'Bold is unavailable at the insertion point'
+    assert u.GetMenuState(window_menu(main),300,0)&3==0,'Bold is unavailable at the insertion point'
     caption=text(main)
     command(main,300)
-    wait_for(lambda:u.GetMenuState(u.GetMenu(main),300,0)&8,'bold insertion attributes enabled',process)
+    wait_for(lambda:u.GetMenuState(window_menu(main),300,0)&8,'bold insertion attributes enabled',process)
     assert text(main)==caption,'Changing typing attributes dirtied existing content'
     click(main,303);font=modal(process,native_class='#32770');click(font,2)
     wait_for(lambda:u.IsWindowEnabled(main),'font Cancel',process);assert text(main)==caption
@@ -1115,16 +1184,16 @@ def audit_rich_format(process,main,binary,output,results):
         _fields_=[('size',w.DWORD),('flags',w.DWORD)]+[(name,w.HWND)for name in['active','focus','capture','menu_owner','move_size','caret']]+[('caret_rect',w.RECT)]
     info=GuiThreadInfo();info.size=c.sizeof(info);u.GetGUIThreadInfo.argtypes=[w.DWORD,c.POINTER(GuiThreadInfo)]
     wait_for(lambda:u.GetGUIThreadInfo(u.GetWindowThreadProcessId(main,None),c.byref(info))and info.focus==edit,'Font Cancel returns keyboard focus to the document',process)
-    assert u.GetMenuState(u.GetMenu(main),300,0)&8,'Font Cancel changed insertion formatting'
+    assert u.GetMenuState(window_menu(main),300,0)&8,'Font Cancel changed insertion formatting'
     replace_selection(edit,' typed',undoable=0)
-    wait_for(lambda:' * - 'in text(main),'typed styled text committed',process)
+    wait_for(lambda: modified(main),'typed styled text committed',process)
     typed=saved('rich-format-typed.doc42')
     assert any('typed'in run['text']and run['style']['bold']for run in runs(typed)),runs(typed)
     assert any(run['text']=='After'and not run['style']['bold']for run in runs(typed)),runs(typed)
     command(main,4);assert saved('rich-format-typing-undo.doc42')['blocks']==baseline['blocks']
     command(main,5);assert saved('rich-format-typing-redo.doc42')['blocks']==typed['blocks']
-    find('Cell');assert u.GetMenuState(u.GetMenu(main),300,0)&3==0,'Bold unavailable in a table cell'
-    command(main,300);wait_for(lambda:' * - 'in text(main),'table character style committed',process)
+    find('Cell');assert u.GetMenuState(window_menu(main),300,0)&3==0,'Bold unavailable in a table cell'
+    command(main,300);wait_for(lambda: modified(main),'table character style committed',process)
     table=saved('rich-format-table.doc42')
     assert any(run['text']=='Cell'and run['style']['bold']for run in runs(table)),runs(table)
     assert any(run['text']=='Other'and not run['style']['bold']for run in runs(table)),runs(table)
@@ -1132,17 +1201,17 @@ def audit_rich_format(process,main,binary,output,results):
     command(main,4);assert saved('rich-format-table-undo.doc42')['blocks']==typed['blocks']
     command(main,5);assert saved('rich-format-table-redo.doc42')['blocks']==table['blocks']
     start,_=find('After');_,end=find('Tail');u.SendMessageW(edit,0xB1,start,end)
-    command(main,301);wait_for(lambda:' * - 'in text(main),'multiple paragraph character style',process)
+    command(main,301);wait_for(lambda: modified(main),'multiple paragraph character style',process)
     multi=saved('rich-format-multiple.doc42')
     for word in('After','typed','Tail'):
         assert any(word in run['text']and run['style']['italic']for run in runs(multi)),(word,runs(multi))
     command(main,4);assert saved('rich-format-multiple-undo.doc42')['blocks']==table['blocks']
     command(main,5);assert saved('rich-format-multiple-redo.doc42')['blocks']==multi['blocks']
     reopened=output/'rich-format-multiple.doc42';command(main,1);choose_file(process,reopened)
-    wait_for(lambda:reopened.name in text(main)and' * - 'not in text(main),'formatted document reopened',process)
+    wait_for(lambda:reopened.name in text(main) and not modified(main),'formatted document reopened',process)
     assert saved('rich-format-reopened.doc42')['blocks']==multi['blocks']
     _,end=find('After');u.SendMessageW(edit,0xB1,end,end)
-    command(main,307);wait_for(lambda:' * - 'in text(main),'caret paragraph aligned right',process)
+    command(main,307);wait_for(lambda: modified(main),'caret paragraph aligned right',process)
     right=saved('rich-paragraph-right.doc42')
     def paragraph(state,word):
         return next(block['Paragraph']for block in state['blocks']if'Paragraph'in block and word in''.join(run['text']for run in block['Paragraph']['runs']))
@@ -1151,7 +1220,7 @@ def audit_rich_format(process,main,binary,output,results):
     command(main,4);assert saved('rich-paragraph-right-undo.doc42')['blocks']==multi['blocks']
     command(main,5);assert saved('rich-paragraph-right-redo.doc42')['blocks']==right['blocks']
     start,_=find('After');_,end=find('Tail');u.SendMessageW(edit,0xB1,start,end)
-    command(main,306);wait_for(lambda:' * - 'in text(main),'paragraph range centered',process)
+    command(main,306);wait_for(lambda: modified(main),'paragraph range centered',process)
     centered=saved('rich-paragraph-centered.doc42')
     for word in('After','Tail'):assert paragraph(centered,word)['style']['alignment']=='Center'
     assert [block for block in centered['blocks']if'Table'in block]==[block for block in right['blocks']if'Table'in block]
@@ -1206,7 +1275,7 @@ def audit_rich_search(process,main,binary,output,results):
     positions=[]
     for index in range(4):
         previous=selection()
-        fill_prompt(process,main,7,"Find next",["TARGET"])
+        find_prompt(process,main,7,"Find next",["TARGET"])
         expected=positions[0] if index==3 else None
         wait_for(lambda:u.IsWindowEnabled(main)and selection()!=previous and (expected is None or selection()==expected),"find body/table/after-picture wrap",process)
         assert copied_selection(edit)=="TARGET"
@@ -1216,14 +1285,14 @@ def audit_rich_search(process,main,binary,output,results):
     statistics(49, (1, 6, 6, 1))
     u.SendMessageW(edit, 0xB1, positions[0][0], positions[2][1])
     statistics(49, (7, 40, 37, 4))
-    assert " * - " not in text(main) and source.read_bytes()==original
+    assert not modified(main) and source.read_bytes()==original
     def saved(name):
         target=output/name
         save_as(main);choose_file(process,target,format_name="DOC42 project")
         output_ready(process,main,target,b"{")
         return json.loads(target.read_text(encoding="utf-8"))
     baseline=saved("rich-search-before.doc42")
-    fill_prompt(process,main,8,"Replace all",["TARGET","REPLACED"])
+    find_prompt(process,main,8,"Replace all",["TARGET","REPLACED"])
     confirmation=wait_for(lambda:next((h for h in windows(process.pid)if classname(h)=="#32770"and u.IsWindowEnabled(h)and "Replaced 3"in" ".join(text(c)for c in windows_for_dialog(h))),None),"three body/table replacements",process)
     click(confirmation,1)
     modified=saved("rich-search-after.doc42")
@@ -1249,9 +1318,9 @@ def audit_rich_search(process,main,binary,output,results):
     command(main,1);choose_file(process,output/"rich-search-after.doc42")
     confirmation=wait_for(lambda:next((h for h in windows(process.pid)if classname(h)=="#32770"and u.IsWindowEnabled(h)and all(u.GetDlgItem(h,i)for i in (2,6,7))),None),"discard rich replacement undo",process)
     click(confirmation,7)
-    wait_for(lambda:"rich-search-after.doc42"in text(main)and" * - "not in text(main),"rich replacement reopened",process)
+    wait_for(lambda:"rich-search-after.doc42"in text(main) and not modified(main),"rich replacement reopened",process)
     u.SendMessageW(edit,0xB1,0,0)
-    fill_prompt(process,main,7,"Find next",["REPLACED"])
+    find_prompt(process,main,7,"Find next",["REPLACED"])
     wait_for(lambda:selection()[1]-selection()[0]==8,"reopened rich text search",process)
     assert copied_selection(edit)=="REPLACED" and source.read_bytes()==original
     statistics(55)
@@ -1310,7 +1379,7 @@ def audit_doc_navigator(process, main, output, results):
     assert copied_selection(edit) == "After"
     jump("Tail", lambda selected: selected[1] == selected[0] + 4 and selected[0] > heading[1])
     assert jump("BoardTarget", lambda selected: selected == (heading[0], heading[0])) == (heading[0], heading[0])
-    assert " * - " not in text(main) and u.GetMenuState(u.GetMenu(main), 4, 0) & 3
+    assert not modified(main) and u.GetMenuState(window_menu(main), 4, 0) & 3
     jump("  After", lambda selected: selected == heading)
     replacement = c.create_unicode_buffer("Updated heading")
     u.SendMessageW(edit, 0xC2, 1, c.cast(replacement, c.c_void_p).value)
@@ -1321,7 +1390,7 @@ def audit_doc_navigator(process, main, output, results):
     assert "  After" not in labels()
     capture_window(main, output / "DOC42-navigator.bmp")
     command(main, 4)
-    wait_for(lambda: "  After" in labels() and " * - " not in text(main), "Navigator and dirty state restored by Undo", process)
+    wait_for(lambda: "  After" in labels() and not modified(main), "Navigator and dirty state restored by Undo", process)
     command(main, 361)
     wait_for(lambda: not u.IsWindowVisible(listing), "Navigator hidden", process)
     assert source.read_bytes() == original
@@ -1347,7 +1416,7 @@ def audit_doc_search_options(process, main, output, results):
         return json.loads(target.read_text(encoding="utf-8"))["state"]
 
     def find(pattern, match_case, regex, direction, expected):
-        fill_prompt(process, main, 7, "Find next", [pattern, match_case, "Yes", regex, direction])
+        find_prompt(process, main, 7, "Find next", [pattern, match_case, "Yes", regex, direction])
         wait_for(lambda: u.IsWindowEnabled(main) and copied_selection(edit) == expected,
                  "DOC42 find selected " + expected, process)
 
@@ -1358,7 +1427,7 @@ def audit_doc_search_options(process, main, output, results):
     pattern = r"cat-(\d+)"
     find(pattern, "No", "Yes", "Next", "Cat-17")
     find(pattern, "No", "Yes", "Previous", "CAT-55")
-    fill_prompt(process, main, 8, "Replace all", [pattern, "REF:$1", "No", "Yes", "Yes", "Replace"])
+    find_prompt(process, main, 8, "Replace all", [pattern, "REF:$1", "No", "Yes", "Yes", "Replace"])
     wait_for(lambda: u.IsWindowEnabled(main) and copied_selection(edit) == "Cat-17",
              "replace selection wrapped to next match", process)
     one = saved("one")
@@ -1368,7 +1437,7 @@ def audit_doc_search_options(process, main, output, results):
     assert saved("one-undo")["blocks"] == baseline["blocks"]
     command(main, 5)
     assert saved("one-redo")["blocks"] == one["blocks"]
-    fill_prompt(process, main, 8, "Replace all", [pattern, "ID-$1", "No", "Yes", "Yes", "Replace All"])
+    find_prompt(process, main, 8, "Replace all", [pattern, "ID-$1", "No", "Yes", "Yes", "Replace All"])
     confirmation = wait_for(lambda: next((h for h in windows(process.pid) if classname(h) == "#32770"
         and "Replaced 3" in " ".join(text(c) for c in windows_for_dialog(h))), None),
         "three whole-word capture replacements", process)
@@ -1407,7 +1476,7 @@ def audit_goal_seek(process,main,binary,output,results):
         return json.loads(path.read_text(encoding='utf-8'))
     baseline=saved('goal-seek-before.xls42')
     fill_prompt(process,main,79,'Goal Seek',['B1','2','A1']);found=modal(process,title='Goal Seek found a solution',native_class='#32770');click(found,6)
-    wait_for(lambda:u.IsWindowEnabled(main)and' * - 'in text(main),'Goal Seek value accepted',process)
+    wait_for(lambda:u.IsWindowEnabled(main) and modified(main),'Goal Seek value accepted',process)
     changed=saved('goal-seek-after.xls42')
     cells={(cell['row'],cell['col']):cell for cell in changed['sheets'][0]['cells']}
     assert cells[(0,0)]['content']['type']=='Number'and abs(float(cells[(0,0)]['content']['value']['raw'])-2**0.5)<1e-8
@@ -1418,12 +1487,12 @@ def audit_goal_seek(process,main,binary,output,results):
     command(main,5);assert saved('goal-seek-redo.xls42')['sheets']==changed['sheets']
     caption=text(main);fill_prompt(process,main,79,'Goal Seek',['B3','2','A3'])
     failed=modal(process,title='Goal Seek',native_class='#32770');click(failed,1);wait_for(lambda:u.IsWindowEnabled(main),'unsolvable Goal Seek closed',process);assert text(main)==caption
-    command(main,32);wait_for(lambda:u.GetMenuState(u.GetMenu(main),79,0)&3,'protected Goal Seek disabled',process)
-    command(main,33);wait_for(lambda:u.GetMenuState(u.GetMenu(main),79,0)&3==0,'Goal Seek enabled after unprotect',process)
-    dirty=' * - 'in text(main);command(main,1);choose_file(process,output/'goal-seek-after.xls42')
+    command(main,32);wait_for(lambda:u.GetMenuState(window_menu(main),79,0)&3,'protected Goal Seek disabled',process)
+    command(main,33);wait_for(lambda:u.GetMenuState(window_menu(main),79,0)&3==0,'Goal Seek enabled after unprotect',process)
+    dirty=modified(main);command(main,1);choose_file(process,output/'goal-seek-after.xls42')
     if dirty:
         discard=wait_for(lambda:next((h for h in windows(process.pid)if classname(h)=='#32770'and all(u.GetDlgItem(h,i)for i in(2,6,7))),None),'discard protection history',process);click(discard,7)
-    wait_for(lambda:'goal-seek-after.xls42'in text(main)and' * - 'not in text(main),'Goal Seek result reopened',process)
+    wait_for(lambda:'goal-seek-after.xls42'in text(main) and not modified(main),'Goal Seek result reopened',process)
     assert saved('goal-seek-reopened.xls42')['sheets']==changed['sheets'] and source.read_bytes()==original
     results['checks'].append('background Goal Seek trials and No preserve the clean source, accepted square-root value changes one numeric cell, complete one-step Undo/Redo and reopen retain formulas and other cells, unsolvable trials are readonly, and protected sheets disable the command')
 
@@ -1441,7 +1510,7 @@ def audit_spelling(process,main,binary,output,results):
         path=output/name;save_as(main);choose_file(process,path,format_name='DOC42 project');output_ready(process,main,path,b'{');return json.loads(path.read_text(encoding='utf-8'))['state']
     def select_word():
         bounded_send(edit,0xB1,0,0)
-        fill_prompt(process,main,7,'Find next',['speling']);wait_for(lambda:copied_selection(edit)=='speling','misspelled word selected',process)
+        find_prompt(process,main,7,'Find next',['speling']);wait_for(lambda:copied_selection(edit)=='speling','misspelled word selected',process)
     def start():
         fill_prompt(process,main,65504,'Spelling',['en-US'])
         dialog=modal(process,title='Spelling',native_class='Suite42InputDialog')
@@ -1531,8 +1600,8 @@ def audit_solver(process,main,binary,output,results):
     nonlinear_source=output/'solver-nonlinear.csv';nonlinear_source.write_text('0,0,=(A1-3)^2+(B1-2)^2\n',encoding='utf-8');open_fixture(process,main,nonlinear_source)
     fill_prompt(process,main,82,'Solver',['C1','Minimum','0','A1:B1','','Yes','Nonlinear (Nelder–Mead)']);found=modal(process,title='Solver found a solution',native_class='#32770');click(found,6);wait_for(lambda:u.IsWindowEnabled(main),'nonlinear Solver accepted',process)
     nonlinear=saved('solver-nonlinear.xls42');assert abs(number(nonlinear,(0,0))-3)<1e-5 and abs(number(nonlinear,(0,1))-2)<1e-5
-    command(main,32);wait_for(lambda:u.GetMenuState(u.GetMenu(main),82,0)&3,'protected Solver disabled',process)
-    command(main,33);wait_for(lambda:u.GetMenuState(u.GetMenu(main),82,0)&3==0,'Solver enabled after unprotect',process)
+    command(main,32);wait_for(lambda:u.GetMenuState(window_menu(main),82,0)&3,'protected Solver disabled',process)
+    command(main,33);wait_for(lambda:u.GetMenuState(window_menu(main),82,0)&3==0,'Solver enabled after unprotect',process)
     assert source.read_bytes()==original
     results['checks'].append('native Solver menu/form and multiline constraints; readonly LP trials; No retains model only; Yes writes exact two-cell optimum; full one-step Undo/Redo; real XLSX/ODS hidden names and independent imports prefill model; integer optimum and nonlinear minimum; protected-sheet disablement; source preserved')
 
@@ -1996,7 +2065,7 @@ def audit_engineering_formulas(process, main, binary, output, results, include_e
         if classname(h) == "#32770" and u.IsWindowEnabled(h)
         and all(u.GetDlgItem(h, identifier) for identifier in (2, 6, 7))), None), "discard unsaved formula edit", process)
     click(confirmation, 7)
-    wait_for(lambda: saved.name in text(main) and " * - " not in text(main) and u.IsWindowEnabled(main), "engineering XLSX reopened from saved bytes", process)
+    wait_for(lambda: saved.name in text(main) and not modified(main) and u.IsWindowEnabled(main), "engineering XLSX reopened from saved bytes", process)
     fill_prompt(process, main, 25, "Range (1-based)", ["1", "2", "1", "2"])
     wait_for(lambda: text(u.GetDlgItem(main, 101)) == "=DEC2HEX($A$1,4)", "saved B1 formula after range selection", process)
     _, restored = save("engineering-reopened.xlsx")
@@ -2085,7 +2154,7 @@ def audit_ppt_show(process, main, output, results):
         return rect.left, rect.top, rect.right, rect.bottom
 
     def playing():
-        return not u.GetMenu(main) and not u.IsWindowVisible(listing)
+        return not window_menu(main) and not u.IsWindowVisible(listing)
 
     def current_canvas():
         return next((h for h in windows(process.pid, main)
@@ -2209,7 +2278,7 @@ def audit_ppt_show(process, main, output, results):
     key(35)
     expect(colors[2], "End goes to the final visible slide")
     assert u.PostMessageW(main, 0x10, 0, 0)
-    wait_for(lambda: bool(u.GetMenu(main)) and u.IsWindowVisible(listing), "window close exits show", process)
+    wait_for(lambda: bool(window_menu(main)) and u.IsWindowVisible(listing), "window close exits show", process)
     assert placement() == prior and u.SendMessageW(listing, 0x188, 0, 0) == 2
     command(main, 71)
     wait_for(playing, "windowed show started from final slide", process)
@@ -2219,7 +2288,7 @@ def audit_ppt_show(process, main, output, results):
     center = rect.right // 2 | (rect.bottom // 2) << 16
     assert u.PostMessageW(canvas, 0x201, 1, center)
     assert u.PostMessageW(canvas, 0x202, 0, center)
-    wait_for(lambda: bool(u.GetMenu(main)) and u.IsWindowVisible(listing), "clicking final slide restores editor", process)
+    wait_for(lambda: bool(window_menu(main)) and u.IsWindowVisible(listing), "clicking final slide restores editor", process)
     assert placement() == prior
     fill_prompt(process, main, 72, "Slide Show Settings", ["Yes", "Yes"])
     open_fixture(process, main, odp)
@@ -2234,7 +2303,7 @@ def audit_ppt_show(process, main, output, results):
     key(39)
     expect(colors[0], "loop returns to the beginning")
     key(ord("Q"))
-    wait_for(lambda: bool(u.GetMenu(main)) and u.IsWindowVisible(listing), "fullscreen exit restores editor", process)
+    wait_for(lambda: bool(window_menu(main)) and u.IsWindowVisible(listing), "fullscreen exit restores editor", process)
     fill_prompt(process, main, 72, "Slide Show Settings", ["No", "No"])
     assert source.read_bytes() == original
     results["checks"].append("PPT42 normal Hide Slide and complete history, native PPTX/ODP visibility metadata, windowed and fullscreen pixels, black/white screens, navigation and skipping, persisted include-hidden and loop, restored editor window")
@@ -2286,8 +2355,8 @@ def audit_ppt_notes(process, main, output, results):
     dialog, edit = notes_prompt("Original cue")
     set_text(edit, "discard this draft")
     click(dialog, 2)
-    wait_for(lambda: not u.IsWindow(dialog), "speaker notes cancelled", process)
-    assert text(main).startswith(source.name + " - ")
+    wait_for(lambda: gone(dialog), "speaker notes cancelled", process)
+    assert text(main).startswith(source.name + " — ")
     fill_prompt(process, main, 74, "Speaker Notes", [second.replace("\n", "\r\n")])
     command(main, 4)
     assert project_notes("undo") == [first, "Original cue"]
@@ -2313,13 +2382,13 @@ def audit_ppt_notes(process, main, output, results):
     select_second()
     dialog, _ = notes_prompt(second)
     click(dialog, 2)
-    wait_for(lambda: not u.IsWindow(dialog), "reopened ODP notes checked", process)
+    wait_for(lambda: gone(dialog), "reopened ODP notes checked", process)
     open_fixture(process, main, pptx)
     select_second()
     dialog, edit = notes_prompt(second)
     set_text(edit, "Office source\r\nrevised")
     click(dialog, 1)
-    wait_for(lambda: not u.IsWindow(dialog), "imported PPTX notes edited", process)
+    wait_for(lambda: gone(dialog), "imported PPTX notes edited", process)
     updated = saved("overlay", "pptx", "PowerPoint presentation")
     with zipfile.ZipFile(updated) as package:
         assert package.read("ppt/notesSlides/notesSlide1.xml") == first_part
@@ -2329,7 +2398,7 @@ def audit_ppt_notes(process, main, output, results):
     select_second()
     dialog, _ = notes_prompt("Office source\nrevised")
     click(dialog, 2)
-    wait_for(lambda: not u.IsWindow(dialog), "reopened PPTX notes checked", process)
+    wait_for(lambda: gone(dialog), "reopened PPTX notes checked", process)
     without_notes = output / "ppt-show-hidden.pptx"
     original_pptx = without_notes.read_bytes()
     open_fixture(process, main, without_notes)
@@ -2344,7 +2413,7 @@ def audit_ppt_notes(process, main, output, results):
     open_fixture(process, main, with_notes)
     dialog, _ = notes_prompt("First note in this presentation")
     click(dialog, 2)
-    wait_for(lambda: not u.IsWindow(dialog), "new PPTX notes part reopened", process)
+    wait_for(lambda: gone(dialog), "new PPTX notes part reopened", process)
     assert without_notes.read_bytes() == original_pptx
     assert source.read_bytes() == original
     results["checks"].append("PPT42 multiline notes edit and cancel, per-slide identity, Undo/Redo, standard PPTX/ODP parts and reopen, imported PPTX note edit and first note/master creation preserving unrelated package bytes")
@@ -2365,7 +2434,7 @@ def audit_ppt_rehearsal(process, main, output, results):
         return u.GetDlgItem(main, identifier)
 
     def playing():
-        return not u.GetMenu(main) and u.IsWindowVisible(control(65484))
+        return not window_menu(main) and u.IsWindowVisible(control(65484))
 
     def canvas():
         return next((h for h in windows(process.pid, main) if classname(h) == "Suite42Canvas"), None)
@@ -2409,12 +2478,12 @@ def audit_ppt_rehearsal(process, main, output, results):
     click(main, 65485)
     wait_for(lambda: text(notes) == "First note in this presentation", "previous restores notes", process)
     assert u.PostMessageW(notes, 0x100, 27, 0)
-    wait_for(lambda: u.GetMenu(main) and not u.IsWindow(notes), "Escape restores editor and removes rehearsal controls", process)
-    assert text(main).startswith(source.name + " - ") and source.read_bytes() == original
+    wait_for(lambda: window_menu(main) and not u.IsWindow(notes), "Escape restores editor and removes rehearsal controls", process)
+    assert text(main).startswith(source.name + " — ") and source.read_bytes() == original
     command(main, 75)
     wait_for(playing, "rehearsal can restart", process)
     click(main, 65488)
-    wait_for(lambda: u.GetMenu(main) and not playing(), "End Show button restores editor", process)
+    wait_for(lambda: window_menu(main) and not playing(), "End Show button restores editor", process)
     results["checks"].append("PPT42 rehearsal current/next pixels, hidden-slide order, scrollable read-only notes, elapsed timer, Previous/Next/Black/End controls, Escape and unchanged saved input")
 
 
@@ -2518,7 +2587,7 @@ def audit_ppt_charts(process, main, output, results):
         dialog = modal(process, title="Edit Chart", native_class="Suite42InputDialog")
         values = [text(u.GetDlgItem(dialog, 100 + index)) for index in range(4)]
         click(dialog, 2)
-        wait_for(lambda: not u.IsWindow(dialog), "chart editor cancelled", process)
+        wait_for(lambda: gone(dialog), "chart editor cancelled", process)
         return values
 
     def palette_pixels(name):
@@ -2681,7 +2750,7 @@ def audit_ppt_animations(process, main, output, results):
     dialog = modal(process, title="Object Animation", native_class="Suite42InputDialog")
     assert [text(u.GetDlgItem(dialog, 100 + index)) for index in range(4)] == ["Fade", "On click", "300", "0"]
     click(dialog, 2)
-    wait_for(lambda: not u.IsWindow(dialog), "animation dialog cancelled", process)
+    wait_for(lambda: gone(dialog), "animation dialog cancelled", process)
     fill_prompt(process, main, 72, "Slide Show Settings", ["No", "No"])
 
     gdi = c.WinDLL("gdi32", use_last_error=True)
@@ -2717,7 +2786,7 @@ def audit_ppt_animations(process, main, output, results):
         assert u.PostMessageW(canvas(), 0x100, value, 0)
 
     command(main, 71)
-    wait_for(lambda: not u.GetMenu(main) and not u.IsWindowVisible(listing), "PPT42 presenting the animated deck", process)
+    wait_for(lambda: not window_menu(main) and not u.IsWindowVisible(listing), "PPT42 presenting the animated deck", process)
     expect([255, 255, 255], "entrance hides the object until the click")
     key(39)
     expect(red, "click fades the object in on the same slide")
@@ -2728,7 +2797,7 @@ def audit_ppt_animations(process, main, output, results):
     key(37)
     expect([255, 255, 255], "stepping back reverses the click")
     key(27)
-    wait_for(lambda: u.GetMenu(main) and u.IsWindowVisible(listing), "show ended", process)
+    wait_for(lambda: window_menu(main) and u.IsWindowVisible(listing), "show ended", process)
     assert source.read_bytes() == original
     results["checks"].append("PPT42 Object Animation dialog, Undo/Redo, PPTX p:timing and ODF anim:par output, reopened settings and click-step fade playback with back navigation in the slide show")
 
@@ -2775,7 +2844,7 @@ def audit_ppt_smartart(process, main, output, results):
     dialog = modal(process, title="Object geometry", native_class="Suite42InputDialog")
     set_text(u.GetDlgItem(dialog, 100), "210")
     click(dialog, 1)
-    wait_for(lambda: not u.IsWindow(dialog), "geometry applied", process)
+    wait_for(lambda: gone(dialog), "geometry applied", process)
     saved = output / "ppt-smartart-saved.pptx"
     save_as(main)
     choose_file(process, saved, format_name="PowerPoint presentation")
@@ -2941,7 +3010,7 @@ def audit_preset_shapes(process,main,output,results):
     command(main,1);choose_file(process,office[-1])
     confirmation=wait_for(lambda:next((h for h in windows(process.pid) if classname(h)=="#32770" and u.IsWindowEnabled(h) and all(u.GetDlgItem(h,i) for i in (2,6,7))),None),"discard unsaved preset",process)
     click(confirmation,7)
-    wait_for(lambda:office[-1].name in text(main) and " * - " not in text(main) and u.IsWindowEnabled(main),"ODP preset reopened",process)
+    wait_for(lambda:office[-1].name in text(main) and not modified(main) and u.IsWindowEnabled(main),"ODP preset reopened",process)
     wait_for(lambda:pixel(390,195)==0xFFFFFF and pixel(310,195)==fill,"reopened preset actual pixels",process)
     u.SendMessageW(canvas,0x201,1,point(310,195));u.SendMessageW(canvas,0x202,0,point(310,195))
     fill_prompt(process,main,70,"Shape adjustments",["35000"])
@@ -2993,13 +3062,13 @@ def audit_pdf_decorations(process,main,binary,output,results):
     def open_file(path):
         command(main,1);choose_file(process,path)
         def state():
-            if path.name in text(main) and " * - " not in text(main) and u.IsWindowEnabled(main):return (True,None)
+            if path.name in text(main) and not modified(main) and u.IsWindowEnabled(main):return (True,None)
             prompt=next((h for h in windows(process.pid)if classname(h)=="#32770" and u.IsWindowEnabled(h) and all(u.GetDlgItem(h,i)for i in (2,6,7))),None)
             return (False,prompt) if prompt else None
         opened,prompt=wait_for(state,"PDF decoration open/discard",process)
         if not opened:
             click(prompt,7)
-            wait_for(lambda:path.name in text(main) and " * - " not in text(main) and u.IsWindowEnabled(main),"PDF decoration committed open",process)
+            wait_for(lambda:path.name in text(main) and not modified(main) and u.IsWindowEnabled(main),"PDF decoration committed open",process)
     open_file(source)
     command(main,10)
     def save(name):
@@ -3046,7 +3115,7 @@ def audit_pdf_decorations(process,main,binary,output,results):
     fill_prompt(process,main,90,"Text Watermark",["UNSAVED","20","50","0","#D21923","1"])
     wait_for(lambda:u.IsWindowEnabled(main),"unsaved decoration edit",process)
     open_file(numbered)
-    assert u.GetMenuState(u.GetMenu(main),95,0)&3, "Baked marks are page content after reopen"
+    assert u.GetMenuState(window_menu(main),95,0)&3, "Baked marks are page content after reopen"
     reopened=save("reopened")
     assert pdf_text(binary.parent/"pdfium.dll",reopened,by_page=True)==pages
     assert pdf_pixels(binary.parent/"pdfium.dll",reopened)==pdf_pixels(binary.parent/"pdfium.dll",numbered)
@@ -3189,8 +3258,8 @@ try {
     open_fixture(process, main, intact)
     wait_for(lambda: any("signature fields and is open read-only" in text(h)
                         for h in windows(process.pid, main)), "signed PDF opens read-only", process)
-    assert u.GetMenuState(u.GetMenu(main), 2, 0) & 3
-    assert u.GetMenuState(u.GetMenu(main), 10, 0) & 3
+    assert u.GetMenuState(window_menu(main), 2, 0) & 3
+    assert u.GetMenuState(window_menu(main), 10, 0) & 3
     command(main, 126)
     check_report("Signature intact. Certificate trust not established", "Entire file")
     copy = output / "signature-audit-copy.pdf"
@@ -3210,7 +3279,7 @@ try {
     set_text(u.GetDlgItem(prompt, 101), "Board revision 42")
     click(prompt, 2)
     wait_for(lambda: not u.IsWindow(prompt) and u.IsWindowEnabled(main), "certificate settings cancelled", process)
-    assert text(main).startswith(unsigned.name + " - ") and unsigned.read_bytes() == original
+    assert text(main).startswith(unsigned.name + " — ") and unsigned.read_bytes() == original
     results["checks"].append("certificate-signing settings offer an optional visible appearance and reason, and Cancel preserves the unsigned PDF")
 
 
@@ -3222,11 +3291,11 @@ def audit_pdf_comparison(process,main,binary,output,results):
     def open_file(path):
         command(main,1);choose_file(process,path)
         def state():
-            if path.name in text(main)and" * - "not in text(main)and u.IsWindowEnabled(main):return(True,None)
+            if path.name in text(main) and not modified(main)and u.IsWindowEnabled(main):return(True,None)
             prompt=next((h for h in windows(process.pid)if classname(h)=="#32770"and u.IsWindowEnabled(h)and all(u.GetDlgItem(h,i)for i in(2,6,7))),None)
             return(False,prompt)if prompt else None
         opened,prompt=wait_for(state,"comparison PDF open/discard",process)
-        if not opened:click(prompt,7);wait_for(lambda:path.name in text(main)and" * - "not in text(main)and u.IsWindowEnabled(main),"comparison PDF committed open",process)
+        if not opened:click(prompt,7);wait_for(lambda:path.name in text(main) and not modified(main)and u.IsWindowEnabled(main),"comparison PDF committed open",process)
     def save(name):
         path=output/("comparison-"+name+".pdf");save_as(main);choose_file(process,path,format_name="PDF document");output_ready(process,main,path,b"%PDF-");return path
     open_file(source);baseline=save("baseline")
@@ -3240,7 +3309,7 @@ def audit_pdf_comparison(process,main,binary,output,results):
         return report,table
     report,table=compare()
     assert u.SendMessageW(table,0x1004,0,0)==3  # LVM_GETITEMCOUNT
-    assert" * - "not in text(main)
+    assert not modified(main)
     canvas=wait_for(lambda:next((h for h in windows(process.pid,main)if classname(h)=="Suite42Canvas"),None),"comparison canvas",process)
     def colored():
         path=output/"PDF42-comparison-temporary.bmp";capture_window(canvas,path);data=path.read_bytes()[54:]
@@ -3261,7 +3330,7 @@ def audit_pdf_comparison(process,main,binary,output,results):
     assert pdf_annotation_counts(binary.parent/"pdfium.dll",unkept)==[0,0]
     assert pdf_text(binary.parent/"pdfium.dll",unkept,by_page=True)==pdf_text(binary.parent/"pdfium.dll",baseline,by_page=True)
     report,table=compare();click(report,10)
-    wait_for(lambda:u.SendMessageW(u.GetDlgItem(report,10),0xF0,0,0)==1 and" * - "in text(main),"explicit keep highlights",process)
+    wait_for(lambda:u.SendMessageW(u.GetDlgItem(report,10),0xF0,0,0)==1 and modified(main),"explicit keep highlights",process)
     click(report,2);wait_for(lambda:u.IsWindowEnabled(main),"kept comparison closed",process)
     kept=save("kept");assert pdf_annotation_counts(binary.parent/"pdfium.dll",kept)==[1,1]
     for index in [0,1]:
@@ -3315,7 +3384,7 @@ def audit_pdf_merge(process,main,binary,output,results):
         if dialog:click(dialog,7)
         return None
     wait_for(opened,"merge parent opened",process);command(main,10)
-    wait_for(lambda:" * - "in text(main),"parent dirty before merge",process);caption=text(main)
+    wait_for(lambda: modified(main),"parent dirty before merge",process);caption=text(main)
     command(main,110);picker=modal(process,title="Merge Files…",native_class="#32770");click(picker,2)
     wait_for(lambda:u.IsWindowEnabled(main),"merge picker cancel",process);assert text(main)==caption
     before=set(child_processes(process.pid,binary.name));target=output/("merged-window-"+uuid.uuid4().hex+".pdf")
@@ -3328,13 +3397,13 @@ def audit_pdf_merge(process,main,binary,output,results):
     child=OwnedChildProcess(pid)
     try:
         window=modal(child,native_class="Suite42Native")
-        wait_for(lambda:target.name in text(window)and" * - "not in text(window),"merged PDF clean separate window",child)
+        wait_for(lambda:target.name in text(window) and not modified(window),"merged PDF clean separate window",child)
         assert text(main)==caption and u.IsWindowEnabled(main)
         assert[page.strip()for page in pdf_text(binary.parent/"pdfium.dll",target,by_page=True)]==["MERGE A1","MERGE A2","MERGE B1"]
         assert pdf_page_labels(binary.parent/"pdfium.dll",target)==["A-iv","A-v","B-iv"]
         assert pdf_bookmarks(binary.parent/"pdfium.dll",target)==[("Start A-",0),("Start B-",2)]
 
-        command(main,4);wait_for(lambda:" * - "not in text(main),"parent history unchanged by batch merge",process)
+        command(main,4);wait_for(lambda: not modified(main),"parent history unchanged by batch merge",process)
         command(main,5);wait_for(lambda:text(main)==caption,"parent redo unchanged by batch merge",process)
         u.PostMessageW(window,WM_CLOSE,0,0);child.wait(timeout=5)
     finally:
@@ -3350,7 +3419,7 @@ def audit_pdf_batch_headers(process,main,binary,output,results):
     bad.write_bytes(b"damaged PDF fixture");originals={p:p.read_bytes()for p in(parent,a,b,bad)}
     command(main,1);choose_file(process,parent)
     def opened():
-        if parent.name in text(main)and" * - "not in text(main)and u.IsWindowEnabled(main):return True
+        if parent.name in text(main) and not modified(main)and u.IsWindowEnabled(main):return True
         prompt=next((h for h in windows(process.pid)if classname(h)=="#32770"and u.IsWindowEnabled(h)and all(u.GetDlgItem(h,i)for i in(2,6,7))),None)
         if prompt:click(prompt,7)
         return None
@@ -3382,7 +3451,7 @@ def audit_pdf_batch_headers(process,main,binary,output,results):
     u.SendMessageW(table,0x100,0x23,0);u.SendMessageW(table,0x101,0x23,0)
     wait_for(lambda:b.name in text(u.GetDlgItem(report,102))and"44–44"in text(u.GetDlgItem(report,102)),"natural order and copied Bates range",process)
     capture_window(report,output/"PDF42-bates-results.bmp");click(report,2);wait_for(lambda:u.IsWindowEnabled(main),"Bates report closed",process)
-    assert" * - "in text(main)
+    assert modified(main)
     assert sorted(p.name for p in folder.iterdir())==sorted([a.name,b.name])
     atext=pdf_text(binary.parent/"pdfium.dll",folder/a.name,by_page=True);btext=pdf_text(binary.parent/"pdfium.dll",folder/b.name,by_page=True)
     for text_page,body,number in [(atext[0],"BODY A1",42),(atext[1],"BODY A2",43),(btext[0],"BODY B1",44)]:
@@ -3417,12 +3486,12 @@ def audit_statistical_formulas(process,main,output,binary,results):
     def open_file(path):
         command(main,1);choose_file(process,path)
         def state():
-            if path.name in text(main)and" * - "not in text(main)and u.IsWindowEnabled(main):return(True,None)
+            if path.name in text(main) and not modified(main)and u.IsWindowEnabled(main):return(True,None)
             prompt=next((h for h in windows(process.pid)if classname(h)=="#32770"and u.IsWindowEnabled(h)and all(u.GetDlgItem(h,i)for i in(2,6,7))),None)
             return(False,prompt)if prompt else None
         opened,prompt=wait_for(state,"statistics file open/discard",process)
         if not opened:
-            click(prompt,7);wait_for(lambda:path.name in text(main)and" * - "not in text(main)and u.IsWindowEnabled(main),"statistics file committed open",process)
+            click(prompt,7);wait_for(lambda:path.name in text(main) and not modified(main)and u.IsWindowEnabled(main),"statistics file committed open",process)
     open_file(source)
     def save(name):
         path=output/("statistics-"+name+".xlsx")
@@ -3532,7 +3601,7 @@ def audit_array_formulas(process,main,binary,output,results):
     def open_file(path):
         command(main,1);choose_file(process,path)
         def opened():
-            if path.name in text(main)and" * - "not in text(main)and u.IsWindowEnabled(main):return True
+            if path.name in text(main) and not modified(main)and u.IsWindowEnabled(main):return True
             prompt=next((h for h in windows(process.pid)if classname(h)=="#32770"and u.IsWindowEnabled(h)and all(u.GetDlgItem(h,i)for i in(2,6,7))),None)
             if prompt:click(prompt,7)
             return None
@@ -3655,12 +3724,12 @@ def audit_bundled_ocr(process,main,binary,output,results):
     def open_pdf(path):
         command(main,1);choose_file(process,path)
         def state():
-            if path.name in text(main) and ' * - 'not in text(main) and u.IsWindowEnabled(main):return (True,None)
+            if path.name in text(main) and not modified(main) and u.IsWindowEnabled(main):return (True,None)
             prompt=next((h for h in windows(process.pid)if classname(h)=='#32770'and u.IsWindowEnabled(h)and all(u.GetDlgItem(h,i)for i in(2,6,7))),None)
             return (False,prompt)if prompt else None
         opened,prompt=wait_for(state,'OCR source open/discard',process)
         if not opened:
-            click(prompt,7);wait_for(lambda:path.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main),'OCR PDF opened',process)
+            click(prompt,7);wait_for(lambda:path.name in text(main) and not modified(main)and u.IsWindowEnabled(main),'OCR PDF opened',process)
     is_pdf=binary.stem.lower()=='pdf42'
     if is_pdf:
         width,height,rgba=png_pixels(fixture)
@@ -3766,7 +3835,7 @@ def audit_scan_pdf_options(process, main, output, results, dll, project, origina
     wait_for(lambda: not u.IsWindowVisible(warning) and u.IsWindowEnabled(main), "collision dialog closed", process)
     assert [path.read_bytes() for path in targets] == published
     command(main, 4)
-    wait_for(lambda: u.IsWindowEnabled(main) and " * - " not in text(main), "export left only the DPI edit in history", process)
+    wait_for(lambda: u.IsWindowEnabled(main) and not modified(main), "export left only the DPI edit in history", process)
     assert project.read_bytes() == original
     results["checks"].append("SCN42 PDF preset, physical page dimensions with independently checked raster DPI, searchable toggle, separate searchable page files, no clobber, and export leaves project history untouched")
     audit_scan_history(process, main, output, results, lossless, targets)
@@ -3933,7 +4002,7 @@ def audit_smart_lasso(process, main, output, results):
     send(0x201, 25, 25)
     send(0x200, 103, 25)
     u.SendMessageW(canvas, 0x100, 27, 0)
-    assert u.GetMenuState(u.GetMenu(main), 51, 0) & 3
+    assert u.GetMenuState(window_menu(main), 51, 0) & 3
     send(0x201, 25, 25)
     send(0x200, 103, 25)
     send(0x200, 103, 103)
@@ -3943,7 +4012,7 @@ def audit_smart_lasso(process, main, output, results):
     u.RedrawWindow(canvas, None, None, 0x101)
     capture_window(main, output / "IMG42-smart-lasso-drag.bmp")
     send(0x202, 25, 25)
-    assert " * - " not in text(main)
+    assert not modified(main)
     command(main, 51)
     selected_path = output / "smart-lasso-selected.png"
     choose_file(process, selected_path, format_name="PNG image")
@@ -3996,8 +4065,8 @@ def audit_uniform_background(process, main, output, results):
     command(main, 52)
     dialog = modal(process, title="Remove Uniform Background", native_class="Suite42InputDialog")
     click(dialog, 2)
-    wait_for(lambda: not u.IsWindow(dialog), "uniform-background dialog cancelled", process)
-    assert text(main).startswith(source.name + " - ")
+    wait_for(lambda: gone(dialog), "uniform-background dialog cancelled", process)
+    assert text(main).startswith(source.name + " — ")
     fill_prompt(process, main, 52, "Remove Uniform Background", ["16"])
     wait_for(lambda: any("Uniform background removed" in text(h) for h in windows(process.pid, main)),
              "offline uniform background removed", process)
@@ -4028,7 +4097,7 @@ def audit_image_live_text(process,main,binary,output,results):
     original=first.read_bytes()
     command(main,1);choose_file(process,first)
     def opened():
-        if first.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main):return(True,None)
+        if first.name in text(main) and not modified(main)and u.IsWindowEnabled(main):return(True,None)
         prompt=next((h for h in windows(process.pid)if classname(h)=='#32770'and u.IsWindowEnabled(h)and all(u.GetDlgItem(h,i)for i in(2,6,7))),None)
         return(False,prompt)if prompt else None
     ready,prompt=wait_for(opened,'Live Text source open',process)
@@ -4036,14 +4105,14 @@ def audit_image_live_text(process,main,binary,output,results):
     def status():return ' '.join(text(h)for h in windows(process.pid,main))
     fill_prompt(process,main,43,'Recognize Image Text',['eng'])
     wait_for(lambda:'recognized words'in status(),'image words recognized',process,timeout=90)
-    assert' * - 'not in text(main)
+    assert not modified(main)
     command(main,45);all_text=wait_for(lambda:(v if(v:=clipboard_text())and'offline text recognition'in v and'1234567890'in v else None),'copy all image text',process)
     canvas=wait_for(lambda:next((h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas'),None),'Live Text image canvas',process)
     rect=w.RECT();assert u.GetClientRect(canvas,c.byref(rect));scale=min(rect.right/1200,rect.bottom/320)
     def point(x,y):return(round((rect.bottom-320*scale)/2+y*scale)<<16)|round((rect.right-1200*scale)/2+x*scale)
     p=point(330,110)
     u.SendMessageW(canvas,0x201,1,p);u.SendMessageW(canvas,0x203,1,p);u.SendMessageW(canvas,0x202,0,p)
-    wait_for(lambda:not(u.GetMenuState(u.GetMenu(main),44,0)&3),'copy command enabled after text selection',process)
+    wait_for(lambda:not(u.GetMenuState(window_menu(main),44,0)&3),'copy command enabled after text selection',process)
     # A brief clipboard lease in another process must not turn Copy into an error dialog.
     api=c.WinDLL('user32',use_last_error=True);api.OpenClipboard.argtypes=[w.HWND]
     wait_for(lambda:bool(api.OpenClipboard(None)),'temporary clipboard contention',process)
@@ -4062,7 +4131,7 @@ def audit_image_live_text(process,main,binary,output,results):
     assert sum(max(raster[i:i+3])<160 for i in range(0,len(raster),4))>500,'Image text glyphs are not visibly painted'
     capture_window(main,output/'IMG42-live-text-selection.bmp')
     u.SendMessageW(canvas,0x100,27,0)
-    wait_for(lambda:bool(u.GetMenuState(u.GetMenu(main),44,0)&3),'Escape clears recognized selection',process)
+    wait_for(lambda:bool(u.GetMenuState(window_menu(main),44,0)&3),'Escape clears recognized selection',process)
     def save(name):
         path=output/f'IMG42-live-text-{name}.png';save_as(main);choose_file(process,path);output_ready(process,main,path,b'\x89PNG\r\n\x1a\n');return png_pixels(path)
     assert save('reading')==png_pixels(first)
@@ -4070,14 +4139,14 @@ def audit_image_live_text(process,main,binary,output,results):
     assert save('ink')!=png_pixels(first)
     command(main,4);assert save('undo')==png_pixels(first)
     command(main,1);choose_file(process,first)
-    wait_for(lambda:first.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main),'original image reopened for navigation',process)
+    wait_for(lambda:first.name in text(main) and not modified(main)and u.IsWindowEnabled(main),'original image reopened for navigation',process)
     wait_for(lambda:'recognized words'in status(),'reopened image recognized',process,timeout=90)
     command(main,49);command(main,46)
-    wait_for(lambda:not(u.GetMenuState(u.GetMenu(main),44,0)&3),'selection active before Space navigation',process)
+    wait_for(lambda:not(u.GetMenuState(window_menu(main),44,0)&3),'selection active before Space navigation',process)
     # Space must leave a text selection and advance the actual displayed file.
     u.SendMessageW(canvas,0x100,32,0)
     wait_for(lambda:second.name in text(main)and'320 × 240 pixels'in status(),'Space navigates after Live Text',process)
-    assert u.GetMenuState(u.GetMenu(main),44,0)&3
+    assert u.GetMenuState(window_menu(main),44,0)&3
     assert first.read_bytes()==original
     results['checks'].append('offline image OCR, copy all, native double-click/select-all/Escape, exact saved image pixels, drawing over text with complete Undo, and Space navigation invalidate old recognized text')
 
@@ -4147,11 +4216,11 @@ def audit_pdf_vector_print(process,main,binary,output,results):
     data.extend(f'trailer\n<< /Root 1 0 R /Size {len(offsets)} >>\nstartxref\n{crossref}\n%%EOF\n'.encode());source.write_bytes(data);original=source.read_bytes()
     command(main,1);choose_file(process,source)
     def opened():
-        if source.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main):return(True,None)
+        if source.name in text(main) and not modified(main)and u.IsWindowEnabled(main):return(True,None)
         prompt=next((h for h in windows(process.pid)if classname(h)=='#32770'and all(u.GetDlgItem(h,i)for i in(2,6,7))),None)
         return(False,prompt)if prompt else None
     ready,prompt=wait_for(opened,'normal PDF print source',process)
-    if not ready:click(prompt,7);wait_for(lambda:source.name in text(main)and' * - 'not in text(main)and u.IsWindowEnabled(main),'normal print source after discard',process)
+    if not ready:click(prompt,7);wait_for(lambda:source.name in text(main) and not modified(main)and u.IsWindowEnabled(main),'normal print source after discard',process)
     fill_prompt(process,main,84,'Go to Page',['2']);u.SendMessageW(main,WM_COMMAND,10,0)
     fill_prompt(process,main,21,'Crop page (PDF points)',['20','20','575','820'])
     # Crop drops the previous page image, so the on-screen green annotation reappears only after the new render.
@@ -4169,7 +4238,7 @@ def audit_pdf_vector_print(process,main,binary,output,results):
     canvas=next(h for h in windows(process.pid,main)if classname(h)=='Suite42Canvas')
     u.SendMessageW(canvas,0x201,1,page_point(canvas,90,180));u.SendMessageW(canvas,0x200,1,page_point(canvas,190,260));u.SendMessageW(canvas,0x202,0,page_point(canvas,190,260))
     fill_prompt(process,main,90,'Text Watermark',['UNSAVED-PRINT','30','100','0','#0000FF','2'])
-    caption=text(main);assert' * - 'in caption
+    caption=text(main);assert modified(main)
     def reference(name):
         path=output/('native-print-reference-'+name+'.pdf')
         command(main,80);finish_prompt(process,'Extract PDF Pages',['2']);choose_file(process,path);output_ready(process,main,path,b'%PDF-');return path
@@ -4206,7 +4275,7 @@ def audit_pdf_vector_print(process,main,binary,output,results):
 def audit_common_print_command(process,main,app,results):
     identifier={'DOC42':315,'XLS42':62,'PDF42':52,'IMG42':36,'PPT42':40,'SCN42':27}[app]
     u.GetSubMenu.argtypes,u.GetSubMenu.restype=[w.HMENU,c.c_int],w.HMENU
-    file_menu=u.GetSubMenu(u.GetMenu(main),0)
+    file_menu=u.GetSubMenu(window_menu(main),0)
     assert u.GetMenuState(file_menu,identifier,0)!=0xffffffff,'Print is absent from File menu'
     if app=='DOC42':
         client=w.RECT();u.GetClientRect(main,c.byref(client))
@@ -4216,7 +4285,7 @@ def audit_common_print_command(process,main,app,results):
             for button in buttons:
                 rect=w.RECT();u.GetWindowRect(button,c.byref(rect));tops.append(rect.top)
             assert len(set(tops))<=1,'DOC primary toolbar still consumes multiple rows'
-        assert u.GetMenuState(u.GetMenu(main),323,0)!=0xffffffff,'A secondary command disappeared with toolbar compaction'
+        assert u.GetMenuState(window_menu(main),323,0)!=0xffffffff,'A secondary command disappeared with toolbar compaction'
     caption=text(main);u.SetForegroundWindow(main)
     u.keybd_event.argtypes=[c.c_ubyte,c.c_ubyte,w.DWORD,c.c_size_t]
     u.keybd_event(0x11,0,0,0);u.keybd_event(0x50,0,0,0);u.keybd_event(0x50,0,2,0);u.keybd_event(0x11,0,2,0)
@@ -4477,7 +4546,7 @@ def audit_language(binary, output, code, index):
         u.GetMenu.argtypes, u.GetMenu.restype = [w.HWND], w.HMENU
         u.GetMenuStringW.argtypes = [w.HMENU, w.UINT, w.LPWSTR, c.c_int, w.UINT]
         u.GetMenuState.argtypes = [w.HMENU, w.UINT, w.UINT]
-        menu = u.GetMenu(main)
+        menu = window_menu(main)
         label = c.create_unicode_buffer(512)
         assert u.GetMenuStringW(menu, 0, label, len(label), 0x400)
         assert label.value.replace("&", "") == catalog.get("File", "File"), (code, label.value)
@@ -4544,7 +4613,7 @@ def audit_recents(binary, output):
         wait_for(lambda: source_a.name in text(main) and paths() == [str(source_a), str(source_b)], "recent command opens original file and moves it first", process)
         edit = u.GetDlgItem(main, 101)
         set_text(edit, "unsaved own text")
-        wait_for(lambda: " * - DOC42" in text(main), "editor dirty state", process)
+        wait_for(lambda: modified(main), "editor dirty state", process)
         command(main, 62001)
         confirmation = modal(process, native_class="#32770")
         click(confirmation, 2)  # Cancel must preserve all unsaved text.
@@ -4660,7 +4729,7 @@ def audit_multiple_windows(bin_dir, output):
             if app == "DOC42":
                 wait_for(lambda: source.name in text(main),"parent source opened",process)
                 replace_editor_text(u.GetDlgItem(main,101),"parent unsaved text")
-                wait_for(lambda: " * - " in text(main),"parent remains dirty",process)
+                wait_for(lambda: modified(main),"parent remains dirty",process)
             caption = text(main)
             for identifier in ([9,65506] if app=="DOC42" else [65506] if app in {"PDF42","IMG42"} else [9]):
                 command(main,identifier)
@@ -4672,7 +4741,7 @@ def audit_multiple_windows(bin_dir, output):
                 else:
                     window = modal(child,native_class="Suite42Native")
                     assert not any(classname(h)=="Suite42Start" for h in windows(child.pid)),"File > New showed the start window"
-                assert u.GetMenuState(u.GetMenu(window),64009,0)&8,"Child did not inherit the current German language override"
+                assert u.GetMenuState(window_menu(window),64009,0)&8,"Child did not inherit the current German language override"
                 assert u.IsWindowEnabled(main) and text(main)==caption and process.poll() is None
                 if app=="DOC42":
                     edit=u.GetDlgItem(window,101)
@@ -4749,22 +4818,22 @@ def audit_window_layout(bin_dir,output):
                 # XLS42 formula bar's name box (104), which stays with the grid; the XLS42 status chip must hide.
                 return not any(u.IsWindowVisible(h)for h in children if classname(h).lower()in{'button','static'}and u.GetDlgCtrlID(h)not in(2,104 if app=='XLS42'else 2))
             fixture = audit_chrome_structure(process,main,app,result,output)
-            caption=text(main);history=[u.GetMenuState(u.GetMenu(main),i,0)for i in(4,5)];before=body_rect()
-            toggles=[i for i in(65503,65502,65501,65500)if u.GetMenuState(u.GetMenu(main),i,0)&3==0]
+            caption=text(main);history=[u.GetMenuState(window_menu(main),i,0)for i in(4,5)];before=body_rect()
+            toggles=[i for i in(65503,65502,65501,65500)if u.GetMenuState(window_menu(main),i,0)&3==0]
             assert 65501 in toggles
             if 65502 not in toggles:
                 assert not any(u.IsWindowVisible(h)for h in windows(process.pid,main)if classname(h).lower()=='button'),app+' disabled a populated toolbar'
             names={65503:'sidebar',65502:'toolbar',65501:'status',65500:'rulers'}
             for identifier in toggles:
-                assert u.GetMenuState(u.GetMenu(main),identifier,0)&8
-                command(main,identifier);wait_for(lambda:u.GetMenuState(u.GetMenu(main),identifier,0)&8==0,'panel hidden '+str(identifier)+' '+app,process)
+                assert u.GetMenuState(window_menu(main),identifier,0)&8
+                command(main,identifier);wait_for(lambda:u.GetMenuState(window_menu(main),identifier,0)&8==0,'panel hidden '+str(identifier)+' '+app,process)
             wait_for(hidden_panels,'toolbar/status hidden '+app,process)
             save_pill=u.GetDlgItem(main,2)
             assert save_pill and u.IsWindowVisible(save_pill),app+' title row Save pill hidden with the panels'
             pill=w.RECT();u.GetWindowRect(save_pill,c.byref(pill));body=body_rect()
             assert pill.bottom<=body[1],(app,'Save pill overlaps the document area',pill.bottom,body)
             after=body_rect();assert after[0]<=before[0]and after[1]<=before[1]and after[2]>=before[2]and after[3]>=before[3],(app,before,after)
-            assert text(main)==caption and[u.GetMenuState(u.GetMenu(main),i,0)for i in(4,5)]==history
+            assert text(main)==caption and[u.GetMenuState(window_menu(main),i,0)for i in(4,5)]==history
             stored=json.loads(preferences.read_text(encoding='utf-8'));assert all(stored['panels'][names[i]]is False for i in toggles)
             if app in{'DOC42','XLS42'}:capture_window(main,output/(app+'-panels-hidden.bmp'))
             u.PostMessageW(main,WM_CLOSE,0,0);process.wait(timeout=5)
@@ -4773,11 +4842,11 @@ def audit_window_layout(bin_dir,output):
             # history on the same clean document used for the original measurements.
             if fixture is not None:
                 open_fixture(process, main, fixture)
-            assert all(u.GetMenuState(u.GetMenu(main),i,0)&8==0 for i in toggles)
+            assert all(u.GetMenuState(window_menu(main),i,0)&8==0 for i in toggles)
             for identifier in toggles:
-                command(main,identifier);wait_for(lambda:u.GetMenuState(u.GetMenu(main),identifier,0)&8,'panel restored '+str(identifier)+' '+app,process)
+                command(main,identifier);wait_for(lambda:u.GetMenuState(window_menu(main),identifier,0)&8,'panel restored '+str(identifier)+' '+app,process)
             wait_for(lambda:body_rect()==before,'exact document area restored '+app,process)
-            assert text(main)==caption and[u.GetMenuState(u.GetMenu(main),i,0)for i in(4,5)]==history
+            assert text(main)==caption and[u.GetMenuState(window_menu(main),i,0)for i in(4,5)]==history
             result['checks'].append(app+': toolbar/status and available sidebar/rulers toggle through View, reclaim document area, preserve caption/history, persist across relaunch and restore exact geometry')
             u.PostMessageW(main,WM_CLOSE,0,0);process.wait(timeout=5)
             saved=json.loads(preferences.read_text(encoding="utf-8"))
@@ -4827,7 +4896,7 @@ def audit_chrome_structure(process, main, app, result, output=None):
     assert pill and classname(pill) == "Button" and text(pill) == "Save" and u.IsWindowVisible(pill), (app, "Save pill")
     box = rect(pill)
     assert box.top - origin.y < 60 and origin.x + client.right - box.right < 40, (app, "Save pill is not in the title row", box.top - origin.y)
-    menu_save = u.GetMenuState(u.GetMenu(main), 2, 0)
+    menu_save = u.GetMenuState(window_menu(main), 2, 0)
     assert bool(u.IsWindowEnabled(pill)) == (menu_save & 3 == 0), (app, "Save pill and File > Save disagree")
     # One toolbar strip in a single row below the title row: Undo and Redo first.
     undo, redo = u.GetDlgItem(main, 4), u.GetDlgItem(main, 5)
@@ -4837,7 +4906,7 @@ def audit_chrome_structure(process, main, app, result, output=None):
     tops = {rect(h).top for h in strip_buttons}
     assert len(tops) == 1 and min(tops) > box.top, (app, "toolbar is not one strip below the title row", sorted(tops))
     assert rect(undo).left < rect(redo).left and all(rect(undo).left <= rect(h).left for h in strip_buttons), (app, "Undo does not lead the strip")
-    assert bool(u.IsWindowEnabled(undo)) == (u.GetMenuState(u.GetMenu(main), 4, 0) & 3 == 0), (app, "Undo button and menu disagree")
+    assert bool(u.IsWindowEnabled(undo)) == (u.GetMenuState(window_menu(main), 4, 0) & 3 == 0), (app, "Undo button and menu disagree")
     # Every strip command is an icon button: a fixed square icon cell, never a label-sized text button, with the
     # label kept as window text (accessible name) and registered as a tooltip.
     u.GetDpiForWindow.argtypes, u.GetDpiForWindow.restype = [w.HWND], w.UINT
@@ -4941,10 +5010,10 @@ def audit_chrome_structure(process, main, app, result, output=None):
         height = u.SendMessageW(listing, 0x1A1, 0, 0)  # LB_GETITEMHEIGHT
         assert height > 60 and rect(listing).right - rect(listing).left > 150, ("slide strip has no thumbnails", height)
         checks.append("slide strip with thumbnail rows")
-    file_menu = u.GetSubMenu(u.GetMenu(main), 0)
-    formats = [u.GetMenuState(u.GetMenu(main), 63800 + i, 0) for i in range(3)]
+    file_menu = u.GetSubMenu(window_menu(main), 0)
+    formats = [u.GetMenuState(window_menu(main), 63800 + i, 0) for i in range(3)]
     if formats[0] != 0xFFFFFFFF:
-        assert u.GetMenuState(u.GetMenu(main), 65507, 0) != 0xFFFFFFFF, (app, "Save As dialog entry missing from the format submenu")
+        assert u.GetMenuState(window_menu(main), 65507, 0) != 0xFFFFFFFF, (app, "Save As dialog entry missing from the format submenu")
         checks.append("File > Save As submenu lists the save formats")
     assert u.GetMenuItemCount(file_menu) > 0
     result["checks"].append(app + ": " + ", ".join(checks))
@@ -4955,7 +5024,7 @@ def audit_chrome_structure(process, main, app, result, output=None):
         # The workbook keeps its selection, so the shift-selection marks it edited: reopen the fixture through the
         # normal discard prompt so the panel checks that follow start from a clean, closable window.
         open_fixture(process, main, fixture)
-        wait_for(lambda: text(name_box) == "A1" and " * - " not in text(main), "selection fixture reopened clean", process)
+        wait_for(lambda: text(name_box) == "A1" and not modified(main), "selection fixture reopened clean", process)
         return fixture
 
 
@@ -5166,7 +5235,7 @@ def audit_language_picker(bin_dir, output):
         main = modal(process, native_class="Suite42Native")
         wait_for(lambda: source.name in text(main), "language source opened", process)
         set_text(u.GetDlgItem(main, 101), "unsaved own text")
-        wait_for(lambda: " * - DOC42" in text(main), "language source dirty", process)
+        wait_for(lambda: modified(main), "language source dirty", process)
         preferences = root / "off42" / "Preferences" / "language.json"
         command(main, 64008)  # Native Russian entry in View > Language.
         confirmation = modal(process, native_class="#32770")
@@ -5197,7 +5266,7 @@ def audit_language_picker(bin_dir, output):
         main = replacement[0][0]
         wait_for(lambda: text(u.GetDlgItem(main, 101)) == "Language seed", "replacement process opens saved document", child)
         assert json.loads(preferences.read_text(encoding="utf-8")) == {"version": 1, "language": "ru"}
-        assert u.GetMenuState(u.GetMenu(main), 64008, 0) & 8
+        assert u.GetMenuState(window_menu(main), 64008, 0) & 8
         result["checks"].append("Discard restarts into selected language and reopens unchanged saved source")
         u.PostMessageW(main, WM_CLOSE, 0, 0)
         child.wait(timeout=5)
@@ -5210,9 +5279,9 @@ def audit_language_picker(bin_dir, output):
                     main = enter_editor(next_process, app, language="ru", open_path=start_image(output) if app == "IMG42" else None)
                 else:
                     main = modal(next_process, native_class="Suite42Native")
-                wait_for(lambda: bool(u.GetMenuState(u.GetMenu(main), 64008, 0) & 8), "shared language read on next app launch", next_process)
+                wait_for(lambda: bool(u.GetMenuState(window_menu(main), 64008, 0) & 8), "shared language read on next app launch", next_process)
                 label = c.create_unicode_buffer(256)
-                assert u.GetMenuStringW(u.GetMenu(main), 0, label, len(label), 0x400)
+                assert u.GetMenuStringW(window_menu(main), 0, label, len(label), 0x400)
                 assert label.value.replace("&", "") == "Файл", (app, label.value)
                 u.PostMessageW(main, WM_CLOSE, 0, 0)
                 next_process.wait(timeout=5)
@@ -5221,30 +5290,15 @@ def audit_language_picker(bin_dir, output):
                     next_process.terminate()
                     next_process.wait(timeout=5)
         result["checks"].append("all six apps read the shared saved language on their next launch (start windows and menus in Russian)")
-        # The start window's own Language menu saves the shared language and restarts the app at its start window.
+        # The language moved off the start window into Settings (approved 2026-12-08): the start window shows none.
         next_process = subprocess.Popen([str(bin_dir / "DOC42.exe")], env=environment)
         restarted = None
         try:
             start = modal(next_process, native_class="Suite42Start")
-            controls = check_start_window(next_process, start, "DOC42", language="ru")
-            press(controls["language"])
-            popup = wait_for(lambda: next((h for h in windows(next_process.pid) if classname(h) == "#32768"), None), "start window language menu", next_process)
-            names = choose_menu_entry(popup, "English", next_process)
-            assert len(names) == 20 and "Русский" in names, names
-            until = time.monotonic() + 25
-            replacement = []
-            while time.monotonic() < until and not replacement:
-                replacement = child_processes(next_process.pid, "DOC42.exe")
-                time.sleep(0.05)
-            assert len(replacement) == 1, "start window language choice did not restart the app"
-            next_process.wait(timeout=10)
-            restarted = OwnedChildProcess(replacement[0])
-            start = modal(restarted, native_class="Suite42Start")
-            check_start_window(restarted, start, "DOC42", language="en")
-            assert json.loads(preferences.read_text(encoding="utf-8")) == {"version": 1, "language": "en"}
+            check_start_window(next_process, start, "DOC42", language="ru")
             u.PostMessageW(start, WM_CLOSE, 0, 0)
-            restarted.wait(timeout=5)
-            result["checks"].append("start window Language menu lists 20 languages, saves the choice and restarts at the start window in it")
+            next_process.wait(timeout=5)
+            result["checks"].append("start window in the saved language has no Language button (Settings carries it)")
         finally:
             if next_process.poll() is None:
                 next_process.terminate()
@@ -5308,9 +5362,9 @@ def audit_virtual_rescan(binary,output):
             path=output/name;save_as(main);choose_file(process,path);output_ready(process,main,path,b'SCN42\0\x04\0');return path.read_bytes()
         assert saved('virtual-rescan-loaded.scn42')==original,'Opening the fixture lost its original OCR or page metadata'
         select(1);wait_for(lambda:u.SendMessageW(u.GetDlgItem(main,100),0x188,0,0)==1,'rescan target selected',process)
-        command(main,39);wait_for(lambda:u.GetMenuState(u.GetMenu(main),39,0)&3,'rescan disables duplicate acquisition',process)
-        assert' * - 'not in text(main)and source.read_bytes()==original
-        select(0);signal('acquire');wait_for(lambda:u.GetMenuState(u.GetMenu(main),39,0)&3==0 and' * - 'in text(main),'virtual WIC acquisition committed',process)
+        command(main,39);wait_for(lambda:u.GetMenuState(window_menu(main),39,0)&3,'rescan disables duplicate acquisition',process)
+        assert not modified(main)and source.read_bytes()==original
+        select(0);signal('acquire');wait_for(lambda:u.GetMenuState(window_menu(main),39,0)&3==0 and modified(main),'virtual WIC acquisition committed',process)
         after_bytes=saved('virtual-rescan-after.scn42');after=pages(after_bytes)
         assert len(after)==3 and after[0]==before[0]and after[2]==before[2]
         assert after[1]['id']!=before[1]['id']and after[1]['size']==(width,height)and after[1]['pixels']==pixels and after[1]['dpi']==(300,600)
@@ -5318,13 +5372,13 @@ def audit_virtual_rescan(binary,output):
         capture_window(main,output/'SCN42-virtual-rescan.bmp')
         command(main,4);assert saved('virtual-rescan-undo.scn42')==original
         command(main,5);assert saved('virtual-rescan-redo.scn42')==after_bytes
-        select(1);release.unlink();command(main,39);wait_for(lambda:u.GetMenuState(u.GetMenu(main),39,0)&3,'virtual canceled rescan pending',process)
-        signal('cancel');wait_for(lambda:status('Scan cancelled or no pages acquired')and u.GetMenuState(u.GetMenu(main),39,0)&3==0,'virtual cancellation processed',process)
-        assert' * - 'not in text(main)and saved('virtual-rescan-canceled.scn42')==after_bytes
-        release.unlink();command(main,39);wait_for(lambda:u.GetMenuState(u.GetMenu(main),39,0)&3,'late virtual scan pending',process)
+        select(1);release.unlink();command(main,39);wait_for(lambda:u.GetMenuState(window_menu(main),39,0)&3,'virtual canceled rescan pending',process)
+        signal('cancel');wait_for(lambda:status('Scan cancelled or no pages acquired')and u.GetMenuState(window_menu(main),39,0)&3==0,'virtual cancellation processed',process)
+        assert not modified(main)and saved('virtual-rescan-canceled.scn42')==after_bytes
+        release.unlink();command(main,39);wait_for(lambda:u.GetMenuState(window_menu(main),39,0)&3,'late virtual scan pending',process)
         open_fixture(process,main,output/'virtual-rescan-after.scn42');signal('acquire')
         wait_for(lambda:status('Scan result discarded because the project changed'),'late virtual acquisition discarded after reopen',process)
-        assert' * - 'not in text(main)and saved('virtual-rescan-late.scn42')==after_bytes and source.read_bytes()==original
+        assert not modified(main)and saved('virtual-rescan-late.scn42')==after_bytes and source.read_bytes()==original
         return{'app':'SCN42','scenario':'virtual WIA rescan','sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'checks':['explicit virtual source through Windows STA/WIC, physical scanner not exercised; captured target survives selection change; exact replacement pixels/DPI and new identity; other pages preserved; old OCR cleared; one-step Undo/Redo restores every original byte; virtual Cancel and late acquisition after reopening preserve model/source; saves and reopen use normal dialogs']}
     finally:
         if process.poll()is None:
@@ -5377,13 +5431,13 @@ def audit_recovery(binary,output):
         process,main=launch(source)
         if app in {'PPT42','SCN42'}:
             source=output/('recovery-original-'+app+'.'+extension);save_as(main);choose_file(process,source);output_ready(process,main,source,b'SCN42\0\x04\0'if app=='SCN42'else b'{')
-            wait_for(lambda:source.name in text(main)and' * - 'not in text(main),'baseline saved before crash',process)
+            wait_for(lambda:source.name in text(main) and not modified(main),'baseline saved before crash',process)
         original=source.read_bytes()
         if app in {'PDF42','SCN42'}:u.SendMessageW(main,WM_COMMAND,10,0)
         elif app=='IMG42':u.SendMessageW(main,WM_COMMAND,11,0)
         elif app=='PPT42':fill_prompt(process,main,24,'Edit slide text',[marker,'LATEST'])
         else:replace_editor_text(u.GetDlgItem(main,101),marker)
-        wait_for(lambda:' * - 'in text(main),'document edited before backup',process)
+        wait_for(lambda: modified(main),'document edited before backup',process)
         backup=wait_for(complete_record,'atomic recovery backup written',process,timeout=15)
         assert source.read_bytes()==original,'Backup changed the source'
         child=subprocess.Popen([str(binary),'--language','en'],env=environment);kind,child_main=start_or_main(child);time.sleep(0.25)
@@ -5408,9 +5462,9 @@ def audit_recovery(binary,output):
         confirmation=wait_for(lambda:next((h for h in windows(process.pid)if classname(h)=='#32770'and all(u.GetDlgItem(h,i)for i in(2,6,7))),None),'close recovered copy asks to save',process)
         click(confirmation,2);wait_for(lambda:u.IsWindowEnabled(main),'recovered close Cancel',process)
         command(main,2);dialog=modal(process,title='Save As',native_class='#32770');click(dialog,2)
-        wait_for(lambda:u.IsWindowEnabled(main)and' * - 'in text(main),'recovered Save Cancel stays dirty',process)
+        wait_for(lambda:u.IsWindowEnabled(main) and modified(main),'recovered Save Cancel stays dirty',process)
         saved=output/('recovery-saved-'+app+'.'+extension);command(main,2);choose_file(process,saved);output_ready(process,main,saved,b'%PDF-'if app=='PDF42'else(b'SCN42\0\x04\0'if app=='SCN42'else(b'\x89PNG\r\n\x1a\n'if app=='IMG42'else b'{')))
-        wait_for(lambda:saved.name in text(main)and' * - 'not in text(main),'recovery saved at the chosen destination',process)
+        wait_for(lambda:saved.name in text(main) and not modified(main),'recovery saved at the chosen destination',process)
         if app in {'DOC42','XLS42','PPT42'}:assert marker in saved.read_text(encoding='utf-8')
         elif app=='PDF42':
             pdf=c.WinDLL(str(binary.parent/'pdfium.dll'));pdf.FPDF_LoadDocument.argtypes,pdf.FPDF_LoadDocument.restype=[c.c_char_p,c.c_char_p],c.c_void_p
@@ -5426,7 +5480,7 @@ def audit_recovery(binary,output):
             assert(width,height,pixels)==(32,64,expected),'Recovered scan pixels lost'
         wait_for(lambda:not records(),'saved backups removed',process);assert source.read_bytes()==original
         u.PostMessageW(main,WM_CLOSE,0,0);process.wait(timeout=10)
-        process,main=launch(saved);assert' * - 'not in text(main)and not records()
+        process,main=launch(saved);assert not modified(main)and not records()
         check_latest(process,main)
         u.PostMessageW(main,WM_CLOSE,0,0);process.wait(timeout=10)
         if app=='DOC42':

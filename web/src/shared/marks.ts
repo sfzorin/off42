@@ -7,7 +7,7 @@ import { call, json } from '../engine';
 import { language, t } from '../i18n';
 import { icon } from '../icons';
 import { segmented } from '../shell/kit';
-import { button, errorNote } from '../shell/ui';
+import { button, errorNote, showAttached } from '../shell/ui';
 import { MIME, debounce, imageFrom, message, seed, today } from '../shell/util';
 
 export type SignatureRecipe = { kind: 'signature'; name: string; design: string; pen: number; ink: string };
@@ -147,7 +147,7 @@ export function chooseMark(options: { start?: 'library' | 'signature' | 'stamp' 
         button('', () => finish(null), { icon: 'close', title: t('files.close'), className: 'icon-button' })),
       el('div', { className: 'marks-body' }, panes.library, panes.signature, panes.stamp), foot);
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
 
     // Library: each saved mark as a tile; a click selects it, a double click inserts it.
     const fillLibrary = async () => {

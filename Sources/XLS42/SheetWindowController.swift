@@ -33,6 +33,7 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     let toolbarController = ToolbarController(identifier: "XLS42.toolbar", elements: Cmd.toolbar,
                                                                    optional: Cmd.toolbarOptional)
     private let nameBox = NSComboBox()
+    private let fxButton = NSButton()
     private let formulaField = NSTextField()
     /// Field editor of the formula bar while it is being edited.
     var formulaFieldEditor: NSTextView? { formulaField.currentEditor() as? NSTextView }
@@ -101,6 +102,8 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         window.delegate = self
         shouldCascadeWindows = true
         setupContent()
+        window.initialFirstResponder = grid
+        window.makeFirstResponder(grid)
         window.toolbar = toolbarController.toolbar
         // Formula bar right under the toolbar; the format bar (View › Show Format Bar) is off by default — the
         // inspector's Cell and Text tabs hold that formatting (approved 2026-12-08).
@@ -123,6 +126,8 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             grid.rebuildLayout()
             updateOutlineGutters()
             grid.select(sheet.view.active)
+            window?.initialFirstResponder = grid
+            window?.makeFirstResponder(grid)
             // The saved scroll position and split, once the scroll view has its size.
             DispatchQueue.main.async { [weak self] in self?.restoreView(); self?.restoreSplit() }
         }
@@ -268,11 +273,13 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             DispatchQueue.main.async { self.goTo(name) }
         }
 
-        let fx = NSButton(title: "fx", target: self, action: #selector(insertFunctionAction(_:)))
-        fx.isBordered = false
-        fx.font = NSFont(descriptor: NSFont.systemFont(ofSize: 13).fontDescriptor.withSymbolicTraits(.italic), size: 13)
-        fx.contentTintColor = .secondaryLabelColor
-        fx.toolTip = L("Insert Function…")
+        fxButton.title = "fx"
+        fxButton.target = self
+        fxButton.action = #selector(insertFunctionAction(_:))
+        fxButton.isBordered = false
+        fxButton.font = NSFont(descriptor: NSFont.systemFont(ofSize: 13).fontDescriptor.withSymbolicTraits(.italic), size: 13)
+        fxButton.contentTintColor = .secondaryLabelColor
+        fxButton.toolTip = L("Insert Function…")
 
         formulaField.font = .systemFont(ofSize: 13)
         formulaField.bezelStyle = .roundedBezel
@@ -280,7 +287,7 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         formulaField.delegate = self
         formulaField.lineBreakMode = .byTruncatingTail
 
-        let row = NSStackView(views: [nameBox, fx, formulaField])
+        let row = NSStackView(views: [nameBox, fxButton, formulaField])
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -354,11 +361,12 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         func below(_ rect: NSRect) -> CGFloat {
             root.isFlipped ? rect.maxY - root.safeAreaRect.minY : root.safeAreaRect.maxY - rect.minY
         }
-        if grid.isEditing, window?.firstResponder !== formulaField.currentEditor() {
+        if grid.isEditing, (grid.editingSheetIndex ?? sheetIndex) == sheetIndex, window?.firstResponder !== formulaField.currentEditor() {
+            let target = grid.editingCell ?? grid.active
             let viewport = scrollView.convert(scrollView.contentView.frame, to: root)
-            var r = grid.convert(grid.rect(grid.active), to: root)
-            if grid.active.row < sheet.frozenRows || grid.active.col < sheet.frozenCols {
-                r = freezeOverlay.convert(grid.rect(grid.active).offsetBy(dx: -grid.paneOffset.x, dy: -grid.paneOffset.y), to: root)
+            var r = grid.convert(grid.rect(target), to: root)
+            if target.row < sheet.frozenRows || target.col < sheet.frozenCols {
+                r = freezeOverlay.convert(grid.rect(target).offsetBy(dx: -grid.paneOffset.x, dy: -grid.paneOffset.y), to: root)
             }
             hintTop.constant = max(1, min(below(r), below(viewport) - 24) + 3)
             hintLeading.constant = max(4, min(r.minX, root.bounds.width - 260))
@@ -375,6 +383,7 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         nameBox.stringValue = sel.count > 1 && sel.end.row < RefPart.maxRow ? sel.a1 : grid.active.a1
         if !grid.isEditing {
             formulaField.stringValue = formulaBarText(at: grid.active)
+            fxButton.contentTintColor = .secondaryLabelColor
             hideSignatureHint()
         }
         let style = sheet[grid.active].style
@@ -459,8 +468,23 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     /// Caret in the formula bar while it is being edited.
     var formulaCaret: NSRange? { window?.firstResponder === formulaField.currentEditor() ? formulaField.currentEditor()?.selectedRange : nil }
 
+    func focusFormulaBar(caret: NSRange) {
+        window?.makeFirstResponder(formulaField)
+        formulaFieldEditor?.selectedRange = caret
+    }
+
+    func setFormulaBarText(_ text: String, caret: NSRange) {
+        formulaField.stringValue = text
+        window?.makeFirstResponder(formulaField)
+        if let fe = formulaFieldEditor {
+            if fe.string != text { fe.string = text }
+            fe.selectedRange = caret
+        }
+    }
+
     func editorTextChanged(_ text: String) {
         if window?.firstResponder !== formulaField.currentEditor() { formulaField.stringValue = text }
+        fxButton.contentTintColor = grid.isEditing && text.hasPrefix("=") ? .controlAccentColor : .secondaryLabelColor
         grid.refreshReferences()
         if let storage = formulaFieldEditor?.textStorage, window?.firstResponder === formulaFieldEditor {
             FormulaReferences.color(storage, FormulaReferences.find(text), base: formulaField.textColor ?? .textColor)
@@ -513,10 +537,17 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     }
 
     /// Switches to a sheet, keeping where the current one was left and showing the new one where it was left.
+    /// While typing a formula (`=...`), switching tabs keeps the formula session alive for cross-sheet pointing.
     func switchToSheet(_ index: Int) {
         guard let doc, doc.workbook.sheets.indices.contains(index) else { return }
-        guard grid.commitEdit(move: nil) else { return }
-        if index == sheetIndex { window?.makeFirstResponder(grid); return }
+        let formulaEditing = grid.isEditing && grid.editorText.hasPrefix("=")
+        if !formulaEditing {
+            guard grid.commitEdit(move: nil) else { return }
+        }
+        if index == sheetIndex {
+            if formulaEditing { grid.restoreFormulaFocus() } else { window?.makeFirstResponder(grid) }
+            return
+        }
         storeSplit()
         storeView()
         sheetIndex = index
@@ -527,7 +558,13 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
         restoreView()
         restoreSplit()
         refreshPageLayout()
-        window?.makeFirstResponder(grid)
+        if formulaEditing {
+            grid.repositionEditor()
+            grid.refreshReferences()
+            grid.restoreFormulaFocus()
+        } else {
+            window?.makeFirstResponder(grid)
+        }
     }
 
     func selectSheet(_ index: Int) { switchToSheet(index) }
@@ -607,8 +644,13 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
 
     /// Stores typed text: canonical formula or constant, applying an automatic format for %, dates, currency.
     @discardableResult
-    func setInput(_ text: String, at ref: CellRef) -> Bool {
+    func setInput(_ text: String, at ref: CellRef, sheet targetSheetIndex: Int? = nil) -> Bool {
         guard let doc else { return false }
+        let targetIndex = targetSheetIndex ?? sheetIndex
+        guard doc.workbook.sheets.indices.contains(targetIndex) else { return false }
+        let savedSheet = sheetIndex
+        if targetIndex != savedSheet { sheetIndex = targetIndex }
+        defer { if sheetIndex != savedSheet { sheetIndex = savedSheet } }
         var input = text
         if input.hasPrefix("="), input.count > 1 {
             if let e = try? Formula.parse(input) { input = "=" + Formula.serialize(e) }
@@ -616,17 +658,18 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
                   input.dropFirst().contains(where: { !$0.isNumber && $0 != "." && $0 != "," }) {
             input = "=" + input
         }
-        let current = sheet[ref]
+        let targetSheet = doc.workbook.sheets[targetIndex]
+        let current = targetSheet[ref]
         guard current.input != input else { return true }
-        if let a = sheet.array(containing: ref) {
+        if let a = targetSheet.array(containing: ref) {
             // A cell of an array formula: unchanged text is no change; other text only replaces a one-cell array.
-            if input == sheet[a.anchor].input { selectionDidChange(); return true }
+            if input == targetSheet[a.anchor].input { selectionDidChange(); return true }
             if a.range.count > 1 { report(Self.partOfArrayMessage); selectionDidChange(); return false }
         }
         guard guardEditable(CellRange(ref, ref)), validateInput(input, at: ref) else { selectionDidChange(); return false }
         doc.change(L("Typing")) { wb in
-            var cell = wb.sheets[sheetIndex][ref]
-            if wb.sheets[sheetIndex].arrays[ref] != nil { wb.sheets[sheetIndex].arrays[ref] = nil; cell.array = false }
+            var cell = wb.sheets[targetIndex][ref]
+            if wb.sheets[targetIndex].arrays[ref] != nil { wb.sheets[targetIndex].arrays[ref] = nil; cell.array = false }
             cell.input = input
             cell.value = input.hasPrefix("=") && input.count > 1 ? .empty : XLSX.constant(input, date1904: wb.date1904)
             if cell.style.numberFormat == "General", !input.hasPrefix("=") {
@@ -636,7 +679,7 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
                     cell.style.numberFormat = t.contains(":") ? "dd.mm.yyyy hh:mm" : "dd.mm.yyyy"
                 }
             }
-            wb.sheets[sheetIndex][ref] = cell
+            wb.sheets[targetIndex][ref] = cell
         }
         return true
     }
@@ -1148,27 +1191,33 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
     // MARK: - Formula bar & name box
 
     func controlTextDidBeginEditing(_ obj: Notification) {
-        if (obj.object as? NSTextField) === formulaField, !grid.isEditing {
-            // {=…} of an array formula is edited without the braces.
-            let text = formulaField.stringValue
-            if text.hasPrefix("{="), text.hasSuffix("}") {
-                formulaField.stringValue = String(text.dropFirst().dropLast())
-                formulaFieldEditor?.string = formulaField.stringValue
+        if (obj.object as? NSTextField) === formulaField {
+            if !grid.isEditing {
+                // {=…} of an array formula is edited without the braces.
+                let text = formulaField.stringValue
+                if text.hasPrefix("{="), text.hasSuffix("}") {
+                    formulaField.stringValue = String(text.dropFirst().dropLast())
+                    formulaFieldEditor?.string = formulaField.stringValue
+                }
+                grid.beginEdit(initial: formulaField.stringValue, inFormulaBar: true)
+                guard grid.isEditing else {
+                    // Refused (protected cell): give the text back.
+                    formulaField.abortEditing()
+                    formulaField.stringValue = sheet[grid.active].input
+                    window?.makeFirstResponder(grid)
+                    return
+                }
+                window?.makeFirstResponder(formulaField)
+            } else {
+                grid.editingInFormulaBar = true
             }
-            grid.beginEdit(initial: formulaField.stringValue)
-            guard grid.isEditing else {
-                // Refused (protected cell): give the text back.
-                formulaField.abortEditing()
-                formulaField.stringValue = sheet[grid.active].input
-                window?.makeFirstResponder(grid)
-                return
-            }
-            window?.makeFirstResponder(formulaField)
         }
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        if (obj.object as? NSTextField) === formulaField { grid.setEditorText(formulaField.stringValue) }
+        if (obj.object as? NSTextField) === formulaField {
+            grid.setEditorText(formulaField.stringValue, selection: formulaFieldEditor?.selectedRange)
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -1177,16 +1226,12 @@ final class SheetWindowController: NSWindowController, NSWindowDelegate, NSMenuI
             return true
         }
         if control === formulaField {
-            switch selector {
-            case #selector(insertNewline(_:)):
-                grid.setEditorText(formulaField.stringValue)
-                grid.commitEdit(move: (1, 0))
-                return true
-            case #selector(cancelOperation(_:)):
-                grid.cancelEdit()
-                return true
-            default: break
+            if selector == #selector(insertNewline(_:)) || selector == #selector(insertTab(_:)) || selector == #selector(insertBacktab(_:)) {
+                if grid.editorText != formulaField.stringValue {
+                    grid.setEditorText(formulaField.stringValue, selection: textView.selectedRange())
+                }
             }
+            if grid.handleEditorCommand(selector, textView: textView) { return true }
         }
         return false
     }

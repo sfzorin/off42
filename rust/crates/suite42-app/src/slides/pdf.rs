@@ -104,11 +104,15 @@ fn draw_slide(
         page.draw(&item, typesetter)?;
     }
     items.clear();
-    for object in scene::decorations(source, slide)
+    let pptx = source.and_then(DeckSource::pptx);
+    for (object, own) in scene::decorations(source, slide)
         .iter()
-        .chain(&slide.objects)
+        .map(|o| (o, false))
+        .chain(slide.objects.iter().map(|o| (o, true)))
     {
-        scene::draw_object(&mut items, object, false, false)
+        // Pictures of the source file draw the part of the image their PPTX crop shows.
+        let crop = pptx.filter(|_| own).and_then(|s| s.picture_crop(slide.source_identity(), object.id));
+        scene::draw_object_cropped(&mut items, object, false, false, crop)
             .map_err(|e| format!("Slide {}: {e}", index + 1))?;
         for item in items.drain(..) {
             page.draw(&item, typesetter)?;

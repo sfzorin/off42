@@ -493,4 +493,48 @@ mod tests {
         assert_eq!(reopened.cell(6, 1), Some("9"));
         assert_eq!(reopened.pivots().len(), 1);
     }
+    #[test]
+    fn duplicating_a_sheet_copies_its_charts_onto_the_copy() {
+        let mut b = Workbook::new(12, 5).unwrap();
+        for (r, (label, value)) in [("Group", "Value"), ("A", "2"), ("B", "3")].iter().enumerate() {
+            b.set_cell(r, 0, (*label).into()).unwrap();
+            b.set_cell(r, 1, (*value).into()).unwrap();
+        }
+        let first = b.active_sheet();
+        let range = |top, left, bottom, right| Range { top, left, bottom, right };
+        b.add_chart(Chart {
+            id: 0,
+            title: "Sales".into(),
+            kind: ChartKind::Bar,
+            series: vec![ChartSeries { name: "Value".into(), sheet: first, values: range(1, 1, 2, 1), categories: Some(range(1, 0, 2, 0)) }],
+            anchor_row: 0,
+            anchor_col: 3,
+        })
+        .unwrap();
+        let copy = b.duplicate_sheet(first, "Copy").unwrap();
+        assert_eq!(b.active_sheet(), copy);
+        let charts = b.charts().to_vec();
+        assert_eq!(charts.len(), 1);
+        assert_eq!(charts[0].series[0].sheet, copy, "the copy's chart shows the copy's data");
+        b.set_cell(2, 1, "30".into()).unwrap();
+        assert_eq!(b.chart_data(charts[0].id).unwrap().series[0].1[1], ("B".into(), Some(30.0)));
+        b.select_sheet(first).unwrap();
+        assert_eq!(b.charts()[0].series[0].sheet, first);
+        assert_ne!(b.charts()[0].id, charts[0].id);
+        assert_eq!(b.chart_data(b.charts()[0].id).unwrap().series[0].1[1], ("B".into(), Some(3.0)));
+        let xlsx = b.xlsx_bytes().unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(xlsx.as_slice())).unwrap();
+        let mut second = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("xl/charts/chart2.xml").unwrap(), &mut second).unwrap();
+        assert!(second.contains("Copy!$B$2:$B$3") || second.contains("'Copy'!$B$2:$B$3"), "{second}");
+        // Undo removes the copy and its chart.
+        for _ in 0..3 {
+            if b.sheets().len() > 1 {
+                b.undo();
+            }
+        }
+        assert_eq!(b.sheets().len(), 1);
+        assert_eq!(b.charts().len(), 1);
+        assert_eq!(b.charts()[0].series[0].sheet, first);
+    }
 }

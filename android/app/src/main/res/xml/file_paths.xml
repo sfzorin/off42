@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="shared" path="shared/" />
     <cache-path name="scan_camera" path="scan-camera/" />
+    <files-path name="documents" path="Documents/" />
 </paths>

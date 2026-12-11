@@ -62,37 +62,6 @@ struct DocumentStatusBar: View {
     }
 }
 
-/// Save (the file's own format) and Save As… (a format list with what the chosen format drops) for DOC42 files.
-/// Saving in another editable format makes the screen refer to the new file (AppModel.saveAs).
-struct DocumentSaveMenu: View {
-    @Environment(AppModel.self) private var model
-    let file: OpenedFile
-    @State private var choosing = false
-
-    var body: some View {
-        Menu {
-            // A Word 97 file is saved as .docx: Save opens Save As with .docx chosen.
-            Button { if SaveAs.savesInOwnFormat(file.ext) { Task { await model.saveAs(file, to: file.ext) } } else { choosing = true } } label: {
-                Label(tr("text_save"), suite: "square.and.arrow.down")
-            }
-            .accessibilityIdentifier("doc-save")
-            Button { choosing = true } label: {
-                Label(tr("save_as_dialog"), suite: "square.and.arrow.down.on.square")
-            }
-            .accessibilityIdentifier("save-as")
-        } label: {
-            Label(tr("text_save"), suite: "square.and.arrow.down")
-        }
-        .accessibilityIdentifier("save-menu")
-        .sheet(isPresented: $choosing) {
-            SaveAsSheet(file: file) { format in
-                choosing = false
-                Task { await model.saveAs(file, to: format) }
-            }
-        }
-    }
-}
-
 /// The format choice of Save As…: every format DOC42 writes on iOS, the current one first and chosen.
 struct SaveAsSheet: View {
     let file: OpenedFile

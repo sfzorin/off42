@@ -244,6 +244,24 @@ final class MarkupSession: @unchecked Sendable {
     func apply(_ command: [String: Any], typing: Bool = false, record: Bool = true) throws -> MarkupChange {
         let data = try JSONSerialization.data(withJSONObject: command)
         let json = try document.apply(commandJson: String(decoding: data, as: UTF8.self))
+        return try absorb(json, typing: typing, record: record)
+    }
+
+    /// The task items of the Markdown (MdCheck); positions are UTF-16 offsets in the formatted text and source.
+    var tasks: [MarkupTask] { isHTML ? [] : markupTasks(document: document) }
+
+    /// Ticks or clears task `index` in the source (`[ ]` ↔ `[x]`), as one Undo step; returns whether it is now ticked.
+    @discardableResult
+    func toggleTask(_ index: Int) throws -> Bool {
+        commitMarkup()
+        let json = try markupSetTask(document: document, index: UInt32(index), checked: nil)
+        try absorb(json, typing: false, record: true)
+        return tasks.indices.contains(index) ? tasks[index].checked : false
+    }
+
+    /// A change the engine reports (`MarkupDocument.apply` JSON): the blocks are replaced and the step recorded.
+    @discardableResult
+    private func absorb(_ json: String, typing: Bool, record: Bool) throws -> MarkupChange {
         let change = try JSONDecoder().decode(MarkupChange.self, from: Data(json.utf8))
         guard change.first >= 0, change.first + change.removed <= blocks.count else {
             blocks = try Self.decode(document.blocksJson())
@@ -386,7 +404,10 @@ final class MarkupSession: @unchecked Sendable {
 final class TextSession: @unchecked Sendable {
     @ObservationIgnored let originalBytes: Data
     @ObservationIgnored let originalText: String
-    let settings: TextFileSettings
+    /// How the file is written: encoding, BOM and line ending (the sheet "Encoding and lines" changes the last two
+    /// and can switch to UTF-8; the text is decoded with the encoding the engine detected).
+    var settings: TextFileSettings
+    @ObservationIgnored let detected: TextFileSettings
     let language: String
     let indentUnit: String
     /// The text as last reported by the editor.
@@ -400,17 +421,41 @@ final class TextSession: @unchecked Sendable {
         originalText = file.text
         text = file.text
         settings = file.settings
+        detected = file.settings
         language = file.language
         indentUnit = file.indentUnit
+        decodedAs = file.settings.encoding
     }
 
     var currentText: String { reader?() ?? text }
 
     var facts: String { TextFiles.facts(language: language, settings: settings) }
 
-    /// The file's bytes in its encoding, BOM and line ending; unedited text gives back the original bytes.
+    /// The encoding the text was read with: the detected one, or another chosen in "Encoding and lines".
+    private(set) var decodedAs = ""
+    /// Bumped when the text is read again in another encoding (the editor is recreated with it).
+    private(set) var revision = 0
+
+    /// Reads the file's original bytes again in another encoding (TxtEncoding: a file that was detected wrongly).
+    /// Edits made so far are replaced by the re-read text.
+    func reread(as encoding: String) throws {
+        let decoded = try textDecode(bytes: originalBytes, encodingName: encoding)
+        text = decoded
+        decodedAs = encoding
+        settings.encoding = encoding
+        settings.bom = false
+        revision += 1
+    }
+
+    /// The file's bytes in its encoding, BOM and line ending; unedited text gives back the original bytes. Text
+    /// read again in another encoding, or written in one, goes through the engine's encoder.
     func bytes() throws -> Data {
         let current = currentText
-        return current == originalText ? originalBytes : try sourceSave(text: current, settings: settings)
+        let reread = !decodedAs.isEmpty && decodedAs.lowercased() != detected.encoding.lowercased()
+        if current == originalText && settings == detected && !reread { return originalBytes }
+        if reread || settings.encoding.lowercased() != detected.encoding.lowercased() {
+            return try textEncode(text: current, encodingName: settings.encoding, bom: settings.bom, lineEnding: settings.lineEnding)
+        }
+        return try sourceSave(text: current, settings: settings)
     }
 }

@@ -35,6 +35,20 @@ pub fn label_pdf(doc: &LabelDocument, index: usize) -> Result<Vec<u8>, String> {
     writer.finish()
 }
 
+/// The label of data row `row` (0-based in the table, whatever the batch prints) as PNG at `dpi`.
+pub fn row_png(doc: &LabelDocument, row: usize, dpi: f64) -> Result<Vec<u8>, String> {
+    if !(36.0..=1200.0).contains(&dpi) {
+        return Err("Choose 36–1200 dpi.".into());
+    }
+    let rows = doc.data.as_ref().map_or(0, |d| d.rows.len());
+    if row >= rows {
+        return Err(format!("The table has {rows} rows."));
+    }
+    let inst = Instance { row: Some(row), serial: doc.batch.serial.value(row as u64)? };
+    let picture = render::picture(doc, &batch::fill(doc, &inst)).0;
+    render::png_bytes(&picture.pixmap(dpi)?, dpi)
+}
+
 fn label_picture(doc: &LabelDocument, index: usize) -> Result<Picture, String> {
     let plan = batch::plan(doc)?;
     let fallback = Instance { row: doc.data.as_ref().filter(|d| !d.rows.is_empty()).map(|_| 0), serial: doc.batch.serial.value(0)? };
@@ -229,6 +243,7 @@ pub fn roll_pdf(doc: &LabelDocument) -> Result<Vec<u8>, String> {
 pub fn printer_file(doc: &LabelDocument) -> Result<(Vec<u8>, &'static str), String> {
     let printer = printers::find(&doc.output.printer)?;
     printer.check_label(doc.label.width, doc.label.height, &doc.output.media)?;
+    printer.check_settings(doc.output.darkness, doc.output.cut)?;
     let plan = batch::plan(doc)?;
     if plan.instances.is_empty() {
         return Err("There are no labels to print.".into());
@@ -247,7 +262,7 @@ pub fn printer_file(doc: &LabelDocument) -> Result<(Vec<u8>, &'static str), Stri
         if !rasters.contains_key(&p) {
             rasters.insert(p, raster(&painter.pictures[p].0, printer, wd, hd, doc.output.dither)?);
         }
-        out.extend(printer.encode(&rasters[&p], doc.label.width, doc.label.height, doc.output.roll_gap, &doc.output.media, i, i + 1 == count)?);
+        out.extend(printer.encode(&rasters[&p], doc.label.width, doc.label.height, doc.output.roll_gap, &doc.output.media, i, i + 1 == count, doc.output.darkness, doc.output.cut)?);
     }
     Ok((out, printer.extension()))
 }

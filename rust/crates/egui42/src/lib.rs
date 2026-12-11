@@ -18,6 +18,9 @@ mod suite_icons;
 mod scene;
 mod pdf_page;
 mod print;
+mod quit_signal;
+#[cfg(target_os = "linux")]
+mod portal;
 pub use print::Spooler;
 mod text_views;
 mod theme;
@@ -28,6 +31,8 @@ pub use ui::Host;
 pub mod testing;
 #[cfg(test)]
 mod start_tests;
+#[cfg(test)]
+mod badge_tests;
 
 pub(crate) const UNDO: u16 = 4;
 pub(crate) const REDO: u16 = 5;
@@ -129,8 +134,9 @@ fn cli(mut app: Box<dyn App>, args: &[String]) -> Result<(), String> {
             eprintln!("Wrote {}", output.display());
             Ok(())
         }
+        Some("--new") => gui(app, None, true),
         Some(flag) if flag.starts_with("--") => Err(usage(app.as_ref())),
-        file => gui(app, file.map(PathBuf::from)),
+        file => gui(app, file.map(PathBuf::from), false),
     }
 }
 
@@ -323,13 +329,21 @@ fn window_icon(app: &str) -> eframe::egui::IconData {
         .unwrap_or_default()
 }
 
-fn gui(app: Box<dyn App>, file: Option<PathBuf>) -> Result<(), String> {
+/// The Wayland app ID and X11 class of an app's windows: the name of its desktop entry (`off42-doc42.desktop`,
+/// written by `scripts/linux/install.sh`), so the shell shows the right icon and groups its windows.
+pub fn app_id(app: &str) -> String {
+    format!("off42-{}", app.to_ascii_lowercase())
+}
+
+fn gui(app: Box<dyn App>, file: Option<PathBuf>, blank: bool) -> Result<(), String> {
     let title = app.name().to_string();
-    let host = Host::new(app, file);
+    let host = if blank { Host::new_blank(app) } else { Host::new(app, file) };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(title.clone())
-            .with_app_id(title.to_ascii_lowercase())
+            .with_app_id(app_id(&title))
+            // GNOME: the header bar is the title bar (client-side decorations); other systems keep their own.
+            .with_decorations(cfg!(target_os = "macos"))
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([720.0, 480.0])
             .with_icon(window_icon(&title)),
@@ -348,6 +362,14 @@ fn gui(app: Box<dyn App>, file: Option<PathBuf>) -> Result<(), String> {
 
 #[cfg(test)]
 mod icon_tests {
+    #[test]
+    fn app_ids_match_the_desktop_entries() {
+        let script = include_str!("../../../scripts/linux/install.sh");
+        assert!(script.contains("off42-$(echo \"$1\" | tr 'A-Z' 'a-z').desktop"), "desktop entries are named off42-<app>.desktop");
+        assert!(script.contains("StartupWMClass=off42-$lower"), "desktop entries name the window class");
+        assert_eq!(super::app_id("DOC42"), "off42-doc42");
+    }
+
     #[test]
     fn every_app_has_its_window_icon() {
         for app in ["PDF42", "DOC42", "XLS42", "PPT42", "IMG42", "SCN42", "LBL42"] {

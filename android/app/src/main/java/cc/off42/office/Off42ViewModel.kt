@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.provider.OpenableColumns
 import androidx.core.net.toUri
 import androidx.lifecycle.SavedStateHandle
@@ -15,6 +17,7 @@ import cc.off42.mobile.Off42Exception
 import cc.off42.mobile.officeBlank
 import cc.off42.mobile.OfficeField
 import cc.off42.mobile.officeWrite
+import cc.off42.mobile.officeRead
 import cc.off42.mobile.mimeType
 import cc.off42.mobile.sourceSave
 import cc.off42.mobile.presentationConvert
@@ -26,6 +29,9 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +56,38 @@ fun officeSaveFormats(writable: List<String>): List<String> = (writable + "pdf")
 /** Undo steps kept in memory for a Markdown, HTML or text file. */
 const val MAX_TEXT_UNDO = 200
 
+/** Undo steps kept in memory for other files (each step is a whole version of the file), and for large files. */
+const val MAX_FILE_UNDO = 100
+const val MAX_LARGE_FILE_UNDO = 10
+const val LARGE_FILE_BYTES = 8 * 1024 * 1024
+
+/** How many Undo steps a file keeps: many for text, fewer for files whose every step is a large copy. */
+fun undoLimit(file: OpenedFile): Int = when {
+    file.content is FileContent.Markup || file.content is FileContent.Text -> MAX_TEXT_UNDO
+    file.bytes.size > LARGE_FILE_BYTES -> MAX_LARGE_FILE_UNDO
+    else -> MAX_FILE_UNDO
+}
+
+/** Seconds of quiet before an edit is written back to its file. */
+const val AUTOSAVE_DELAY_MS = 800L
+
+/**
+ * Whether changes to [file] can be written back in its own format: not a Word 97 file, a read-only workbook (XLS,
+ * signed) or an image format the engine does not write.
+ */
+fun savesInPlace(file: OpenedFile): Boolean {
+    if (file.content == null || file.error != null) return false
+    return when (file.kind) {
+        FileKind.DOCUMENT -> savesInOwnFormat(file.extension) && canonicalFormat(file.extension) != "epub"
+        FileKind.SPREADSHEET -> (file.content as? FileContent.Spreadsheet)?.workbook?.readOnly != true
+        FileKind.IMAGE -> file.extension.lowercase().let { it == "jpg" || it in cc.off42.mobile.saveFormats(FileKind.IMAGE) }
+        FileKind.PRESENTATION, FileKind.PDF -> true
+    }
+}
+
+/** Typing an editor holds back until a pause: Undo, Save As and leaving the file apply it first. */
+class EditorHook(val flush: suspend () -> Unit, val dirty: () -> Boolean)
+
 enum class Section { DOCUMENTS, SPREADSHEETS, PRESENTATIONS, PDF, IMAGES, LABELS, SCANS }
 
 val productSections: List<Section> = when (BuildConfig.FLAVOR) {
@@ -61,6 +99,18 @@ val productSections: List<Section> = when (BuildConfig.FLAVOR) {
     "scn42" -> listOf(Section.SCANS)
     "lbl42" -> listOf(Section.LABELS)
     else -> Section.entries.filterNot { it == Section.SCANS }
+}
+
+/** The kinds of file a section lists in Recent: scans are PDFs and pictures, label sheets are PDFs. */
+/** ZIP archives are listed in folder views and search (owner decision 2026-12-09) and open in another app. */
+const val ARCHIVE_KIND = "ARCHIVE"
+
+fun isArchive(name: String): Boolean = name.substringAfterLast('.', "").lowercase() == "zip"
+
+fun Section.recentKinds(): Set<String> = when (this) {
+    Section.SCANS -> setOf(FileKind.PDF.name, FileKind.IMAGE.name)
+    Section.LABELS -> setOf(FileKind.PDF.name)
+    else -> setOfNotNull(fileKind()?.name)
 }
 
 fun sectionFor(kind: FileKind): Section = when (kind) {
@@ -113,6 +163,17 @@ data class UiState(
     val pictureFolderOffers: Set<Long> = emptySet(),
     /** Changes when pictures of an open file are added (chosen or read from its folder). */
     val picturesVersion: Int = 0,
+    /** The start screen's Recent list (pinned first). */
+    val recents: List<RecentFile> = emptyList(),
+    /** Where each open file lives (top bar: "Saved · Google Drive"). */
+    val places: Map<Long, Location> = emptyMap(),
+    /** Open files edited in place: every change is written back to the file by itself (no copies, no Save). */
+    val inPlace: Set<Long> = emptySet(),
+    /** Files being written back now, and files whose last write failed. */
+    val saving: Set<Long> = emptySet(),
+    val saveFailed: Set<Long> = emptySet(),
+    /** SCN42: the text recognised on each page. */
+    val recognized: Map<Long, String> = emptyMap(),
 ) {
     fun filesOf(kind: FileKind) = files.filter { it.kind == kind }
     fun selectedFile(kind: FileKind): OpenedFile? = selected[kind]?.let { id -> files.firstOrNull { it.id == id } }
@@ -134,6 +195,24 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
     private var writing = false
     val state: StateFlow<UiState> = _state.asStateFlow()
     internal var labelSheet: cc.off42.office.ui.GeneratedLabelSheet? = null
+
+    /** "system", "light" or "dark", chosen in Settings (the drawer). */
+    var themeMode by androidx.compose.runtime.mutableStateOf(cc.off42.office.ui.theme.themePreference(application))
+        private set
+
+    fun setTheme(mode: String) {
+        themeMode = mode
+        cc.off42.office.ui.theme.setThemePreference(app, mode)
+    }
+
+    /** LBL42 shows its label sheet editor (true) or its start screen; the app's navigation hides while editing. */
+    var labelEditing by androidx.compose.runtime.mutableStateOf<Boolean>(savedState.get<Boolean>("label-editing") ?: false)
+        private set
+
+    fun editLabels(editing: Boolean) {
+        labelEditing = editing
+        savedState["label-editing"] = editing
+    }
     private var nextId = System.currentTimeMillis()
 
     private val app get() = getApplication<Application>()
@@ -237,6 +316,12 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
         if (opened.isNotEmpty()) {
             nextId = maxOf(nextId, opened.maxOf { it.file.id } + 1)
             _state.update { state -> opened.fold(state) { current, draft -> current.withDraft(draft) } }
+            for (draft in opened) {
+                val id = draft.file.id
+                val uri = sourceOf(id) ?: continue
+                place(id, uri, savedState.get<Boolean>("in-place-$id") == true)
+                if (id in _state.value.inPlace && draft.file.version != draft.savedVersion) scheduleSave(id, 0)
+            }
         }
         busy(false)
         failure?.let { notify(app.getString(R.string.file_unreadable) + " " + it.localizedMessage, true) }
@@ -250,6 +335,8 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
         super.onCleared()
         markupSessions.values.forEach { it.second.close() }
         markupSessions.clear()
+        docSessions.values.forEach { it.second.close() }
+        docSessions.clear()
         CoroutineScope(Dispatchers.IO).launch { changes.withLock { drafts.clear() } }
     }
 
@@ -279,14 +366,36 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
             FileKind.DOCUMENT -> R.string.blank_doc_name to "docx"
             FileKind.SPREADSHEET -> R.string.blank_book_name to "xlsx"
             FileKind.PRESENTATION -> R.string.blank_deck_name to "pptx"
+            FileKind.PDF -> R.string.blank_pdf_name to "pdf"
+            FileKind.IMAGE -> R.string.blank_image_name to "png"
             else -> return
         }
         viewModelScope.launch {
             try {
-                val bytes = engine { officeBlank(kind) }
-                openBytes(app.getString(label) + "." + extension, null, bytes)?.let { edit(it.id) }
+                val bytes = engine {
+                    when (kind) {
+                        // One page in the paper size of the device's region; a white picture of 1600 × 1200 pixels.
+                        FileKind.PDF -> cc.off42.mobile.pdfBlank(1u, blankPaperSize())
+                        FileKind.IMAGE -> cc.off42.mobile.imageBlank(1600u, 1200u, "")
+                        else -> officeBlank(kind)
+                    }
+                }
+                createFile(app.getString(label), extension, bytes)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { notify(e.message ?: e.toString(), true) }
+        }
+    }
+
+    /** "From Template…": the template is built by the engine and created at once like "New". */
+    fun createFromTemplate(template: Template) {
+        viewModelScope.launch {
+            busy(true)
+            try {
+                val bytes = engine { buildTemplate(template, siteLanguage()) }
+                createFile(app.getString(template.name), template.extension, bytes)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(e.message ?: e.toString(), true) }
+            finally { busy(false) }
         }
     }
 
@@ -298,18 +407,105 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
         replace(file, updated)
     }
 
+    /** Writes [text] (a value or a formula) into one cell as one Undo step, after typing held back elsewhere. */
+    fun setCell(file: OpenedFile, sheet: Int, address: String, text: String) {
+        viewModelScope.launch {
+            try {
+                flushEdits(file.id)
+                val latest = _state.value.files.firstOrNull { it.id == file.id } ?: return@launch
+                val base = engine { officeRead(latest.bytes, latest.extension, sheet.toUInt(), address) }
+                if (base.text == text) return@launch
+                applyEdit(latest, sheet, address, OfficeField(base.count, base.title, text, base.notes))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(e.message ?: e.toString(), true) }
+        }
+    }
+
+    /**
+     * An IMG42 edit through the engine ([operationsJson]: crop, resize, adjust, filter, annotate…) as one Undo step;
+     * like [transformImage], the file keeps its format when it is edited in place and becomes a PNG otherwise.
+     */
+    suspend fun editImage(file: OpenedFile, operationsJson: String, source: ByteArray? = null): Boolean {
+        if (_state.value.busy) return false
+        busy(true)
+        return try {
+            val own = file.id in _state.value.inPlace && savesInPlace(file)
+            val edited = engine {
+                val input = source ?: file.bytes
+                val png = cc.off42.mobile.imageEdit(input, operationsJson, "png")
+                if (own) {
+                    val bytes = cc.off42.mobile.imageEdit(input, operationsJson, "")
+                    OpenedFile(file.id, file.name, file.extension, FileKind.IMAGE, bytes, FileContent.Image(png), null)
+                } else OpenedFile(file.id, file.stem + ".png", "png", FileKind.IMAGE, png, FileContent.Image(png), null)
+            }
+            replace(file, edited)
+            true
+        } catch (e: CancellationException) { throw e }
+        catch (err: Exception) { notify(err.message ?: err.toString(), true); false }
+        finally { busy(false) }
+    }
+
     fun transformImage(file: OpenedFile, action: String) {
         if (_state.value.busy) return
         busy(true)
         viewModelScope.launch {
             try {
+                // Edited in place, the image keeps its own format; otherwise it becomes a PNG.
+                val own = file.id in _state.value.inPlace && savesInPlace(file)
                 val edited = engine {
                     val png = cc.off42.mobile.imageOutput(file.bytes, action, "png")
-                    OpenedFile(file.id, file.stem + ".png", "png", FileKind.IMAGE, png, FileContent.Image(png), null)
+                    if (own) {
+                        val bytes = cc.off42.mobile.imageOutput(file.bytes, action, if (file.extension.lowercase() == "jpg") "jpeg" else file.extension.lowercase())
+                        OpenedFile(file.id, file.name, file.extension, FileKind.IMAGE, bytes, FileContent.Image(png), null)
+                    } else OpenedFile(file.id, file.stem + ".png", "png", FileKind.IMAGE, png, FileContent.Image(png), null)
                 }
                 replace(file, edited)
             } catch (err: Exception) { notify(err.message ?: err.toString(), true) }
             finally { busy(false) }
+        }
+    }
+
+    /**
+     * A new version of [file] from the engine ([make] runs on the engine dispatcher and returns the new bytes) as one
+     * Undo step: cell formats, sheet commands, PDF annotations and placed pictures. Held-back typing is applied first.
+     * Returns whether the file changed; errors are shown.
+     */
+    suspend fun transformFile(fileId: Long, make: (OpenedFile) -> ByteArray?): Boolean {
+        flushEdits(fileId)
+        val file = _state.value.files.firstOrNull { it.id == fileId } ?: return false
+        busy(true)
+        return try {
+            val updated = engine {
+                val bytes = make(file) ?: return@engine null
+                load(file.id, file.name, file.extension, file.kind, bytes)
+            } ?: return false
+            replace(file, updated)
+            true
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { notify(e.message ?: e.toString(), true); false }
+        finally { busy(false) }
+    }
+
+    fun transformFileLater(fileId: Long, make: (OpenedFile) -> ByteArray?) = later { transformFile(fileId, make) }
+
+    /**
+     * A PPT42 deck command (`PresentationSession.apply`: slides, objects, layout, theme, text formats) as one Undo
+     * step of the file; [media] carries picture bytes. Returns whether the deck changed; errors are shown.
+     */
+    suspend fun deckCommand(fileId: Long, command: String, media: ByteArray = ByteArray(0)): Boolean =
+        transformFile(fileId) { latest ->
+            cc.off42.mobile.PresentationSession.open(latest.bytes, latest.extension).use { session ->
+                session.apply(command, media)
+                session.save(latest.extension)
+            }
+        }
+
+    /** Applies an edit42 workbook command (JSON, e.g. `{"command":"clear","sheet":0,"range":"A1:B4"}`) as one Undo step. */
+    fun sheetCommand(fileId: Long, json: String) = later {
+        transformFile(fileId) { latest ->
+            val session = cc.off42.mobile.EditSession.open(latest.bytes, latest.extension)
+            session.apply(json)
+            session.save(latest.extension, false)
         }
     }
 
@@ -337,6 +533,545 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
     private suspend fun persist(draft: DocumentDraft) {
         withContext(Dispatchers.IO) { drafts.write(draft) }
         _state.update { it.withDraft(draft) }
+        if (draft.file.id in _state.value.inPlace && draft.file.version != draft.savedVersion) scheduleSave(draft.file.id)
+    }
+
+    // MARK: - Editing in place (approved 2026-12-08: no copies, no Save; the file saves itself)
+
+    private val saveJobs = HashMap<Long, Job>()
+    private val writes = Mutex()
+
+    private fun scheduleSave(id: Long, wait: Long = AUTOSAVE_DELAY_MS) {
+        saveJobs.remove(id)?.cancel()
+        saveJobs[id] = viewModelScope.launch {
+            delay(wait)
+            writeInPlace(id)
+        }
+    }
+
+    /** Writes the current version of [id] back to its file; marks it saved when nothing changed meanwhile. */
+    private suspend fun writeInPlace(id: Long) = writes.withLock {
+        val file = _state.value.files.firstOrNull { it.id == id } ?: return@withLock
+        val uri = sourceOf(id) ?: return@withLock
+        if (id !in _state.value.inPlace || _state.value.savedVersions[id] == file.version) return@withLock
+        _state.update { it.copy(saving = it.saving + id) }
+        try {
+            withContext(Dispatchers.IO) { writeTo(uri, file.bytes) }
+            changes.withLock {
+                val s = _state.value
+                if (s.files.any { it.id == id }) {
+                    val current = s.files.first { it.id == id }
+                    val draft = DocumentDraft(current, file.version, s.previous[id], s.following[id])
+                    withContext(Dispatchers.IO) { drafts.write(draft) }
+                    _state.update { it.withDraft(draft).copy(saveFailed = it.saveFailed - id) }
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            _state.update { it.copy(saveFailed = it.saveFailed + id) }
+            notify(app.getString(R.string.file_unwritable) + " " + (e.localizedMessage ?: ""), true)
+        } finally {
+            _state.update { it.copy(saving = it.saving - id) }
+        }
+    }
+
+    private fun writeTo(uri: Uri, bytes: ByteArray) {
+        val resolver = app.contentResolver
+        val stream = try { resolver.openOutputStream(uri, "wt") } catch (_: IllegalArgumentException) { null }
+            catch (_: java.io.FileNotFoundException) { null }
+            ?: resolver.openOutputStream(uri, "w")
+            ?: throw java.io.IOException(app.getString(R.string.file_unwritable))
+        stream.use { it.write(bytes) }
+    }
+
+    /** Writes every pending change now (the app goes to the background, or a file is left). */
+    fun saveNow() {
+        val s = _state.value
+        for (file in s.files) if (file.id in s.inPlace && s.savedVersions[file.id] != file.version) scheduleSave(file.id, 0)
+    }
+
+    /** Applies held-back typing and waits until the file's changes are written back. */
+    suspend fun settle(id: Long) {
+        flushEdits(id)
+        saveJobs.remove(id)?.cancel()
+        writeInPlace(id)
+    }
+
+    // MARK: - Editors with typing held back until a pause
+
+    private val editorHooks = HashMap<Long, MutableList<EditorHook>>()
+
+    // Read by the top bar so that it follows editors appearing and leaving (their typing is snapshot state).
+    private val hooksChanged = androidx.compose.runtime.mutableIntStateOf(0)
+
+    fun registerEditor(id: Long, hook: EditorHook) {
+        editorHooks.getOrPut(id) { ArrayList() } += hook
+        hooksChanged.intValue++
+    }
+
+    fun unregisterEditor(id: Long, hook: EditorHook) {
+        editorHooks[id]?.let { list -> list.removeAll { it === hook }; if (list.isEmpty()) editorHooks.remove(id) }
+        hooksChanged.intValue++
+    }
+
+    /** Whether an editor of [id] holds typing not yet applied (Undo is then available before any step exists). */
+    fun editorDirty(id: Long): Boolean {
+        hooksChanged.intValue
+        return editorHooks[id]?.any { it.dirty() } == true
+    }
+
+    suspend fun flushEdits(id: Long) {
+        for (hook in editorHooks[id]?.toList().orEmpty()) {
+            try { hook.flush() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(e.message ?: e.toString(), true) }
+        }
+    }
+
+    /** Undo or Redo from the top bar: held-back typing first. */
+    fun undoRedo(id: Long, undo: Boolean) {
+        viewModelScope.launch {
+            flushEdits(id)
+            try { historyNow(id, undo) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(app.getString(R.string.file_unwritable) + " " + e.localizedMessage, true) }
+        }
+    }
+
+    /** Back from the editor: the file is written back and closed; a file that cannot be saved in place asks first. */
+    fun leave(id: Long) {
+        viewModelScope.launch {
+            settle(id)
+            val file = _state.value.files.firstOrNull { it.id == id } ?: return@launch
+            remember(file)
+            requestClose(file)
+        }
+    }
+
+    // MARK: - Recent files
+
+    private val recentStore = RecentStore(File(app.noBackupFilesDir, "recents.json"))
+
+    /** Folder of the files created here ("New" creates at once, without a save dialog). */
+    private val documentsFolder get() = File(app.filesDir, "Documents")
+
+    private val loadRecents = viewModelScope.launch {
+        val list = withContext(Dispatchers.IO) { recentStore.read() }
+        _state.update { it.copy(recents = recentOrder(list)) }
+    }
+
+    private suspend fun storeRecents(update: (List<RecentFile>) -> Pair<List<RecentFile>, List<RecentFile>>) {
+        loadRecents.join()
+        val (list, dropped) = update(_state.value.recents)
+        _state.update { it.copy(recents = recentOrder(list)) }
+        withContext(Dispatchers.IO) {
+            dropped.forEach { release(Uri.parse(it.uri)) }
+            try { recentStore.write(list) } catch (_: Exception) { /* The list is rebuilt as files are opened. */ }
+        }
+    }
+
+    // MARK: - File management (home screen): folders of the app's own files, rename, copy, move, delete, share
+
+    /** The app's own documents ("On this device"): New and templates create files here, in [createFolder]. */
+    val filesRoot: File get() = documentsFolder
+
+    /** Bytes the stored thumbnails take (Settings). */
+    fun thumbnailsSize(): Long = File(app.noBackupFilesDir, "thumbs").walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    /** Deletes the stored thumbnails; they are drawn again when the files are shown. */
+    fun clearThumbnails() {
+        File(app.noBackupFilesDir, "thumbs").listFiles()?.forEach { it.delete() }
+        thumbnailJobs.clear()
+        thumbnailsVersion++
+    }
+
+    /** The folder the home screen's file view shows; New creates files in it. */
+    var createFolder: File = documentsFolder
+
+    /** Bumped when files of the app's folders change, so that the file view lists them again. */
+    var filesVersion by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    /** The folders and files of [folder] (a folder of the app's own documents), as entries of the home screen. */
+    suspend fun listFolder(folder: File): Pair<List<File>, List<RecentFile>> = withContext(Dispatchers.IO) {
+        val children = folder.listFiles().orEmpty().filterNot { it.name.startsWith(".") }
+        val known = _state.value.recents.associateBy { it.uri }
+        val folders = children.filter { it.isDirectory }.sortedBy { it.name.lowercase() }
+        val files = children.filter { it.isFile }.mapNotNull { file ->
+            val kind = kindOf(extensionFor(file.name, null))?.name ?: ARCHIVE_KIND.takeIf { isArchive(file.name) } ?: return@mapNotNull null
+            val uri = Uri.fromFile(file).toString()
+            known[uri]?.copy(opened = file.lastModified()) ?: RecentFile(uri, file.name, kind, Location(Place.APP), file.lastModified())
+        }
+        folders to files
+    }
+
+    /** Folders the user granted through the system folder picker ("On this device" > Add folder). */
+    fun grantedFolders(): List<Uri> = app.contentResolver.persistedUriPermissions
+        .filter { it.isReadPermission && android.provider.DocumentsContract.isTreeUri(it.uri) }.map { it.uri }
+
+    /** Keeps read/write access to a folder chosen with ACTION_OPEN_DOCUMENT_TREE. */
+    fun addFolder(tree: Uri) {
+        val both = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try { app.contentResolver.takePersistableUriPermission(tree, both) }
+        catch (_: SecurityException) {
+            try { app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            catch (_: SecurityException) { notify(app.getString(R.string.file_unreadable), true); return }
+        }
+        filesVersion++
+    }
+
+    /** Stops listing a granted folder (its files stay where they are). */
+    fun removeFolder(tree: Uri) {
+        try { app.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        catch (_: SecurityException) {
+            try { app.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) {}
+        }
+        filesVersion++
+    }
+
+    /** The display name of a granted folder (or one of its documents). */
+    suspend fun treeName(tree: Uri, documentId: String? = null): String = withContext(Dispatchers.IO) {
+        val id = documentId ?: android.provider.DocumentsContract.getTreeDocumentId(tree)
+        val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id)
+        runCatching {
+            app.contentResolver.query(uri, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: id.substringAfterLast('/').substringAfterLast(':')
+    }
+
+    /** Subfolders (name, document id) and openable files of a granted folder's document [documentId] (its top when null). */
+    suspend fun listTree(tree: Uri, documentId: String?): Pair<List<Pair<String, String>>, List<RecentFile>> = withContext(Dispatchers.IO) {
+        val id = documentId ?: android.provider.DocumentsContract.getTreeDocumentId(tree)
+        val children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+        val known = _state.value.recents.associateBy { it.uri }
+        val folders = ArrayList<Pair<String, String>>()
+        val files = ArrayList<RecentFile>()
+        val columns = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        try {
+            app.contentResolver.query(children, columns, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val child = c.getString(0) ?: continue
+                    val name = c.getString(1) ?: continue
+                    if (name.startsWith(".")) continue
+                    val mime = c.getString(2)
+                    if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { folders += name to child; continue }
+                    val kind = kindOf(extensionFor(name, mime))?.name ?: ARCHIVE_KIND.takeIf { isArchive(name) } ?: continue
+                    val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, child).toString()
+                    val modified = if (c.isNull(3)) 0L else c.getLong(3)
+                    files += known[uri]?.copy(opened = modified) ?: RecentFile(uri, name, kind, locationOf("content", tree.authority, child), modified)
+                }
+            }
+        } catch (e: Exception) { notify(e.message ?: e.toString(), true) }
+        folders.sortedBy { it.first.lowercase() } to files
+    }
+
+    fun newFolder(parent: File, name: String) = viewModelScope.launch {
+        val clean = name.trim().replace(Regex("""[\\/:*?"<>|]"""), "_")
+        if (clean.isEmpty() || clean == "." || clean == "..") return@launch
+        val ok = withContext(Dispatchers.IO) { parent.path.startsWith(documentsFolder.path) && File(parent, clean).let { !it.exists() && it.mkdirs() } }
+        if (ok) filesVersion++ else notify(app.getString(R.string.file_unwritable), true)
+    }
+
+    /** Whether the provider lets this app rename/delete [entry] (files of the app's own folder always). */
+    suspend fun fileAbilities(entry: RecentFile): Pair<Boolean, Boolean> = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(entry.uri)
+        if (uri.scheme == "file") return@withContext (uri.path?.startsWith(documentsFolder.path) == true).let { it to it }
+        try {
+            if (!android.provider.DocumentsContract.isDocumentUri(app, uri)) return@withContext false to false
+            app.contentResolver.query(uri, arrayOf(android.provider.DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { c ->
+                if (!c.moveToFirst()) false to false else {
+                    val flags = c.getInt(0)
+                    (flags and android.provider.DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0) to
+                        (flags and android.provider.DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)
+                }
+            } ?: (false to false)
+        } catch (_: Exception) { false to false }
+    }
+
+    /** An open file's entry follows its file to a new address (rename, move). */
+    private suspend fun readdress(old: RecentFile, newUri: Uri, newName: String) {
+        val oldUri = Uri.parse(old.uri)
+        _state.value.files.filter { sourceOf(it.id) == oldUri }.forEach { file ->
+            sources[file.id] = newUri
+            savedState["source-${file.id}"] = newUri.toString()
+            _state.update { s -> s.copy(files = s.files.map { if (it.id == file.id) it.copy(name = newName) else it },
+                places = s.places + (file.id to locationFor(newUri))) }
+        }
+        withContext(Dispatchers.IO) { thumbnails.fileFor(old.uri).renameTo(thumbnails.fileFor(newUri.toString())) }
+        val moved = old.copy(uri = newUri.toString(), name = newName, location = locationFor(newUri))
+        storeRecents { list -> (if (list.any { it.uri == old.uri }) list.map { if (it.uri == old.uri) moved else it } else list + moved) to emptyList() }
+        thumbnailsVersion++
+        filesVersion++
+    }
+
+    /** Renames a file in place (the extension is kept when the new name has none). */
+    fun rename(entry: RecentFile, newName: String) = viewModelScope.launch {
+        val extension = entry.name.substringAfterLast('.', "")
+        var name = newName.trim().replace(Regex("""[\\/:*?"<>|]"""), "_")
+        if (name.isEmpty() || name == entry.name) return@launch
+        if (!name.contains('.') && extension.isNotEmpty()) name = "$name.$extension"
+        val uri = Uri.parse(entry.uri)
+        val renamed: Uri? = withContext(Dispatchers.IO) {
+            try {
+                if (uri.scheme == "file") {
+                    val file = File(uri.path!!)
+                    val target = File(file.parentFile, name)
+                    if (target.exists() || !file.renameTo(target)) null else Uri.fromFile(target)
+                } else android.provider.DocumentsContract.renameDocument(app.contentResolver, uri, name)?.also { keepGrant(it) }
+            } catch (_: Exception) { null }
+        }
+        if (renamed == null) notify(app.getString(R.string.file_unwritable), true)
+        else readdress(entry, renamed, if (renamed.scheme == "file") renamed.lastPathSegment ?: name else displayNameOf(renamed) ?: name)
+    }
+
+    /** "Make a copy": a new file next to the app's own files (or in its folder), added to Recent. */
+    fun copy(entry: RecentFile) = viewModelScope.launch {
+        try {
+            val uri = Uri.parse(entry.uri)
+            val target = withContext(Dispatchers.IO) {
+                val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error(app.getString(R.string.file_unreadable))
+                val folder = if (uri.scheme == "file") File(uri.path!!).parentFile!! else createFolder.takeIf { it.isDirectory } ?: documentsFolder
+                folder.mkdirs()
+                val stem = entry.name.substringBeforeLast('.', entry.name) + " " + app.getString(R.string.copy_suffix)
+                val extension = entry.name.substringAfterLast('.', "bin")
+                File(folder, freeName(stem, extension) { File(folder, it).exists() }).also { it.writeBytes(bytes) }
+            }
+            val copyUri = Uri.fromFile(target)
+            withContext(Dispatchers.IO) { thumbnails.fileFor(entry.uri).takeIf { it.exists() }?.copyTo(thumbnails.fileFor(copyUri.toString()), true) }
+            storeRecents { recentAdd(it, entry.copy(uri = copyUri.toString(), name = target.name, location = Location(Place.APP),
+                opened = System.currentTimeMillis(), pinned = false)) }
+            thumbnailsVersion++
+            filesVersion++
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { notify(e.message ?: e.toString(), true) }
+    }
+
+    /** Moves a file into one of the app's folders (from another place or another folder of its own). */
+    fun moveInto(entry: RecentFile, folder: File) = viewModelScope.launch {
+        val uri = Uri.parse(entry.uri)
+        val target: File? = withContext(Dispatchers.IO) {
+            try {
+                if (!folder.path.startsWith(documentsFolder.path)) return@withContext null
+                folder.mkdirs()
+                val target = File(folder, freeName(entry.name.substringBeforeLast('.', entry.name), entry.name.substringAfterLast('.', "bin")) {
+                    File(folder, it).exists() })
+                if (uri.scheme == "file") {
+                    val file = File(uri.path!!)
+                    if (file.parentFile == folder) return@withContext null
+                    if (!file.renameTo(target)) return@withContext null
+                } else {
+                    val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
+                    target.writeBytes(bytes)
+                    if (!android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri)) { target.delete(); return@withContext null }
+                }
+                target
+            } catch (_: Exception) { null }
+        }
+        if (target == null) notify(app.getString(R.string.file_unwritable), true)
+        else readdress(entry, Uri.fromFile(target), target.name)
+    }
+
+    /** Deletes files (the caller asked first); open ones are closed, their entries leave Recent. */
+    fun delete(entries: List<RecentFile>) = viewModelScope.launch {
+        val failed = ArrayList<RecentFile>()
+        for (entry in entries) {
+            val uri = Uri.parse(entry.uri)
+            _state.value.files.filter { sourceOf(it.id) == uri }.forEach { close(it) }
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    if (uri.scheme == "file") File(uri.path!!).let { it.path.startsWith(documentsFolder.path) && it.delete() }
+                    else android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri)
+                } catch (_: Exception) { false }
+            }
+            if (ok) {
+                withContext(Dispatchers.IO) { thumbnails.forget(entry.uri) }
+                storeRecents { list -> list.filterNot { it.uri == entry.uri } to emptyList() }
+            } else failed += entry
+        }
+        filesVersion++
+        if (failed.isNotEmpty()) notify(app.getString(R.string.delete_failed, failed.joinToString(", ") { it.name }), true)
+    }
+
+    /** Deletes an empty folder of the app's own documents. */
+    fun deleteFolder(folder: File) = viewModelScope.launch {
+        val ok = withContext(Dispatchers.IO) { folder.path.startsWith(documentsFolder.path) && folder != documentsFolder && folder.delete() }
+        if (ok) filesVersion++ else notify(app.getString(R.string.folder_not_empty), true)
+    }
+
+    /** The bytes of recent files for sharing (read from their addresses). */
+    suspend fun readEntries(entries: List<RecentFile>): List<Pair<RecentFile, ByteArray>> = withContext(Dispatchers.IO) {
+        entries.mapNotNull { entry ->
+            runCatching { app.contentResolver.openInputStream(Uri.parse(entry.uri))?.use { it.readBytes() } }.getOrNull()?.let { entry to it }
+        }
+    }
+
+    private fun release(uri: Uri) {
+        if (uri.scheme != "content") return
+        try {
+            app.contentResolver.releasePersistableUriPermission(uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } catch (_: SecurityException) { /* Not persisted. */ }
+    }
+
+    /** Adds or refreshes the Recent entry of an open file that can be opened again (with its text for search). */
+    private fun remember(file: OpenedFile) {
+        val uri = sourceOf(file.id) ?: return
+        if (uri.scheme == "content" && app.contentResolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission }) return
+        val location = _state.value.places[file.id] ?: locationFor(uri)
+        val entry = RecentFile(uri.toString(), displayNameOf(uri) ?: file.name, file.kind.name, location,
+            System.currentTimeMillis(), text = searchText(file.content))
+        viewModelScope.launch { storeRecents { recentAdd(it, entry) } }
+        storeThumbnail(entry.uri, file)
+    }
+
+    // MARK: - Thumbnails of recent files (home screen)
+
+    val thumbnails = Thumbnails(File(app.noBackupFilesDir, "thumbs"), File(app.cacheDir, "thumbs"))
+
+    /** Bumped whenever a thumbnail is written, so that the home screen reloads it. */
+    var thumbnailsVersion by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    private val thumbnailJobs = HashSet<String>()
+
+    private fun storeThumbnail(uri: String, file: OpenedFile) {
+        if (file.content == null) return
+        viewModelScope.launch {
+            if (withContext(Dispatchers.Default) { thumbnails.store(uri, file) }) thumbnailsVersion++
+        }
+    }
+
+    /** The thumbnail key of a template in the current language (templates are drawn by the engine, once). */
+    fun templateKey(template: Template): String = "template:${template.id}:${siteLanguage()}"
+
+    fun ensureTemplateThumbnail(template: Template) {
+        val key = templateKey(template)
+        if (thumbnails.has(key) || !thumbnailJobs.add(key)) return
+        viewModelScope.launch {
+            val stored = withContext(Dispatchers.Default) {
+                runCatching {
+                    val bytes = buildTemplate(template, siteLanguage())
+                    thumbnails.store(key, load(-1, "template.${template.extension}", template.extension, template.kind, bytes))
+                }.getOrDefault(false)
+            }
+            if (stored) thumbnailsVersion++
+        }
+    }
+
+    /** Draws the thumbnail of a recent file that has none yet (read from its address; once per session). */
+    fun ensureThumbnail(entry: RecentFile) {
+        if (thumbnails.has(entry.uri) || !thumbnailJobs.add(entry.uri)) return
+        val kind = runCatching { FileKind.valueOf(entry.kind) }.getOrNull() ?: return
+        viewModelScope.launch {
+            val stored = withContext(Dispatchers.Default) {
+                runCatching {
+                    val uri = Uri.parse(entry.uri)
+                    val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching false
+                    val extension = extensionFor(entry.name, null)
+                    thumbnails.store(entry.uri, load(-1, entry.name, extension, kind, bytes))
+                }.getOrDefault(false)
+            }
+            if (stored) thumbnailsVersion++
+        }
+    }
+
+    private fun displayNameOf(uri: Uri): String? = if (uri.scheme == "file") uri.lastPathSegment else try {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    } catch (_: Exception) { null }
+
+    fun pin(entry: RecentFile, pinned: Boolean) = viewModelScope.launch {
+        storeRecents { list -> list.map { if (it.uri == entry.uri) it.copy(pinned = pinned) else it } to emptyList() }
+    }
+
+    fun forget(entry: RecentFile) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { thumbnails.forget(entry.uri) }
+        storeRecents { list -> list.filterNot { it.uri == entry.uri } to list.filter { it.uri == entry.uri } }
+    }
+
+    /** Opens a Recent entry again, or shows it when it is open already. */
+    fun openRecent(entry: RecentFile) {
+        val uri = Uri.parse(entry.uri)
+        val open = _state.value.files.firstOrNull { sourceOf(it.id) == uri }
+        if (open != null) {
+            select(open.kind, open.id)
+            sectionFor(open.kind).takeIf { it in productSections }?.let(::show)
+            return
+        }
+        open(uri)
+    }
+
+    /** Where a file lives, for the top bar and the Recent list. */
+    fun locationFor(uri: Uri): Location {
+        val authority = uri.authority
+        val documentId = try {
+            if (uri.scheme == "content" && android.provider.DocumentsContract.isDocumentUri(app, uri))
+                android.provider.DocumentsContract.getDocumentId(uri) else null
+        } catch (_: Exception) { null }
+        val label = authority?.let {
+            try { app.packageManager.resolveContentProvider(it, 0)?.loadLabel(app.packageManager)?.toString() }
+            catch (_: Exception) { null }
+        }
+        return locationOf(uri.scheme, authority, documentId, label)
+    }
+
+    /** Whether the app may write [uri] back (a persisted or current write grant, or its own folder). */
+    private fun writable(uri: Uri): Boolean {
+        if (uri.scheme == "file") return uri.path?.startsWith(documentsFolder.path) == true
+        val granted = app.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission } ||
+            app.checkCallingOrSelfUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) return false
+        return try {
+            if (!android.provider.DocumentsContract.isDocumentUri(app, uri)) return true
+            app.contentResolver.query(uri, arrayOf(android.provider.DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { c ->
+                !c.moveToFirst() || c.getInt(0) and android.provider.DocumentsContract.Document.FLAG_SUPPORTS_WRITE != 0
+            } ?: true
+        } catch (_: Exception) { true }
+    }
+
+    /** Keeps the grant of a picked file so that it can be saved in place and opened again from Recent. */
+    private fun keepGrant(uri: Uri) {
+        if (uri.scheme != "content") return
+        val both = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try { app.contentResolver.takePersistableUriPermission(uri, both) }
+        catch (_: SecurityException) {
+            try { app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            catch (_: SecurityException) { /* A temporary grant ("Open with", Share): this session only. */ }
+        }
+    }
+
+    /** Marks an open file as edited in place at [uri] (or not), and where it lives. */
+    private fun place(id: Long, uri: Uri, inPlace: Boolean) {
+        sources[id] = uri
+        savedState["source-$id"] = uri.toString()
+        savedState["in-place-$id"] = inPlace
+        val location = locationFor(uri)
+        _state.update { it.copy(places = it.places + (id to location),
+            inPlace = if (inPlace) it.inPlace + id else it.inPlace - id, saveFailed = it.saveFailed - id) }
+    }
+
+    /** "New" creates the file at once, in the app's own Documents folder, and opens it for editing in place. */
+    /** US Letter in the regions that use it, A4 elsewhere. */
+    private fun blankPaperSize(): String =
+        if (java.util.Locale.getDefault().country in setOf("US", "CA", "MX", "PH", "CL", "CO", "VE", "GT", "PR")) "Letter" else "A4"
+
+    fun createFile(stem: String, extension: String, bytes: ByteArray) {
+        viewModelScope.launch {
+            try {
+                val target = withContext(Dispatchers.IO) {
+                    val folder = createFolder.takeIf { it.isDirectory && it.path.startsWith(documentsFolder.path) } ?: documentsFolder
+                    folder.mkdirs()
+                    val name = freeName(stem.replace(Regex("""[\\/:*?"<>|]"""), "_"), extension) { File(folder, it).exists() }
+                    File(folder, name).also { it.writeBytes(bytes) }
+                }
+                val uri = Uri.fromFile(target)
+                openBytes(target.name, null, bytes, source = uri)?.let { remember(it) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notify(app.getString(R.string.file_unwritable) + " " + e.localizedMessage, true) }
+        }
     }
 
     private suspend fun replace(file: OpenedFile, updated: OpenedFile) {
@@ -344,6 +1079,8 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
         changes.withLock {
             val state = _state.value
             if (state.files.none { it.id == file.id && it.version == file.version }) return
+            state.previous[file.id]?.let { push(olderUndo, file.id, it) }
+            olderRedo.remove(file.id)
             persist(DocumentDraft(updated, state.savedVersions.getValue(file.id), previous = file))
             _state.update { it.copy(editingId = null) }
         }
@@ -367,12 +1104,15 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
 
     // MARK: - Markdown, HTML and text files
 
-    private fun hasDeepHistory(file: OpenedFile) = file.content is FileContent.Markup || file.content is FileContent.Text
+    // Every file keeps several Undo steps in memory (approved: multi-step Undo/Redo in the top bar); the working
+    // copy keeps the nearest step.
+    @Suppress("UNUSED_PARAMETER")
+    private fun hasDeepHistory(file: OpenedFile) = true
 
     private fun push(stacks: HashMap<Long, ArrayDeque<OpenedFile>>, id: Long, file: OpenedFile) {
         val stack = stacks.getOrPut(id) { ArrayDeque() }
         stack.addLast(file)
-        while (stack.size > MAX_TEXT_UNDO) stack.removeFirst()
+        while (stack.size > undoLimit(file)) stack.removeFirst()
     }
 
     private fun pop(stacks: HashMap<Long, ArrayDeque<OpenedFile>>, id: Long): OpenedFile? = stacks[id]?.removeLastOrNull()
@@ -434,6 +1174,90 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
         file.copy(bytes = session.save(), content = content, version = version) to change
     }
 
+    // MARK: - Image provenance (AI generation, Content Credentials)
+
+    private val provenance = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, cc.off42.mobile.ImageProvenance>>()
+
+    /** The provenance already read for [file]'s current version, or null. */
+    fun cachedProvenance(file: OpenedFile): cc.off42.mobile.ImageProvenance? =
+        provenance[file.id]?.takeIf { it.first == file.version }?.second
+
+    /** Provenance of [file]'s current bytes (imageProvenance never fails), read once per version off the main thread. */
+    suspend fun imageProvenance(file: OpenedFile): cc.off42.mobile.ImageProvenance =
+        cachedProvenance(file) ?: engine { cc.off42.mobile.imageProvenance(file.bytes) }.also { provenance[file.id] = file.version to it }
+
+    // MARK: - Word, OpenDocument and RTF typed on the page (the engine's edit session)
+
+    private val docSessions = HashMap<Long, Pair<String, cc.off42.mobile.EditSession>>()
+
+    /** The edit session showing [file]'s version (opened again from its bytes after Undo/Redo or process death). */
+    private fun docSession(file: OpenedFile): cc.off42.mobile.EditSession {
+        docSessions[file.id]?.let { (version, session) -> if (version == file.version) return session }
+        docSessions.remove(file.id)?.second?.close()
+        return cc.off42.mobile.EditSession.open(file.bytes, file.extension).also { docSessions[file.id] = file.version to it }
+    }
+
+    /** The paragraphs of the current version of document [fileId], or null when it cannot be typed on. */
+    suspend fun documentSnapshot(fileId: Long): DocSnapshot? = changes.withLock {
+        val file = _state.value.files.firstOrNull { it.id == fileId } ?: return@withLock null
+        if (file.content !is FileContent.Document || !typesOnPage(file.extension)) return@withLock null
+        engine { runCatching { parseDocSnapshot(docSession(file).snapshot("")) }.getOrNull() }
+    }
+
+    /** The printed page count of document [fileId] (the layout of its PDF), or null. */
+    suspend fun documentPageCount(fileId: Long): Int? = changes.withLock {
+        val file = _state.value.files.firstOrNull { it.id == fileId } ?: return@withLock null
+        if (file.content !is FileContent.Document || !typesOnPage(file.extension)) return@withLock null
+        engine { runCatching { docSession(file).pageCount().toInt() }.getOrNull() }
+    }
+
+    /**
+     * Applies edit42 commands (a JSON array) to document [fileId] as one Undo step and writes the file in its own
+     * format. Returns the caret the last command left and the new paragraphs; throws when the engine refuses.
+     */
+    suspend fun documentApply(fileId: Long, commands: String): Pair<Pair<Long, Int>?, DocSnapshot>? = revise(fileId) { file ->
+        if (file.content !is FileContent.Document || !typesOnPage(file.extension)) return@revise null
+        val session = docSession(file)
+        try {
+            val caret = parseCaret(session.apply(commands))
+            val snapshot = parseDocSnapshot(session.snapshot(""))
+            val bytes = session.save(file.extension, false)
+            val preview = cc.off42.mobile.documentPreview(bytes, file.extension)
+            val version = UUID.randomUUID().toString()
+            docSessions[file.id] = version to session
+            file.copy(bytes = bytes, content = FileContent.Document(preview.html, preview.info), version = version) to (caret to snapshot)
+        } catch (e: Exception) {
+            // The session may hold half of the change: open it again from the file next time.
+            docSessions.remove(file.id)?.second?.close()
+            throw e
+        }
+    }
+
+    /** A picture of document [fileId] (its bytes as stored), or null. */
+    suspend fun documentImage(fileId: Long, id: Long): ByteArray? = changes.withLock {
+        val file = _state.value.files.firstOrNull { it.id == fileId } ?: return@withLock null
+        if (file.content !is FileContent.Document || !typesOnPage(file.extension)) return@withLock null
+        engine { runCatching { docSession(file).image(id.toULong()) }.getOrNull() }
+    }
+
+    fun documentApplyLater(fileId: Long, commands: String) = later { documentApply(fileId, commands) }
+
+    /**
+     * Ticks or clears the task-list item of block [block] of Markdown file [fileId] through the engine (it rewrites
+     * only "[ ]" and "[x]" in the source), one Undo step. Returns the new state, or null when the block has no task.
+     */
+    suspend fun markupToggleTask(fileId: Long, block: Int): Boolean? = revise(fileId) { file ->
+        if (file.content !is FileContent.Markup) return@revise null
+        val session = markupSession(file)
+        val tasks = cc.off42.mobile.markupTasks(session)
+        val index = tasks.indexOfFirst { it.block.toInt() == block }.takeIf { it >= 0 } ?: return@revise null
+        val next = !tasks[index].checked
+        cc.off42.mobile.markupSetTask(session, index.toUInt(), next)
+        val version = UUID.randomUUID().toString()
+        markupSessions[file.id] = version to session
+        file.copy(bytes = session.save(), content = markupContent(session), version = version) to next
+    }
+
     /** The markup view's text applied to Markdown/HTML file [fileId] as one source edit (one Undo step). */
     suspend fun editMarkupSource(fileId: Long, source: String): Boolean {
         val content = _state.value.files.firstOrNull { it.id == fileId }?.content as? FileContent.Markup ?: return false
@@ -449,6 +1273,23 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
             version = UUID.randomUUID().toString()) to true
     } ?: false
 
+    /**
+     * Encoding and line endings of text file [fileId] (canvas TxtEncoding), one Undo step: [encoding] reads the
+     * file's bytes again in that encoding; [lineEnding] ("lf"/"crlf") and [utf8] (save in UTF-8) write it anew.
+     */
+    suspend fun setTextSettings(fileId: Long, encoding: String, lineEnding: String, utf8: Boolean): Boolean = revise(fileId) { file ->
+        val content = file.content as? FileContent.Text ?: return@revise null
+        val old = content.settings
+        val reread = !encoding.equals(old.encoding, ignoreCase = true)
+        // Read again by the engine (UTF-8/16, Windows-1251/1252, KOI8-R, ISO-8859-1); invalid UTF is refused, not replaced.
+        val text = if (!reread) content.text else cc.off42.mobile.textDecode(file.bytes, encoding).replace("\r\n", "\n").replace('\r', '\n')
+        val target = cc.off42.mobile.TextFileSettings(if (utf8) "utf-8" else encoding, if (utf8) false else old.bom && !reread, lineEnding)
+        if (!reread && target == old) return@revise null
+        val rewrite = target.encoding != encoding || !target.lineEnding.equals(old.lineEnding, ignoreCase = true) || !reread && target != old
+        val bytes = if (rewrite) cc.off42.mobile.textEncode(text, target.encoding, target.bom, target.lineEnding) else file.bytes
+        file.copy(bytes = bytes, content = content.copy(text = text, settings = target), version = UUID.randomUUID().toString()) to true
+    } ?: false
+
     /** For editors that close with an unapplied edit (the screen left or the file switched). */
     private fun later(action: suspend () -> Unit) {
         viewModelScope.launch {
@@ -457,6 +1298,9 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
             catch (e: Exception) { notify(e.message ?: e.toString(), true) }
         }
     }
+
+    /** Applies an editor's held-back change after it has left the screen. */
+    fun applyLater(action: suspend () -> Unit) = later(action)
 
     fun editTextLater(fileId: Long, text: String) = later { editText(fileId, text) }
 
@@ -499,42 +1343,69 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
     fun close(file: OpenedFile) = change {
         withContext(Dispatchers.IO) { drafts.remove(file.id) }
         markupSessions.remove(file.id)?.second?.close()
+        docSessions.remove(file.id)?.second?.close()
+        recognizedWords.remove(file.id)
         olderUndo.remove(file.id)
         olderRedo.remove(file.id)
         pictures.remove(file.id)
         sources.remove(file.id)
         looked.remove(file.id)
+        saveJobs.remove(file.id)?.cancel()
         savedState.remove<String>("source-${file.id}")
+        savedState.remove<Boolean>("in-place-${file.id}")
         if (_state.value.selected[file.kind] == file.id) select(file.kind, null)
         _state.update { s -> s.copy(files = s.files.filterNot { it.id == file.id }, savedVersions = s.savedVersions - file.id,
-            closing = null, previous = s.previous - file.id, pictureFolderOffers = s.pictureFolderOffers - file.id, following = s.following - file.id, editingId = s.editingId.takeUnless { it == file.id }) }
+            closing = null, previous = s.previous - file.id, recognized = s.recognized - file.id, places = s.places - file.id, inPlace = s.inPlace - file.id,
+            saveFailed = s.saveFailed - file.id, pictureFolderOffers = s.pictureFolderOffers - file.id, following = s.following - file.id, editingId = s.editingId.takeUnless { it == file.id }) }
     }
 
     fun notify(text: String, error: Boolean = false) = _state.update { it.copy(notice = Notice(text, error)) }
 
     fun noticeShown() = _state.update { it.copy(notice = null) }
 
+    fun recognized(id: Long, text: String) = _state.update { it.copy(recognized = it.recognized + (id to text)) }
+
+    /** Word boxes of each scanned page's version, for the saved PDF's invisible text layer. */
+    private val recognizedWords = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, RecognizedText>>()
+
+    fun recognized(page: OpenedFile, text: RecognizedText) {
+        recognizedWords[page.id] = page.version to text
+        recognized(page.id, text.text)
+    }
+
+    /** The recognised words of [page]'s current version, or null when it has not been recognised since it changed. */
+    fun recognizedWords(page: OpenedFile): RecognizedText? = recognizedWords[page.id]?.takeIf { it.first == page.version }?.second
+
+    /** Opens several files one after another, in this order (SCN42's scanned pages). */
+    fun openInOrder(uris: List<Uri>, mimeHint: String?) {
+        viewModelScope.launch { for (uri in uris) openNow(uri, mimeHint) }
+    }
+
     /** Opens a file chosen in the system picker or received through "Open with"/share. */
     fun open(uri: Uri, mimeHint: String? = null, afterRead: () -> Unit = {}) {
-        viewModelScope.launch {
-            busy(true)
-            try {
-                val (name, bytes) = withContext(Dispatchers.IO) {
-                    val resolver = app.contentResolver
-                    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) c.getString(0) else null
-                    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw java.io.IOException(app.getString(R.string.file_unreadable))
-                    name to bytes
-                }
-                openBytes(name, mimeHint ?: app.contentResolver.getType(uri), bytes, source = uri)
-            } catch (e: Exception) {
-                notify(e.message ?: e.toString(), error = true)
-            } finally {
-                afterRead()
-                busy(false)
+        viewModelScope.launch { openNow(uri, mimeHint, afterRead) }
+    }
+
+    private suspend fun openNow(uri: Uri, mimeHint: String?, afterRead: () -> Unit = {}) {
+        busy(true)
+        try {
+            val (name, bytes) = withContext(Dispatchers.IO) {
+                val resolver = app.contentResolver
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw java.io.IOException(app.getString(R.string.file_unreadable))
+                keepGrant(uri)
+                name to bytes
             }
+            openBytes(name, mimeHint ?: app.contentResolver.getType(uri), bytes, source = uri)?.let { remember(it) }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            notify(e.message ?: e.toString(), error = true)
+        } finally {
+            afterRead()
+            busy(false)
         }
     }
 
@@ -561,11 +1432,8 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
                 changes.withLock {
                     val id = nextId++
                     val file = engine { load(id, name, extension, kind, bytes) }
+                    if (source != null) place(id, source, savesInPlace(file) && withContext(Dispatchers.IO) { writable(source) })
                     persist(DocumentDraft(file, file.version))
-                    if (source != null) {
-                        sources[id] = source
-                        savedState["source-$id"] = source.toString()
-                    }
                     select(kind, id)
                     show(section)
                     file
@@ -580,28 +1448,22 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
 
     /** Converts an opened file and asks for a destination. */
     /** [sheet]: the sheet a workbook's PDF prints (the one on screen), or null for every sheet. */
-    fun saveAs(file: OpenedFile, to: String, dropPackageParts: Boolean = false, sheet: Int? = null) {
+    fun saveAs(file: OpenedFile, to: String, dropPackageParts: Boolean = false, sheet: Int? = null, stem: String? = null,
+               pdfOptions: PdfSaveOptions = PdfSaveOptions()) {
         viewModelScope.launch {
             busy(true)
             try {
-                val bytes = engine {
-                    if (file.extension == to) file.bytes else when (file.kind) {
-                        // Markdown/HTML and text files convert from their current text through the rich path.
-                        // PDF is the engine's paginated layout of the current (edited) text, written as a copy.
-                        FileKind.DOCUMENT -> if (to == "pdf") documentPdfFor(file, pictures(file.id))
-                            else file.documentSource().let { (source, from) -> coreDocumentConvert(source, from, to, dropPackageParts) }
-                        // PDF of a workbook or deck: printed as XLS42/PPT42 print it, saved as a copy.
-                        FileKind.SPREADSHEET -> if (to == "pdf") spreadsheetPdf(file.bytes, file.extension, spreadsheetPdfOptions(sheet))
-                            else spreadsheetConvert(file.bytes, file.extension, to)
-                        FileKind.PRESENTATION -> if (to == "pdf") presentationPdf(file.bytes, file.extension, "")
-                            else presentationConvert(file.bytes, file.extension, to)
-                        FileKind.IMAGE -> if (file.extension == to) file.bytes else cc.off42.mobile.imageOutput(file.bytes, "info", to)
-                        FileKind.PDF -> file.bytes
-                    }
+                val converted = engine { convertedBytes(file, to, dropPackageParts, sheet) }
+                val bytes = if (to == "pdf" && pdfOptions.any) engine { pdfOptions.apply(converted) } else converted
+                if (bytes !== converted) {
+                    // A smaller, cleaned or protected copy is a new file: the open one stays as it is.
+                    output("${(stem ?: file.stem).replace(Regex("""[\\/:*?"<>|]"""), "_")}.pdf", bytes)
+                    return@launch
                 }
                 // Save As in another editable format converts: the screen then refers to the saved file (never PDF).
                 val reopen = file.kind == FileKind.DOCUMENT && reopensAfterSaveAs(file.extension, to)
-                output("${file.stem}.$to", bytes, file.takeIf { to == it.extension || reopen }, reopen = reopen)
+                val outName = (stem ?: file.stem).replace(Regex("""[\\/:*?"<>|]"""), "_")
+                output("$outName.$to", bytes, file.takeIf { to == it.extension || reopen }, reopen = reopen)
             } catch (e: Off42Exception.PackagePartsWouldBeLost) {
                 _state.update { it.copy(question = ConversionQuestion(file.id, to, e.message ?: "")) }
             } catch (e: Off42Exception) {
@@ -611,6 +1473,38 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
             }
         }
     }
+
+
+    /** Save As PDF options (mobile v3 PdfSaveAs, ShareOut): smaller file, hidden data removed, a password. */
+    data class PdfSaveOptions(val compress: Boolean = false, val sanitize: Boolean = false, val password: String = "") {
+        val any get() = compress || sanitize || password.isNotEmpty()
+
+        /** Applies the options in order (the password last: protected PDFs are not compressed or cleaned). */
+        fun apply(pdf: ByteArray): ByteArray {
+            var bytes = pdf
+            if (sanitize) bytes = cc.off42.mobile.pdfSanitize(bytes, cc.off42.mobile.PdfSanitizeOptions(true, true, true)).bytes
+            if (compress) bytes = cc.off42.mobile.pdfCompress(bytes, cc.off42.mobile.PdfCompressionLevel.BALANCED).bytes
+            if (password.isNotEmpty()) bytes = cc.off42.mobile.pdfEncrypt(bytes, password)
+            return bytes
+        }
+    }
+
+    /** [file] in format [to] as Save As writes it (on the engine thread); the file's own bytes when [to] is its format. */
+    internal fun convertedBytes(file: OpenedFile, to: String, dropPackageParts: Boolean = false, sheet: Int? = null): ByteArray =
+            if (file.extension == to) file.bytes else when (file.kind) {
+                // Markdown/HTML and text files convert from their current text through the rich path.
+                // PDF is the engine's paginated layout of the current (edited) text, written as a copy.
+                FileKind.DOCUMENT -> if (to == "pdf") documentPdfFor(file, pictures(file.id))
+                    else file.documentSource().let { (source, from) -> coreDocumentConvert(source, from, to, dropPackageParts) }
+                // PDF of a workbook or deck: printed as XLS42/PPT42 print it, saved as a copy.
+                FileKind.SPREADSHEET -> if (to == "pdf") spreadsheetPdf(file.bytes, file.extension, spreadsheetPdfOptions(sheet))
+                    else spreadsheetConvert(file.bytes, file.extension, to)
+                FileKind.PRESENTATION -> if (to == "pdf") presentationPdf(file.bytes, file.extension, "")
+                    else presentationConvert(file.bytes, file.extension, to)
+                FileKind.IMAGE -> if (file.extension.lowercase().replace("jpeg", "jpg") == to.lowercase().replace("jpeg", "jpg")) file.bytes
+                    else cc.off42.mobile.imageOutput(file.bytes, "info", to)
+                FileKind.PDF -> file.bytes
+            }
 
     fun answer(question: ConversionQuestion, convert: Boolean) {
         _state.update { it.copy(question = null) }
@@ -684,19 +1578,25 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
         writing = true
         val file = File(outputDirectory, pending.id)
         savedState["outputDestination"] = uri?.toString()
+        var kept = false
         viewModelScope.launch {
             try {
                 if (uri != null) {
                     withContext(Dispatchers.IO) {
                         try {
-                            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                        } catch (_: SecurityException) { /* Some providers grant only temporary access. */ }
+                            app.contentResolver.takePersistableUriPermission(uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                        } catch (_: SecurityException) {
+                            try { app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+                            catch (_: SecurityException) { /* Some providers grant only temporary access. */ }
+                        }
                         file.inputStream().use { input ->
                             app.contentResolver.openOutputStream(uri, "wt")?.use { out -> input.copyTo(out) }
                                 ?: throw java.io.IOException(app.getString(R.string.file_unwritable))
                         }
                     }
                     restore.join()
+                    cc.off42.office.ui.rememberLastSave(app, uri)
                     val savedName = if (pending.reopen) savedName(uri, pending.name) else pending.name
                     changes.withLock {
                         val state = _state.value
@@ -704,11 +1604,24 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
                         if (source != null && pending.version != null) {
                             if (pending.reopen) {
                                 // Unchanged since Save As: the screen now refers to the saved file in its new format.
-                                if (source.version == pending.version) reopenAs(source, savedName, withContext(Dispatchers.IO) { file.readBytes() })
+                                if (source.version == pending.version) {
+                                    reopenAs(source, savedName, withContext(Dispatchers.IO) { file.readBytes() })
+                                    kept = retarget(source.id, uri)
+                                }
                             } else {
+                                // Saved in its own format: the screen now edits the saved file in place.
+                                kept = retarget(source.id, uri)
                                 persist(DocumentDraft(source, pending.version, state.previous[source.id], state.following[source.id]))
                             }
                         }
+                    }
+                    // A saved file this app edits goes to Recent (SCN42's scans, a copy saved elsewhere).
+                    val savedKind = kindOf(extensionFor(savedName, pending.mimeType))
+                    if (!kept && savedKind != null && productSections.any { savedKind.name in it.recentKinds() } &&
+                        app.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }) {
+                        kept = true
+                        val entry = RecentFile(uri.toString(), savedName, savedKind.name, locationFor(uri), System.currentTimeMillis())
+                        storeRecents { recentAdd(it, entry) }
                     }
                     notify(app.getString(R.string.saved, savedName))
                 }
@@ -721,10 +1634,7 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
                 notify(app.getString(R.string.file_unwritable) + " " + e.localizedMessage, true)
                 setPending(if (file.exists()) pending.copy(request = UUID.randomUUID().toString()) else null)
             } finally {
-                if (uri != null) {
-                    try { app.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-                    catch (_: SecurityException) { /* Temporary grants expire with the activity. */ }
-                }
+                if (uri != null && !kept) withContext(NonCancellable + Dispatchers.IO) { release(uri) }
                 writing = false
             }
         }
@@ -735,6 +1645,15 @@ class Off42ViewModel(application: Application, private val savedState: SavedStat
         val name = try { displayName(uri) } catch (e: CancellationException) { throw e } catch (_: Exception) { suggested }
         return name.takeIf { canonicalFormat(it.substringAfterLast('.', "")) == canonicalFormat(suggested.substringAfterLast('.', "")) }
             ?: suggested
+    }
+
+    /** After Save As the open file [id] is the saved one at [uri]; returns whether its grant is kept. */
+    private suspend fun retarget(id: Long, uri: Uri): Boolean {
+        val file = _state.value.files.firstOrNull { it.id == id } ?: return false
+        val writable = withContext(Dispatchers.IO) { writable(uri) }
+        place(id, uri, writable && savesInPlace(file))
+        remember(file)
+        return true
     }
 
     /** Replaces the open file [source] with the converted bytes it was saved as (a new file: saved, no Undo history). */

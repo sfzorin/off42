@@ -45,9 +45,38 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .documents: return ("new_doc","blank_doc_name","docx")
         case .spreadsheets: return ("new_book","blank_book_name","xlsx")
         case .presentations: return ("new_deck","blank_deck_name","pptx")
+        // PDF42's New Document: one blank A4 page, as on the Mac.
+        case .pdf: return ("new_doc","blank_doc_name","pdf")
+        // IMG42's New: a white picture to draw on.
+        case .images: return ("new_doc","blank_image_name","png")
         default: return nil
         }
     }
+
+    /// The caption under the app's code in the document browser ("DOC42 · Documents"), as on the Mac start window.
+    func caption(edition: String) -> String {
+        switch self {
+        case .pdf where edition == "SCN42": return tr("caption_scanner")
+        case .labels: return tr("nav_labels")
+        default: return title
+        }
+    }
+
+    /// The app's code above the caption: the store edition's name, or the section's own app in the combined build.
+    func code(edition: String) -> String {
+        if edition != "OFF42" { return edition }
+        switch self {
+        case .documents: return "DOC42"
+        case .spreadsheets: return "XLS42"
+        case .presentations: return "PPT42"
+        case .pdf: return "PDF42"
+        case .images: return "IMG42"
+        case .labels: return "LBL42"
+        }
+    }
+
+    /// "From Template…" beside New (DOC42, XLS42, PPT42; LBL42 picks a label stock in its own tools).
+    var hasTemplates: Bool { [.documents, .spreadsheets, .presentations].contains(self) }
 
     var fileKind: FileKind? {
         switch self {

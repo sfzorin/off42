@@ -1,20 +1,17 @@
 import assert from 'node:assert/strict';
 
 export async function checkChatButton(page, section) {
+  // The web frame (DESIGN.md, "Web: assistant"): the assistant is a toolbar button at the end of the editor bar that
+  // opens the chat as a panel in the inspector's place; no floating round button over the document.
   const editor = page.locator('#' + section + ' .editor');
-  const button = editor.locator('.assistant-launcher');
+  const button = editor.locator('.editor-bar .assistant-launcher');
   await button.waitFor();
-  const area = await editor.locator('.editor-body').boundingBox();
+  const bar = await editor.locator('.editor-bar').boundingBox();
   const box = await button.boundingBox();
-  assert.ok(box.width >= 44 && box.width === box.height, 'round, tappable assistant button');
-  assert.ok(await button.evaluate(node => {
-    const radius = getComputedStyle(node).borderTopLeftRadius;
-    return radius.endsWith('%') ? parseFloat(radius) >= 50 : parseFloat(radius) >= node.offsetWidth / 2;
-  }));
-  const right = area.x + area.width - box.x - box.width;
-  const bottom = area.y + area.height - box.y - box.height;
-  assert.ok(right >= 0 && right <= 32 && bottom >= 0 && bottom <= 80,
-    'chat button sits in the lower right of the editing area');
+  assert.ok(box.width >= 30 && box.height >= 30, 'a tappable toolbar button ' + JSON.stringify(box));
+  assert.ok(box.y >= bar.y && box.y + box.height <= bar.y + bar.height + 1, 'the button sits in the editor bar');
+  assert.equal(await button.getAttribute('aria-pressed'), 'false');
+  assert.equal(await editor.locator('.editor-body .assistant-launcher, .assistant-chat > .assistant-launcher').count(), 0, 'no floating launcher');
   return button;
 }
 
@@ -89,7 +86,7 @@ export async function checkDocumentChat(page, { app, ready, shoot }) {
   await shoot(page, 'assistant-document-conversation');
 
   // The floating conversation leaves the editor controls available. One Undo reverts both replacements.
-  const undo = page.locator('#documents .toolbar button[aria-label^="Отменить"]');
+  const undo = page.locator('#documents .bar-tools button[aria-label^="Отменить"]');
   await undo.click();
   await page.locator('#documents .doc-page').getByText(lines[0], {exact: true}).waitFor();
   assert.deepEqual(await documentText(), poem);
@@ -118,7 +115,10 @@ export async function checkDocumentChat(page, { app, ready, shoot }) {
   delayedReply.resolve(longReply);
   await log.getByText(longReply, {exact: true}).waitFor();
   assert.equal(await log.evaluate(node => node.scrollTop), 0, 'a new reply preserves the position of a reader at the top');
-  await page.locator('#documents .logo-button').click();
+  // File ▸ Close (discarding the poem), then New: a new file starts a new chat.
+  await page.locator('#documents .menubar-item').first().click();
+  await page.locator('.menu [data-action="close"]').click();
+  if (await page.locator('#confirm[open]').count()) await page.click('#confirm-ok');
   await page.click('#documents .home-new');
   await button.click();
   assert.equal(await log.locator('.assistant-message').count(), 0);

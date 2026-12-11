@@ -2,6 +2,8 @@
 pub mod decorations;
 pub mod ocr;
 mod comparison_marks;
+mod content;
+pub use content::{blank_pdf, paper_size, place_image};
 pub mod merge;
 pub use comparison_marks::ComparisonMark;
 mod page_export;
@@ -12,6 +14,13 @@ pub use page_labels::PageLabelStyle;
 pub use page_export::PageExtraction;
 mod web_api;
 pub use web_api::{merge_bytes, AnnotationInfo, AnnotationStyle, FormWidget};
+mod text_search;
+pub use text_search::{search_text, TextHit, MAX_TEXT_HITS};
+mod page_tools;
+mod sanitize;
+pub use sanitize::{sanitize_pdf, SanitizeOptions};
+mod compression;
+pub use compression::{compress_pdf, CompressionLevel, CompressionResult};
 use lopdf::{Document, LoadOptions, Object, ObjectId};
 use std::{
     collections::{HashMap, HashSet},

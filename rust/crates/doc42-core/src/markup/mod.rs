@@ -114,6 +114,18 @@ pub struct Cell {
     pub rendered: Range,
 }
 
+/// A Markdown task list item (see [`Session::tasks`]). Positions are UTF-16 code units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub block: usize,
+    /// Position of the box in the formatted text.
+    pub rendered: usize,
+    /// The `[ ]` or `[x]` marker in the source.
+    pub source: Range,
+    pub checked: bool,
+}
+
 /// One paragraph of the formatted view (a table is one block of cells).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -347,6 +359,39 @@ impl Session {
 
     pub fn apply(&mut self, command: &Command) -> Result<Change, Error> {
         edit::apply(self, command)
+    }
+
+    /// Task list items of a Markdown file (`- [ ] ...`, `- [x] ...`), in order: the block, the rendered position of
+    /// the box (☐ or ☑ in the formatted text) and the source range of the `[ ]` marker.
+    pub fn tasks(&self) -> Vec<Task> {
+        if self.kind != Kind::Markdown {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        for (index, block) in self.blocks.iter().enumerate() {
+            let units: Vec<u16> = block.text.encode_utf16().collect();
+            for piece in block.pieces.iter().filter(|p| p.kind == PieceKind::Atom) {
+                let rendered = units.get(piece.rendered[0]).copied();
+                let marker = self.source.get(self.index.byte(piece.source[0])..self.index.byte(piece.source[1])).unwrap_or("");
+                let checked = match (rendered, marker) {
+                    (Some(0x2610), "[ ]") => false,
+                    (Some(0x2611), "[x]" | "[X]") => true,
+                    _ => continue,
+                };
+                let at = self.starts.get(index).copied().unwrap_or(0) + piece.rendered[0];
+                found.push(Task { block: index, rendered: at, source: piece.source, checked });
+            }
+        }
+        found
+    }
+
+    /// Ticks or clears task `index` of [`Session::tasks`] (toggles it without `checked`) by rewriting its marker to
+    /// `[x]` or `[ ]` as one source edit; nothing else in the file changes.
+    pub fn set_task(&mut self, index: usize, checked: Option<bool>) -> Result<Change, Error> {
+        let task = self.tasks().into_iter().nth(index).ok_or(Error::OutOfRange)?;
+        let next = checked.unwrap_or(!task.checked);
+        let mark = if next { "x" } else { " " };
+        self.apply(&Command::Source { from: task.source[0] + 1, to: task.source[0] + 2, text: mark.into() })
     }
 
     /// Replace the source text and parse again.

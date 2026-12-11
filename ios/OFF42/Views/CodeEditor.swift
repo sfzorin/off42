@@ -641,7 +641,9 @@ struct TextDocumentView: View {
     @Environment(AppModel.self) private var model
     let file: OpenedFile
     let session: TextSession
-    @State private var controller = CodeEditorController()
+    /// The phone screen (TextScreen) puts Undo/Redo and the menu in the kit bars.
+    var phone = false
+    @State var controller = CodeEditorController()
 
     var body: some View {
         CodeEditor(initialText: session.text, language: session.language, indentUnit: session.indentUnit,
@@ -654,7 +656,7 @@ struct TextDocumentView: View {
                 session.reader = nil
             }
             .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
+                if !phone { ToolbarItemGroup(placement: .primaryAction) {
                     Button { controller.undo() } label: { Label(tr("editor_undo"), suite: "arrow.uturn.backward") }
                         .disabled(!controller.canUndo)
                         .accessibilityIdentifier("text-undo")
@@ -662,8 +664,7 @@ struct TextDocumentView: View {
                         .disabled(!controller.canRedo)
                         .accessibilityIdentifier("text-redo")
                     CodeViewMenu(controller: controller)
-                    DocumentSaveMenu(file: file)
-                }
+                } }
             }
     }
 }

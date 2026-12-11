@@ -11,7 +11,7 @@ import { icon } from '../icons';
 import { chooseMark } from '../shared/marks';
 import { type Context, type Editor, type FileApp, createBlank, fullScreenItem, isMod, toggleTool, zoomControl } from '../shell/app';
 import { colorButton, colorWell, numberField, pair, row, section, segmented, stepper, thumbRail, ObjectLayer, type Box, type Rail } from '../shell/kit';
-import { type MenuItem, SEP, attempt, busy, dropdown, notify, openMenus, showMenu, tool } from '../shell/ui';
+import { type MenuItem, SEP, attempt, busy, dropdown, notify, openMenus, showMenu, tool, showAttached } from '../shell/ui';
 import { message, rtl, shortcut } from '../shell/util';
 import { cssFont, fontPreviewNode, loadDocumentFonts } from './documents';
 
@@ -579,7 +579,7 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
       void attempt(() => insert({ kind: 'table', rows: rows.value(), columns: columns.value() }));
     };
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
   };
 
   /** Edits a table's cells in a grid; rows and columns can be added and removed there (each its own Undo step). */
@@ -620,7 +620,7 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     };
     draw();
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
     (grid.firstElementChild as HTMLElement | null)?.focus();
   };
 
@@ -835,9 +835,33 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
   // MARK: Tool strip
   const undoButton = tool('undo', `${t('edit.undo')} (${shortcut('Z')})`, () => attempt(() => history(true)));
   const redoButton = tool('redo', `${t('edit.redo')} (${shortcut('⇧Z')})`, () => attempt(() => history(false)));
-  const newSlideButton = tool('plus', t('slides.newSlide'), () => {});
-  dropdown(newSlideButton, layoutItems, { label: t('slides.newSlide') });
-  newSlideButton.setAttribute('aria-label', t('slides.add'));
+  // Slide ▾ (DESIGN.md, PPT42 window): a popover of the layouts as thumbnails in the theme's colours.
+  const newSlideButton = el('button', { type: 'button', className: 'tool bar-tool with-text new-slide-button', title: t('slides.newSlide'),
+    aria: { label: t('slides.add'), haspopup: 'dialog', expanded: 'false' } },
+    icon('slideAdd'), el('span', { textContent: t('menu.slide') }), icon('down', 'icon small'));
+  const layoutPopover = el('dialog', { className: 'slide-layout-popover', aria: { label: t('slides.newSlide') } });
+  layoutPopover.addEventListener('close', () => newSlideButton.setAttribute('aria-expanded', 'false'));
+  const layoutPicker = () => {
+    const th = deck.themes.find((x) => x.name === deck.theme);
+    const grid = el('div', { className: 'slide-layout-grid', role: 'list' }, ...LAYOUTS.map(([name, label]) => {
+      const art = el('span', { className: `slide-layout-art layout-${name}` }, el('i', { className: 'a' }), el('i', { className: 'b' }), el('i', { className: 'c' }));
+      art.style.background = th?.background ?? '#ffffff';
+      art.style.color = th?.text ?? '#1f1f1f';
+      art.style.setProperty('--layout-accent', th?.accent ?? '#9aa0a6');
+      const b = el('button', { type: 'button', className: 'slide-layout-choice', role: 'listitem', dataset: { layout: name }, disabled: !deck.canAdd },
+        art, el('span', { textContent: t(label) }));
+      b.addEventListener('click', () => { layoutPopover.close(); void addSlide(name); });
+      return b;
+    }));
+    layoutPopover.replaceChildren(el('h3', { className: 'popover-title', textContent: t('slides.newSlide') }), grid);
+  };
+  newSlideButton.addEventListener('click', () => {
+    if (layoutPopover.open) { layoutPopover.close(); return; }
+    layoutPicker();
+    showAttached(layoutPopover, newSlideButton);
+    newSlideButton.setAttribute('aria-expanded', 'true');
+    layoutPopover.querySelector<HTMLButtonElement>('.slide-layout-choice:not(:disabled)')?.focus();
+  });
   const textButton = tool('text', t('slides.textBox'), () => attempt(insertText));
   const shapeButton = tool('ellipse', t('slides.shape'), () => {});
   let shapeNames: string[] | null = null;
@@ -874,7 +898,22 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
   };
   const notesButton = tool('notes', t('slides.notesTitle'), toggleNotes);
   notesButton.setAttribute('aria-pressed', 'true');
-  const playButton = tool('slides', t('slides.play'), () => void play(false));
+  // The accent ▶ Play ▾ at the right of the toolbar row: plays from the current slide; its menu from the beginning or
+  // with the presenter view.
+  const playMain = el('button', { type: 'button', className: 'play-main', title: t('slides.playHere'), aria: { label: t('slides.play') } },
+    icon('play'), el('span', { textContent: t('slides.show') }));
+  playMain.addEventListener('click', () => void play(false));
+  const playMore = el('button', { type: 'button', className: 'play-more', title: t('slides.play'), aria: { label: `${t('slides.play')} ▾` } },
+    icon('down', 'icon small'));
+  dropdown(playMore, () => [
+    { label: t('slides.play'), icon: 'play', gesture: true, run: () => play(false) },
+    { label: t('slides.playFromStart'), gesture: true, run: () => play(false, 0) },
+    { label: t('slides.presenter'), gesture: true, run: () => play(true) },
+    { label: t('slides.rehearse'), run: () => play(true, index, { rehearse: true }) },
+    SEP,
+    { label: t('slides.inWindow'), run: () => play(false, index, { window: true }) },
+  ], { alignEnd: true, label: t('slides.play') });
+  const playButton = el('div', { className: 'play-split', role: 'group', aria: { label: t('slides.play') } }, playMain, playMore);
   const prevButton = tool(rtl() ? 'next' : 'prev', t('menu.previousSlide'), () => void select(index - 1));
   const nextButton = tool(rtl() ? 'prev' : 'next', t('menu.nextSlide'), () => void select(index + 1));
 
@@ -1020,7 +1059,10 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
 
   // MARK: Slide show
   type SlideShow = { close: () => void };
-  const play = async (presenter: boolean, from = index) => {
+  /** Plays the show: full screen, or `window` in the browser window as it is; `rehearse` is the presenter view in the
+   *  window with the time spent on the current slide (as the Mac's Rehearse with Presenter View). */
+  const play = async (presenter: boolean, from = index, mode: { window?: boolean; rehearse?: boolean } = {}) => {
+    if (mode.rehearse) { presenter = true; mode = { ...mode, window: true }; }
     if (editing) await finishEdit();
     await commitNotesNow();
     const order = deck.slides.map((s, i) => (s.hidden ? -1 : i)).filter((i) => i >= 0);
@@ -1034,6 +1076,8 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     const next = el('div', { className: 'show-next' });
     const notesView = el('div', { className: 'show-notes', dir: 'auto' });
     const clock = el('span', { className: 'show-clock' });
+    const slideClock = el('span', { className: 'show-slide-clock', hidden: !mode.rehearse });
+    let slideStarted = Date.now();
     const counter = el('span', { className: 'show-counter' });
     const blank = el('div', { className: 'show-blank', hidden: true });
     const previous = tool(rtl() ? 'next' : 'prev', t('menu.previousSlide'), () => go(at - 1));
@@ -1042,11 +1086,11 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
       tool('close', t('files.close'), () => close()));
     // A mouse click must not leave focus on a control, or Space/Enter would repeat it instead of advancing.
     controls.addEventListener('mousedown', (e) => e.preventDefault());
-    const overlay = el('div', { className: `slideshow${presenter ? ' presenter' : ''}`, tabIndex: -1, role: 'dialog',
-      aria: { label: t(presenter ? 'slides.presenter' : 'slides.play') } },
+    const overlay = el('div', { className: `slideshow${presenter ? ' presenter' : ''}${mode.window ? ' in-window' : ''}${mode.rehearse ? ' rehearse' : ''}`,
+      tabIndex: -1, role: 'dialog', aria: { label: t(mode.rehearse ? 'slides.rehearse' : presenter ? 'slides.presenter' : mode.window ? 'slides.inWindow' : 'slides.play') } },
       presenter ? el('div', { className: 'show-presenter' },
         el('div', { className: 'show-current' }, main),
-        el('div', { className: 'show-side' }, el('div', { className: 'show-status' }, counter, clock), el('h3', { textContent: t('slides.nextSlide') }), next,
+        el('div', { className: 'show-side' }, el('div', { className: 'show-status' }, counter, slideClock, clock), el('h3', { textContent: t('slides.nextSlide') }), next,
           el('h3', { textContent: t('slides.notesTitle') }), notesView)) : main, blank, controls);
     const fit = (host: HTMLElement) => {
       const svg = host.querySelector('svg');
@@ -1078,12 +1122,17 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
       }
       if (order[at + 1] !== undefined) void slideView(order[at + 1]);
     };
+    const elapsed = (since: number) => {
+      const s = Math.floor((Date.now() - since) / 1000);
+      return `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ':' : ''}${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    };
     const tick = setInterval(() => {
-      const s = Math.floor((Date.now() - started) / 1000);
-      clock.textContent = `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ':' : ''}${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      clock.textContent = elapsed(started);
+      slideClock.textContent = elapsed(slideStarted);
     }, 500);
     const go = (to: number) => {
       if (to >= order.length) { close(); return; }
+      if (Math.max(0, to) !== at) slideStarted = Date.now();
       at = Math.max(0, to);
       screen = null;
       blank.hidden = true;
@@ -1131,7 +1180,7 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     document.body.append(overlay);
     show = { close };
     overlay.focus();
-    if (document.fullscreenEnabled) await overlay.requestFullscreen().catch(() => {});
+    if (document.fullscreenEnabled && !mode.window) await overlay.requestFullscreen().catch(() => {});
     await draw();
   };
 
@@ -1140,7 +1189,7 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     if (editing) await finishEdit();
     await commitNotesNow();
     const bytes = await serial(() => call<Uint8Array>('deckSave', id, format));
-    ctx.save(bytes, format);
+    if (!(await ctx.save(bytes, format))) return;
     if (format === kind) {
       await call('deckMarkSaved', id);
       deck.status.dirty = false;
@@ -1243,6 +1292,8 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     { label: t('slides.play'), icon: 'slides', gesture: true, run: () => play(false) },
     { label: t('slides.playFromStart'), gesture: true, run: () => play(false, 0) },
     { label: t('slides.presenter'), gesture: true, run: () => play(true) },
+    { label: t('slides.rehearse'), run: () => play(true, index, { rehearse: true }) },
+    { label: t('slides.inWindow'), run: () => play(false, index, { window: true }) },
   ];
 
   await select(0);
@@ -1267,7 +1318,9 @@ export async function viewPresentation(ctx: Context): Promise<Editor> {
     body: el('div', { className: 'slides-view' }, el('div', { className: 'slide-main' }, stage, notesPane), pictureInput),
     sidebar: el('div', { className: 'slide-strip' }, rail),
     inspector,
-    toolbar: [undoButton, redoButton, 'sep', newSlideButton, playButton, 'sep', textButton, shapeButton, pictureButton, tableButton, markButton, 'sep',
+    startActions: [newSlideButton],
+    endActions: [playButton],
+    toolbar: [undoButton, redoButton, 'sep', textButton, shapeButton, pictureButton, tableButton, markButton, 'sep',
       boldButton, italicButton, underlineButton, textColor, 'sep', ...alignButtons, bulletButton, 'sep',
       prevButton, position, nextButton, 'sep', zoom.button, notesButton],
     menus: [

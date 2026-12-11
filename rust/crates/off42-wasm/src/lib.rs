@@ -6,9 +6,13 @@ use serde_json::json;
 pub mod media;
 // One module per web app (see each module's header).
 pub mod document;
+// Engine calls shared with the mobile editors: cell formats, page content, blank files, searchable scans.
+pub mod engine;
 pub mod image;
 pub mod pdf;
 pub mod presentation;
+// Image provenance (AI generation, Content Credentials) for the Images editor's status bar and Info panel.
+pub mod provenance;
 pub mod spreadsheet;
 
 // MARK: - Edit sessions (edit42)

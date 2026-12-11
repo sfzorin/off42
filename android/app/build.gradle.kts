@@ -14,6 +14,9 @@ if (!rustBindings.exists()) {
 }
 
 // Release signing comes from the environment (CI secrets); without it the release bundle is left unsigned.
+// The apps that scan pages (ML Kit through Google Play services).
+val scanningFlavors = listOf("office", "scn42")
+
 val keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() && file(it).exists() }
 
 android {
@@ -78,6 +81,13 @@ android {
             kotlin.directories += rustOut.dir("kotlin").asFile.path
             jniLibs.directories += rustOut.dir("jniLibs").asFile.path
         }
+        // SCN42's scanner and text recognition (Google Play services) exist only in the apps that scan; the
+        // other apps get a stub and do not depend on Google Play services.
+        for (flavor in listOf("office", "doc42", "xls42", "ppt42", "pdf42", "img42", "scn42", "lbl42")) {
+            getByName(flavor) {
+                kotlin.directories += if (flavor in scanningFlavors) "src/mlkit/java" else "src/plain/java"
+            }
+        }
     }
 
     compileOptions {
@@ -129,6 +139,12 @@ dependencies {
     implementation(libs.compose.material3.window.size)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.jna.aar) { artifact { type = "aar" } }
+    // SCN42: Google's document scanner (edges, auto capture, cleanup) and on-device text recognition, both served
+    // by Google Play services (approved 2026-12-08: "ML Kit on Android"). Only the apps that scan include them.
+    for (flavor in scanningFlavors) {
+        addProvider("${flavor}Implementation", libs.mlkit.document.scanner)
+        addProvider("${flavor}Implementation", libs.mlkit.text.recognition)
+    }
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
 

@@ -63,6 +63,15 @@ enum SaveAs {
         }
     }
 
+    /// The engine's name for an image file's format ("jpeg" for .jpg/.jpe, "tiff" for .tif).
+    static func imageFormat(_ ext: String) -> String {
+        switch ext.lowercased() {
+        case "jpg", "jpe", "jfif": return "jpeg"
+        case "tif": return "tiff"
+        default: return ext.lowercased()
+        }
+    }
+
     /// Formats DOC42 opens but does not write: Save goes to Save As, which offers .docx first.
     static let readOnly: Set<String> = ["doc"]
 

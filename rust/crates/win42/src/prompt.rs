@@ -116,6 +116,24 @@ unsafe fn show_fields(owner:HWND,req:&InputRequest,multiline:&[usize],password:b
     if PROMPT.with(|p| p.borrow().is_some()) {
         return None;
     }
+    // The document window's inspector shows the form beside the document (the approved frame); other owners (the
+    // presenter view) keep the dialog.
+    let pane = crate::inspector::hwnd();
+    if !pane.is_null() && !crate::inspector::asking() {
+        let window = GetParent(pane);
+        if owner == window || IsChild(window, owner) != 0 {
+            return crate::inspector::ask(crate::inspector::Form {
+                command: None,
+                title: req.title.to_string(),
+                fields: req.fields.iter().map(|(l, v)| (l.to_string(), v.clone())).collect(),
+                multiline: multiline.to_vec(),
+                password,
+                choices: choices.to_vec(),
+                readonly: readonly.to_vec(),
+                live: false,
+            });
+        }
+    }
     let previous_focus = GetFocus();
     let instance = GetModuleHandleW(null());
     let class = wide("Suite42InputDialog");

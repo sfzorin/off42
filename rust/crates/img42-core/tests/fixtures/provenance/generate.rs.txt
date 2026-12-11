@@ -1,0 +1,111 @@
+// Generator for the C2PA fixtures in this directory (not compiled with the workspace). Run it as its own crate:
+//
+//   [dependencies]
+//   c2pa = { version = "0.92.5", default-features = false, features = ["rust_native_crypto", "file_io"] }
+//   image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tiff"] }
+//   serde_json = "1"
+//
+// Test certificates (throwaway; not kept in the repository), in ./certs:
+//   openssl ecparam -name prime256v1 -genkey -noout -out ca.key
+//   openssl req -new -x509 -key ca.key -sha256 -days 36500 -subj "/C=US/O=OFF42 Test Root/CN=OFF42 Test Root CA" \
+//     -out ca.pem   (with basicConstraints=critical,CA:TRUE and keyUsage=critical,keyCertSign,cRLSign)
+//   leaf keys: prime256v1 (leaf), secp384r1 (es384), secp521r1 (es512), RSA-2048 (rsa), each converted to PKCS#8
+//   (leaf.pk8, es384.pk8, es512.pk8, rsa.pk8) and certified by the CA with basicConstraints=critical,CA:FALSE,
+//   keyUsage=critical,digitalSignature, extendedKeyUsage=emailProtection, subject "/C=US/O=Example Imaging AI/CN=…";
+//   chain files are the leaf certificate followed by ca.pem (chain.pem, es384-chain.pem, es512-chain.pem,
+//   rsa-chain.pem).
+//
+// `cargo run -- out` writes the ES256/PS256/capture/edit fixtures; `cargo run -- out ec` the ES384, ES512, TIFF and
+// two-segment ones; `cargo run -- read FILE…` prints the SDK's own reading of any file.
+//! Generates OFF42 provenance test fixtures with the official C2PA SDK, and dumps reference JSON for any file.
+use c2pa::{Builder, Context, Reader, Settings, SigningAlg};
+use serde_json::json;
+use std::io::Cursor;
+
+const DST: &str = "http://cv.iptc.org/newscodes/digitalsourcetype/";
+
+fn ctx() -> Context {
+    let s = Settings::new().with_json(r#"{"verify":{"verify_trust":false,"verify_after_sign":false},"builder":{"thumbnail":{"enabled":false}}}"#).unwrap();
+    Context::new().with_settings(s).unwrap()
+}
+
+fn picture(fmt: image::ImageFormat, seed: u8) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(24, 16, |x, y| image::Rgb([(x * 10) as u8 ^ seed, (y * 15) as u8, 128u8.wrapping_add(seed)]));
+    let mut out = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(img).write_to(&mut out, fmt).unwrap();
+    out.into_inner()
+}
+
+fn sign(def: serde_json::Value, mime: &str, src: &[u8], alg: SigningAlg, ingredient: Option<(&[u8], &str, serde_json::Value)>) -> Vec<u8> {
+    let (cert, key) = match alg {
+        SigningAlg::Ps256 => ("certs/rsa-chain.pem", "certs/rsa.pk8"),
+        SigningAlg::Es384 => ("certs/es384-chain.pem", "certs/es384.pk8"),
+        SigningAlg::Es512 => ("certs/es512-chain.pem", "certs/es512.pk8"),
+        _ => ("certs/chain.pem", "certs/leaf.pk8"),
+    };
+    let signer = c2pa::create_signer::from_keys(&std::fs::read(cert).unwrap(), &std::fs::read(key).unwrap(), alg, None).unwrap();
+    let mut b = Builder::from_context(ctx()).with_definition(def.to_string()).unwrap();
+    if let Some((bytes, imime, meta)) = ingredient {
+        b.add_ingredient_from_stream(meta.to_string(), imime, &mut Cursor::new(bytes)).unwrap();
+    }
+    let mut dst = Cursor::new(Vec::new());
+    b.sign(signer.as_ref(), mime, &mut Cursor::new(src), &mut dst).unwrap();
+    dst.into_inner()
+}
+
+fn def(title: &str, mime: &str, actions: serde_json::Value, v1: bool) -> serde_json::Value {
+    let mut d = json!({
+        "title": title, "format": mime,
+        "claim_generator_info": [{"name": "Example Imaging AI", "version": "2.1"}],
+        "assertions": [{"label": "c2pa.actions", "data": {"actions": actions}}]
+    });
+    if v1 { d["claim_version"] = json!(1); }
+    d
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 2 && args[1] == "read" {
+        for p in &args[2..] {
+            let bytes = std::fs::read(p).unwrap();
+            let mime = match p.rsplit('.').next().unwrap() { "png" => "image/png", "webp" => "image/webp", "tif" | "tiff" => "image/tiff", _ => "image/jpeg" };
+            match Reader::from_context(ctx()).with_stream(mime, Cursor::new(bytes)) {
+                Ok(r) => println!("== {p}\n{}", r.json()),
+                Err(e) => println!("== {p}\nERROR {e}"),
+            }
+        }
+        return;
+    }
+    let out = std::path::Path::new(&args[1]);
+    std::fs::create_dir_all(out).unwrap();
+    let created = json!([{"action": "c2pa.created", "digitalSourceType": format!("{DST}trainedAlgorithmicMedia"),
+        "softwareAgent": {"name": "ExampleDiffusion", "version": "3.0"}, "when": "2026-11-30T10:00:00Z"}]);
+    let jpg = picture(image::ImageFormat::Jpeg, 0);
+    let png = picture(image::ImageFormat::Png, 1);
+    let webp = picture(image::ImageFormat::WebP, 2);
+    let w = |n: &str, b: Vec<u8>| std::fs::write(out.join(n), b).unwrap();
+    w("c2pa-ai-es256.jpg", sign(def("Lighthouse at dusk", "image/jpeg", created.clone(), false), "image/jpeg", &jpg, SigningAlg::Es256, None));
+    w("c2pa-ai-es256.png", sign(def("Lighthouse at dusk", "image/png", created.clone(), false), "image/png", &png, SigningAlg::Es256, None));
+    w("c2pa-ai-ps256.webp", sign(def("Lighthouse at dusk", "image/webp", created.clone(), false), "image/webp", &webp, SigningAlg::Ps256, None));
+    w("c2pa-ai-v1-ps256.jpg", sign(def("Lighthouse at dusk", "image/jpeg", created.clone(), true), "image/jpeg", &jpg, SigningAlg::Ps256, None));
+    if args.len() > 2 && args[2] == "ec" {
+        w("c2pa-ai-es384.png", sign(def("Lighthouse at dusk", "image/png", created.clone(), false), "image/png", &png, SigningAlg::Es384, None));
+        w("c2pa-ai-es256.tif", sign(def("Lighthouse at dusk", "image/tiff", created.clone(), false), "image/tiff", &picture(image::ImageFormat::Tiff, 3), SigningAlg::Es256, None));
+        let mut big = def("Lighthouse at dusk", "image/jpeg", created.clone(), false);
+        big["assertions"].as_array_mut().unwrap().push(json!({"label": "org.off42.test.padding", "data": {"pad": "x".repeat(70000)}}));
+        w("c2pa-ai-multisegment.jpg", sign(big, "image/jpeg", &jpg, SigningAlg::Es256, None));
+        w("c2pa-ai-es512.jpg", sign(def("Lighthouse at dusk", "image/jpeg", created.clone(), false), "image/jpeg", &jpg, SigningAlg::Es512, None));
+        return;
+    }
+    // A signed camera capture, then an AI edit of it (parent ingredient carries its own manifest).
+    let capture = json!([{"action": "c2pa.created", "digitalSourceType": format!("{DST}digitalCapture"),
+        "softwareAgent": {"name": "Example Camera Firmware", "version": "1.0"}}]);
+    let photo = sign(def("Harbour", "image/jpeg", capture, false), "image/jpeg", &picture(image::ImageFormat::Jpeg, 7), SigningAlg::Es256, None);
+    w("c2pa-capture-es256.jpg", photo.clone());
+    let edit = json!([
+        {"action": "c2pa.opened", "parameters": {"ingredientIds": ["parent"]}},
+        {"action": "c2pa.edited", "digitalSourceType": format!("{DST}trainedAlgorithmicMedia"),
+         "softwareAgent": {"name": "Example Generative Fill", "version": "5"}, "description": "Generative fill"}]);
+    w("c2pa-ai-edit-es256.jpg", sign(def("Harbour (edited)", "image/jpeg", edit, false), "image/jpeg", &picture(image::ImageFormat::Jpeg, 9), SigningAlg::Es256,
+        Some((&photo, "image/jpeg", json!({"title": "Harbour", "relationship": "parentOf", "label": "parent"})))));
+}

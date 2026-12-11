@@ -27,9 +27,11 @@ export async function checkUtilityChats(page, {app, ready, driver}) {
   async function open(section) {
     await page.goto(app+'en/'+section+'/');
     await ready(page);
-    const button = page.locator('#'+section+' .assistant-launcher');
-    const box = await button.boundingBox();
-    assert.ok(box && box.width >= 44 && box.width === box.height && box.x + box.width <= page.viewportSize().width);
+    // No floating bubble on the start window: the assistant is the side panel of an open label.
+    assert.equal(await page.locator('#'+section+' .assistant-launcher:visible').count(), 0);
+    await page.click('#'+section+' .home-new');
+    const button = page.locator('#'+section+' .editor-bar .assistant-launcher');
+    await button.waitFor();
     await button.click();
     const dialog = page.getByRole('dialog',{name:'File assistant'});
     const consent = dialog.getByRole('button',{name:'Agree and continue'});

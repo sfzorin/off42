@@ -569,24 +569,32 @@ mod linux_window {
         let mut h = egui42::testing::harness(Box::new(Lbl::default()), None, false);
         assert!(h.state().is_home(), "LBL42 starts on the start window");
         egui42::testing::check_start_window(&mut h, None, "lbl42 start");
-        h.get_by_label(&egui42::testing::tr("New")).click();
-        h.run_steps(3);
+        // New from Template… opens the separate templates window; a card is chosen, then Create.
+        let panel = h.get_by_label("Start panel").rect();
+        let from_template = egui42::testing::tr("New from Template…");
+        h.query_all_by_label(&from_template).find(|n| panel.contains_rect(n.rect())).expect("New from Template…").click();
+        h.run_steps(4);
+        assert!(h.state().templates_window_open(), "the templates window opens");
         // The first finished label (the cards further down are scrolled out of the window).
         let first = Lbl::default().templates().remove(0);
         let mut probe = Lbl::default();
         probe.new_from_template(&first.id).unwrap();
         assert_eq!(probe.document().unwrap().output.target, Target::Sheet);
         h.get_by_label(&first.title).click();
+        h.run_steps(3);
+        h.get_by_label(&egui42::testing::tr("Create")).click();
         h.run_steps(4);
         assert!(!h.state().is_home(), "a template card opens the editor frame");
         assert_eq!(h.state().app().status(), probe.status(), "the {} template opened", first.id);
         assert_eq!(h.state().app().text(), probe.text());
         assert!(!h.state().app().dirty());
         egui42::testing::shot(&mut h, "lbl42-08-editor");
-        // The tool strip: the view switch and the primary Print… button with the sheet beside it.
-        let bar = h.get_by_label("Toolbar").rect();
+        // Toolbar C on Linux: the primary Print… button sits in the header bar; the tool strip keeps the view
+        // switch with the sheet named beside it.
+        let header = h.get_by_label("Title bar").rect();
         let print = egui42::testing::tr("Print…");
-        assert!(h.query_all_by_label(&print).any(|n| bar.contains_rect(n.rect())), "Print… is on the tool strip");
+        assert!(h.query_all_by_label(&print).any(|n| header.contains_rect(n.rect())), "Print… is the header bar's primary button");
+        let bar = h.get_by_label("Toolbar").rect();
         let caption = h.state().app().toolbar_caption().unwrap();
         assert!(h.query_all_by_label(&caption).any(|n| bar.contains_rect(n.rect())), "the strip names {caption}");
         let sheet_view = egui42::testing::tr("Sheet View");

@@ -3,12 +3,13 @@ import { el } from '../dom';
 import { call, json } from '../engine';
 import { FONT_CATEGORIES, type FontPreview, type FontUse, type LibraryFont, type PrintFontNeeds, cssFontFamily, ensureLibraryFonts, ensurePrintFonts,
   fontLibrary, fontPreviews } from '../fonts';
-import { language, t } from '../i18n';
+import { LANGUAGES, language, t } from '../i18n';
 import { icon } from '../icons';
 import { type Context, EditSession, type Editor, type SaveAs, type SaveFormat, editorAssistant, fullScreenItem, historyControls, isMod, toggleTool, zoomControl } from '../shell/app';
 import { chooseMark } from '../shared/marks';
-import { colorButton, colorWell, numberField, pair, row, section, segmented } from '../shell/kit';
-import { type MenuItem, SEP, ask, attempt, dropdown, notify, openMenus, showMenu, showStats, tool } from '../shell/ui';
+import { docRulers } from './doc-ruler';
+import { colorButton, colorWell, numberField, pair, reveal, row, section, segmented } from '../shell/kit';
+import { type MenuItem, SEP, ask, attempt, dropdown, notify, openMenus, showMenu, showStats, tool, showAttached } from '../shell/ui';
 import { MAC, bytesText, message, number, shortcut } from '../shell/util';
 import { type DocView, rememberedView, statusBar, viewSwitch } from './doc-views';
 import { viewMarkup, viewTextFile } from './text-documents';
@@ -97,6 +98,7 @@ export type Pos = { id: number; offset: number };
 export type DocRun = { text: string; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; size?: number; font?: string;
   color?: string; highlight?: string; link?: string; revision?: number; inserted?: boolean; deleted?: boolean };
 export type DocParagraph = { type: 'paragraph'; id: number; style: string; level: number | null; align: string; indent: number;
+  leftIndent?: number; firstLineIndent?: number; rightIndent?: number; tabs?: { pos: number; align: string }[];
   list: { id: number; numbered: boolean; level: number } | null; runs: DocRun[] };
 export type DocBlock = DocParagraph
   | { type: 'table'; id: number; rows: { paragraphs: DocParagraph[]; rowSpan: number; colSpan: number; fill: string | null }[][] }
@@ -183,12 +185,30 @@ export function paragraphNode(p: DocParagraph, tag: string, editable: boolean): 
     node.dataset.id = String(p.id);
   }
   if (p.align !== 'left') node.style.textAlign = p.align;
-  if (p.indent > 0 && tag !== 'li') node.style.marginInlineStart = `${p.indent}pt`;
+  // Indents in points (a negative first line hangs). List items keep their own marker indent.
+  if (tag !== 'li') {
+    const left = p.leftIndent ?? p.indent;
+    if (left > 0) node.style.marginInlineStart = `${left}pt`;
+    if (p.rightIndent && p.rightIndent > 0) node.style.marginInlineEnd = `${p.rightIndent}pt`;
+    if (p.firstLineIndent) node.style.textIndent = `${p.firstLineIndent}pt`;
+  }
   // List paragraphs inside table cells draw their own marker.
   if (p.list && tag === 'p') node.classList.add(p.list.numbered ? 'doc-cell-numbered' : 'doc-cell-bullet');
+  // Custom left tab stops: each tab character is its own inline-block whose width `layoutTabs` sets so the text after it
+  // starts at the next stop (the text content is unchanged, so caret positions still map to the engine's offsets).
+  const tabbed = !!p.tabs?.length && p.runs.some((r) => r.text.includes('\t'));
+  if (tabbed) {
+    node.dataset.tabs = JSON.stringify(p.tabs!.map((tab) => tab.pos));
+    node.dataset.left = String(tag === 'li' ? 0 : (p.leftIndent ?? p.indent));
+  }
   for (const run of p.runs) {
     const span = document.createElement(run.link ? 'a' : 'span');
-    span.textContent = run.text;
+    if (tabbed && run.text.includes('\t')) {
+      for (const part of run.text.split(/(\t)/)) {
+        if (part === '\t') span.append(Object.assign(document.createElement('span'), { className: 'doc-tab', textContent: '\t' }));
+        else if (part) span.append(part);
+      }
+    } else span.textContent = run.text;
     if (run.link) {
       // Links are shown, never followed: the page has no href to navigate to.
       span.className = 'doc-link';
@@ -217,6 +237,37 @@ export function paragraphNode(p: DocParagraph, tag: string, editable: boolean): 
   return node;
 }
 
+/**
+ * Widths of the tab characters of paragraphs with custom tab stops (`paragraphNode`): measured left to right, each tab
+ * reaches the next stop after it (positions in points from the text margin, i.e. the paragraph's left edge less its left
+ * indent); past the last custom stop the defaults follow every 36 pt, as in Word.
+ */
+export function layoutTabs(root: ParentNode, zoom = 1) {
+  for (const p of root.querySelectorAll<HTMLElement>('[data-tabs]')) {
+    const stops = (JSON.parse(p.dataset.tabs ?? '[]') as number[]).sort((a, b) => a - b);
+    const tabs = [...p.querySelectorAll<HTMLElement>('.doc-tab')];
+    if (!tabs.length) continue;
+    for (const tab of tabs) tab.style.width = '0px';
+    const box = p.getBoundingClientRect();
+    const rtl = getComputedStyle(p).direction === 'rtl';
+    const leftPx = (Number(p.dataset.left) || 0) * 96 / 72;
+    const origin = (rtl ? box.right : box.left) / zoom + (rtl ? leftPx : -leftPx);
+    for (const tab of tabs) {
+      const r = tab.getBoundingClientRect();
+      const xPt = (rtl ? origin - r.right / zoom : r.left / zoom - origin) * 72 / 96;
+      const next = stops.find((stop) => stop > xPt + 0.5) ?? (Math.floor(xPt / 36) + 1) * 36;
+      tab.style.width = `${Math.max(1, (next - xPt) * 96 / 72)}px`;
+    }
+  }
+}
+
+/** The zoom (percent) at which the page fits the width of the canvas: a click on the status bar's percentage. */
+function fitPageWidth(canvas: HTMLElement, wrap: HTMLElement, paper: HTMLElement) {
+  const zoom = Number(wrap.style.zoom || 1);
+  const width = paper.getBoundingClientRect().width / zoom;
+  return width > 0 ? ((canvas.clientWidth - 48) / width) * 100 : 100;
+}
+
 /** The view of documents the engine cannot edit (tracked changes): the core's HTML on a sandboxed page. */
 export async function previewDocument(ctx: Context, session: EditSession, reason: string): Promise<Editor> {
   const kind = documentKind(ctx.kind);
@@ -240,7 +291,8 @@ export async function previewDocument(ctx: Context, session: EditSession, reason
   });
   const page = el('div', { className: 'page-wrap' }, frame);
   const canvas = el('div', { className: 'canvas doc-canvas' }, page);
-  const zoom = zoomControl([50, 75, 90, 100, 125, 150, 200], 100, (z) => (page.style.zoom = String(z / 100)));
+  const zoom = zoomControl([50, 75, 90, 100, 125, 150, 200], 100, (z) => (page.style.zoom = String(z / 100)), false,
+    () => fitPageWidth(canvas, page, frame));
   const views = pagedViews(canvas, kind);
   const write = (to: string) => convertSession(session, to, ctx.stem());
   const stats = () => showStats([
@@ -270,7 +322,7 @@ export async function previewDocument(ctx: Context, session: EditSession, reason
 
 /** Pages and Continuous for Word, OpenDocument and RTF files (EPUB: Continuous only): Continuous drops the paper (the text follows the
  *  window's width, no page height); the last choice is remembered. */
-function pagedViews(canvas: HTMLElement, kind: string) {
+function pagedViews(canvas: HTMLElement, kind: string, changed?: () => void) {
   // An EPUB book has no pages of its own: it is read and edited as one flowing text (Continuous only).
   const views: DocView[] = kind === 'epub' ? ['continuous'] : ['pages', 'continuous'];
   let view: DocView = kind === 'epub' ? 'continuous' : rememberedView('paged', views, 'pages');
@@ -278,6 +330,7 @@ function pagedViews(canvas: HTMLElement, kind: string) {
     view = next;
     canvas.classList.toggle('continuous', next === 'continuous');
     switcher.set(next);
+    changed?.();
   };
   const switcher = viewSwitch(views, view, kind === 'epub' ? null : 'paged', show);
   show(view);
@@ -363,6 +416,17 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
   const noticeText = el('span', {});
   const notice = el('div', { className: 'doc-notice', role: 'status' }, icon('info', 'icon small'), noticeText);
   const canvas = el('div', { className: 'canvas doc-canvas' }, notice, pageWrap);
+  // Rulers over and beside the page (Pages view): margins dragged there are page-setup commands like the inspector's.
+  const rulers = docRulers({ canvas, pageWrap, setPage: (page) => setPage(page), editable: () => snap.editable,
+    setIndent: (change) => {
+      const sel = current();
+      return send({ command: 'set_paragraph_indent', ids: selectedIds(), ...change }, { anchor: sel.anchor, focus: sel.focus });
+    },
+    setTabs: (stops) => {
+      const sel = current();
+      return send({ command: 'set_tab_stops', ids: selectedIds(), stops: stops.map((pos_pt) => ({ pos_pt, align: 'left' })) },
+        { anchor: sel.anchor, focus: sel.focus });
+    } });
   const images = new Map<number, Promise<string>>();
   function releaseImage(id: number, source: Promise<string>) {
     images.delete(id);
@@ -529,13 +593,16 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     pageWrap.style.width = `${page.widthMm}mm`;
     surface.style.setProperty('--page-height', `${page.heightMm}mm`);
     surface.style.setProperty('--page-padding', `${page.marginTopMm}mm ${page.marginRightMm}mm ${page.marginBottomMm}mm ${page.marginLeftMm}mm`);
+    rulers.update(page);
     const fontUses: FontUse[] = [];
     const collect = (p: DocParagraph) => p.runs.forEach((r) => r.font && r.font !== 'Arial' && fontUses.push(r));
     for (const block of next.blocks) {
       if (block.type === 'paragraph') collect(block);
       else if (block.type === 'table') block.rows.forEach((row) => row.forEach((cell) => cell.paragraphs.forEach(collect)));
     }
-    void loadDocumentFonts(fontUses, surface);
+    const tabsNow = () => layoutTabs(surface, Number(pageWrap.style.zoom || 1));
+    tabsNow();
+    void loadDocumentFonts(fontUses, surface).then(tabsNow, () => undefined);
     words.textContent = t('doc.words', { words: number(next.stats.words) });
     history.update();
     showPage();
@@ -878,7 +945,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
       }
     };
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
   };
   /** The table cells the selection spans: its table and the rectangle from the start cell to the end cell. */
   const tableSelection = () => {
@@ -1195,7 +1262,12 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
 
   // Toolbar (as DOC42 on the Mac): history and print | zoom | style, font, size | B I U S, text colour, highlight |
   // alignment | lists | table, picture, signature | find | word count.
-  const zoom = zoomControl([50, 75, 90, 100, 125, 150, 200], 100, (z) => (pageWrap.style.zoom = String(z / 100)));
+  let pageCount: (() => void) | undefined;
+  const zoom = zoomControl([50, 75, 90, 100, 125, 150, 200], 100, (z) => {
+    pageWrap.style.zoom = String(z / 100);
+    rulers.update(snap.page, z / 100);
+    pageCount?.();
+  }, false, () => fitPageWidth(canvas, pageWrap, surface));
   const keepFocus = <T extends HTMLElement>(b: T) => {
     b.addEventListener('mousedown', (e) => e.preventDefault());
     return b;
@@ -1427,6 +1499,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
   const reviewButton = el('button', { type: 'button', className: 'text-button', textContent: t('doc.review') });
   reviewButton.addEventListener('click', () => {
     showInspector();
+    reveal(reviewHost);
     reviewHost.scrollIntoView({ block: 'nearest' });
   });
   notice.append(reviewButton);
@@ -1434,6 +1507,8 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
   const updateTools = () => {
     const sel = current();
     const p = blocks.get(sel.start.id);
+    rulers.setParagraph(p && snap.editable ? { left: p.leftIndent ?? p.indent, first: p.firstLineIndent ?? 0, right: p.rightIndent ?? 0,
+      tabs: (p.tabs ?? []).map((tab) => tab.pos) } : null);
     styleLabelNode.textContent = p && p.level !== null && p.level < 3 ? styleLabel(p.style) : t('format.normal');
     fontLabelNode.textContent = currentFont();
     const size = currentSize();
@@ -1484,7 +1559,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
   const save = async (to: string) => {
     const output = await convertSession(session, to);
     if (!output) return;
-    ctx.save(output, to);
+    if (!(await ctx.save(output, to))) return;
     if (session.edited) {
       await session.markSaved();
       updateSaveState();
@@ -1492,8 +1567,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
   };
   const openPageSetup = () => {
     showInspector();
-    pageSection.classList.remove('collapsed');
-    pageSection.querySelector('.kit-section-header')?.setAttribute('aria-expanded', 'true');
+    reveal(pageSection);
     pageSection.scrollIntoView({ block: 'nearest' });
     paperButton.focus();
   };
@@ -1502,8 +1576,40 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
     const { start, end } = current();
     return { selection: { start, end } };
   }, async () => { draw(await session.snapshot<DocSnapshot>()); });
-  const views = pagedViews(canvas, kind);
-  const view = el('div', { className: 'doc-view' }, findBar, canvas, statusBar([], [views.switcher.element, zoom.button]), pictureInput);
+  // The status bar's start (DESIGN.md, "Status bar"): "Page n of m" in the Pages view (the page at the top third of
+  // the window, of the page heights the text fills), the word count, and the proofing language (a click picks it:
+  // automatic or one of the interface languages; for this window only, not saved with the file).
+  const pageStatus = el('span', { className: 'doc-status-text doc-page-status' });
+  const views = pagedViews(canvas, kind, () => pageCount?.());
+  pageCount = () => {
+    pageStatus.hidden = views.current() !== 'pages';
+    if (pageStatus.hidden) return;
+    const zoomNow = Number(pageWrap.style.zoom || 1);
+    const height = (snap.page.heightMm * 96) / 25.4;
+    const pages = Math.max(1, Math.ceil(surface.offsetHeight / height - 0.02));
+    const top = surface.getBoundingClientRect().top - canvas.getBoundingClientRect().top;
+    const at = Math.min(pages, Math.max(1, Math.floor((canvas.clientHeight / 3 - top) / (height * zoomNow)) + 1));
+    pageStatus.textContent = t('doc.pageOf', { page: number(at), pages: number(pages) });
+  };
+  canvas.addEventListener('scroll', () => pageCount?.(), { passive: true });
+  new ResizeObserver(() => pageCount?.()).observe(surface);
+  const languageName = (code: string) => LANGUAGES.find(([c]) => c === code)?.[1] ?? code;
+  let proofing = '';
+  const proofingButton = el('button', { type: 'button', className: 'tool with-text doc-proofing', title: t('doc.proofing'),
+    aria: { label: t('doc.proofing'), haspopup: 'menu' } });
+  const showProofing = () => {
+    proofingButton.textContent = proofing ? languageName(proofing) : t('doc.proofingAuto');
+    if (proofing) surface.lang = proofing;
+    else surface.removeAttribute('lang');
+  };
+  proofingButton.addEventListener('click', () => showMenu([
+    { label: t('doc.proofingAuto'), radio: true, checked: !proofing, run: () => { proofing = ''; showProofing(); } },
+    SEP,
+    ...LANGUAGES.map(([code, name]): MenuItem => ({ label: name, radio: true, checked: proofing === code, run: () => { proofing = code; showProofing(); } })),
+  ], proofingButton, 0, { label: t('doc.proofing') }));
+  showProofing();
+  const view = el('div', { className: 'doc-view' }, findBar, rulers.element,
+    statusBar([pageStatus, statsButton, proofingButton], [views.switcher.element, zoom.button]), pictureInput);
   draw(snap);
   if (snap.selection) select(snap.selection);
   else updateTools();
@@ -1585,6 +1691,7 @@ export async function viewDocument(ctx: Context): Promise<Editor> {
       highlights?.delete('doc-find');
       highlights?.delete('doc-find-current');
       document.removeEventListener('selectionchange', onSelection);
+      rulers.dispose();
       images.forEach((source, id) => releaseImage(id, source));
       session.close();
     },

@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 mod objects;
+mod review;
+use review::TextPosition;
 
 pub fn format(name: &str) -> Result<Format> {
     Ok(match name.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
@@ -57,6 +59,9 @@ struct Marks {
     /// Highlight colour, or "none" to remove it.
     #[serde(default)]
     highlight: Option<Paint>,
+    /// "superscript", "subscript" or "baseline".
+    #[serde(default)]
+    position: Option<TextPosition>,
 }
 
 /// A colour that may also be "none" (highlight off).
@@ -126,6 +131,9 @@ impl Marks {
             Some(Paint::Rgb(c)) => s.highlight = Some(c),
             None => {}
         }
+        if let Some(position) = self.position {
+            ops::set_text_position(&mut s, position.value());
+        }
         s
     }
     fn is_empty(&self) -> bool {
@@ -137,6 +145,7 @@ impl Marks {
             && self.strike.is_none()
             && self.size.is_none()
             && self.highlight.is_none()
+            && self.position.is_none()
     }
 }
 
@@ -192,6 +201,20 @@ enum Command {
     },
     SetParagraphStyle { ids: Vec<u64>, style: StyleName },
     SetAlignment { ids: Vec<u64>, alignment: Align },
+    /// Paragraph indents in points (only the given ones change): `left_pt`, `first_line_pt` (relative to the left
+    /// indent; negative hangs) and `right_pt`, each -1584 to 1584 (22 inches; left and right at least 0).
+    SetParagraphIndent {
+        ids: Vec<u64>,
+        #[serde(default)]
+        left_pt: Option<f64>,
+        #[serde(default)]
+        first_line_pt: Option<f64>,
+        #[serde(default)]
+        right_pt: Option<f64>,
+    },
+    /// Replaces the tab stops of the paragraphs (an empty list restores the default stops). Positions are points
+    /// from the left indent's origin (0–5000), at most 64; only left-aligned stops are stored.
+    SetTabStops { ids: Vec<u64>, stops: Vec<TabStop> },
     /// Apply the supplied marks over `from`..`to`, or occurrences of `find` (in `ids` or everywhere), or all of `ids`.
     ApplyTextStyle {
         #[serde(default)]
@@ -220,6 +243,9 @@ enum Command {
         size: Option<f64>,
         #[serde(default)]
         highlight: Option<Paint>,
+        /// "superscript", "subscript" or "baseline".
+        #[serde(default)]
+        position: Option<TextPosition>,
     },
     /// With id and find: every occurrence in that paragraph; find only: everywhere; id only: the whole paragraph.
     ReplaceText {
@@ -272,11 +298,71 @@ enum Command {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// A comment on text of one paragraph (`from`..`to`); returns `{comment: id}`.
+    AddComment {
+        from: Pos,
+        to: Pos,
+        text: String,
+        #[serde(default)]
+        author: Option<String>,
+    },
+    /// A reply in the thread of comment `id` (stored as a comment on the same text).
+    ReplyComment {
+        id: u64,
+        text: String,
+        #[serde(default)]
+        author: Option<String>,
+    },
+    /// New text and/or resolved state (resolving a comment resolves its thread).
+    EditComment {
+        id: u64,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        resolved: Option<bool>,
+    },
+    /// Deletes a comment (the first comment of a thread with its replies).
+    DeleteComment { id: u64 },
+    /// `{comments: [{id, author, date, text, resolved, start, end, quote, replyTo}]}` in reading order.
+    ListComments {},
+    /// Links `from`..`to` to `url` (http, https, mailto, tel or #bookmark); without `url` removes the link.
+    SetLink {
+        from: Pos,
+        to: Pos,
+        #[serde(default)]
+        url: Option<String>,
+    },
+    /// Splits the paragraph at `at` so the text after it starts on a new page.
+    InsertPageBreak { at: Pos },
+    /// Whether the paragraphs start on a new page.
+    SetPageBreakBefore { ids: Vec<u64>, on: bool },
+    /// Space before and after in points (0–1584) and line spacing: `line` lines (0.5–5) or `line_exact_pt`.
+    SetSpacing {
+        ids: Vec<u64>,
+        #[serde(default)]
+        before_pt: Option<f64>,
+        #[serde(default)]
+        after_pt: Option<f64>,
+        #[serde(default)]
+        line: Option<f64>,
+        #[serde(default)]
+        line_exact_pt: Option<f64>,
+    },
+    /// Makes paragraphs checklist items (a ☐ box before the text) or removes the box.
+    SetChecklist { ids: Vec<u64>, on: bool },
+    /// Ticks (☒) or clears (☐) a checklist item; without `checked` toggles it.
+    SetChecked {
+        id: u64,
+        #[serde(default)]
+        checked: Option<bool>,
+    },
+    /// Replaces the text of a table cell (0-based row and column); line breaks make paragraphs in the cell.
+    SetCellText { id: u64, row: usize, col: usize, text: String },
 }
 
 impl Command {
     fn reads_only(&self) -> bool {
-        matches!(self, Self::DocumentContext { .. } | Self::GetOutline { .. } | Self::ReadRange { .. } | Self::Find { .. } | Self::ReadTable { .. })
+        matches!(self, Self::DocumentContext { .. } | Self::GetOutline { .. } | Self::ReadRange { .. } | Self::Find { .. } | Self::ReadTable { .. } | Self::ListComments { .. })
     }
     /// Review commands work in documents with tracked changes, which are otherwise read-only here.
     fn reviews(&self) -> bool {
@@ -408,6 +494,7 @@ impl DocumentSession {
             "page": page_json(s),
             "trackChanges": s.track_changes,
             "revisions": revisions_json(s),
+            "comments": review::comments_json(s),
             "stats": {
                 "words": stats.words,
                 "characters": stats.characters,
@@ -604,6 +691,61 @@ fn set_style(s: &mut State, ids: &[u64], name: StyleName) -> Result<()> {
     Ok(())
 }
 
+/// One tab stop of `set_tab_stops`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TabStop {
+    pos_pt: f64,
+    /// "left" (the default); center, right and decimal stops are not stored by the document model.
+    #[serde(default)]
+    align: Option<String>,
+}
+
+fn twips(points: f64, min: f64, max: f64, what: &str) -> Result<i32> {
+    if !points.is_finite() || points < min || points > max {
+        return Err(format!("{what} must be {min} to {max} points"));
+    }
+    Ok((points * 20.0).round() as i32)
+}
+
+fn set_indent(s: &mut State, ids: &[u64], left: Option<f64>, first: Option<f64>, right: Option<f64>) -> Result<()> {
+    if left.is_none() && first.is_none() && right.is_none() {
+        return Err("Give left_pt, first_line_pt or right_pt".into());
+    }
+    let left = left.map(|v| twips(v, 0.0, 1584.0, "The left indent")).transpose()?;
+    let first = first.map(|v| twips(v, -1584.0, 1584.0, "The first-line indent")).transpose()?;
+    let right = right.map(|v| twips(v, 0.0, 1584.0, "The right indent")).transpose()?;
+    for id in ids {
+        let mut style = ops::paragraph(s, *id).ok_or_else(|| format!("No paragraph {id}"))?.style.clone();
+        style.left_twips = left.unwrap_or(style.left_twips);
+        style.first_line_twips = first.unwrap_or(style.first_line_twips);
+        style.right_twips = right.unwrap_or(style.right_twips);
+        ops::set_paragraph_style(s, *id, style).map_err(failed)?;
+    }
+    Ok(())
+}
+
+fn set_tab_stops(s: &mut State, ids: &[u64], stops: &[TabStop]) -> Result<()> {
+    if stops.len() > 64 {
+        return Err("At most 64 tab stops".into());
+    }
+    let mut tabs = Vec::with_capacity(stops.len());
+    for stop in stops {
+        if stop.align.as_deref().is_some_and(|a| !a.eq_ignore_ascii_case("left")) {
+            return Err("Only left tab stops are supported".into());
+        }
+        tabs.push(twips(stop.pos_pt, 0.0, 5000.0, "A tab stop")?);
+    }
+    tabs.sort_unstable();
+    tabs.dedup();
+    for id in ids {
+        let mut style = ops::paragraph(s, *id).ok_or_else(|| format!("No paragraph {id}"))?.style.clone();
+        style.tabs_twips = tabs.clone();
+        ops::set_paragraph_style(s, *id, style).map_err(failed)?;
+    }
+    Ok(())
+}
+
 fn set_alignment(s: &mut State, ids: &[u64], align: Align) -> Result<()> {
     for id in ids {
         let mut style = ops::paragraph(s, *id).ok_or_else(|| format!("No paragraph {id}"))?.style.clone();
@@ -721,7 +863,15 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
             set_alignment(s, ids, *alignment)?;
             Ok((json!({ "changed": ids.len() }), None))
         }
-        Command::ApplyTextStyle { from, to, ids, find, match_case, bold, italic, underline, color, font, strike, size, highlight } => {
+        Command::SetParagraphIndent { ids, left_pt, first_line_pt, right_pt } => {
+            set_indent(s, ids, *left_pt, *first_line_pt, *right_pt)?;
+            Ok((json!({ "changed": ids.len() }), None))
+        }
+        Command::SetTabStops { ids, stops } => {
+            set_tab_stops(s, ids, stops)?;
+            Ok((json!({ "changed": ids.len() }), None))
+        }
+        Command::ApplyTextStyle { from, to, ids, find, match_case, bold, italic, underline, color, font, strike, size, highlight, position } => {
             let font = font.as_deref().map(str::trim);
             if font.is_some_and(|f| f.is_empty() || f.chars().count() > 64 || f.chars().any(char::is_control)) {
                 return Err("A font name must have 1 to 64 printable characters".into());
@@ -735,9 +885,10 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
                 strike: *strike,
                 size: *size,
                 highlight: *highlight,
+                position: *position,
             };
             if marks.is_empty() {
-                return Err("Choose bold, italic, underline, strikethrough, a text color, highlight, size or a font".into());
+                return Err("Choose bold, italic, underline, strikethrough, superscript or subscript, a text color, highlight, size or a font".into());
             }
             marks.check()?;
             let patch = |style: &TextStyle| marks.apply(style);
@@ -950,6 +1101,26 @@ fn run(s: &mut State, command: &Command) -> Result<(Value, Option<Pos>)> {
             ops::split_table_cell(s, *id, *row, *col).map_err(failed)?;
             Ok((json!({ "id": id }), None))
         }
+        Command::AddComment { from, to, text, author } => Ok((review::add_comment(s, from, to, text, author)?, None)),
+        Command::ReplyComment { id, text, author } => Ok((review::reply_comment(s, *id, text, author)?, None)),
+        Command::EditComment { id, text, resolved } => Ok((review::edit_comment(s, *id, text, *resolved)?, None)),
+        Command::DeleteComment { id } => Ok((review::delete_comment(s, *id)?, None)),
+        Command::SetLink { from, to, url } => Ok((review::set_link(s, from, to, url)?, None)),
+        Command::InsertPageBreak { at } => review::insert_page_break(s, at),
+        Command::SetPageBreakBefore { ids, on } => {
+            review::set_page_break(s, ids, *on)?;
+            Ok((json!({ "changed": ids.len() }), None))
+        }
+        Command::SetSpacing { ids, before_pt, after_pt, line, line_exact_pt } => {
+            review::set_spacing(s, ids, *before_pt, *after_pt, *line, *line_exact_pt)?;
+            Ok((json!({ "changed": ids.len() }), None))
+        }
+        Command::SetChecklist { ids, on } => {
+            review::set_checklist(s, ids, *on)?;
+            Ok((json!({ "changed": ids.len() }), None))
+        }
+        Command::SetChecked { id, checked } => Ok((review::set_checked(s, *id, *checked)?, None)),
+        Command::SetCellText { id, row, col, text } => review::set_cell_text(s, *id, *row, *col, text),
         command => Ok((read(s, command)?, None)),
     }
 }
@@ -1106,6 +1277,7 @@ fn read(s: &State, command: &Command) -> Result<Value> {
         }
         Command::ReadTable { id, row, col, rows, cols } =>
             objects::read_table(s, *id, row.unwrap_or(0), col.unwrap_or(0), rows.unwrap_or(8), cols.unwrap_or(8)),
+        Command::ListComments {} => Ok(json!({ "comments": review::comments_json(s) })),
         _ => Err("Not a document read command".into()),
     }
 }
@@ -1222,6 +1394,9 @@ fn run_json(r: &Run, text: &str, revision: Option<(u64, bool)>) -> Value {
     if let Some(link) = &r.link {
         run.insert("link".into(), link.clone().into());
     }
+    if let Some(position) = review::position_name(st) {
+        run.insert("position".into(), position.into());
+    }
     if let Some((id, insertion)) = revision {
         run.insert("revision".into(), id.into());
         run.insert(if insertion { "inserted" } else { "deleted" }.into(), true.into());
@@ -1260,6 +1435,13 @@ fn paragraph_json(p: &Paragraph, spans: &RevisionSpans) -> Value {
         "list": p.style.list.as_ref().map(|l| json!({ "id": l.id, "numbered": l.numbered, "level": l.level })),
         "align": alignment_name(&p.style.alignment),
         "indent": p.style.left_twips.max(0) / 20,
+        "leftIndent": f64::from(p.style.left_twips) / 20.0,
+        "firstLineIndent": f64::from(p.style.first_line_twips) / 20.0,
+        "rightIndent": f64::from(p.style.right_twips) / 20.0,
+        "tabs": p.style.tabs_twips.iter().map(|t| json!({ "pos": f64::from(*t) / 20.0, "align": "left" })).collect::<Vec<_>>(),
+        "spacing": review::spacing_json(p),
+        "pageBreakBefore": p.style.page_break_before,
+        "checked": review::check_state(p),
         "runs": runs,
     })
 }

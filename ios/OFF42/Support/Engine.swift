@@ -54,7 +54,7 @@ enum FileContent {
     }
 }
 
-/// A file opened in this session. Bytes stay in memory; nothing is written unless the user saves or shares.
+/// An open file. Files opened from a folder are edited in place: AppModel writes their bytes back after each change.
 struct OpenedFile: Identifiable {
     let id: Int
     let name: String
@@ -65,6 +65,9 @@ struct OpenedFile: Identifiable {
     let error: String?
     /// The folder the file was opened from (Files), for pictures referenced by relative paths.
     var folder: URL? = nil
+    /// Where the file lives when it is edited in place (saved back after each change); nil for bytes that came
+    /// without a file (tests, converted copies).
+    var url: URL? = nil
 
     var stem: String {
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return name }
@@ -102,7 +105,7 @@ struct OpenedFile: Identifiable {
 
     /// The same file with other bytes (an edited text file synchronised before saving or closing).
     func with(bytes: Data) -> OpenedFile {
-        OpenedFile(id: id, name: name, ext: ext, kind: kind, bytes: bytes, content: content, error: error, folder: folder)
+        OpenedFile(id: id, name: name, ext: ext, kind: kind, bytes: bytes, content: content, error: error, folder: folder, url: url)
     }
 
     /// Text and markup files are edited in place; the paragraph sheet is for Office documents.

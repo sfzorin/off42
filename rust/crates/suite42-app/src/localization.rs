@@ -358,6 +358,61 @@ pub fn translate_in(language: Language, source: &str) -> String {
 pub fn text(source: &str) -> String {
     translate_in(current(), source)
 }
+/// The plural form (CLDR category order: zero, one, two, few, many, other, keeping only the categories the language
+/// has) of `count` in `language`: an index into the `|`-separated forms of a counted message.
+pub fn plural_index(language: &str, count: usize) -> usize {
+    let (n10, n100) = (count % 10, count % 100);
+    match language {
+        // one, few, many
+        "ru" => {
+            if n10 == 1 && n100 != 11 {
+                0
+            } else if (2..=4).contains(&n10) && !(12..=14).contains(&n100) {
+                1
+            } else {
+                2
+            }
+        }
+        // one, few, many
+        "pl" => {
+            if count == 1 {
+                0
+            } else if (2..=4).contains(&n10) && !(12..=14).contains(&n100) {
+                1
+            } else {
+                2
+            }
+        }
+        // zero, one, two, few, many, other
+        "ar" => match count {
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            _ if (3..=10).contains(&n100) => 3,
+            _ if (11..=99).contains(&n100) => 4,
+            _ => 5,
+        },
+        // one (0 and 1), other
+        "fr" => usize::from(count > 1),
+        // one (1, 2, 3 and most numbers not ending in 4, 6 or 9), other
+        "fil" => usize::from(matches!(n10, 4 | 6 | 9)),
+        // a single form
+        "ja" | "ko" | "zh-Hans" | "zh-Hant" | "th" | "vi" | "id" | "ms" => 0,
+        // one, other
+        _ => usize::from(count != 1),
+    }
+}
+/// A counted message: `source` holds the English forms separated by `|` ("Replaced %d occurrence.|Replaced %d
+/// occurrences."); its translation holds the language's own forms in CLDR order (see `plural_index`). `%d` becomes
+/// `count`.
+pub fn count_text(source: &str, count: usize) -> String {
+    let language = current();
+    let translated = translate_in(language, source);
+    let (forms, code) = if translated == source { (source, "en") } else { (translated.as_str(), language.code) };
+    let forms: Vec<&str> = forms.split('|').collect();
+    let form = forms.get(plural_index(code, count)).or(forms.last()).copied().unwrap_or(source);
+    form.replace("%d", &count.to_string())
+}
 pub fn menu(source: &str) -> String {
     if current().code == "en" {
         return source.into();
@@ -384,6 +439,26 @@ pub fn choice_value(originals: &[String], value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counted_messages_pick_the_language_plural_form() {
+        assert_eq!([1, 2, 5, 11, 21, 22, 25].map(|n| plural_index("ru", n)), [0, 1, 2, 2, 0, 1, 2]);
+        assert_eq!([1, 2, 5, 12, 22].map(|n| plural_index("pl", n)), [0, 1, 2, 2, 1]);
+        assert_eq!([0, 1, 2, 3, 11, 100].map(|n| plural_index("ar", n)), [0, 1, 2, 3, 4, 5]);
+        assert_eq!([0, 1, 2].map(|n| plural_index("fr", n)), [0, 0, 1]);
+        assert_eq!([1, 3].map(|n| plural_index("ja", n)), [0, 0]);
+        assert_eq!([1, 3].map(|n| plural_index("en", n)), [0, 1]);
+        for language in LANGUAGES {
+            let catalog: serde_json::Map<String, serde_json::Value> = serde_json::from_str(catalog_data(language.code)).unwrap_or_default();
+            if let Some(value) = catalog.get(REPLACED).and_then(|v| v.as_str()) {
+                let forms = value.split('|').count();
+                let needed = (0..200).map(|n| plural_index(language.code, n)).max().unwrap() + 1;
+                assert_eq!(forms, needed, "{} has {forms} forms of {REPLACED:?}, needs {needed}", language.code);
+                assert!(value.split('|').all(|f| f.contains("%d")), "{}: every form shows the count", language.code);
+            }
+        }
+    }
+    const REPLACED: &str = "Replaced %d occurrence.|Replaced %d occurrences.";
     #[test]
     fn stored_language_preference_format_is_pinned() {
         let directory = tempfile::tempdir().unwrap();

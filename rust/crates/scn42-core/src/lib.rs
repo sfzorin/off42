@@ -1,6 +1,6 @@
 //! Image-page workflow with project/PDF export and optional external Tesseract OCR.
 mod pdf_export;
-pub use pdf_export::{PdfExportOptions, PdfRaster};
+pub use pdf_export::{searchable_pdf, PdfExportOptions, PdfRaster};
 #[cfg(test)]
 use lopdf::Document;
 use std::sync::Arc;

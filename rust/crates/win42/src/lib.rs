@@ -22,6 +22,8 @@ pub mod text_editor;
 mod start_layout;
 #[cfg(any(windows, test))]
 mod save_dialog;
+#[cfg(any(windows, test))]
+mod menu_table;
 pub use suite42_app::host::*;
 pub use suite42_app::report::{ReportEvent, ReportRequest};
 pub use suite42_app::{InputRequest, LabelSource};
@@ -67,6 +69,10 @@ mod print_calibration;
 use suite42_app::production;
 #[cfg(windows)]
 mod prompt;
+#[cfg(windows)]
+mod inspector;
+#[cfg(any(windows, test))]
+mod title_bar;
 #[cfg(windows)]
 mod rich_edit;
 #[cfg(windows)]

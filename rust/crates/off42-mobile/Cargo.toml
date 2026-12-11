@@ -25,6 +25,31 @@ cli = ["uniffi/cli"]
 suite42-app = { path = "../suite42-app", features = ["slide-pdf"] }
 # Markdown/HTML as their own text and the plain-text/source editor (src/text.rs).
 doc42-core = { path = "../doc42-core" }
+# Editing sessions (DOCX typing, cell formats, sheets), page content and scans (src/engine.rs).
+edit42 = { path = "../edit42" }
+pdf42-core = { path = "../pdf42-core" }
+scn42-core = { path = "../scn42-core" }
+# Photo edits, annotations, capture metadata and location removal (src/pdf_image.rs).
+img42-core = { path = "../img42-core" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Presentation editing sessions (src/office.rs): the deck session and slide commands the web editor uses.
+off42-wasm = { path = "../off42-wasm" }
+ppt42-core = { path = "../ppt42-core" }
+# Label templates, data import, printer files and per-row rendering (src/office.rs); fonts as suite42-app has them.
+label42 = { path = "../label42", default-features = false }
+# Text files read and written in encodings doc42-core does not detect (KOI8-R, Windows-1252) (src/office.rs).
+encoding_rs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uniffi = "=0.33.0"
+
+# C2PA signature verification (src/provenance.rs) everywhere except the iOS store engine, which stays free of
+# cryptography (see rust/scripts/prepare-apple-store-engine.py); there signatures are reported as not verified.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+img42-core = { path = "../img42-core", features = ["c2pa-verify"] }
+
+[dev-dependencies]
+lopdf = "0.47"
+zip = { version = "6", default-features = false, features = ["deflate"] }
+# Writes EXIF test fixtures (camera, date, GPS) for src/pdf_image_tests.rs.
+kamadak-exif = "0.6"

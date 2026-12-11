@@ -272,6 +272,25 @@ impl suite42_app::App for Xls {
         self.preview = None;
         Ok(())
     }
+    /// File › New from Template…: the Mac's six workbook templates (`suite42_app::templates`).
+    fn templates(&self) -> Vec<suite42_app::start::TemplateCard> {
+        use suite42_app::templates::{cards, SHEETS, SHEET_CATEGORIES};
+        cards(&SHEETS, &SHEET_CATEGORIES)
+    }
+    fn template_filters(&self) -> Vec<suite42_app::start::TemplateFilter> {
+        vec![suite42_app::templates::category_filter(&suite42_app::templates::SHEET_CATEGORIES)]
+    }
+    fn set_template_filter(&mut self, id: &str, index: usize) {
+        suite42_app::templates::set_category(id, index);
+    }
+    /// A new untitled workbook built by the template's edit commands (formulas calculate), without Undo history.
+    fn new_from_template(&mut self, id: &str) -> Result<(), String> {
+        let book = template_workbook(id, suite42_app::localization::current().code)?;
+        self.new_document()?;
+        self.book = book;
+        self.clear_visible_cache();
+        Ok(())
+    }
     fn open_filter(&self) -> String {
         "*.xls42;*.csv;*.xlsx;*.xls;*.ods".into()
     }
@@ -353,6 +372,35 @@ impl suite42_app::App for Xls {
             },
         })
         .collect()
+    }
+    /// Separators inside XLS42's long Sheets and Cells menus (ranges, merging, formatting, protection, clipboard,
+    /// validation, conditional formats, charts, pivots, print, filters, rows and columns, tables).
+    /// Row height, column width and picture position/size are properties: the inspector applies them live.
+    fn input_live(&self, id: u16) -> bool {
+        matches!(id, 65 | 66 | 77)
+    }
+    fn command_section(&self, id: u16) -> u8 {
+        match id {
+            20..=23 => 0,
+            24 => 1,
+            25..=28 | sorting::COMMAND => 0,
+            29 | 30 => 1,
+            31 | 34..=38 => 2,
+            32 | 33 => 3,
+            39 | 40 => 4,
+            41..=43 | VALIDATION_CHOICE => 5,
+            44 | 45 => 6,
+            50..=54 => 7,
+            55..=57 => 8,
+            58..=62 => 9,
+            63 | 64 => 10,
+            65 | 66 | 70..=74 => 11,
+            67 => 12,
+            68 | 69 => 13,
+            79 | 80 => 0,
+            82 | 83 => 1,
+            _ => 0,
+        }
     }
     fn clipboard_request(&self, id: u16) -> Option<suite42_app::ClipboardRequest> {
         match id {
@@ -2611,6 +2659,15 @@ mod far_picture_geometry_regression {
 
 /// A new workbook whose first sheet carries the UI language's default name ("Sheet1", "Лист1"). Opened files
 /// keep their own names; this applies only to workbooks created here.
+/// The workbook template `id` (`suite42_app::templates::sheet_commands`) applied to a new workbook.
+fn template_workbook(id: &str, language: &str) -> Result<Workbook, String> {
+    let commands = suite42_app::templates::sheet_commands(id, language).ok_or("Choose a template")?;
+    let mut session = edit42::Session::blank("spreadsheet")?;
+    session.apply(&commands)?;
+    let edit42::Session::Spreadsheet(sheet) = &session else { return Err("Not a workbook".into()) };
+    Ok(sheet.workbook().editing_copy())
+}
+
 fn new_workbook(rows: usize, cols: usize) -> Result<Workbook, xls42_core::Error> {
     Workbook::new_named(rows, cols, &default_sheet_name(&suite42_app::localization::text("Sheet%d")))
         .or_else(|_| Workbook::new(rows, cols))
@@ -2733,6 +2790,37 @@ mod linux_window {
         egui42::testing::capture_states(env!("CARGO_PKG_NAME"), || Box::new(super::new_xls()), sample.as_deref(), &["Sheets", "Formula bar", "Cells"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Row height is a property: the inspector applies each change live and the whole edit stays one Undo step.
+    #[test]
+    fn row_height_applies_live_as_one_undo_step() {
+        use egui42::testing::egui;
+        use egui42::testing::egui_kittest::kittest::Queryable;
+        let dir = std::env::temp_dir().join(format!("off42-xls-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sales.csv");
+        std::fs::write(&file, "Item,Qty\nTea,20\n").unwrap();
+        let mut window = egui42::testing::harness(Box::new(super::new_xls()), Some(&file), false);
+        assert!(!window.state().app().can_undo());
+        let ctx = window.ctx.clone();
+        window.state_mut().run_command(&ctx, 65);
+        window.run_steps(3);
+        assert!(window.query_all_by_label(&egui42::testing::tr("Done")).next().is_some(), "a live form closes with Done, it has no Apply button");
+        let field = egui42::testing::tr("Height in pixels");
+        window.get_by_label(&field).focus();
+        window.run_steps(2);
+        window.get_by_label(&field).type_text("0");
+        window.run_steps(3);
+        assert!(window.state().app().can_undo(), "the first change applied at once");
+        window.key_press(egui::Key::Backspace);
+        window.run_steps(3);
+        window.get_by_label(&field).type_text("4");
+        window.run_steps(3);
+        assert!(window.state().app().can_undo());
+        window.state_mut().app_mut().action(4).unwrap();
+        assert!(!window.state().app().can_undo(), "three live changes are one Undo step");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// The Linux host prints through CUPS: the sheet's print pages become a PDF at the sheet's paper size.
@@ -2771,5 +2859,27 @@ mod linux_print {
         assert!((media[3].as_float().unwrap() - paper.height_twips as f32 / 20.).abs() < 0.1);
         let text = doc.extract_text(&[1]).unwrap();
         assert!(text.contains("Region") && text.contains("North"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod template_tests {
+    use super::*;
+
+    #[test]
+    fn every_template_builds_a_calculated_workbook() {
+        for language in ["en", "ru", "tr"] {
+            for t in suite42_app::templates::SHEETS {
+                let book = template_workbook(t.id, language).unwrap();
+                let cells = book.display_cells();
+                let shown: Vec<&String> = cells.values().filter(|v| !v.is_empty()).collect();
+                assert!(shown.len() > 10, "{} {language}: {} values", t.id, shown.len());
+                assert!(shown.iter().all(|v| !(v.starts_with('#') && v.len() > 1)), "{} {language}: no formula errors: {shown:?}", t.id);
+                assert!(!book.can_undo(), "{} starts without Undo history", t.id);
+            }
+        }
+        let budget = template_workbook("budget", "en").unwrap();
+        assert_eq!(budget.sheets()[0].1, "Budget");
+        assert_eq!(budget.display_cells()[&(15, 2)], "570.00", "balance = 3150 − 2580 (formulas calculated)");
     }
 }

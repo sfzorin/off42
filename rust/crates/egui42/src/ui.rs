@@ -12,7 +12,8 @@ use eframe::egui::{
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use suite42_app::start::{self, StartLayout, StartTab};
+use suite42_app::sheet::formula_edit::{self, PointTarget};
+use suite42_app::start::{self, StartLayout};
 use suite42_app::{localization, recents, App, DialogRequest, DialogResult};
 use suite42_core::session::FileIdentity;
 
@@ -22,6 +23,15 @@ mod rejected_edit_tests;
 #[cfg(test)]
 #[path = "print_tests.rs"]
 mod print_tests;
+#[cfg(target_os = "linux")]
+#[path = "portal_host.rs"]
+mod portal_host;
+#[path = "frame.rs"]
+mod frame;
+pub(crate) use frame::InspectorTab;
+use frame::STATUS_HEIGHT;
+#[cfg(any(test, feature = "kittest"))]
+pub(crate) use frame::STRIP_HEIGHT as STRIP_HEIGHT_PUB;
 
 fn tr(source: &str) -> String {
     localization::text(source)
@@ -33,15 +43,79 @@ pub(crate) fn tr_pub(source: &str) -> String {
 }
 
 /// Menu and command titles without Windows mnemonics.
+
 fn clean(title: &str) -> String {
     let t = title.replace("&&", "\u{1}").replace('&', "").replace('\u{1}', "&");
     tr(&t)
 }
 
-/// Height of the spreadsheet's sheet-tab bar at the bottom of the window.
+/// Height of the spreadsheet's sheet-tab bar above the status bar.
 const SHEET_TABS_HEIGHT: f32 = 40.0;
-/// Height of the editor frame's status bar at the bottom of the window.
-const STATUS_BAR_HEIGHT: f32 = 30.0;
+const FORMULA_BAR_ID: &str = "xls42_formula_bar";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormulaDrag {
+    Cells(usize, usize),
+    Rows(usize),
+    Cols(usize),
+}
+
+#[derive(Clone, Debug)]
+struct TableFormulaState {
+    bar_id: egui::Id,
+    bar_active: bool,
+    grid_pressed: bool,
+    origin_sheet: Option<usize>,
+    origin_cell: Option<(usize, usize)>,
+    caret_byte: usize,
+    pointed: Option<(usize, usize)>,
+    drag: Option<FormulaDrag>,
+    last_axis: Option<FormulaDrag>,
+    arrow_anchor: Option<(usize, usize)>,
+    arrow_cursor: Option<(usize, usize)>,
+    point_keyboard: bool,
+    focus_caret: Option<usize>,
+}
+
+impl TableFormulaState {
+    fn new() -> Self {
+        Self {
+            bar_id: egui::Id::unique(FORMULA_BAR_ID),
+            bar_active: false,
+            grid_pressed: false,
+            origin_sheet: None,
+            origin_cell: None,
+            caret_byte: 0,
+            pointed: None,
+            drag: None,
+            last_axis: None,
+            arrow_anchor: None,
+            arrow_cursor: None,
+            point_keyboard: false,
+            focus_caret: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        let bar_id = self.bar_id;
+        let grid_pressed = self.grid_pressed;
+        *self = Self {
+            bar_id,
+            bar_active: false,
+            grid_pressed,
+            origin_sheet: None,
+            origin_cell: None,
+            caret_byte: 0,
+            pointed: None,
+            drag: None,
+            last_axis: None,
+            arrow_anchor: None,
+            arrow_cursor: None,
+            point_keyboard: false,
+            focus_caret: None,
+        };
+    }
+}
 
 struct Snack {
     pub(crate) text: String,
@@ -49,7 +123,7 @@ struct Snack {
     first_frame_time: Option<f64>,
 }
 
-struct InputForm {
+pub(crate) struct InputForm {
     id: u16,
     title: String,
     fields: Vec<(String, String)>,
@@ -58,6 +132,15 @@ struct InputForm {
     password: bool,
     /// Settings collected for a file action; the file chooser follows.
     file_action: bool,
+    /// A property form (`App::input_live`): every change applies at once and replaces the previous live change, so
+    /// the edit stays one Undo step.
+    live: bool,
+    /// The values of the live change now in the document (and on the Undo stack), if any.
+    pub(crate) applied: Option<Vec<String>>,
+    /// The values the form opened with.
+    pub(crate) initial: Option<Vec<String>>,
+    /// The file the portal chooser already picked for this file action's settings (Save As › a converted format).
+    path: Option<PathBuf>,
 }
 
 enum Dialog {
@@ -79,7 +162,7 @@ enum DocumentAction {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Text,
     Table,
     Image,
@@ -124,13 +207,52 @@ pub struct Host {
     close_approved: bool,
     /// Page/grid/image magnification; `None` fits images and slides to the window.
     zoom: Option<f32>,
-    drawer: bool,
-    language: bool,
     about: bool,
     search: String,
     pub(crate) recent: Vec<PathBuf>,
-    /// Tab shown on the start window.
-    pub(crate) start_tab: StartTab,
+    /// Pinned documents, listed first on the start window.
+    pub(crate) pinned: Vec<PathBuf>,
+    /// Frame parts the View menu shows or hides.
+    pub(crate) show_sidebar: bool,
+    pub(crate) show_strip: bool,
+    pub(crate) show_status: bool,
+    pub(crate) inspector: bool,
+    /// The inspector state last written to the window preferences (`persist` windows only).
+    inspector_saved: bool,
+    pub(crate) inspector_tab: InspectorTab,
+    /// An app section (`InfoSection::id`) to scroll into view in the inspector, set by a status-badge click.
+    pub(crate) reveal_section: Option<&'static str>,
+    /// An error of the inspector's command form, shown under its fields.
+    pub(crate) form_error: Option<String>,
+    form_focus: bool,
+    find: String,
+    replace: String,
+    pub(crate) keys_window: bool,
+    pub(crate) settings_window: bool,
+    pub(crate) templates_window: bool,
+    template_search: String,
+    /// The card chosen in the templates window: `Some(None)` is the blank document.
+    template_choice: Option<Option<String>>,
+    /// The header bar draws the window's own close button and moves the window (GNOME client-side decorations).
+    pub(crate) csd: bool,
+    /// Ctrl+N opens another process window (off in headless tests).
+    spawn_windows: bool,
+    /// When this window started or last answered a Quit from another window of the app.
+    started: std::time::SystemTime,
+    /// A file chooser open in the XDG portal (Linux).
+    #[cfg(target_os = "linux")]
+    portal: Option<portal_host::PortalJob>,
+    /// A print job in the system print dialog (Linux).
+    #[cfg(target_os = "linux")]
+    print_portal: Option<portal_host::PrintJob>,
+    /// The portal did not answer once; the host's own dialogs are used from then on.
+    #[cfg(target_os = "linux")]
+    portal_off: bool,
+    fullscreen: bool,
+    app_icon: Option<egui::TextureHandle>,
+    window_title: String,
+    /// The app offers templates (File › New from Template…), asked once.
+    pub(crate) has_templates: bool,
     /// The app's templates for the "New" tab, read once.
     templates: Option<Vec<start::TemplateCard>>,
     /// Template card pictures by template id (`None`: the app has no picture for it).
@@ -140,6 +262,8 @@ pub struct Host {
     persist: bool,
     /// The primary button went down on the interactive canvas and has not been released yet.
     canvas_pressed: bool,
+    /// Formula point-mode state for `Kind::Table` (cell/range/row/column/cross-sheet pointing).
+    table_formula: TableFormulaState,
     /// The print dialog of a PDF print job (CUPS).
     print: Option<crate::print::PdfPrint>,
     /// How printers are listed and jobs submitted (`lp`/`lpstat`; replaced in tests).
@@ -151,6 +275,13 @@ impl Host {
     /// Whether the host home screen is shown (tests of apps outside this crate).
     pub fn is_home(&self) -> bool {
         self.home
+    }
+    /// Whether the templates window (New from Template…) is open.
+    pub fn templates_window_open(&self) -> bool {
+        self.templates_window
+    }
+    pub fn app_mut(&mut self) -> &mut dyn App {
+        self.app.as_mut()
     }
     pub fn app(&self) -> &dyn App {
         self.app.as_ref()
@@ -181,14 +312,32 @@ impl Host {
     /// `persist: false` keeps the recent list in memory only (headless tests).
     pub fn with_storage(app: Box<dyn App>, file: Option<PathBuf>, persist: bool) -> Self {
         let recent = if persist { recents::load(app.name()) } else { Vec::new() };
-        Self::with_recent(app, file, persist, recent)
+        let mut host = Self::with_recent(app, file, persist, recent);
+        if persist {
+            host.pinned = recents::load_pinned(host.app.name());
+        }
+        host
+    }
+
+    /// A window that starts with a new document (another window's Ctrl+N).
+    pub fn new_blank(app: Box<dyn App>) -> Self {
+        let mut host = Self::new(app, None);
+        if host.home && host.app.supports_new() {
+            host.create_blank();
+            host.snack = None;
+        }
+        host
     }
 
     /// A window whose recent list starts as `recent` (the start window opens on "Recent" when it has files).
     pub fn with_recent(app: Box<dyn App>, file: Option<PathBuf>, persist: bool, recent: Vec<PathBuf>) -> Self {
         let info = theme::app_info(app.name());
         let layout = app.start_layout();
-        let start_tab = start::default_tab(layout, !recent.is_empty());
+        // The inspector opens as the person last left it; at first only SCN42's is open, with its scan settings
+        // (approved page 10). Headless windows (`persist: false`) ignore the saved state.
+        let scanner = app.name() == "SCN42";
+        let inspector = if persist { suite42_app::window_layout::load_inspector(app.name()).unwrap_or(scanner) } else { scanner };
+        let has_templates = app.supports_new() && (app.templates_pending() || !app.templates().is_empty());
         let mut host = Host {
             app,
             info,
@@ -215,17 +364,45 @@ impl Host {
             pending_document: None,
             close_approved: false,
             zoom: None,
-            drawer: false,
-            language: false,
             about: false,
             search: String::new(),
             recent,
-            start_tab,
+            pinned: Vec::new(),
+            show_sidebar: true,
+            show_strip: true,
+            show_status: true,
+            inspector,
+            inspector_saved: inspector,
+            inspector_tab: InspectorTab::Document,
+            reveal_section: None,
+            form_error: None,
+            form_focus: false,
+            find: String::new(),
+            replace: String::new(),
+            keys_window: false,
+            settings_window: false,
+            templates_window: false,
+            template_search: String::new(),
+            template_choice: None,
+            csd: !cfg!(target_os = "macos") || !persist,
+            spawn_windows: persist,
+            started: std::time::SystemTime::now(),
+            #[cfg(target_os = "linux")]
+            portal: None,
+            #[cfg(target_os = "linux")]
+            print_portal: None,
+            #[cfg(target_os = "linux")]
+            portal_off: false,
+            fullscreen: false,
+            app_icon: None,
+            window_title: String::new(),
+            has_templates,
             templates: None,
             previews: Default::default(),
             styled: false,
             persist,
             canvas_pressed: false,
+            table_formula: TableFormulaState::new(),
             print: None,
             spooler: Default::default(),
         };
@@ -269,6 +446,7 @@ impl Host {
     fn reload(&mut self) {
         self.text_edited = false;
         self.edited_at = None;
+        self.table_formula.reset();
         self.document_body.take_edit();
         self.markup_body.clear();
         self.refresh();
@@ -314,7 +492,19 @@ impl Host {
             self.markup_body.clear();
         }
         if !self.text_edited {
+            self.table_formula.reset();
             return true;
+        }
+        if let Some(origin_sheet) = self.table_formula.origin_sheet {
+            let current_sheet = self.app.grid_sheets().map(|(_, cur)| cur);
+            if current_sheet != Some(origin_sheet) {
+                self.app.select_grid_sheet(origin_sheet);
+            }
+            if let Some((r, c)) = self.table_formula.origin_cell {
+                if self.app.selected_cell() != Some((r, c)) {
+                    self.app.select_cell(r, c);
+                }
+            }
         }
         self.text_edited = false;
         self.edited_at = None;
@@ -324,6 +514,7 @@ impl Host {
             self.text_edited = true;
             return false;
         }
+        self.table_formula.reset();
         true
     }
 
@@ -491,28 +682,68 @@ impl Host {
         self.files = Some(FileDialog::new(Purpose::Open, tr("Open"), self.start_dir().as_deref(), String::new(), extensions));
     }
 
+    /// Everything Save As can write: the app's formats, then the formats its file actions write (Save As converts;
+    /// there are no separate Export items). Each with what it would not keep of this document.
+    pub(crate) fn save_choices(&self) -> Vec<crate::files::SaveChoice> {
+        let current = self.path.clone();
+        let mut out: Vec<crate::files::SaveChoice> = Vec::new();
+        if self.app.can_save() {
+            for f in self.app.save_formats() {
+                let Some(extension) = f.extensions.first() else { continue };
+                out.push(crate::files::SaveChoice::format(tr(f.title), extension.to_string(), self.app.save_format_note(f.id, current.as_deref())));
+            }
+            let native = self.app.extension();
+            if !out.iter().any(|c| c.extension.eq_ignore_ascii_case(native)) && !self.app.save_formats().is_empty() {
+                out.push(crate::files::SaveChoice::format(tr(self.app.format_name()), native.to_ascii_lowercase(), None));
+            }
+        }
+        for action in self.app.file_actions().iter().filter(|a| a.save) {
+            let request = self.app.file_input_request(action.id);
+            let choices = self.app.input_choices(action.id);
+            let fields = request
+                .map(|r| {
+                    r.fields
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (label, value))| (clean(label), value, choices.iter().find(|(f, _)| *f == i).map(|c| c.1.clone()).unwrap_or_default()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.push(crate::files::SaveChoice {
+                title: suite42_app::menus::save_as_title(action.title),
+                extension: action.extension.to_ascii_lowercase(),
+                note: None,
+                action: Some(action.id),
+                prefix: self.app.file_action_uses_prefix(action.id),
+                fields,
+                stem: self.app.suggested_export_name(action.id),
+            });
+        }
+        out
+    }
+
     fn choose_save(&mut self, ext: String) {
         if !self.commit_text() {
             self.pending_document = None;
             return;
         }
-        let name = format!("{}.{ext}", self.stem());
-        // Every format the app writes, the requested one chosen; each with what it would not keep of this document.
-        let current = self.path.clone();
-        let formats: Vec<crate::files::SaveChoice> = self
-            .app
-            .save_formats()
-            .iter()
-            .filter_map(|f| {
-                let extension = f.extensions.first()?.to_string();
-                Some(crate::files::SaveChoice { title: tr(f.title), extension, note: self.app.save_format_note(f.id, current.as_deref()) })
-            })
-            .collect();
-        let chosen = formats.iter().position(|f| f.extension.eq_ignore_ascii_case(&ext));
-        let mut dialog = FileDialog::new(Purpose::SaveAs, tr("Save as"), self.start_dir().as_deref(), name, vec![ext.to_ascii_lowercase()]);
-        if let Some(chosen) = chosen {
-            dialog = dialog.with_formats(formats, chosen);
+        let formats = self.save_choices();
+        if formats.is_empty() {
+            self.pending_document = None;
+            self.notify(tr("This document cannot be saved"));
+            return;
         }
+        let chosen = formats.iter().position(|f| f.extension.eq_ignore_ascii_case(&ext) && f.action.is_none()).unwrap_or(0);
+        let ext = formats[chosen].extension.clone();
+        let name = if formats[chosen].action.is_some() {
+            let stem = formats[chosen].action.and_then(|id| self.app.suggested_export_name(id)).unwrap_or_else(|| self.stem());
+            format!("{stem}.{ext}")
+        } else {
+            format!("{}.{ext}", self.stem())
+        };
+        let dialog = FileDialog::new(Purpose::SaveAs, tr("Save As…").trim_end_matches('…').to_string(), self.start_dir().as_deref(), name, vec![ext]);
+        let mut dialog = dialog.with_formats(formats, chosen);
+        dialog.choose_format(chosen);
         self.files = Some(dialog);
     }
 
@@ -550,7 +781,7 @@ impl Host {
             return;
         }
         if let Some(request) = self.app.file_input_request(id) {
-            self.input = Some(InputForm {
+            self.show_form(InputForm {
                 id,
                 title: clean(request.title),
                 fields: request.fields.into_iter().map(|(l, v)| (clean(l), v)).collect(),
@@ -558,20 +789,46 @@ impl Host {
                 multiline: Vec::new(),
                 password: false,
                 file_action: true,
+                live: false,
+                applied: None,
+                initial: None,
+                path: None,
             });
         } else {
             self.choose_file_action(id, None);
         }
     }
 
-    fn file_chosen(&mut self, purpose: Purpose, path: PathBuf, expected: Option<&FileIdentity>) -> Option<String> {
+    /// A command's settings go to the inspector (formerly a modal form).
+    fn show_form(&mut self, form: InputForm) {
+        self.input = Some(form);
+        self.form_error = None;
+        self.form_focus = true;
+        self.inspector = true;
+        self.inspector_tab = InspectorTab::Form;
+    }
+
+    fn file_chosen(&mut self, purpose: Purpose, path: PathBuf, expected: Option<&FileIdentity>, action: Option<(u16, Vec<String>, bool)>) -> Option<String> {
         match purpose {
             Purpose::Open => self.open_path(&path),
             Purpose::Folder => match self.app.folder_open_target(&path) {
                 Ok(file) => self.open_path(&file),
                 Err(error) => self.report(Err(error), String::new()),
             },
-            Purpose::SaveAs => self.save_to(&path, expected),
+            Purpose::SaveAs => match action {
+                // A format written by a file action (formerly an export).
+                Some((id, values, with_settings)) => {
+                    if !self.commit_text() {
+                        return None;
+                    }
+                    let result = if with_settings { self.app.file_action_with_input(id, &path, &values) } else { run_file_action(self.app.as_mut(), id, &path) };
+                    if let Err(error) = result {
+                        return Some(error);
+                    }
+                    self.report(Ok(()), format!("{} {}", tr("Saved"), display_name(&path)));
+                }
+                None => self.save_to(&path, expected),
+            },
             Purpose::Action { id, save, values } => {
                 if !self.commit_text() {
                     return None;
@@ -639,6 +896,11 @@ impl Host {
                 return;
             }
         };
+        // Linux: the system print dialog with its preview, through the XDG portal.
+        #[cfg(target_os = "linux")]
+        if self.start_print_portal(pdf.clone(), fit) {
+            return;
+        }
         match crate::print::PdfPrint::new(pdf, fit, &self.spooler) {
             Ok(job) => self.print = Some(job),
             Err(error) => self.report(Err(error), String::new()),
@@ -734,7 +996,7 @@ impl Host {
             if self.app.multiline_input(id) && !multiline.contains(&0) {
                 multiline.push(0);
             }
-            self.input = Some(InputForm {
+            self.show_form(InputForm {
                 id,
                 title: clean(request.title),
                 fields: request.fields.into_iter().map(|(l, v)| (clean(l), v)).collect(),
@@ -742,6 +1004,10 @@ impl Host {
                 multiline,
                 password: self.app.password_input(id),
                 file_action: false,
+                live: self.app.input_live(id),
+                applied: None,
+                initial: None,
+                path: None,
             });
             return;
         }
@@ -812,54 +1078,6 @@ impl Host {
         out
     }
 
-    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let typing = ctx.memory(|m| m.focused().is_some()) && ctx.egui_wants_keyboard_input();
-        let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-        if pressed(Modifiers::COMMAND, Key::O) {
-            self.choose_open();
-        }
-        if pressed(Modifiers::COMMAND, Key::S) && !self.home {
-            self.save();
-        }
-        if self.app.supports_new() && pressed(Modifiers::COMMAND, Key::N) {
-            self.new_document();
-        }
-        if let Some(id) = self.pdf_print_command().filter(|_| !self.home) {
-            if self.command_enabled(id) && pressed(Modifiers::COMMAND, Key::P) {
-                self.command(ctx, id);
-            }
-        }
-        if pressed(Modifiers::COMMAND, Key::Q) {
-            self.request_document_action(DocumentAction::Close);
-        }
-        if self.home {
-            return;
-        }
-        if typing {
-            // Ctrl+digit means nothing to a text field: the view shortcuts (DOC42 Ctrl+1/2/3) work while editing.
-            for (_, id, title, acc) in self.app_commands() {
-                let Some((m, k)) = acc.as_deref().and_then(parse_accelerator) else { continue };
-                let digit = matches!(k, Key::Num0 | Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 | Key::Num7 | Key::Num8 | Key::Num9);
-                if digit && m.command && self.command_enabled(id) && !self.is_print(id, &title) && pressed(m, k) {
-                    self.command(ctx, id);
-                }
-            }
-            return;
-        }
-        if pressed(Modifiers::COMMAND, Key::Z) && self.app.can_undo() {
-            self.command(ctx, UNDO);
-        }
-        if (pressed(Modifiers::COMMAND, Key::Y) || pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)) && self.app.can_redo() {
-            self.command(ctx, REDO);
-        }
-        for (_, id, title, acc) in self.app_commands() {
-            let Some((m, k)) = acc.as_deref().and_then(parse_accelerator) else { continue };
-            if self.command_enabled(id) && !self.is_print(id, &title) && pressed(m, k) {
-                self.command(ctx, id);
-            }
-        }
-    }
-
     // ----- frame ----------------------------------------------------------------------
 
     pub fn draw(&mut self, root: &mut Ui) {
@@ -895,7 +1113,23 @@ impl Host {
             let _ = self.commit_text(); // The idle editor stays available on rejection.
         }
         ctx.request_repaint_after(Duration::from_millis(self.app.background_poll_ms().max(50) as u64));
-        let modal_open = self.files.is_some() || self.input.is_some() || self.dialog.is_some() || self.pending_document.is_some() || self.save_conflict;
+        let modal_open = self.files.is_some()
+            || self.dialog.is_some()
+            || self.pending_document.is_some()
+            || self.save_conflict
+            || self.print.is_some()
+            || self.keys_window
+            || self.settings_window
+            || self.templates_window
+            || self.about;
+        // Another window of this app chose Quit (Ctrl+Q): close this one too, through the unsaved-changes prompt.
+        if self.spawn_windows && !self.close_approved && self.pending_document.is_none() {
+            if crate::quit_signal::received(self.app.name(), self.started) {
+                self.started = std::time::SystemTime::now();
+                self.request_document_action(DocumentAction::Close);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
         if ctx.input(|i| i.viewport().close_requested()) && !self.close_approved {
             if !modal_open {
                 self.request_document_action(DocumentAction::Close);
@@ -907,6 +1141,12 @@ impl Host {
         if !modal_open && self.pending_document.is_none() && !self.close_approved {
             self.handle_shortcuts(&ctx);
         }
+        let title = self.system_title();
+        if title != self.window_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
+        self.resize_edges(&ctx);
         let p = theme::palette(&ctx);
         if self.home {
             self.home_ui(root, &p);
@@ -914,6 +1154,9 @@ impl Host {
             self.document_ui(root, &p);
         }
         self.overlays(&ctx, &p);
+        if self.templates_window {
+            self.templates_window_ui(&ctx, &p);
+        }
         if self.close_approved {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -949,17 +1192,6 @@ impl Host {
             p.icon
         };
         self.icons.paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(18.0)), icon, color);
-        response.on_hover_text(label)
-    }
-
-    fn round_icon_button(&self, ui: &mut Ui, icon: Icon, label: &str, p: &Palette) -> Response {
-        let (rect, response) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
-        let label = label.to_string();
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
-        if response.hovered() {
-            ui.painter().circle_filled(rect.center(), 20.0, p.hover);
-        }
-        self.icons.paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(20.0)), icon, p.icon);
         response.on_hover_text(label)
     }
 
@@ -1021,142 +1253,6 @@ impl Host {
     // The suite's start window on every platform: a tinted left column (app mark, name, one line about the
     // app, the primary "New …" and a secondary "Open…", the language at the bottom) and on the right the
     // "New" tab (blank document, then the app's templates) and the "Recent" tab (search and recent files).
-
-    fn home_ui(&mut self, root: &mut Ui, p: &Palette) {
-        let layout = self.app.start_layout();
-        if !layout.tabs().contains(&self.start_tab) {
-            self.start_tab = start::default_tab(layout, !self.recent.is_empty());
-        }
-        let side = if p.dark { theme::mix(p.bg, p.surface, 0.55) } else { Color32::from_rgb(0xf1, 0xf3, 0xf6) };
-        let surface = if p.dark { p.bg } else { Color32::WHITE };
-        let panel = egui::Panel::left("start-side")
-            .exact_size(280.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(side).inner_margin(Margin { left: 20, right: 20, top: 16, bottom: 16 }))
-            .show(root, |ui| self.start_side(ui, layout, p));
-        let r = panel.response.rect;
-        root.painter().vline(r.right(), r.y_range(), Stroke::new(1.0, p.line));
-        Self::landmark(root, r, Role::Navigation, "Start panel");
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(surface).inner_margin(Margin { left: 32, right: 32, top: 20, bottom: 16 }))
-            .show(root, |ui| {
-                self.start_tabs(ui, layout, p);
-                ui.add_space(16.0);
-                match self.start_tab {
-                    StartTab::New => self.template_cards(ui, p),
-                    StartTab::Recent => self.recent_list(ui, p),
-                }
-            });
-        if self.drawer {
-            self.drawer_ui(root.ctx(), p);
-        }
-    }
-
-    fn start_side(&mut self, ui: &mut Ui, layout: StartLayout, p: &Palette) {
-        let name = self.app.name();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if self.round_icon_button(ui, Icon::Menu, &tr("Main menu"), p).clicked() {
-                self.drawer = true;
-                self.language = false;
-            }
-            let (logo, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
-            icons::paint_logo(ui.painter(), logo.shrink(4.0), self.info.logo, self.info.accent);
-        });
-        ui.add_space(14.0);
-        ui.label(RichText::new(tr(start::app_title(name))).font(theme::semibold(22.0)).color(p.text));
-        ui.add_space(4.0);
-        ui.label(RichText::new(tr(start::tagline(name))).size(13.5).color(p.muted));
-        ui.add_space(22.0);
-        // The actions, as on the Mac: New first (or Open for apps without New), then Open and Open Folder.
-        let (fill, ink) = (self.info.accent, Color32::WHITE);
-        let full = Vec2::new(ui.available_width(), 40.0);
-        let open_title = tr(start::open_title(name));
-        let action = |ui: &mut Ui, icon: Icon, title: &str, primary: bool, hint: Option<&str>, icons: &Icons| {
-            let button = if primary {
-                egui::Button::new((icons.image(icon, 18.0).tint(ink), RichText::new(title).font(theme::semibold(14.0)).color(ink))).fill(fill).stroke(Stroke::NONE)
-            } else {
-                egui::Button::new((icons.image(icon, 18.0).tint(p.icon), RichText::new(title).size(14.0).color(p.text)))
-                    .fill(Color32::TRANSPARENT)
-                    .stroke(Stroke::new(1.0, p.separator))
-            };
-            let response = ui.add(button.corner_radius(20).min_size(full));
-            let response = match hint {
-                Some(keys) => response.on_hover_text(format!("{title} ({keys})")),
-                None => response,
-            };
-            ui.add_space(8.0);
-            response.clicked()
-        };
-        if layout == StartLayout::Create {
-            let title = tr(start::new_title(name));
-            if action(ui, Icon::Plus, &title, true, Some("Ctrl+N"), &self.icons) {
-                self.new_document();
-            }
-        }
-        if action(ui, Icon::Folder, &open_title, layout != StartLayout::Create, Some("Ctrl+O"), &self.icons) {
-            self.choose_open();
-        }
-        if self.app.start_open_folder() && action(ui, Icon::Folder, &tr(start::words::OPEN_FOLDER), false, None, &self.icons) {
-            self.files = Some(FileDialog::new(Purpose::Folder, tr(start::words::OPEN_FOLDER), self.start_dir().as_deref(), String::new(), Vec::new()));
-        }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            // The version under the language, as on the Mac.
-            ui.label(RichText::new(start::version_line(tr)).size(11.0).color(p.muted));
-            ui.add_space(4.0);
-            let current = localization::current();
-            let label = tr(start::words::LANGUAGE);
-            let button = egui::Button::new((self.icons.image(Icon::Globe, 18.0).tint(p.icon), RichText::new(current.name).size(13.5).color(p.text)))
-                .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::new(1.0, p.line))
-                .corner_radius(16)
-                .min_size(Vec2::new(ui.available_width(), 34.0));
-            let response = ui.add(button);
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
-            let anchor = response.rect;
-            if response.on_hover_text(&label).clicked() {
-                self.language = !self.language;
-            }
-            if self.language {
-                self.language_popup(ui.ctx(), anchor, p);
-            }
-        });
-    }
-
-    fn start_tabs(&mut self, ui: &mut Ui, layout: StartLayout, p: &Palette) {
-        let row = ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 24.0;
-            for &tab in layout.tabs() {
-                let title = tr(match tab {
-                    StartTab::New => start::words::NEW_TAB,
-                    StartTab::Recent => start::words::RECENT_TAB,
-                });
-                let on = tab == self.start_tab;
-                let galley = ui.painter().layout_no_wrap(title.clone(), theme::semibold(15.0), if on { p.text } else { p.muted });
-                let (rect, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 4.0, 36.0), Sense::click());
-                response.widget_info(|| {
-                    let mut info = WidgetInfo::labeled(Role::Tab, true, &title);
-                    info.selected = Some(on);
-                    info
-                });
-                if response.hovered() && !on {
-                    ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, -2.0)), 6.0, p.menu_hover);
-                }
-                ui.painter().galley(Pos2::new(rect.left() + 2.0, rect.center().y - galley.size().y / 2.0), galley, p.text);
-                if on {
-                    let bar = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 3.0), Pos2::new(rect.right(), rect.bottom()));
-                    ui.painter().rect_filled(bar, 1.5, self.info.accent);
-                }
-                if response.clicked() {
-                    self.start_tab = tab;
-                }
-            }
-        });
-        let r = row.response.rect;
-        ui.painter().hline(Rect::from_min_max(r.min, Pos2::new(ui.max_rect().right(), r.max.y)).x_range(), r.bottom(), Stroke::new(1.0, p.line));
-        Self::landmark(ui, r, Role::TabList, "Start tabs");
-    }
 
     fn template_preview(&mut self, ctx: &egui::Context, id: &str) -> Option<egui::TextureHandle> {
         if let Some(texture) = self.previews.get(id) {
@@ -1279,304 +1375,30 @@ impl Host {
         }
     }
 
-    fn template_cards(&mut self, ui: &mut Ui, p: &Palette) {
-        self.template_filters(ui, p);
-        let pending = self.app.templates_pending();
-        if self.templates.is_none() {
-            self.templates = Some(self.app.templates());
-        }
-        let templates = self.templates.clone().unwrap_or_default();
-        let ctx = ui.ctx().clone();
-        // The app is still working the cards out (LBL42's roll gallery): show what there is and ask again shortly.
-        let note = if pending {
-            self.templates = None;
-            ctx.request_repaint_after(std::time::Duration::from_millis(120));
-            Some(tr("Preparing preview…"))
-        } else {
-            self.app.template_note().filter(|n| !n.trim().is_empty())
-        };
-        let previews: Vec<Option<egui::TextureHandle>> = templates.iter().map(|t| self.template_preview(&ctx, &t.id)).collect();
-        let mut chosen: Option<Option<String>> = None;
-        let start = ui.cursor().min;
-        let blank = start::TemplateCard {
-            title: tr(start::blank_title(self.app.name())),
-            description: tr(start::words::BLANK_SUBTITLE),
-            ..Default::default()
-        };
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
-                if self.card(ui, &blank, None, true, p).clicked() {
-                    chosen = Some(None);
-                }
-                for (template, preview) in templates.iter().zip(&previews) {
-                    if self.card(ui, template, preview.as_ref(), false, p).clicked() {
-                        chosen = Some(Some(template.id.clone()));
-                    }
-                }
-            });
-            if let Some(note) = &note {
-                ui.add_space(12.0);
-                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(p.muted)).wrap());
-            }
-        });
-        let rect = Rect::from_min_max(start, ui.max_rect().max);
-        Self::landmark(ui, rect, Role::List, "Templates");
-        match chosen {
-            Some(None) => self.new_document(),
-            Some(Some(id)) => self.new_from_template(&id),
-            None => {}
-        }
-    }
-
-    fn recent_list(&mut self, ui: &mut Ui, p: &Palette) {
-        let start = ui.cursor().min;
-        Frame::new()
-            .fill(if p.dark { p.toolbar } else { Color32::from_rgb(0xee, 0xf1, 0xf5) })
-            .corner_radius(20)
-            .inner_margin(Margin::symmetric(14, 8))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width().min(560.0));
-                ui.horizontal(|ui| {
-                    ui.add(self.icons.image(Icon::Search, 18.0).tint(p.muted));
-                    let hint = tr(start::words::SEARCH);
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut self.search)
-                            .frame(egui::Frame::NONE)
-                            .hint_text(hint.clone())
-                            .desired_width(f32::INFINITY)
-                            .font(FontId::proportional(14.5)),
-                    );
-                    field.widget_info(|| WidgetInfo::labeled(Role::SearchInput, true, &hint));
-                });
-            });
-        ui.add_space(12.0);
-        let rows = start::recent_rows(&self.recent, &self.search);
-        let now = std::time::SystemTime::now();
-        let mut open = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for row in &rows {
-                let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click());
-                if response.hovered() {
-                    ui.painter().rect_filled(rect.shrink2(Vec2::new(0.0, 2.0)), 10.0, p.menu_hover);
-                }
-                ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, p.line));
-                let label = format!("{}, {}", row.name, row.folder);
-                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
-                let mark = Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.center().y - 12.0), Vec2::new(19.0, 24.0));
-                icons::paint_logo(ui.painter(), mark, self.info.logo, if row.exists() { self.info.accent } else { p.muted });
-                let painter = ui.painter_at(rect);
-                let date_w = 150.0;
-                let x0 = rect.left() + 44.0;
-                let name_color = if row.exists() { p.text } else { p.muted };
-                painter.text(Pos2::new(x0, rect.top() + 17.0), Align2::LEFT_CENTER, &row.name, theme::semibold(14.0), name_color);
-                let folder_rect = Rect::from_min_max(Pos2::new(x0, rect.top() + 26.0), Pos2::new(rect.right() - date_w - 16.0, rect.bottom() - 4.0));
-                ui.painter_at(folder_rect).text(folder_rect.left_center(), Align2::LEFT_CENTER, &row.folder, FontId::proportional(12.0), p.muted);
-                let date = match row.modified {
-                    Some(t) => start::format_modified(t, now, |w| tr(w)),
-                    None => tr(start::words::MISSING),
-                };
-                painter.text(Pos2::new(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, date, FontId::proportional(13.0), p.muted);
-                if response.clicked() {
-                    open = Some(row.path.clone());
-                }
-                response.on_hover_text(row.path.display().to_string());
-            }
-            if rows.is_empty() {
-                ui.add_space(12.0);
-                let text = if self.recent.is_empty() { tr(start::words::EMPTY) } else { tr(start::words::NO_MATCH) };
-                ui.label(RichText::new(text).color(p.muted));
-            }
-        });
-        let rect = Rect::from_min_max(start, ui.max_rect().max);
-        Self::landmark(ui, rect, Role::List, "Recent files");
-        if let Some(path) = open {
-            self.open_path(&path);
-        }
-    }
-
-    fn language_popup(&mut self, ctx: &egui::Context, anchor: Rect, p: &Palette) {
-        let current = localization::current();
-        let mut chosen = None;
-        let area = egui::Area::new(egui::Id::unique("off42-language"))
-            .order(egui::Order::Foreground)
-            .pivot(Align2::LEFT_BOTTOM)
-            .fixed_pos(Pos2::new(anchor.left(), anchor.top() - 8.0))
-            .show(ctx, |ui| {
-                Frame::popup(ui.style()).inner_margin(Margin::symmetric(0, 8)).show(ui, |ui| {
-                    ui.set_width(248.0);
-                    theme::flat(ui);
-                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                        for language in localization::LANGUAGES {
-                            let checked = language == current;
-                            if self.menu_item(ui, None, language.name, None, true, checked).clicked() {
-                                chosen = Some(language);
-                            }
-                        }
-                    });
-                    Self::separator(ui, p, false);
-                    ui.horizontal(|ui| {
-                        ui.add_space(16.0);
-                        ui.label(RichText::new(tr("Applies after restart")).size(13.0).color(p.muted));
-                    });
-                });
-            });
-        if area.response.clicked_elsewhere() && !anchor.contains(ctx.input(|i| i.pointer.interact_pos().unwrap_or_default())) {
-            self.language = false;
-        }
-        if let Some(language) = chosen {
-            self.language = false;
-            match localization::save(language) {
-                Ok(()) if language == current => self.notify(format!("{}: {}", tr("Language"), language.name)),
-                Ok(()) => self.notify(format!("{} {} — {}", tr("Language"), language.name, tr("restart to apply"))),
-                Err(e) => self.snack = Some(Snack { text: e, error: true, first_frame_time: None }),
-            }
-        }
-    }
-
-    fn drawer_ui(&mut self, ctx: &egui::Context, p: &Palette) {
-        let screen = ctx.content_rect();
-        let backdrop = egui::Area::new(egui::Id::unique("off42-drawer-backdrop"))
-            .order(egui::Order::Middle)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click());
-                ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(82));
-                response
-            });
-        if backdrop.inner.clicked() || ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.drawer = false;
-        }
-        let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
-        egui::Area::new(egui::Id::unique("off42-drawer"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                Frame::new().fill(p.surface).shadow(theme::shadow(p.dark)).show(ui, |ui| {
-                    ui.set_width(300.0);
-                    ui.set_height(screen.height());
-                    let header = ui.horizontal(|ui| {
-                        ui.set_height(64.0);
-                        ui.add_space(24.0);
-                        let mark = ui.label(RichText::new("off42").font(theme::semibold(22.0)).color(p.text));
-                        ui.painter().text(mark.rect.right_top() + Vec2::new(1.0, 2.0), Align2::LEFT_TOP, "*", FontId::proportional(18.0), Color32::from_rgb(0xc2, 0x46, 0x2f));
-                    });
-                    ui.painter().hline(0.0..=300.0, header.response.rect.bottom(), Stroke::new(1.0, p.line));
-                    ui.add_space(8.0);
-                    let start = ui.cursor().min;
-                    for app in theme::APPS {
-                        let active = app.exe == self.info.exe;
-                        let target = exe_dir.as_ref().and_then(|dir| sibling(dir, app.exe));
-                        let (rect, response) = ui.allocate_exact_size(Vec2::new(288.0, 48.0), if target.is_some() || active { Sense::click() } else { Sense::hover() });
-                        let (pill, _) = theme::pill(&app, p);
-                        let fill = if active {
-                            pill
-                        } else if response.hovered() && target.is_some() {
-                            p.menu_hover
-                        } else {
-                            Color32::TRANSPARENT
-                        };
-                        ui.painter().rect_filled(rect, CornerRadius { nw: 0, sw: 0, ne: 24, se: 24 }, fill);
-                        let square = Rect::from_min_size(Pos2::new(rect.left() + 24.0, rect.center().y - 10.0), Vec2::splat(20.0));
-                        ui.painter().rect_filled(square, 4.0, app.accent);
-                        let color = if target.is_some() || active { p.text } else { p.muted };
-                        let font = if active { theme::semibold(14.0) } else { FontId::proportional(14.0) };
-                        ui.painter().text(Pos2::new(square.right() + 18.0, rect.center().y), Align2::LEFT_CENTER, tr(app.title), font, color);
-                        let title = tr(app.title);
-                        response.widget_info(|| {
-                            let mut info = WidgetInfo::labeled(Role::Button, true, &title);
-                            info.selected = Some(active);
-                            info
-                        });
-                        if response.clicked() {
-                            if active {
-                                self.drawer = false;
-                            } else if let Some(target) = &target {
-                                match std::process::Command::new(target).spawn() {
-                                    Ok(_) => self.drawer = false,
-                                    Err(e) => self.snack = Some(Snack { text: e.to_string(), error: true, first_frame_time: None }),
-                                }
-                            }
-                        }
-                        if target.is_none() && !active {
-                            response.on_hover_text(tr("Not installed next to this app"));
-                        }
-                    }
-                    let list = Rect::from_min_max(start, Pos2::new(start.x + 300.0, ui.cursor().min.y));
-                    Self::landmark(ui, list, Role::Navigation, "Apps");
-                    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                        ui.add_space(16.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(24.0);
-                            ui.label(RichText::new(format!("off42 {} · {}", env!("CARGO_PKG_VERSION"), tr("Linux preview"))).size(12.0).color(p.muted));
-                        });
-                        ui.horizontal(|ui| {
-                            ui.add_space(18.0);
-                            theme::flat(ui);
-                            if ui.add(egui::Button::new(RichText::new(tr("About")).size(12.0).color(p.select))).clicked() {
-                                self.about = true;
-                                self.drawer = false;
-                            }
-                        });
-                        let r = ui.cursor();
-                        ui.painter().hline(0.0..=300.0, r.bottom() - 4.0, Stroke::new(1.0, p.line));
-                    });
-                });
-            });
-    }
-
     // ----- document window ------------------------------------------------------------
 
     fn document_ui(&mut self, root: &mut Ui, p: &Palette) {
         let ctx = root.ctx().clone();
         let kind = self.kind();
-        egui::Panel::top("title")
-            .frame(Frame::new().fill(p.bg).inner_margin(Margin { left: 12, right: 16, top: 8, bottom: 0 }))
-            .show_separator_line(false)
-            .show(root, |ui| {
-                let response = ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.vertical(|ui| {
-                        ui.add_space(4.0);
-                        let (rect, home) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
-                        let label = format!("{} — {}", tr("Home"), tr(self.info.title));
-                        home.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
-                        if home.hovered() {
-                            ui.painter().circle_filled(rect.center(), 20.0, p.hover);
-                        }
-                        icons::paint_logo(ui.painter(), rect.shrink(6.0), self.info.logo, self.info.accent);
-                        if home.on_hover_text(tr("Home")).clicked() && self.commit_text() {
-                            self.home = true;
-                            if self.persist {
-                                self.recent = recents::load(self.app.name());
-                            }
-                            self.start_tab = start::default_tab(self.app.start_layout(), !self.recent.is_empty());
-                        }
-                    });
-                    let right_width = 132.0;
-                    ui.allocate_ui_with_layout(Vec2::new(ui.available_width() - right_width, 60.0), Layout::top_down(Align::Min), |ui| {
-                        self.title_line(ui, p);
-                        self.menu_bar(ui, p);
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        ui.add_space(0.0);
-                        ui.vertical(|ui| {
-                            ui.add_space(8.0);
-                            self.save_pill(ui, p);
-                        });
-                    });
-                });
-                Self::landmark(ui, response.response.rect, Role::Banner, "Title bar");
-            });
-        egui::Panel::top("toolbar")
-            .frame(Frame::new().fill(p.bg).inner_margin(Margin { left: 16, right: 16, top: 6, bottom: 8 }))
-            .show_separator_line(false)
-            .show(root, |ui| self.toolbar(ui, &ctx, kind, p));
-        if self.has_status_bar() {
+        self.header_bar(root, &ctx, p);
+        if self.show_strip {
+            self.tool_strip(root, &ctx, p);
+        }
+        if self.show_status {
             self.status_bar(root, &ctx, kind, p);
         }
+        if self.inspector {
+            self.inspector_ui(root, &ctx, p);
+        }
+        if self.persist && self.inspector != self.inspector_saved {
+            self.inspector_saved = self.inspector;
+            let _ = suite42_app::window_layout::save_inspector(self.app.name(), self.inspector);
+        }
+        let sidebar = self.show_sidebar;
         match kind {
             Kind::Table => {
+                let (rows, cols) = self.table_grid_bounds();
+                self.handle_table_keys(&ctx, rows, cols);
                 self.sheet_tabs(root, p);
                 self.formula_bar(root, p);
                 egui::CentralPanel::default().frame(Frame::new().fill(p.grid_cell)).show(root, |ui| self.grid(ui, p));
@@ -1585,15 +1407,20 @@ impl Host {
                 egui::CentralPanel::default().frame(Frame::new().fill(p.bg)).show(root, |ui| self.interactive_canvas(ui, p));
             }
             Kind::Slides => {
-                self.slide_strip(root, p);
+                if sidebar {
+                    self.slide_strip(root, p);
+                }
                 egui::CentralPanel::default().frame(Frame::new().fill(p.bg)).show(root, |ui| self.slide_canvas(ui, p));
             }
             Kind::Image => {
-                self.item_list(root, p);
+                if sidebar {
+                    self.item_list(root, p);
+                }
                 egui::CentralPanel::default().frame(Frame::new().fill(p.bg)).show(root, |ui| self.image_canvas(ui, p));
             }
             Kind::Text => {
-                if self.app.name() == "PDF42" {
+                if !sidebar {
+                } else if self.app.name() == "PDF42" {
                     self.page_strip(root, p);
                 } else {
                     self.item_list(root, p);
@@ -1603,37 +1430,12 @@ impl Host {
         }
     }
 
-    fn title_line(&mut self, ui: &mut Ui, p: &Palette) {
-        ui.horizontal(|ui| {
-            ui.set_height(30.0);
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add_space(6.0);
-            let name = ui.label(RichText::new(self.stem()).size(18.0).color(p.text));
-            if let Some(path) = &self.path {
-                name.on_hover_text(path.display().to_string());
-            }
-            let ext = self.path.as_deref().map(ext_of).unwrap_or_else(|| self.app.extension().to_ascii_lowercase());
-            Frame::new()
-                .stroke(Stroke::new(1.0, p.separator))
-                .corner_radius(4)
-                .inner_margin(Margin::symmetric(6, 1))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(format!(".{ext}")).size(12.0).color(p.muted));
-                });
-            ui.add_space(6.0);
-            let state = self.save_state();
-            ui.add(egui::Label::new(RichText::new(&state).size(13.0).color(p.muted)).truncate());
-        });
-    }
-
-    /// The human save state shown in the title row; app status details never go here.
-    pub(crate) fn save_state(&self) -> String {
-        if self.app.dirty() || self.text_edited || self.document_body.modified() || self.markup_body.modified() {
-            tr("Edited")
-        } else if self.path.is_some() {
-            tr("Saved on this computer")
+    /// The window's title for the system (task switcher, dock): "File — DOC42".
+    fn system_title(&self) -> String {
+        if self.home {
+            format!("{} · {}", self.app.name(), tr(self.info.title))
         } else {
-            tr("Not saved yet")
+            format!("{} — {}", self.file_title(), self.app.name())
         }
     }
 
@@ -1650,404 +1452,12 @@ impl Host {
         (!debug).then_some(first)
     }
 
-    fn menu_bar(&mut self, ui: &mut Ui, p: &Palette) {
-        let ctx = ui.ctx().clone();
-        let config = egui::containers::menu::MenuConfig::new().style(|style: &mut egui::Style| {
-            egui::containers::menu::menu_style(style);
-            style.spacing.button_padding = Vec2::new(14.0, 6.0);
-            style.spacing.item_spacing.y = 0.0;
-            style.spacing.menu_margin = Margin::symmetric(0, 6);
-        });
-        let bar = egui::MenuBar::new().config(config).style(|style: &mut egui::Style| {
-            egui::containers::menu::menu_style(style);
-            style.spacing.button_padding = Vec2::new(8.0, 4.0);
-            style.spacing.item_spacing.x = 0.0;
-        });
-        let response = bar.ui(ui, |ui| {
-            ui.set_height(30.0);
-            ui.menu_button(tr("File"), |ui| self.file_menu(ui, &ctx, p));
-            ui.menu_button(tr("Edit"), |ui| self.edit_menu(ui, &ctx, p));
-            ui.menu_button(tr("View"), |ui| self.view_menu(ui, &ctx, p));
-            let commands = self.app_commands();
-            let mut groups: Vec<String> = Vec::new();
-            for (g, ..) in &commands {
-                if g != "Edit" && g != "View" && !groups.contains(g) {
-                    groups.push(g.clone());
-                }
-            }
-            let imports: Vec<_> = self.app.file_actions().iter().filter(|a| !a.save && a.title.trim_start_matches('&').starts_with("Insert")).copied().collect();
-            if !imports.is_empty() && !groups.iter().any(|g| g == "Insert") {
-                groups.insert(0, "Insert".into());
-            }
-            for group in groups {
-                ui.menu_button(tr(&group), |ui| {
-                    if group == "Insert" {
-                        for action in &imports {
-                            if self.menu_item(ui, icons::for_command(action.title), &clean(action.title), None, true, false).clicked() {
-                                self.file_action(action.id);
-                                ui.close();
-                            }
-                        }
-                    }
-                    self.command_items(ui, &ctx, &commands, &group);
-                });
-            }
-            ui.menu_button(tr("Help"), |ui| {
-                if self.menu_item(ui, Some(Icon::Info), &format!("{} {}", tr("About"), self.app.name()), None, true, false).clicked() {
-                    self.about = true;
-                    ui.close();
-                }
-                if self.menu_item(ui, None, &tr("Font Pack…"), None, true, false).clicked() {
-                    self.dialog = Some(Dialog::FontPack { status: font_pack_status() });
-                    ui.close();
-                }
-            });
-        });
-        Self::landmark(ui, response.response.rect, Role::MenuBar, "Menu bar");
-    }
-
-    fn command_items(&mut self, ui: &mut Ui, ctx: &egui::Context, commands: &[(String, u16, String, Option<String>)], group: &str) {
-        let items: Vec<_> = commands.iter().filter(|c| c.0 == group).cloned().collect();
-        let scroll = items.len() > 18;
-        let mut body = |ui: &mut Ui| {
-            for (_, id, title, acc) in &items {
-                if self.is_print(*id, title) {
-                    continue;
-                }
-                let available = self.available(*id);
-                let state = self.app.command_state(*id);
-                let enabled = available && self.command_enabled(*id);
-                let icon = icons::for_command(&title.replace('&', ""));
-                let r = self.menu_item(ui, icon, &clean(title), acc.as_deref(), enabled, state.checked);
-                let r = if available { r } else { r.on_disabled_hover_text(tr("Not available on Linux yet")) };
-                if r.clicked() {
-                    self.command(ctx, *id);
-                    ui.close();
-                }
-            }
-        };
-        if scroll {
-            egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - 160.0).show(ui, |ui| body(ui));
-        } else {
-            body(ui);
-        }
-    }
-
-    fn file_menu(&mut self, ui: &mut Ui, _ctx: &egui::Context, p: &Palette) {
-        if self.app.supports_new() && self.menu_item(ui, Some(Icon::NewFile), &tr("New"), Some("Ctrl+N"), true, false).clicked() {
-            self.new_document();
-            ui.close();
-        }
-        if self.menu_item(ui, Some(Icon::Folder), &tr("Open…"), Some("Ctrl+O"), true, false).clicked() {
-            self.choose_open();
-            ui.close();
-        }
-        if !self.recent.is_empty() {
-            let recent = self.recent.clone();
-            ui.menu_button(tr("Open recent"), |ui| {
-                for path in recent {
-                    if self.menu_item(ui, None, &display_name(&path), None, path.exists(), false).on_hover_text(path.display().to_string()).clicked() {
-                        self.open_path(&path);
-                        ui.close();
-                    }
-                }
-            });
-        }
-        Self::separator(ui, p, false);
-        let save_label = format!("{} (.{})", tr("Save"), self.default_save_extension());
-        if self.menu_item(ui, Some(Icon::Download), &save_label, Some("Ctrl+S"), self.app.can_save(), false).clicked() {
-            self.save();
-            ui.close();
-        }
-        let formats = self.app.save_formats();
-        let exports: Vec<_> = self.app.file_actions().iter().filter(|a| a.save).copied().collect();
-        ui.add_enabled_ui(self.app.can_save() || !exports.is_empty(), |ui| {
-            ui.menu_button(tr("Save as"), |ui| {
-                let mut native_listed = false;
-                for f in &formats {
-                    let ext = f.extensions.first().copied().unwrap_or_default();
-                    native_listed |= ext.eq_ignore_ascii_case(self.app.extension());
-                    if self.menu_item(ui, None, &tr(f.title), Some(&format!(".{ext}")), self.app.can_save(), false).clicked() {
-                        self.choose_save(ext.to_string());
-                        ui.close();
-                    }
-                }
-                if !native_listed {
-                    let ext = self.app.extension();
-                    if self.menu_item(ui, None, &tr(self.app.format_name()), Some(&format!(".{ext}")), self.app.can_save(), false).clicked() {
-                        self.choose_save(ext.to_string());
-                        ui.close();
-                    }
-                }
-                if !exports.is_empty() {
-                    Self::separator(ui, p, false);
-                    for action in &exports {
-                        let enabled = self.app.enabled(action.id);
-                        if self.menu_item(ui, None, &clean(action.title), Some(&format!(".{}", action.extension)), enabled, false).clicked() {
-                            self.file_action(action.id);
-                            ui.close();
-                        }
-                    }
-                }
-            });
-        });
-        if let Some(id) = self.pdf_print_command() {
-            Self::separator(ui, p, false);
-            if self.menu_item(ui, Some(Icon::Printer), &tr("Print…"), Some("Ctrl+P"), self.command_enabled(id), false).clicked() {
-                self.command(_ctx, id);
-                ui.close();
-            }
-        }
-        let imports: Vec<_> = self.app.file_actions().iter().filter(|a| !a.save && !a.title.trim_start_matches('&').starts_with("Insert")).copied().collect();
-        if !imports.is_empty() {
-            ui.menu_button(tr("Import"), |ui| {
-                for action in &imports {
-                    if self.menu_item(ui, None, &clean(action.title), Some(&format!(".{}", action.extension)), self.app.enabled(action.id), false).clicked() {
-                        self.file_action(action.id);
-                        ui.close();
-                    }
-                }
-            });
-        }
-        Self::separator(ui, p, false);
-        if self.menu_item(ui, Some(Icon::Close), &tr("Close"), Some("Ctrl+Q"), true, false).clicked() {
-            self.request_document_action(DocumentAction::Close);
-            ui.close();
-        }
-    }
-
-    fn edit_menu(&mut self, ui: &mut Ui, ctx: &egui::Context, p: &Palette) {
-        if self.menu_item(ui, Some(Icon::Undo), &tr("Undo"), Some("Ctrl+Z"), self.app.can_undo(), false).clicked() {
-            self.command(ctx, UNDO);
-            ui.close();
-        }
-        if self.menu_item(ui, Some(Icon::Redo), &tr("Redo"), Some("Ctrl+Y"), self.app.can_redo(), false).clicked() {
-            self.command(ctx, REDO);
-            ui.close();
-        }
-        let commands = self.app_commands();
-        if commands.iter().any(|c| c.0 == "Edit") {
-            Self::separator(ui, p, false);
-            self.command_items(ui, ctx, &commands, "Edit");
-        }
-    }
-
-    fn view_menu(&mut self, ui: &mut Ui, ctx: &egui::Context, p: &Palette) {
-        let commands = self.app_commands();
-        if commands.iter().any(|c| c.0 == "View") {
-            self.command_items(ui, ctx, &commands, "View");
-            Self::separator(ui, p, false);
-        }
-        if self.menu_item(ui, Some(Icon::ZoomIn), &tr("Zoom in"), Some("Ctrl++"), true, false).clicked() {
-            self.step_zoom(1);
-            ui.close();
-        }
-        if self.menu_item(ui, Some(Icon::ZoomOut), &tr("Zoom out"), Some("Ctrl+-"), true, false).clicked() {
-            self.step_zoom(-1);
-            ui.close();
-        }
-        if self.menu_item(ui, None, &tr("Actual size"), Some("Ctrl+0"), true, self.zoom == Some(1.0)).clicked() {
-            self.zoom = Some(1.0);
-            ui.close();
-        }
-        Self::separator(ui, p, false);
-        ui.menu_button(tr("Appearance"), |ui| {
-            let pref = ctx.options(|o| o.theme_preference);
-            for (label, value) in [("System", egui::ThemePreference::System), ("Light", egui::ThemePreference::Light), ("Dark", egui::ThemePreference::Dark)] {
-                if self.menu_item(ui, None, &tr(label), None, true, pref == value).clicked() {
-                    ctx.set_theme(value);
-                    ui.close();
-                }
-            }
-        });
-        ui.menu_button(tr("Language"), |ui| {
-            let current = localization::current();
-            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                for language in localization::LANGUAGES {
-                    if self.menu_item(ui, None, language.name, None, true, language == current).clicked() {
-                        match localization::save(language) {
-                            Ok(()) => self.notify(format!("{} {} — {}", tr("Language"), language.name, tr("restart to apply"))),
-                            Err(e) => self.snack = Some(Snack { text: e, error: true, first_frame_time: None }),
-                        }
-                        ui.close();
-                    }
-                }
-            });
-        });
-    }
-
     fn step_zoom(&mut self, dir: i32) {
         const STEPS: [f32; 9] = [0.5, 0.67, 0.75, 0.9, 1.0, 1.25, 1.5, 2.0, 3.0];
         let current = self.zoom.unwrap_or(1.0);
         let i = STEPS.iter().position(|z| *z >= current - 0.001).unwrap_or(4) as i32;
         let next = (i + dir).clamp(0, STEPS.len() as i32 - 1) as usize;
         self.zoom = Some(STEPS[next]);
-    }
-
-    fn save_pill(&mut self, ui: &mut Ui, p: &Palette) {
-        let (fill, text) = theme::pill(&self.info, p);
-        let label = tr("Save");
-        let galley = ui.painter().layout_no_wrap(label.clone(), theme::semibold(14.0), text);
-        let size = Vec2::new(16.0 + 18.0 + 8.0 + galley.size().x + 20.0, 40.0);
-        let enabled = self.app.can_save();
-        let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
-        let fill = if !enabled {
-            fill.gamma_multiply(0.5)
-        } else if response.hovered() {
-            theme::mix(fill, text, 0.08)
-        } else {
-            fill
-        };
-        ui.painter().rect_filled(rect, 20.0, fill);
-        self.icons.paint(ui.painter(), Rect::from_min_size(Pos2::new(rect.left() + 16.0, rect.center().y - 9.0), Vec2::splat(18.0)), Icon::Download, text);
-        ui.painter().galley(Pos2::new(rect.left() + 42.0, rect.center().y - galley.size().y / 2.0), galley, text);
-        if response.on_hover_text(format!("{} (Ctrl+S)", tr("Save"))).clicked() {
-            self.save();
-        }
-    }
-
-    fn toolbar(&mut self, ui: &mut Ui, ctx: &egui::Context, kind: Kind, p: &Palette) {
-        let frame = Frame::new().fill(p.toolbar).corner_radius(20).inner_margin(Margin::symmetric(10, 5));
-        let response = frame.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_height(30.0);
-            ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                theme::flat(ui);
-                let undo = self.icon_button(ui, Icon::Undo, &tr("Undo"), self.app.can_undo(), false, p);
-                if undo.clicked() {
-                    self.command(ctx, UNDO);
-                }
-                if self.icon_button(ui, Icon::Redo, &tr("Redo"), self.app.can_redo(), false, p).clicked() {
-                    self.command(ctx, REDO);
-                }
-                Self::separator(ui, p, true);
-                if !self.app.status_bar_zoom() {
-                    self.zoom_combo(ui, kind, p);
-                }
-                let commands = self.toolbar_commands();
-                // The app's primary command (LBL42's Print…) and caption sit at the right end of the strip.
-                let primary = self.app.toolbar_primary().zip(self.toolbar_primary_title());
-                let caption = self.app.toolbar_caption().filter(|c| !c.trim().is_empty());
-                let trailing = primary.as_ref().map_or(0.0, |p| p.1.chars().count() as f32 * 8.0 + 40.0)
-                    + caption.as_ref().map_or(0.0, |c| (c.chars().count() as f32 * 7.0 + 16.0).min(260.0));
-                let mut width_left = ui.available_width() - 40.0 - trailing;
-                let mut overflow = Vec::new();
-                for (id, title, icon, new_group) in commands {
-                    let w = 32.0 + if new_group { 13.0 } else { 0.0 };
-                    if w > width_left || !overflow.is_empty() {
-                        overflow.push((id, title, icon));
-                        continue;
-                    }
-                    width_left -= w;
-                    if new_group {
-                        Self::separator(ui, p, true);
-                    }
-                    let enabled = self.command_enabled(id);
-                    let checked = self.app.command_state(id).checked;
-                    let response = self.icon_button(ui, icon, &title, enabled, checked, p);
-                    match self.app.toolbar_menu(id).filter(|_| enabled) {
-                        // A command with a menu (LBL42's Shape) opens it under the button.
-                        Some(menu) => {
-                            let mut picked = None;
-                            egui::Popup::menu(&response).show(|ui| picked = self.toolbar_menu_items(ui, &menu));
-                            if let Some(command) = picked {
-                                self.command(ctx, command);
-                            }
-                        }
-                        None if response.clicked() => self.command(ctx, id),
-                        None => {}
-                    }
-                }
-                if !overflow.is_empty() || primary.is_some() || caption.is_some() {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some((id, title)) = &primary {
-                            let enabled = self.command_enabled(*id);
-                            let ink = Color32::WHITE;
-                            let button = egui::Button::new(RichText::new(title).font(theme::semibold(13.5)).color(ink))
-                                .fill(self.info.accent)
-                                .corner_radius(15)
-                                .min_size(Vec2::new(0.0, 30.0));
-                            let response = ui.add_enabled(enabled, button);
-                            let label = title.clone();
-                            response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
-                            if response.clicked() {
-                                self.command(ctx, *id);
-                            }
-                            ui.add_space(6.0);
-                        }
-                        if let Some(caption) = &caption {
-                            let text = if caption.chars().count() > 36 { format!("{}…", caption.chars().take(35).collect::<String>()) } else { caption.clone() };
-                            let response = ui.add(egui::Label::new(RichText::new(text).size(12.5).color(p.muted)).truncate());
-                            let label = caption.clone();
-                            response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &label));
-                            ui.add_space(4.0);
-                        }
-                        if overflow.is_empty() {
-                            return;
-                        }
-                        let mut picked = None;
-                        let more = egui::containers::menu::MenuButton::from_button(egui::Button::image(self.icons.image(Icon::More, 18.0).tint(p.icon))).ui(ui, |ui| {
-                            for (id, title, icon) in &overflow {
-                                match self.app.toolbar_menu(*id).filter(|_| self.command_enabled(*id)) {
-                                    Some(menu) => {
-                                        ui.menu_button(title, |ui| {
-                                            if let Some(command) = self.toolbar_menu_items(ui, &menu) {
-                                                picked = Some(command);
-                                            }
-                                        });
-                                    }
-                                    None => {
-                                        if self.menu_item(ui, Some(*icon), title, None, self.command_enabled(*id), self.app.command_state(*id).checked).clicked() {
-                                            picked = Some(*id);
-                                            ui.close();
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                        if let Some(command) = picked {
-                            self.command(ctx, command);
-                        }
-                        more.0.widget_info(|| WidgetInfo::labeled(Role::Button, true, "More tools"));
-                        more.0.on_hover_text(tr("More"));
-                    });
-                }
-            });
-        });
-        Self::landmark(ui, response.response.rect, Role::Toolbar, "Toolbar");
-    }
-
-    fn zoom_combo(&mut self, ui: &mut Ui, kind: Kind, p: &Palette) {
-        let label = match self.zoom {
-            None => tr("Fit"),
-            Some(z) => format!("{}%", (z * 100.0).round()),
-        };
-        let mut chosen = None;
-        let icons = &self.icons;
-        let combo = egui::ComboBox::from_id_salt("zoom")
-            .selected_text(RichText::new(label).color(p.icon))
-            .width(70.0)
-            .icon(|_, _, _, _| {})
-            .show_ui(ui, |ui| {
-                if matches!(kind, Kind::Image | Kind::Slides | Kind::Canvas) && ui.selectable_label(self.zoom.is_none(), tr("Fit")).clicked() {
-                    chosen = Some(None);
-                }
-                for z in [0.5f32, 0.75, 0.9, 1.0, 1.25, 1.5, 2.0] {
-                    if ui.selectable_label(self.zoom == Some(z), format!("{}%", (z * 100.0).round())).clicked() {
-                        chosen = Some(Some(z));
-                    }
-                }
-            });
-        // Chevron drawn with the suite's stroke icon, inset from the right edge.
-        let r = combo.response.rect;
-        icons.paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 12.0, r.center().y), Vec2::splat(14.0)), Icon::ChevronDown, p.icon);
-        let z = self.zoom;
-        combo.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("Zoom {}", z.map_or("fit".into(), |z| format!("{}%", (z * 100.0).round())))));
-        if let Some(z) = chosen {
-            self.zoom = z;
-        }
     }
 
     // ----- canvases -------------------------------------------------------------------
@@ -2524,9 +1934,398 @@ impl Host {
 
     // ----- spreadsheet ----------------------------------------------------------------
 
-    fn formula_bar(&mut self, root: &mut Ui, p: &Palette) {
-        let cell = self.app.selected_cell();
+    fn byte_to_char(s: &str, byte_idx: usize) -> usize {
+        let mut idx = byte_idx.min(s.len());
+        while idx > 0 && !s.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        s[..idx].chars().count()
+    }
+
+    fn char_to_byte(s: &str, char_idx: usize) -> usize {
+        s.char_indices().nth(char_idx).map_or(s.len(), |(i, _)| i)
+    }
+
+    fn active_formula_bar_id(&self) -> egui::Id {
+        self.table_formula.bar_id
+    }
+
+    fn table_grid_bounds(&self) -> (usize, usize) {
+        let sparse = self.app.sparse_table();
+        let dense = if sparse.is_none() { table_rows(self.app.as_ref(), 5000, 200) } else { None };
+        let (data_rows, data_cols) = match (&sparse, &dense) {
+            (Some(s), _) => (s.len(), s.columns()),
+            (None, Some(d)) => (d.len(), d.iter().map(Vec::len).max().unwrap_or(0)),
+            _ => (0, 0),
+        };
+        ((data_rows + 50).max(100).min(100_000), (data_cols + 4).max(26).min(702))
+    }
+
+    fn focus_formula_bar_id(ctx: &egui::Context, id: egui::Id, text: &str, caret_byte: usize) {
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let c = egui::text::CCursor::new(Self::byte_to_char(text, caret_byte));
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(c)));
+        state.store(ctx, id);
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+
+    fn ensure_table_origin(&mut self) {
+        if self.table_formula.origin_sheet.is_none() {
+            self.table_formula.origin_sheet = self.app.grid_sheets().map(|(_, cur)| cur);
+        }
+        if self.table_formula.origin_cell.is_none() {
+            self.table_formula.origin_cell = self.app.selected_cell();
+        }
+    }
+
+    fn is_table_pointing(&self, ctx: &egui::Context) -> bool {
+        if self.app.text_readonly() {
+            return false;
+        }
+        let bar_id = self.active_formula_bar_id();
+        let focused = ctx.memory(|m| m.has_focus(bar_id)) || self.table_formula.bar_active;
+        if !focused && !self.text_edited && self.table_formula.focus_caret.is_none() {
+            return false;
+        }
+        let caret = if self.table_formula.caret_byte == 0 && self.text.starts_with('=') && !focused {
+            self.text.len()
+        } else {
+            self.table_formula.caret_byte.min(self.text.len())
+        };
+        formula_edit::can_insert_reference(&self.text, caret, self.table_formula.pointed)
+    }
+
+    fn cross_sheet_name(&self) -> Option<String> {
+        let (names, current) = self.app.grid_sheets()?;
+        let origin = self.table_formula.origin_sheet.unwrap_or(current);
+        if origin != current {
+            names.get(current).cloned()
+        } else {
+            None
+        }
+    }
+
+    fn point_table_reference(&mut self, ctx: &egui::Context, target: PointTarget, replace: bool) {
+        self.ensure_table_origin();
+        let sheet = self.cross_sheet_name();
+        let caret = self.table_formula.caret_byte.min(self.text.len());
+        let (next, pointed, new_caret) = formula_edit::insert_reference(
+            &self.text,
+            (caret, caret),
+            self.table_formula.pointed,
+            sheet.as_deref(),
+            target,
+            replace,
+        );
+        self.text = next;
+        self.text_edited = true;
+        self.table_formula.pointed = Some(pointed);
+        self.table_formula.caret_byte = new_caret;
+        self.table_formula.point_keyboard = true;
+        self.table_formula.focus_caret = Some(new_caret);
+        let id = self.active_formula_bar_id();
+        Self::focus_formula_bar_id(ctx, id, &self.text, new_caret);
+    }
+
+    fn cancel_table_edit(&mut self, ctx: &egui::Context) {
+        let origin_sheet = self.table_formula.origin_sheet;
+        let origin_cell = self.table_formula.origin_cell;
+        let id = self.active_formula_bar_id();
+        self.text_edited = false;
+        self.edited_at = None;
+        self.table_formula.reset();
+        if let Some(sheet) = origin_sheet {
+            if self.app.grid_sheets().map(|(_, cur)| cur) != Some(sheet) {
+                self.app.select_grid_sheet(sheet);
+            }
+        }
+        if let Some((r, c)) = origin_cell {
+            self.app.select_cell(r, c);
+        }
+        ctx.memory_mut(|m| {
+            if m.has_focus(id) {
+                m.surrender_focus(id);
+            }
+        });
+        self.reload();
+    }
+
+    fn step_table_cell(&mut self, dr: isize, dc: isize, rows: usize, cols: usize, extend: bool) {
+        let Some((r, c)) = self.app.selected_cell() else { return };
+        let nr = (r as isize + dr).clamp(0, rows.saturating_sub(1) as isize) as usize;
+        let nc = (c as isize + dc).clamp(0, cols.saturating_sub(1) as isize) as usize;
+        if extend {
+            let prior = self.app.grid_selection().unwrap_or(suite42_app::GridRange {
+                top: r,
+                left: c,
+                bottom: r,
+                right: c,
+            });
+            let anchor_r = if r == prior.top { prior.top } else { prior.bottom };
+            let anchor_c = if c == prior.left { prior.left } else { prior.right };
+            self.app.select_grid_range_with_focus(
+                suite42_app::GridRange {
+                    top: anchor_r.min(nr),
+                    left: anchor_c.min(nc),
+                    bottom: anchor_r.max(nr),
+                    right: anchor_c.max(nc),
+                },
+                (anchor_r, anchor_c),
+            );
+        } else {
+            self.app.select_cell(nr, nc);
+        }
+        self.reload();
+    }
+
+    fn handle_table_keys(&mut self, ctx: &egui::Context, rows: usize, cols: usize) {
+        let modal_open = self.home
+            || self.files.is_some()
+            || self.dialog.is_some()
+            || self.input.is_some()
+            || self.print.is_some()
+            || self.keys_window
+            || self.settings_window
+            || self.templates_window
+            || self.about;
+        if modal_open {
+            return;
+        }
+        let bar_id = self.active_formula_bar_id();
+        let bar_focused = ctx.memory(|m| m.has_focus(bar_id));
+        if bar_focused || (self.text_edited && self.text.starts_with('=')) {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.cancel_table_edit(ctx);
+                return;
+            }
+            if !bar_focused {
+                if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+                    if self.commit_text() {
+                        self.step_table_cell(1, 0, rows, cols, false);
+                    }
+                    return;
+                }
+                if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Enter)) {
+                    if self.commit_text() {
+                        self.step_table_cell(-1, 0, rows, cols, false);
+                    }
+                    return;
+                }
+                if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
+                    if self.commit_text() {
+                        self.step_table_cell(0, 1, rows, cols, false);
+                    }
+                    return;
+                }
+                if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {
+                    if self.commit_text() {
+                        self.step_table_cell(0, -1, rows, cols, false);
+                    }
+                    return;
+                }
+                let has_ctrl = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.alt);
+                if !has_ctrl {
+                    let mut typed = String::new();
+                    ctx.input_mut(|i| {
+                        i.events.retain(|ev| {
+                            if let egui::Event::Text(t) = ev {
+                                if !t.is_empty() && t.chars().all(|c| !c.is_control()) {
+                                    typed.push_str(t);
+                                    return false;
+                                }
+                            }
+                            true
+                        });
+                    });
+                    if !typed.is_empty() {
+                        self.ensure_table_origin();
+                        let mut pos = self.table_formula.caret_byte.min(self.text.len());
+                        while pos > 0 && !self.text.is_char_boundary(pos) {
+                            pos -= 1;
+                        }
+                        self.text.insert_str(pos, &typed);
+                        let next_caret = pos + typed.len();
+                        self.text_edited = true;
+                        self.table_formula.caret_byte = next_caret;
+                        self.table_formula.pointed = None;
+                        self.table_formula.arrow_anchor = None;
+                        self.table_formula.arrow_cursor = None;
+                        self.table_formula.point_keyboard =
+                            formula_edit::can_insert_reference(&self.text, next_caret, None);
+                        self.table_formula.focus_caret = Some(next_caret);
+                        Self::focus_formula_bar_id(ctx, bar_id, &self.text, next_caret);
+                        return;
+                    }
+                }
+                if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace)) {
+                    let mut pos = self.table_formula.caret_byte.min(self.text.len());
+                    while pos > 0 && !self.text.is_char_boundary(pos) {
+                        pos -= 1;
+                    }
+                    if pos > 0 {
+                        let prev = self.text[..pos]
+                            .char_indices()
+                            .next_back()
+                            .map_or(0, |(idx, _)| idx);
+                        self.text.replace_range(prev..pos, "");
+                        self.text_edited = true;
+                        self.table_formula.caret_byte = prev;
+                        self.table_formula.pointed = None;
+                        self.table_formula.arrow_anchor = None;
+                        self.table_formula.arrow_cursor = None;
+                        self.table_formula.point_keyboard =
+                            formula_edit::can_insert_reference(&self.text, prev, None);
+                        self.table_formula.focus_caret = Some(prev);
+                        Self::focus_formula_bar_id(ctx, bar_id, &self.text, prev);
+                    }
+                    return;
+                }
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F2)) {
+                self.table_formula.point_keyboard = !self.table_formula.point_keyboard;
+                return;
+            }
+            if self.table_formula.point_keyboard && self.is_table_pointing(ctx) {
+                let arrows = [
+                    (Key::ArrowUp, -1isize, 0isize),
+                    (Key::ArrowDown, 1, 0),
+                    (Key::ArrowLeft, 0, -1),
+                    (Key::ArrowRight, 0, 1),
+                ];
+                for (key, dr, dc) in arrows {
+                    let plain = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+                    let shifted = if !plain {
+                        ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key))
+                    } else {
+                        false
+                    };
+                    if plain || shifted {
+                        let same_sheet = self.table_formula.origin_sheet
+                            == self.app.grid_sheets().map(|(_, cur)| cur);
+                        let base = (if same_sheet {
+                            self.table_formula.origin_cell
+                        } else {
+                            None
+                        })
+                        .or_else(|| self.app.selected_cell())
+                        .unwrap_or((0, 0));
+                        let cur = self.table_formula.arrow_cursor.unwrap_or(base);
+                        let nr = (cur.0 as isize + dr).clamp(0, rows.saturating_sub(1) as isize) as usize;
+                        let nc = (cur.1 as isize + dc).clamp(0, cols.saturating_sub(1) as isize) as usize;
+                        let anc = if shifted {
+                            self.table_formula.arrow_anchor.unwrap_or(cur)
+                        } else {
+                            (nr, nc)
+                        };
+                        self.table_formula.arrow_anchor = Some(anc);
+                        self.table_formula.arrow_cursor = Some((nr, nc));
+                        self.point_table_reference(
+                            ctx,
+                            PointTarget::cells(anc.0, anc.1, nr, nc),
+                            true,
+                        );
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+
+        // Grid keyboard handling when no other text input owns focus.
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
         let readonly = self.app.text_readonly();
+        if !readonly {
+            let mut typed_start = String::new();
+            let has_ctrl = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.alt);
+            if !has_ctrl {
+                ctx.input_mut(|i| {
+                    i.events.retain(|ev| {
+                        if let egui::Event::Text(t) = ev {
+                            if !t.is_empty() && t.chars().all(|c| !c.is_control()) {
+                                typed_start.push_str(t);
+                                return false;
+                            }
+                        }
+                        true
+                    });
+                });
+            }
+            if !typed_start.is_empty() {
+                self.ensure_table_origin();
+                self.text = typed_start;
+                self.text_edited = true;
+                let len = self.text.len();
+                self.table_formula.caret_byte = len;
+                self.table_formula.pointed = None;
+                self.table_formula.arrow_anchor = None;
+                self.table_formula.arrow_cursor = None;
+                self.table_formula.point_keyboard =
+                    formula_edit::can_insert_reference(&self.text, len, None);
+                self.table_formula.focus_caret = Some(len);
+                let id = self.active_formula_bar_id();
+                Self::focus_formula_bar_id(ctx, id, &self.text, len);
+                return;
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F2)) {
+                self.ensure_table_origin();
+                let len = self.text.len();
+                self.table_formula.caret_byte = len;
+                self.table_formula.point_keyboard = false;
+                self.table_formula.focus_caret = Some(len);
+                let id = self.active_formula_bar_id();
+                Self::focus_formula_bar_id(ctx, id, &self.text, len);
+                return;
+            }
+            if ctx.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Delete)
+                    || i.consume_key(Modifiers::NONE, Key::Backspace)
+            }) {
+                if let Err(e) = self.app.edit(String::new()) {
+                    self.snack = Some(Snack { text: e, error: true, first_frame_time: None });
+                } else {
+                    self.reload();
+                }
+                return;
+            }
+        }
+
+        let nav = [
+            (Key::ArrowUp, -1isize, 0isize),
+            (Key::ArrowDown, 1, 0),
+            (Key::ArrowLeft, 0, -1),
+            (Key::ArrowRight, 0, 1),
+        ];
+        for (key, dr, dc) in nav {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                if self.commit_text() {
+                    self.step_table_cell(dr, dc, rows, cols, false);
+                }
+                return;
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key)) {
+                if self.commit_text() {
+                    self.step_table_cell(dr, dc, rows, cols, true);
+                }
+                return;
+            }
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            if self.commit_text() {
+                self.step_table_cell(1, 0, rows, cols, false);
+            }
+        } else if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Enter)) {
+            if self.commit_text() {
+                self.step_table_cell(-1, 0, rows, cols, false);
+            }
+        }
+    }
+
+    fn formula_bar(&mut self, root: &mut Ui, p: &Palette) {
+        let cell = self.table_formula.origin_cell.or_else(|| self.app.selected_cell());
+        let readonly = self.app.text_readonly();
+        let ctx = root.ctx().clone();
         egui::Panel::top("formula")
             .exact_size(31.0)
             .show_separator_line(false)
@@ -2542,28 +2341,118 @@ impl Host {
                 let reference = cell.map(|(r, c)| format!("{}{}", column_name(c), r + 1)).unwrap_or_default();
                 ui.painter().text(Pos2::new(name_box.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, &reference, FontId::proportional(13.0), p.text);
                 Self::landmark(ui, name_box, Role::Label, &format!("Cell {reference}"));
-                ui.painter().text(fx.center(), Align2::CENTER_CENTER, "fx", FontId::proportional(14.0), p.muted);
-                let edit_rect = Rect::from_min_max(Pos2::new(fx.right() + 10.0, rect.top() + 4.0), Pos2::new(rect.right() - 8.0, rect.bottom() - 4.0));
-                let mut commit = false;
-                ui.scope_builder(egui::UiBuilder::new().max_rect(edit_rect), |ui| {
-                    let response = ui.add_enabled(
-                        !readonly,
-                        egui::TextEdit::singleline(&mut self.text)
-                            .id_salt("formula")
-                            .frame(egui::Frame::NONE)
-                            .font(FontId::monospace(13.0))
-                            .desired_width(f32::INFINITY),
-                    );
-                    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, !readonly, "Formula bar"));
-                    if response.changed() {
+
+                let fx_resp = ui.interact(fx, ui.make_persistent_id("xls42_fx_button"), Sense::click());
+                let bar_id = self.active_formula_bar_id();
+                let formula_active = !readonly
+                    && (self.text_edited || ui.ctx().memory(|m| m.has_focus(bar_id)))
+                    && self.text.starts_with('=');
+                if fx_resp.hovered() && !readonly {
+                    ui.painter().rect_filled(fx.shrink(1.0), 0.0, p.hover);
+                }
+                ui.painter().text(
+                    fx.center(),
+                    Align2::CENTER_CENTER,
+                    "fx",
+                    if formula_active { theme::semibold(14.0) } else { FontId::proportional(14.0) },
+                    if formula_active { p.select } else { p.muted },
+                );
+                if fx_resp.clicked() && !readonly {
+                    self.ensure_table_origin();
+                    if !self.text.starts_with('=') {
+                        self.text = format!("={}", self.text);
                         self.text_edited = true;
                     }
-                    if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        commit = true;
+                    let len = self.text.len();
+                    self.table_formula.caret_byte = len;
+                    self.table_formula.pointed = None;
+                    self.table_formula.point_keyboard = true;
+                    self.table_formula.focus_caret = Some(len);
+                    Self::focus_formula_bar_id(&ctx, bar_id, &self.text, len);
+                }
+
+                let edit_rect = Rect::from_min_max(Pos2::new(fx.right() + 10.0, rect.top() + 4.0), Pos2::new(rect.right() - 8.0, rect.bottom() - 4.0));
+                let mut commit_move: Option<(isize, isize)> = None;
+                let pending_focus = self.table_formula.focus_caret.take();
+                ui.scope_builder(egui::UiBuilder::new().max_rect(edit_rect), |ui| {
+                    let mut output = egui::TextEdit::singleline(&mut self.text)
+                        .id(bar_id)
+                        .frame(egui::Frame::NONE)
+                        .font(FontId::monospace(13.0))
+                        .interactive(!readonly)
+                        .desired_width(f32::INFINITY)
+                        .show(ui);
+                    let response = &output.response;
+                    self.table_formula.bar_id = response.id;
+                    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, !readonly, "Formula bar"));
+                    if let Some(target_byte) = pending_focus {
+                        let c = egui::text::CCursor::new(Self::byte_to_char(&self.text, target_byte));
+                        output.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(c)));
+                        output.state.store(ui.ctx(), response.id);
+                        response.request_focus();
+                        self.table_formula.caret_byte = target_byte.min(self.text.len());
+                    } else if let Some(cursor) = output.cursor_range {
+                        self.table_formula.caret_byte =
+                            Self::char_to_byte(&self.text, cursor.primary.index.into());
+                    }
+                    self.table_formula.bar_active =
+                        response.has_focus() || response.lost_focus() || pending_focus.is_some();
+                    if response.has_focus() || pending_focus.is_some() {
+                        ui.memory_mut(|m| {
+                            m.set_focus_lock_filter(
+                                response.id,
+                                egui::EventFilter {
+                                    tab: true,
+                                    horizontal_arrows: true,
+                                    vertical_arrows: true,
+                                    escape: true,
+                                },
+                            );
+                        });
+                    }
+                    if response.gained_focus() {
+                        self.ensure_table_origin();
+                    }
+                    if response.clicked() {
+                        self.table_formula.point_keyboard = false;
+                    }
+                    if response.changed() {
+                        self.ensure_table_origin();
+                        self.text_edited = true;
+                        self.table_formula.pointed = None;
+                        self.table_formula.arrow_anchor = None;
+                        self.table_formula.arrow_cursor = None;
+                        self.table_formula.point_keyboard = formula_edit::can_insert_reference(
+                            &self.text,
+                            self.table_formula.caret_byte,
+                            None,
+                        );
+                    }
+                    if (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        let up = ui.input(|i| i.modifiers.shift);
+                        commit_move = Some((if up { -1 } else { 1 }, 0));
+                    } else if (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(Key::Tab)) {
+                        let left = ui.input(|i| i.modifiers.shift);
+                        commit_move = Some((0, if left { -1 } else { 1 }));
                     }
                 });
-                if commit && self.text_edited && self.commit_text() {
-                    self.reload();
+                if let Some((dr, dc)) = commit_move {
+                    let id = self.active_formula_bar_id();
+                    if !self.text_edited || self.commit_text() {
+                        ctx.memory_mut(|m| {
+                            if m.has_focus(id) {
+                                m.surrender_focus(id);
+                            }
+                        });
+                        if let Some((r, c)) = self.app.selected_cell() {
+                            let nr = (r as isize + dr).max(0) as usize;
+                            let nc = (c as isize + dc).max(0) as usize;
+                            self.app.select_cell(nr, nc);
+                        }
+                        self.reload();
+                    } else {
+                        Self::focus_formula_bar_id(&ctx, id, &self.text, self.table_formula.caret_byte);
+                    }
                 }
             });
     }
@@ -2579,6 +2468,8 @@ impl Host {
         };
         let rows = (data_rows + 50).max(100).min(100_000);
         let cols = (data_cols + 4).max(26).min(702);
+        let ctx = ui.ctx().clone();
+
         let cell = |r: usize, c: usize| -> &str {
             match (&sparse, &dense) {
                 (Some(s), _) if r < s.len() && c < s.columns() => s.cell(r, c),
@@ -2594,12 +2485,46 @@ impl Host {
         let head_w = 46.0;
         let selected = self.app.selected_cell();
         let range = self.app.grid_selection();
-        let mut click: Option<(usize, usize, bool)> = None;
+        let sheets_info = self.app.grid_sheets();
+        let current_sheet_name = sheets_info
+            .as_ref()
+            .and_then(|(names, cur)| names.get(*cur).cloned());
+        let same_origin_sheet = self
+            .table_formula
+            .origin_sheet
+            .zip(sheets_info.as_ref().map(|(_, cur)| *cur))
+            .is_none_or(|(orig, cur)| orig == cur);
+        let bar_id = self.active_formula_bar_id();
+        let show_formula_refs = !self.app.text_readonly()
+            && self.text.starts_with('=')
+            && (self.text_edited || ctx.memory(|m| m.has_focus(bar_id)));
+        let formula_refs = if show_formula_refs {
+            formula_edit::find_references(&self.text)
+        } else {
+            Vec::new()
+        };
+
+        enum GridPointer {
+            Cell { r: usize, c: usize, shift: bool, double: bool, drag_update: bool },
+            Row { r: usize, shift: bool, drag_update: bool },
+            Col { c: usize, shift: bool, drag_update: bool },
+            Corner,
+        }
+        let mut pointer_action: Option<GridPointer> = None;
+        let mut drag_released = false;
+
         let total_w = head_w + widths.iter().sum::<f32>();
         let font = FontId::proportional(13.0 * zoom);
         let line = Stroke::new(1.0, p.grid_line);
-        let area = egui::ScrollArea::both().auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
-            let (rect, response) = ui.allocate_exact_size(Vec2::new(total_w, row_h * (rows + 1) as f32), Sense::click());
+        let area = egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR | egui::scroll_area::ScrollSource::MOUSE_WHEEL)
+            .show_viewport(ui, |ui, viewport| {
+            let (rect, response) = ui.allocate_exact_size(
+                Vec2::new(total_w, row_h * (rows + 1) as f32),
+                Sense::click_and_drag(),
+            );
+            response.widget_info(|| WidgetInfo::labeled(Role::Grid, true, "Cells"));
             let origin = rect.min;
             let painter = ui.painter();
             let first_row = ((viewport.min.y / row_h).floor() as usize).saturating_sub(1).min(rows);
@@ -2637,18 +2562,66 @@ impl Host {
                 }
                 painter.hline(origin.x + head_w..=origin.x + xs[last_col], y + row_h, line);
             }
-            // Column headers, row headers and corner stay visible while scrolling.
+
             let top = viewport.min.y.max(0.0) + origin.y;
+            let left = viewport.min.x.max(0.0) + origin.x;
+
+            // Coloured boxes around formula references on this sheet.
+            for r in &formula_refs {
+                let on_this_sheet = match (&r.sheet, &current_sheet_name) {
+                    (Some(s), Some(cur)) => s.eq_ignore_ascii_case(cur),
+                    (Some(_), None) => false,
+                    (None, _) => same_origin_sheet,
+                };
+                if !on_this_sheet {
+                    continue;
+                }
+                let (r0, c0, r1, c1) = match r.target {
+                    PointTarget::Cells { top, left, bottom, right } => (
+                        top.min(rows.saturating_sub(1)),
+                        left.min(cols.saturating_sub(1)),
+                        bottom.min(rows.saturating_sub(1)),
+                        right.min(cols.saturating_sub(1)),
+                    ),
+                    PointTarget::Rows { first, last } => (
+                        first.min(rows.saturating_sub(1)),
+                        0,
+                        last.min(rows.saturating_sub(1)),
+                        cols.saturating_sub(1),
+                    ),
+                    PointTarget::Columns { first, last } => (
+                        0,
+                        first.min(cols.saturating_sub(1)),
+                        rows.saturating_sub(1),
+                        last.min(cols.saturating_sub(1)),
+                    ),
+                };
+                let box_rect = Rect::from_min_max(
+                    Pos2::new(origin.x + xs[c0], origin.y + row_h * (r0 + 1) as f32),
+                    Pos2::new(origin.x + xs[c1 + 1], origin.y + row_h * (r1 + 2) as f32),
+                );
+                let visible_cells = Rect::from_min_max(
+                    Pos2::new(left + head_w, top + row_h),
+                    rect.max,
+                );
+                if box_rect.intersects(visible_cells) {
+                    let color = Color32::from_rgb(r.color[0], r.color[1], r.color[2]);
+                    let clip = painter.with_clip_rect(visible_cells.intersect(painter.clip_rect()));
+                    clip.rect_filled(box_rect, 0.0, color.gamma_multiply(0.10));
+                    clip.rect_stroke(box_rect, 0.0, Stroke::new(2.0, color), StrokeKind::Inside);
+                }
+            }
+
+            // Column headers, row headers and corner stay visible while scrolling.
             for c in (first_col..last_col).filter(|&c| widths[c] > 0.0) {
                 let head = Rect::from_min_max(Pos2::new(origin.x + xs[c], top), Pos2::new(origin.x + xs[c + 1], top + row_h));
-                let on = selected.is_some_and(|(_, sc)| sc == c) || in_range(usize::MAX, c) && false;
+                let on = selected.is_some_and(|(_, sc)| sc == c);
                 painter.rect_filled(head, 0.0, if on { p.select_soft } else { p.grid_head });
                 painter.vline(head.right(), head.y_range(), line);
                 painter.hline(head.x_range(), head.bottom(), line);
                 let f = if on { theme::semibold(13.0 * zoom) } else { font.clone() };
                 painter.text(head.center(), Align2::CENTER_CENTER, column_name(c), f, p.icon);
             }
-            let left = viewport.min.x.max(0.0) + origin.x;
             for r in first_row..last_row {
                 let y = origin.y + row_h * (r + 1) as f32;
                 let head = Rect::from_min_size(Pos2::new(left, y), Vec2::new(head_w, row_h));
@@ -2667,38 +2640,188 @@ impl Host {
             painter.vline(corner.right(), corner.y_range(), line);
             painter.hline(corner.x_range(), corner.bottom(), line);
             // Focused cell.
-            if let Some((r, c)) = selected.filter(|(r, c)| *r < rows && *c < cols && widths[*c] > 0.0) {
-                let y = origin.y + row_h * (r + 1) as f32;
-                let focus = Rect::from_min_max(Pos2::new(origin.x + xs[c], y), Pos2::new(origin.x + xs[c + 1], y + row_h));
-                if focus.top() >= top + row_h - 1.0 && focus.left() >= left + head_w - 1.0 {
-                    painter.rect_stroke(focus, 0.0, Stroke::new(2.0, p.select), StrokeKind::Inside);
+            if same_origin_sheet {
+                if let Some((r, c)) = selected.filter(|(r, c)| *r < rows && *c < cols && widths[*c] > 0.0) {
+                    let y = origin.y + row_h * (r + 1) as f32;
+                    let focus = Rect::from_min_max(Pos2::new(origin.x + xs[c], y), Pos2::new(origin.x + xs[c + 1], y + row_h));
+                    if focus.top() >= top + row_h - 1.0 && focus.left() >= left + head_w - 1.0 {
+                        painter.rect_stroke(focus, 0.0, Stroke::new(2.0, p.select), StrokeKind::Inside);
+                    }
                 }
             }
-            if response.clicked() {
-                if let Some(pos) = response.interact_pointer_pos() {
+
+            let (pressed, released, position, moved) = ui.input(|i| {
+                (
+                    i.pointer.primary_pressed(),
+                    i.pointer.primary_released(),
+                    i.pointer.interact_pos(),
+                    i.pointer.delta() != Vec2::ZERO,
+                )
+            });
+            let double = response.double_clicked();
+            let down_on_grid = pressed && (response.is_pointer_button_down_on() || response.contains_pointer());
+            let a11y_click = !self.table_formula.grid_pressed && response.clicked();
+            if down_on_grid {
+                self.table_formula.grid_pressed = true;
+            }
+            let started = down_on_grid || double || a11y_click;
+            let dragging = self.table_formula.grid_pressed && moved && !pressed;
+            if started || dragging {
+                if let Some(pos) = position
+                    .or_else(|| response.interact_pointer_pos())
+                    .or_else(|| a11y_click.then(|| viewport.center() + origin.to_vec2()))
+                {
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    let in_top_header = pos.y < top + row_h;
+                    let in_left_header = pos.x < left + head_w;
                     let local = pos - origin;
-                    let r = (local.y / row_h).floor() as usize;
-                    if r >= 1 && local.x >= head_w {
-                        if let Some(c) = xs.windows(2).position(|w| local.x >= w[0] && local.x < w[1]) {
-                            let shift = ui.input(|i| i.modifiers.shift);
-                            click = Some((r - 1, c, shift));
+                    let r = ((local.y / row_h).floor().max(0.0) as usize).min(rows);
+                    let col_opt = xs.windows(2).position(|w| local.x >= w[0] && local.x < w[1]);
+                    if in_top_header && in_left_header && started {
+                        pointer_action = Some(GridPointer::Corner);
+                    } else if in_top_header {
+                        if let Some(c) = col_opt {
+                            pointer_action = Some(GridPointer::Col { c, shift, drag_update: dragging });
+                        }
+                    } else if in_left_header && r >= 1 {
+                        pointer_action = Some(GridPointer::Row { r: r - 1, shift, drag_update: dragging });
+                    } else if r >= 1 && !in_left_header {
+                        if let Some(c) = col_opt {
+                            pointer_action = Some(GridPointer::Cell {
+                                r: (r - 1).min(rows.saturating_sub(1)),
+                                c,
+                                shift,
+                                double,
+                                drag_update: dragging,
+                            });
                         }
                     }
                 }
             }
+            if released || response.drag_stopped() {
+                self.table_formula.grid_pressed = false;
+                drag_released = true;
+            }
             rect
         });
-        Self::landmark(ui, area.inner_rect, Role::Grid, "Cells");
-        if let Some((r, c, shift)) = click {
-            if !self.commit_text() { return; }
-            match (shift, selected) {
-                (true, Some((sr, sc))) => self.app.select_grid_range_with_focus(
-                    suite42_app::GridRange { top: sr.min(r), left: sc.min(c), bottom: sr.max(r), right: sc.max(c) },
-                    (sr, sc),
-                ),
-                _ => self.app.select_cell(r, c),
+        let _ = area;
+
+        let pointing = self.is_table_pointing(&ctx);
+        if let Some(action) = pointer_action {
+            match action {
+                GridPointer::Corner => {
+                    if pointing {
+                        self.point_table_reference(&ctx, PointTarget::rows(0, 1_048_575), false);
+                    } else if self.commit_text() {
+                        let focus = selected.unwrap_or((0, 0));
+                        self.app.select_grid_range_with_focus(
+                            suite42_app::GridRange {
+                                top: 0,
+                                left: 0,
+                                bottom: rows.saturating_sub(1),
+                                right: cols.saturating_sub(1),
+                            },
+                            focus,
+                        );
+                        self.reload();
+                    }
+                }
+                GridPointer::Row { r, shift, drag_update } => {
+                    if drag_update {
+                        if let Some(FormulaDrag::Rows(a)) = self.table_formula.drag {
+                            self.point_table_reference(&ctx, PointTarget::rows(a, r), true);
+                        }
+                    } else if pointing {
+                        let start = match (shift, self.table_formula.last_axis) {
+                            (true, Some(FormulaDrag::Rows(a))) => a,
+                            _ => r,
+                        };
+                        self.table_formula.drag = Some(FormulaDrag::Rows(start));
+                        self.table_formula.last_axis = Some(FormulaDrag::Rows(start));
+                        self.point_table_reference(&ctx, PointTarget::rows(start, r), false);
+                    } else if self.commit_text() {
+                        self.app.select_grid_range_with_focus(
+                            suite42_app::GridRange {
+                                top: r,
+                                left: 0,
+                                bottom: r,
+                                right: cols.saturating_sub(1),
+                            },
+                            (r, 0),
+                        );
+                        self.reload();
+                    }
+                }
+                GridPointer::Col { c, shift, drag_update } => {
+                    if drag_update {
+                        if let Some(FormulaDrag::Cols(a)) = self.table_formula.drag {
+                            self.point_table_reference(&ctx, PointTarget::columns(a, c), true);
+                        }
+                    } else if pointing {
+                        let start = match (shift, self.table_formula.last_axis) {
+                            (true, Some(FormulaDrag::Cols(a))) => a,
+                            _ => c,
+                        };
+                        self.table_formula.drag = Some(FormulaDrag::Cols(start));
+                        self.table_formula.last_axis = Some(FormulaDrag::Cols(start));
+                        self.point_table_reference(&ctx, PointTarget::columns(start, c), false);
+                    } else if self.commit_text() {
+                        self.app.select_grid_range_with_focus(
+                            suite42_app::GridRange {
+                                top: 0,
+                                left: c,
+                                bottom: rows.saturating_sub(1),
+                                right: c,
+                            },
+                            (0, c),
+                        );
+                        self.reload();
+                    }
+                }
+                GridPointer::Cell { r, c, shift, double, drag_update } => {
+                    if drag_update {
+                        if let Some(FormulaDrag::Cells(ar, ac)) = self.table_formula.drag {
+                            self.table_formula.arrow_cursor = Some((r, c));
+                            self.point_table_reference(&ctx, PointTarget::cells(ar, ac, r, c), true);
+                        }
+                    } else if pointing && !double {
+                        let start = match (shift, self.table_formula.arrow_anchor) {
+                            (true, Some(a)) => a,
+                            _ => (r, c),
+                        };
+                        self.table_formula.drag = Some(FormulaDrag::Cells(start.0, start.1));
+                        self.table_formula.arrow_anchor = Some(start);
+                        self.table_formula.arrow_cursor = Some((r, c));
+                        self.point_table_reference(&ctx, PointTarget::cells(start.0, start.1, r, c), false);
+                    } else if self.commit_text() {
+                        match (shift, selected) {
+                            (true, Some((sr, sc))) => self.app.select_grid_range_with_focus(
+                                suite42_app::GridRange {
+                                    top: sr.min(r),
+                                    left: sc.min(c),
+                                    bottom: sr.max(r),
+                                    right: sc.max(c),
+                                },
+                                (sr, sc),
+                            ),
+                            _ => self.app.select_cell(r, c),
+                        }
+                        self.reload();
+                        if double && !self.app.text_readonly() {
+                            self.ensure_table_origin();
+                            let len = self.text.len();
+                            self.table_formula.caret_byte = len;
+                            self.table_formula.point_keyboard = false;
+                            self.table_formula.focus_caret = Some(len);
+                            let id = self.active_formula_bar_id();
+                            Self::focus_formula_bar_id(&ctx, id, &self.text, len);
+                        }
+                    }
+                }
             }
-            self.reload();
+        }
+        if drag_released {
+            self.table_formula.drag = None;
         }
     }
 
@@ -2772,6 +2895,18 @@ impl Host {
             });
         Self::landmark(root, panel.response.rect, Role::TabList, "Sheets");
         if let Some(i) = select {
+            if self.is_table_pointing(&ctx) {
+                self.ensure_table_origin();
+                self.table_formula.drag = None;
+                self.table_formula.arrow_anchor = None;
+                self.table_formula.arrow_cursor = None;
+                self.app.select_grid_sheet(i);
+                let caret = self.table_formula.caret_byte.min(self.text.len());
+                self.table_formula.focus_caret = Some(caret);
+                let id = self.active_formula_bar_id();
+                Self::focus_formula_bar_id(&ctx, id, &self.text, caret);
+                return;
+            }
             if !self.commit_text() { return; }
             self.app.select_grid_sheet(i);
             self.reload();
@@ -2782,22 +2917,13 @@ impl Host {
 
     /// Height of a bar along the window's bottom edge (the sheet tabs) that floating chips must clear.
     fn bottom_bar(&self) -> f32 {
-        if !self.home && matches!(self.kind(), Kind::Table) {
-            SHEET_TABS_HEIGHT
-        } else if self.has_status_bar() {
-            STATUS_BAR_HEIGHT
-        } else {
-            0.0
+        if self.home {
+            return 0.0;
         }
+        let tabs = if matches!(self.kind(), Kind::Table) { SHEET_TABS_HEIGHT } else { 0.0 };
+        tabs + if self.show_status { STATUS_HEIGHT } else { 0.0 }
     }
 
-    /// The editor frame's status bar: shown when there is a status to read, view buttons or a zoom control for it
-    /// (spreadsheets report in the sheet-tab bar instead).
-    pub(crate) fn has_status_bar(&self) -> bool {
-        !self.home
-            && !matches!(self.kind(), Kind::Table)
-            && (self.app.status_bar_zoom() || self.app.view_switch().is_some() || self.status_summary().is_some())
-    }
 
     /// Icon and accessible label of a status-bar view button: the view's title and its shortcut ("Pages Ctrl+1").
     pub(crate) fn view_button(&self, id: u16, title: &str) -> (Icon, String) {
@@ -2815,79 +2941,24 @@ impl Host {
         (icon, label)
     }
 
-    /// The status bar along the window's bottom edge, as on the Mac, Windows and the web: the document's status
-    /// (its format first) on the left; on the right the view buttons (DOC42: Pages | Continuous | Text, only the
-    /// views the file has) and then, for apps that keep it there, the zoom control.
-    fn status_bar(&mut self, root: &mut Ui, ctx: &egui::Context, kind: Kind, p: &Palette) {
-        let switch = self.app.view_switch();
-        let summary = self.status_summary();
-        let zoom = self.app.status_bar_zoom();
-        let buttons: Vec<(u16, Icon, String, bool)> = switch
-            .iter()
-            .flat_map(|(views, selected)| {
-                views.iter().enumerate().map(move |(i, (id, title))| (*id, title, i == *selected))
-            })
-            .map(|(id, title, on)| {
-                let (icon, label) = self.view_button(id, title);
-                (id, icon, label, on)
-            })
-            .collect();
-        let mut chosen = None;
-        let panel = egui::Panel::bottom("status")
-            .exact_size(STATUS_BAR_HEIGHT)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(p.bg).inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 }))
-            .show(root, |ui| {
-                let r = ui.max_rect();
-                ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, p.separator));
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let right = if zoom { 92.0 } else { 0.0 } + buttons.len() as f32 * 30.0 + 16.0;
-                    if let Some(summary) = &summary {
-                        let width = (ui.available_width() - right).max(40.0);
-                        let text = ui
-                            .scope(|ui| {
-                                ui.set_max_width(width);
-                                ui.add(egui::Label::new(RichText::new(summary).size(12.0).color(p.icon)).truncate())
-                            })
-                            .inner;
-                        Self::landmark(ui, text.rect, Role::Status, "Document status");
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        if zoom {
-                            self.zoom_combo(ui, kind, p);
-                            ui.add_space(6.0);
-                        }
-                        if !buttons.is_empty() {
-                            let group = ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                theme::flat(ui);
-                                // This row runs right to left: the last view is placed first.
-                                for (id, icon, label, on) in buttons.iter().rev() {
-                                    if self.icon_button(ui, *icon, label, true, *on, p).clicked() && !on {
-                                        chosen = Some(*id);
-                                    }
-                                }
-                            });
-                            Self::landmark(ui, group.response.rect, Role::RadioGroup, "View");
-                        }
-                    });
-                });
-            });
-        Self::landmark(root, panel.response.rect, Role::Footer, "Status bar");
-        if let Some(id) = chosen {
-            self.command(ctx, id);
-        }
-    }
-
     fn overlays(&mut self, ctx: &egui::Context, p: &Palette) {
+        // Linux: the system file chooser through the XDG portal; the host's dialog when it does not answer.
+        #[cfg(target_os = "linux")]
+        {
+            if self.portal.is_none() && !self.portal_off && self.spawn_windows && crate::portal::enabled() {
+                if let Some(dialog) = self.files.take() {
+                    self.start_portal(dialog, ctx);
+                }
+            }
+            self.poll_portal(ctx);
+            self.poll_print_portal(ctx);
+        }
         if let Some(mut dialog) = self.files.take() {
             match dialog.show(ctx, &self.icons, p) {
                 Outcome::None => self.files = Some(dialog),
                 Outcome::Cancel => self.pending_document = None,
                 Outcome::Chosen(path, expected) => {
-                    if let Some(error) = self.file_chosen(dialog.purpose.clone(), path, expected.as_ref()) {
+                    if let Some(error) = self.file_chosen(dialog.purpose.clone(), path, expected.as_ref(), dialog.chosen_action()) {
                         dialog.error = Some(error);
                         self.files = Some(dialog);
                     }
@@ -2942,8 +3013,11 @@ impl Host {
         if let Some(job) = self.print.take() {
             self.print_dialog(ctx, job, p);
         }
-        if let Some(form) = self.input.take() {
-            self.input_form(ctx, form, p);
+        if self.keys_window {
+            self.keys_window_ui(ctx, p);
+        }
+        if self.settings_window {
+            self.settings_ui(ctx, p);
         }
         if let Some(dialog) = self.dialog.take() {
             self.dialog_ui(ctx, dialog, p);
@@ -3013,59 +3087,6 @@ impl Host {
                 });
             if close {
                 self.snack = None;
-            }
-        }
-    }
-
-    fn input_form(&mut self, ctx: &egui::Context, mut form: InputForm, p: &Palette) {
-        let mut result: Option<bool> = None;
-        let modal = egui::Modal::new(egui::Id::unique(("off42-input", form.id))).show(ctx, |ui| {
-            ui.set_width(440.0);
-            ui.label(RichText::new(&form.title).font(theme::semibold(18.0)));
-            ui.add_space(12.0);
-            for (i, (label, value)) in form.fields.iter_mut().enumerate() {
-                let caption = ui.label(RichText::new(label.as_str()).color(p.muted));
-                if let Some((_, choices)) = form.choices.iter().find(|(f, _)| *f == i) {
-                    egui::ComboBox::from_id_salt(("choice", i))
-                        .selected_text(tr(value))
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            for choice in choices {
-                                ui.selectable_value(value, choice.clone(), tr(choice));
-                            }
-                        });
-                } else if form.multiline.contains(&i) {
-                    ui.add(egui::TextEdit::multiline(value).desired_width(f32::INFINITY).desired_rows(5)).labelled_by(caption.id);
-                } else {
-                    ui.add(egui::TextEdit::singleline(value).password(form.password && i == 0).desired_width(f32::INFINITY)).labelled_by(caption.id);
-                }
-                ui.add_space(6.0);
-            }
-            ui.add_space(10.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary_button(ui, &tr("OK"), p).clicked() {
-                    result = Some(true);
-                }
-                if ui.add(egui::Button::new(tr("Cancel")).corner_radius(16).min_size(Vec2::new(88.0, 32.0))).clicked() {
-                    result = Some(false);
-                }
-            });
-        });
-        if modal.should_close() && result.is_none() {
-            result = Some(false);
-        }
-        match result {
-            None => self.input = Some(form),
-            Some(false) => {}
-            Some(true) => {
-                if !self.commit_text() { return; }
-                let values: Vec<String> = form.fields.iter().map(|(_, v)| v.clone()).collect();
-                if form.file_action {
-                    self.choose_file_action(form.id, Some(values));
-                } else {
-                    let result = self.app.input_action(form.id, &values);
-                    self.report(result, tr("Done"));
-                }
             }
         }
     }
@@ -3317,13 +3338,6 @@ fn primary_button(ui: &mut Ui, label: &str, p: &Palette) -> Response {
     ui.add(egui::Button::new(RichText::new(label).color(text)).fill(p.select).stroke(Stroke::NONE).corner_radius(16).min_size(Vec2::new(88.0, 32.0)))
 }
 
-fn sibling(dir: &Path, exe: &str) -> Option<PathBuf> {
-    [exe.to_string(), exe.to_ascii_lowercase()]
-        .into_iter()
-        .map(|name| dir.join(name))
-        .find(|p| p.is_file())
-}
-
 pub(crate) fn display_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
@@ -3364,22 +3378,6 @@ pub(crate) fn column_name(mut c: usize) -> String {
     name
 }
 
-/// "Ctrl+Shift+E", "F5", "Ctrl+=" → egui modifiers and key.
-pub(crate) fn parse_accelerator(text: &str) -> Option<(Modifiers, Key)> {
-    let mut modifiers = Modifiers::NONE;
-    let mut key = None;
-    for part in text.split('+').map(str::trim) {
-        match part.to_ascii_lowercase().as_str() {
-            "ctrl" | "cmd" => modifiers = modifiers | Modifiers::COMMAND,
-            "shift" => modifiers = modifiers | Modifiers::SHIFT,
-            "alt" => modifiers = modifiers | Modifiers::ALT,
-            "" => key = Key::from_name("+"),
-            other => key = Key::from_name(other).or_else(|| Key::from_name(&other.to_ascii_uppercase())),
-        }
-    }
-    key.map(|k| (modifiers, k))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3389,12 +3387,6 @@ mod tests {
         assert_eq!(column_name(25), "Z");
         assert_eq!(column_name(26), "AA");
         assert_eq!(column_name(701), "ZZ");
-    }
-    #[test]
-    fn accelerators_parse() {
-        assert_eq!(parse_accelerator("Ctrl+B"), Some((Modifiers::COMMAND, Key::B)));
-        assert_eq!(parse_accelerator("Ctrl+Shift+E"), Some((Modifiers::COMMAND | Modifiers::SHIFT, Key::E)));
-        assert_eq!(parse_accelerator("F5"), Some((Modifiers::NONE, Key::F5)));
     }
 }
 

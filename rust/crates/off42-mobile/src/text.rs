@@ -121,6 +121,13 @@ impl MarkupDocument {
 }
 
 impl MarkupDocument {
+    /// The open session and file settings, for calls defined beside this module (src/office.rs).
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&mut Session, &mut FileMeta) -> T) -> T {
+        let mut inner = self.lock();
+        let (session, meta) = &mut *inner;
+        f(session, meta)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, (Session, FileMeta)> {
         self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }

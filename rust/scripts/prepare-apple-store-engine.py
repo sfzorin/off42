@@ -59,6 +59,12 @@ def main():
     lock = (workspace / "Cargo.lock").read_text()
     crate_name = "off42-mobile" if args.product == "ios" else "label42"
     crate_manifest = workspace / "crates" / crate_name / "Cargo.toml"
+    if args.product == "ios":
+        # The store build compiles no tests; off42-mobile's test-only `zip` would clash with the pinned zip alias.
+        manifest = crate_manifest.read_text()
+        test_zip = 'zip = { version = "6", default-features = false, features = ["deflate"] }\n'
+        if manifest.count(test_zip) == 1 and manifest.index(test_zip) > manifest.index("[dev-dependencies]"):
+            crate_manifest.write_text(manifest.replace(test_zip, ""))
     if args.product == "mac-label":
         manifest = crate_manifest.read_text()
         old = 'xls42-core = { path = "../xls42-core" }'

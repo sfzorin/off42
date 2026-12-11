@@ -14,7 +14,7 @@ use windows_sys::Win32::{
         Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED},
         LibraryLoader::{GetModuleHandleW, LoadLibraryW},
         Memory::{GlobalLock,GlobalUnlock,GlobalSize},
-        SystemServices::{SS_CENTER, SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX},
+        SystemServices::{SS_CENTER, SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX, SS_NOTIFY},
     },
     UI::{
         Controls::{Dialogs::*, *},
@@ -130,6 +130,10 @@ struct State {
     ruler_format: Option<(crate::PrintGeometry, u16, i32, i32, i32)>,
     presentation_placement: Option<(isize, WINDOWPLACEMENT)>,
     presenter: Option<presenter::Controls>,
+    /// Host zoom of the document (View › Zoom, status-bar zoom): `None` fits the window or shows 100 %.
+    zoom: Option<f64>,
+    /// Status-bar zoom controls: Zoom Out, the percentage (Actual Size), Zoom In.
+    zoom_buttons: [HWND; 3],
 }
 /// Areas of the main window painted by the host rather than by child controls.
 #[derive(Clone, Default)]
@@ -147,6 +151,10 @@ struct ChromeFrame {
     status_chip: Option<RECT>,
     /// The app's caption in the toolbar strip, before its primary pill (LBL42: the sheet or the printer).
     caption: Option<RECT>,
+    /// The line between the document and the inspector.
+    inspector_line: Option<RECT>,
+    /// The line above the status bar.
+    status_line: Option<RECT>,
 }
 impl State {
     fn dirty(&self) -> bool {
@@ -163,7 +171,11 @@ impl State {
             self.page_status()
         };
         // An empty app status (a spreadsheet with nothing to report) leaves no stray separator.
-        [self.app.status(), extra.unwrap_or_default()]
+        // The status bar owns the file state: "Modified" appears here and never in the title.
+        let modified = if self.dirty() { crate::localization::text("Modified") } else { String::new() };
+        // The app's status badge (`App::status_badge`) follows its status text; clicking the status opens it.
+        let badge = self.app.status_badge().map(|b| b.plain_text()).unwrap_or_default();
+        [self.app.status(), badge, extra.unwrap_or_default(), modified]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
@@ -364,8 +376,10 @@ unsafe fn recover_document(hwnd: HWND) -> Result<(), String> {
 
 thread_local! { static STATE:RefCell<Option<State>>=const { RefCell::new(None) }; static REFRESHING:Cell<bool>=const {Cell::new(false)}; static DRAGGING:Cell<bool>=const {Cell::new(false)}; static POLL_MS:Cell<u32>=const {Cell::new(100)}; }
 
+/// A message box. English source text is translated here, so every caller's message follows the interface
+/// language; text that is already translated (or not in the catalog) is shown as it is.
 unsafe fn msg(hwnd: HWND, s: &str, flags: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
-    MessageBoxW(hwnd, wide(s).as_ptr(), wide("off42").as_ptr(), flags)
+    MessageBoxW(hwnd, wide(&crate::localization::text(s)).as_ptr(), wide("off42").as_ptr(), flags)
 }
 unsafe fn pick_folder(hwnd: HWND, title: &str) -> Option<String> {
     use windows::{
@@ -603,14 +617,34 @@ unsafe fn save_snapshot(hwnd: HWND, save_as: bool, preferred: Option<&'static st
         let stem = existing.as_ref().and_then(|l| l.path.file_stem()).map(|s| s.to_string_lossy().into_owned());
         // Every format's loss note is computed before the dialog runs its message loop, so the dialog's events never
         // borrow the app; the dialog shows the chosen format's note under the file name.
-        let notes = STATE.with(|s| {
+        let mut notes = STATE.with(|s| {
             let s = s.borrow();
             let s = s.as_ref().unwrap();
             crate::save_dialog::format_notes(&formats, |id| {
                 s.app.save_format_note(id, existing.as_ref().map(|l| l.path.as_path()))
             })
         });
-        match crate::save_dialog::show(hwnd, &formats, first, stem.as_deref(), notes) {
+        // Save As converts: the formats the app's file actions write (former exports) are file types here too.
+        let actions: Vec<&'static crate::FileAction> =
+            STATE.with(|s| s.borrow().as_ref().unwrap().app.file_actions().iter().filter(|a| a.save).collect());
+        let mut types = formats.clone();
+        for &action in &actions {
+            types.push(crate::FileFormat { id: "", title: action_format_title(action.title), extensions: std::slice::from_ref(&action.extension) });
+            notes.push(None);
+        }
+        match crate::save_dialog::show(hwnd, &types, first, stem.as_deref(), notes) {
+            Ok(Some((path, index))) if index >= formats.len() => {
+                let action = *actions[index - formats.len()];
+                let id = action.id;
+                let path = if path.exists() && !STATE.with(|s| s.borrow().as_ref().unwrap().app.file_action_uses_prefix(id)) {
+                    msg(hwnd, &crate::localization::text("A file with this name already exists. Exports never replace files; choose a new name."), MB_OK | MB_ICONWARNING);
+                    return false;
+                } else {
+                    path
+                };
+                run_file_action_flow(hwnd, id, action, Some(path));
+                return false;
+            }
             Ok(Some(v)) => {
                 note_shown = true;
                 v
@@ -835,14 +869,14 @@ unsafe fn refresh() {
             s.canvas,
             s.status,
             s.menu,
+            // Windows 11 title: "File — DOC42"; the Modified state is shown only in the status bar.
             format!(
-                "{}{} - {}",
+                "{} — {}",
                 s.path
                     .as_ref()
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| crate::localization::text("Untitled")),
-                if s.dirty() { " *" } else { "" },
                 s.app.name()
             ),
             s.app
@@ -1087,7 +1121,9 @@ unsafe fn refresh() {
     REFRESHING.with(|x| x.set(false));
     sync_presentation(hwnd);
     sync_panel_menu();
-    DrawMenuBar(hwnd);
+    sync_inspector();
+    sync_zoom_controls(hwnd);
+    crate::title_bar::refresh(hwnd);
     layout(hwnd);
     flush_deferred_commands();
 }
@@ -1120,7 +1156,7 @@ unsafe fn sync_presentation(hwnd: HWND) {
         };
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         STATE.with(|s| s.borrow_mut().as_mut().unwrap().presentation_placement = Some((style, placement)));
-        SetMenu(hwnd, null_mut());
+        crate::title_bar::set_enabled(hwnd, false);
         if let Some(bounds) = bounds {
             SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE) as isize);
             SetWindowPos(
@@ -1139,14 +1175,9 @@ unsafe fn sync_presentation(hwnd: HWND) {
             );
         }
     } else if !presenting && active {
-        let (style, placement, menu) = STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            let s = s.as_mut().unwrap();
-            let (style, placement) = s.presentation_placement.take().unwrap();
-            (style, placement, s.menu)
-        });
+        let (style, placement) = STATE.with(|s| s.borrow_mut().as_mut().unwrap().presentation_placement.take().unwrap());
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
-        SetMenu(hwnd, menu);
+        crate::title_bar::set_enabled(hwnd, true);
         SetWindowPlacement(hwnd, &placement);
         SetWindowPos(
             hwnd,
@@ -1179,13 +1210,42 @@ unsafe fn scene_for_canvas(
                 };
             }
         }
-    } else if canvas_has_pages() {
-        // Pages and slides sit on the grey canvas with a margin; pointer mapping uses the same viewport.
-        let margin = f64::from(crate::chrome::scale(GetDpiForWindow(hwnd).max(96) as i32, CANVAS_MARGIN));
-        scene.viewport.pan.x += margin;
-        scene.viewport.pan.y += margin;
+    } else {
+        if canvas_has_pages() {
+            // Pages and slides sit on the grey canvas with a margin; pointer mapping uses the same viewport.
+            let margin = f64::from(crate::chrome::scale(GetDpiForWindow(hwnd).max(96) as i32, CANVAS_MARGIN));
+            scene.viewport.pan.x += margin;
+            scene.viewport.pan.y += margin;
+        }
+        // View › Zoom for what the host draws (slides, label sheets): around the middle of the canvas. Pointer
+        // mapping goes through this same viewport, so clicks and drags stay on the zoomed objects.
+        let zoom = host_zoom();
+        if (zoom - 1.0).abs() > 1e-6 {
+            let mut r: RECT = zeroed();
+            GetClientRect(hwnd, &mut r);
+            let (cx, cy) = (f64::from(r.right) / 2.0, f64::from(r.bottom) / 2.0);
+            scene.viewport.pan.x = cx + (scene.viewport.pan.x - cx) * zoom;
+            scene.viewport.pan.y = cy + (scene.viewport.pan.y - cy) * zoom;
+            scene.viewport.zoom *= zoom;
+        }
     }
     scene
+}
+/// The host's own zoom (View › Zoom) for apps that do not zoom themselves; 1.0 otherwise.
+fn host_zoom() -> f64 {
+    STATE.with(|s| {
+        let s = s.try_borrow().ok()?;
+        let s = s.as_ref()?;
+        if s.app.zoom_level().is_some() || s.app.image_zoom().is_some() {
+            return None;
+        }
+        s.zoom
+    })
+    .unwrap_or(1.0)
+}
+/// The grid's zoom: cell sizes, pictures and text are drawn this much larger.
+pub(super) fn grid_zoom() -> f64 {
+    host_zoom()
 }
 /// Space between the canvas edge and the first page or the slide, in logical pixels.
 const CANVAS_MARGIN: i32 = 24;
@@ -1248,7 +1308,8 @@ unsafe fn layout(hwnd: HWND) {
             let s = s.as_ref().unwrap();
             (s.save_button, s.sheet_add, s.name_box)
         });
-        for control in [list, table, edit, status, save_button, sheet_add, name_box] {
+        let zoom = STATE.with(|s| s.borrow().as_ref().unwrap().zoom_buttons);
+        for control in [list, table, edit, status, save_button, sheet_add, name_box, crate::inspector::hwnd()].into_iter().chain(zoom) {
             if !control.is_null() {
                 ShowWindow(control, SW_HIDE);
             }
@@ -1289,14 +1350,14 @@ unsafe fn layout(hwnd: HWND) {
         )
     });
     let mut frame = ChromeFrame::default();
-    // Title row: app mark, file name, format badge and the primary Save pill.
-    let title_height = px(52);
+    // One title row (`title_bar`): app icon, menu bar, the centred "File — APP" and the caption buttons. There is
+    // no Save pill: the status bar owns the file state, and Save is Ctrl+S and File › Save.
+    let title_height = crate::title_bar::height(hwnd);
     frame.title = RECT { left: 0, top: 0, right: r.right, bottom: title_height };
     if !save_button.is_null() {
-        let width = save_pill_width(hwnd, save_button);
-        MoveWindow(save_button, (r.right - px(16) - width).max(0), px(8), width, px(36), 1);
-        ShowWindow(save_button, SW_SHOW);
+        ShowWindow(save_button, SW_HIDE);
     }
+    let full_right = r.right;
     let mut top = title_height;
     // Spreadsheets (the windows with a name box) have no status row: their status is a chip in the tab bar.
     let chips = !name_box.is_null();
@@ -1307,13 +1368,14 @@ unsafe fn layout(hwnd: HWND) {
     // One rounded toolbar strip; buttons that do not fit go to "More…".
     let toolbar_len = if panels.toolbar { toolbar.len() } else { 0 };
     if toolbar_len > 0 || (panels.toolbar && !toolbar_primary.is_null()) {
-        let strip = RECT { left: px(16), top: top + px(2), right: (r.right - px(16)).max(px(16)), bottom: top + px(42) };
+        // The tool strip: one flat 36 px row across the window, its buttons 28 px high.
+        let strip = RECT { left: 0, top, right: r.right.max(0), bottom: top + px(36) };
         // The app's primary command at the right end of the strip, its caption just before it.
         let mut end = strip.right;
         if !toolbar_primary.is_null() {
             let width = save_pill_width(hwnd, toolbar_primary) - px(8);
-            end = (strip.right - px(4) - width).max(strip.left);
-            MoveWindow(toolbar_primary, end, strip.top + px(4), width, px(32), 1);
+            end = (strip.right - px(10) - width).max(strip.left);
+            MoveWindow(toolbar_primary, end, strip.top + px(4), width, px(28), 1);
             ShowWindow(toolbar_primary, SW_SHOW);
             if has_caption {
                 let left = (end - px(8) - px(220)).max(strip.left + px(10));
@@ -1347,7 +1409,7 @@ unsafe fn layout(hwnd: HWND) {
                 frame.dividers.push(x + gap(i) / 2 - 1);
             }
             x += gap(i);
-            MoveWindow(toolbar[i].1, x, strip.top + px(4), widths[i], px(32), 1);
+            MoveWindow(toolbar[i].1, x, strip.top + px(4), widths[i], px(28), 1);
             ShowWindow(toolbar[i].1, SW_SHOW);
             x += widths[i] + px(2);
             placed += 1;
@@ -1356,13 +1418,13 @@ unsafe fn layout(hwnd: HWND) {
             ShowWindow(*button, SW_HIDE);
         }
         if placed < toolbar_len {
-            MoveWindow(toolbar_more, x, strip.top + px(4), px(32), px(32), 1);
+            MoveWindow(toolbar_more, x, strip.top + px(4), px(32), px(28), 1);
             ShowWindow(toolbar_more, SW_SHOW);
         } else {
             ShowWindow(toolbar_more, SW_HIDE);
         }
         frame.strip = Some(strip);
-        top = strip.bottom + px(8);
+        top = strip.bottom;
     } else {
         for (_, button) in &toolbar {
             ShowWindow(*button, SW_HIDE);
@@ -1371,12 +1433,29 @@ unsafe fn layout(hwnd: HWND) {
         if !toolbar_primary.is_null() {
             ShowWindow(toolbar_primary, SW_HIDE);
         }
-        top += px(4);
+        frame.strip = None;
+        top += 1;
     }
     let bottom = (r.bottom - sh).max(top);
+    // The inspector (272) at the right, between the strip and the status bar; the document takes the rest.
+    let inspector = crate::inspector::hwnd();
+    let inspector_width = if crate::inspector::visible() && !inspector.is_null() { px(crate::inspector::WIDTH).min(r.right / 2) } else { 0 };
+    r.right = (full_right - inspector_width).max(0);
+    if !inspector.is_null() {
+        if inspector_width > 0 {
+            MoveWindow(inspector, r.right, top, inspector_width, (bottom - top).max(0), 1);
+            ShowWindow(inspector, SW_SHOW);
+            frame.inspector_line = Some(RECT { left: r.right, top, right: r.right + 1, bottom });
+        } else {
+            ShowWindow(inspector, SW_HIDE);
+        }
+    }
     if !chips {
-        let switch = crate::text_editor::place_switch(hwnd, r.right, (r.bottom - sh).max(0), sh);
-        MoveWindow(status, px(12), (r.bottom - sh).max(0), (r.right - px(12) - switch).max(0), sh, 1);
+        // Status bar: position and file state on the left; the views and the zoom on the right.
+        let switch = crate::text_editor::place_switch(hwnd, full_right, (r.bottom - sh).max(0), sh);
+        let zoom = place_zoom(hwnd, full_right - switch, (r.bottom - sh).max(0), sh);
+        MoveWindow(status, px(12), (r.bottom - sh).max(0), (full_right - px(12) - switch - zoom).max(0), sh, 1);
+        frame.status_line = (sh > 0).then(|| RECT { left: 0, top: r.bottom - sh, right: full_right, bottom: r.bottom - sh + 1 });
     }
     if grid {
         if !ruler_horizontal.is_null() {
@@ -1694,6 +1773,22 @@ fn with_app<T>(f: impl FnOnce(&mut dyn App) -> T) -> T {
 
 /// Environment variable a window started by File > New carries: it opens a blank document, not the start window.
 const START_NEW: &str = "OFF42_START_NEW";
+/// Environment variable a window started by New from Template… carries: the template it opens.
+const START_TEMPLATE: &str = "OFF42_START_TEMPLATE";
+
+/// Starts another window of this app with a new document from `template`.
+fn spawn_template_window(template: &str) -> Result<(), String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    std::process::Command::new(executable)
+        .arg("--language")
+        .arg(crate::localization::current().code)
+        .arg("--")
+        .env(START_TEMPLATE, template)
+        .env_remove(START_NEW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
 
 /// Shows the start window until a choice opens a document in the (still hidden) main window; `false` when the
 /// window was closed without one.
@@ -1908,7 +2003,7 @@ unsafe fn poll_pending_open(hwnd: HWND) {
                                     .app
                                     .submit_async_open_password(values.first().map(String::as_str))
                             });
-                            for value in &mut values {
+                            for value in values.iter_mut() {
                                 value.as_bytes_mut().fill(0);
                             }
                             match result {
@@ -2587,6 +2682,19 @@ unsafe extern "system" fn plain_edit_proc(
     if m == WM_NCDESTROY {
         RemoveWindowSubclass(h, Some(plain_edit_proc), id);
     }
+    let grid_table = STATE.with(|s| {
+        s.try_borrow()
+            .ok()
+            .and_then(|b| b.as_ref().and_then(|st| st.app.uses_custom_grid().then_some(st.table)))
+    });
+    if let Some(table) = grid_table.filter(|t| !t.is_null()) {
+        if m == WM_LBUTTONDOWN {
+            crate::grid::formula_bar_mouse_down(table);
+        }
+        if let Some(handled) = crate::grid::formula_bar_key(table, h, m, w) {
+            return handled;
+        }
+    }
     let mutation = matches!(
         m,
         WM_SETTEXT | WM_PASTE | WM_CUT | WM_CLEAR | WM_CHAR | WM_KEYDOWN | WM_UNDO | EM_REPLACESEL
@@ -2601,6 +2709,9 @@ unsafe extern "system" fn plain_edit_proc(
             depth.get() == 0
         });
         if outer && PLAIN_EDIT_CHANGED.with(|changed| changed.replace(false)) {
+            if let Some(table) = grid_table.filter(|t| !t.is_null()) {
+                crate::grid::formula_bar_post_mutation(table, h);
+            }
             command(GetParent(h), EDIT as u16, EN_CHANGE as u16);
             flush_deferred_commands();
         }
@@ -2734,76 +2845,44 @@ unsafe fn refresh_rich_sidebar() {
     flush_deferred_commands();
 }
 
-unsafe fn find_replace(hwnd: HWND, replace: bool) -> Result<(), String> {
-    use suite42_core::text_search::{Options, Search};
+/// What the inspector's Find tab asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FindAction {
+    Next,
+    Previous,
+    Replace,
+    ReplaceAll,
+}
 
-    let Some(edit) = STATE.with(|slot| {
-        let slot = slot.borrow();
-        let state = slot.as_ref()?;
-        (state.app.supports_find_replace() && state.app.uses_rich_edit())
-            .then_some(state.edit)
-    }) else {
-        return Ok(());
-    };
-    let mut fields = vec![("Find", String::new())];
-    if replace {
-        fields.push(("Replace with", String::new()));
-    }
-    let options_start = fields.len();
-    fields.extend([
-        ("Match case", "No".into()),
-        ("Whole words", "No".into()),
-        ("Regular expression", "No".into()),
-        if replace {
-            ("Action", "Replace All".into())
-        } else {
-            ("Direction", "Next".into())
-        },
-    ]);
-    let mut choices: Vec<_> = (options_start..options_start + 3)
-        .map(|index| (index, vec!["No".into(), "Yes".into()]))
-        .collect();
-    choices.push((
-        options_start + 3,
-        if replace {
-            vec!["Replace All".into(), "Replace".into()]
-        } else {
-            vec!["Next".into(), "Previous".into()]
-        },
-    ));
-    let request = crate::InputRequest {
-        title: if replace { "Replace all" } else { "Find next" },
-        fields,
-    };
-    let Some(values) = crate::prompt::show_choices(hwnd, &request, false, false, &choices) else {
-        return Ok(());
-    };
-    let options = Options {
-        match_case: values[options_start] == "Yes",
-        whole_words: values[options_start + 1] == "Yes",
-        regex: values[options_start + 2] == "Yes",
-    };
-    let query = values[0].replace("\r\n", "\n").replace('\r', "\n");
+/// Edit › Find/Replace on the inspector's Find tab: the find and replace texts and options are the pane's.
+unsafe fn run_find(hwnd: HWND, action: FindAction) -> Result<(), String> {
+    use suite42_core::text_search::{Options, Search};
+    let (find, replacement) = crate::inspector::find_texts();
+    let [match_case, whole_words, regex] = crate::inspector::find_options();
+    let options = Options { match_case, whole_words, regex };
+    let query = find.replace("\r\n", "\n").replace('\r', "\n");
     let Some(search) = Search::new(&query, options).map_err(|error| error.to_string())? else {
         return Ok(());
     };
-    let action = &values[options_start + 3];
-    if replace {
-        if STATE.with(|slot| slot.borrow().as_ref().unwrap().app.text_readonly()) {
-            return Err("This document is read-only".into());
-        }
-        if action == "Replace All" {
-            let count = STATE.with(|slot| {
-                slot.borrow_mut().as_mut().unwrap().app.replace_all(&search, &values[1])
-            })?;
-            if count > 0 {
-                refresh();
-            }
-            msg(hwnd, &format!("Replaced {count} occurrence(s)."), MB_OK);
-            return Ok(());
-        }
+    let replace = matches!(action, FindAction::Replace | FindAction::ReplaceAll);
+    if replace && STATE.with(|slot| slot.borrow().as_ref().unwrap().app.text_readonly()) {
+        return Err("This document is read-only".into());
     }
-
+    if action == FindAction::ReplaceAll {
+        let count = STATE.with(|slot| slot.borrow_mut().as_mut().unwrap().app.replace_all(&search, &replacement))?;
+        if count > 0 {
+            refresh();
+        }
+        msg(hwnd, &suite42_app::localization::count_text("Replaced %d occurrence.|Replaced %d occurrences.", count), MB_OK);
+        return Ok(());
+    }
+    let Some(edit) = STATE.with(|slot| {
+        let slot = slot.borrow();
+        let state = slot.as_ref()?;
+        (state.app.supports_find_replace() && state.app.uses_rich_edit()).then_some(state.edit)
+    }) else {
+        return Ok(());
+    };
     let projection = |raw: &[u16]| {
         String::from_utf16(raw)
             .map(|text| text.replace('\r', "\n"))
@@ -2815,7 +2894,7 @@ unsafe fn find_replace(hwnd: HWND, replace: bool) -> Result<(), String> {
     let mut changed = false;
     if replace {
         if let Some(value) = search
-            .selected(&text, selected, &values[1])
+            .selected(&text, selected, &replacement)
             .map_err(|error| error.to_string())?
         {
             let original = raw.get(selected.0..selected.1).ok_or("Invalid selection")?;
@@ -2829,7 +2908,7 @@ unsafe fn find_replace(hwnd: HWND, replace: bool) -> Result<(), String> {
         }
     }
     let result = search
-        .find(&text, selected, action == "Previous")
+        .find(&text, selected, action == FindAction::Previous)
         .map_err(|error| error.to_string())?;
     SetFocus(edit);
     if let Some(range) = result {
@@ -2892,6 +2971,17 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
                 }
             });
         }
+        return;
+    }
+    if is_inspector_command(id) {
+        inspector_command(hwnd, id);
+        return;
+    }
+    // While the inspector waits for an answer to a host question, the menus and keys wait too.
+    if crate::inspector::asking() && id != EDIT as u16 && id != LIST as u16 && notify <= 1 {
+        return;
+    }
+    if host_command(hwnd, id) {
         return;
     }
     if id==EDIT as u16 && notify==EN_CHANGE as u16 && PLAIN_EDIT_DEPTH.with(|depth|depth.get()>0) {
@@ -3091,6 +3181,21 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
     if id != LIST as u16 && (id != EDIT as u16 || notify == EN_CHANGE as u16) {
         cancel_pending_open();
     }
+    if id == EDIT as u16 && (notify == EN_SETFOCUS as u16 || notify == EN_KILLFOCUS as u16) {
+        let table = STATE.with(|s| {
+            s.borrow()
+                .as_ref()
+                .and_then(|st| st.app.uses_custom_grid().then_some(st.table))
+        });
+        if let Some(table) = table.filter(|t| !t.is_null()) {
+            let focused = notify == EN_SETFOCUS as u16;
+            if focused || sheet_list_hwnd() != Some(GetFocus()) {
+                crate::grid::on_formula_bar_focus(table, focused);
+            }
+            InvalidateRect(hwnd, null(), 0);
+        }
+        return;
+    }
     if id == EDIT as u16 && notify == EN_CHANGE as u16 {
         let h = STATE.with(|s| s.borrow().as_ref().unwrap().edit);
         let rich = STATE.with(|s| s.borrow().as_ref().unwrap().app.uses_rich_edit());
@@ -3145,10 +3250,36 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
         let n = GetWindowTextLengthW(h) as usize;
         let mut b = vec![0u16; n + 1];
         GetWindowTextW(h, b.as_mut_ptr(), b.len() as i32);
+        let custom_table = STATE.with(|s| {
+            s.borrow()
+                .as_ref()
+                .and_then(|st| st.app.uses_custom_grid().then_some(st.table))
+        });
+        let origin = custom_table
+            .filter(|t| !t.is_null())
+            .and_then(|t| crate::grid::formula_origin(t));
         let result = match String::from_utf16(&b[..n]) {
-            Ok(text) => STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.edit(text)),
+            Ok(text) => STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let s = s.as_mut().unwrap();
+                let cur_sheet = s.app.grid_sheets().map(|(_, cur)| cur);
+                if let (Some((orig_sheet, (or, oc))), Some(cur_sheet)) = (origin, cur_sheet) {
+                    if orig_sheet != cur_sheet {
+                        s.app.select_grid_sheet(orig_sheet);
+                        s.app.select_cell(or, oc);
+                        let res = s.app.edit(text);
+                        s.app.select_grid_sheet(cur_sheet);
+                        return res;
+                    }
+                }
+                s.app.edit(text)
+            }),
             Err(_) => Err("Invalid UTF-16 input cannot be saved.".into()),
         };
+        if let Some(table) = custom_table.filter(|t| !t.is_null()) {
+            crate::grid::on_formula_bar_changed(table);
+        }
+        InvalidateRect(hwnd, null(), 0);
         if let Err(e) = result {
             msg(hwnd, &e, MB_OK | MB_ICONERROR);
             refresh()
@@ -3208,6 +3339,17 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
                 }
                 return;
             }
+            let point_table = STATE.with(|s| {
+                let s = s.borrow();
+                let st = s.as_ref().unwrap();
+                (st.app.uses_custom_grid() && st.app.grid_sheets().is_some()).then_some(st.table)
+            });
+            if let Some(table) = point_table.filter(|t| !t.is_null() && crate::grid::is_pointing(*t)) {
+                crate::grid::begin_cross_sheet_point(table, i as usize);
+                SendMessageW(l, LB_SETCURSEL, i as usize, 0);
+                InvalidateRect(hwnd, null(), 0);
+                return;
+            }
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 let a = &mut s.as_mut().unwrap().app;
@@ -3246,9 +3388,43 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
             SendMessageW(hwnd, WM_CLOSE, 0, 0);
             return;
         }
+        // Ctrl+W closes this window (one document per window; unsaved changes are asked about on close).
+        crate::menu_table::CLOSE_WINDOW => {
+            SendMessageW(hwnd, WM_CLOSE, 0, 0);
+            return;
+        }
+        // Edit › Cut/Copy/Paste/Select All act on the focused control; their keys stay with that control.
+        crate::menu_table::CUT | crate::menu_table::COPY | crate::menu_table::PASTE | crate::menu_table::SELECT_ALL => {
+            let focus = GetFocus();
+            if !focus.is_null() {
+                match id {
+                    crate::menu_table::CUT => SendMessageW(focus, WM_CUT, 0, 0),
+                    crate::menu_table::COPY => SendMessageW(focus, WM_COPY, 0, 0),
+                    crate::menu_table::PASTE => SendMessageW(focus, WM_PASTE, 0, 0),
+                    _ => SendMessageW(focus, EM_SETSEL, 0, -1isize as LPARAM),
+                };
+            }
+            return;
+        }
+        crate::menu_table::FULL_SCREEN => {
+            toggle_full_screen(hwnd);
+            return;
+        }
+        crate::menu_table::KEYBOARD_SHORTCUTS => {
+            let rows = suite42_app::menus::shared_keys();
+            let mut text = String::new();
+            for row in rows {
+                text.push_str(&format!("{}\t{}\n", crate::localization::text(row.title), row.keys[1]));
+            }
+            msg(hwnd, &text, MB_OK | MB_ICONINFORMATION);
+            return;
+        }
         FIND | REPLACE => {
-            if let Err(error) = find_replace(hwnd, id == REPLACE) {
-                msg(hwnd, &error, MB_OK | MB_ICONERROR);
+            // Find & Replace live on the inspector's Find tab beside the document.
+            if STATE.with(|s| s.borrow().as_ref().unwrap().app.supports_find_replace()) {
+                crate::inspector::show_find(id == REPLACE);
+                remember_inspector();
+                layout(hwnd);
             }
             return;
         }
@@ -3330,67 +3506,7 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
                 return;
             }
             if let Some(a) = file_action {
-                let settings =
-                    STATE.with(|s| s.borrow().as_ref().unwrap().app.file_input_request(id));
-                let settings = if let Some(request) = settings {
-                    let choices = STATE.with(|s| s.borrow().as_ref().unwrap().app.input_choices(id));
-                    match crate::prompt::show_choices(hwnd, &request, false, false, &choices) {
-                        Some(values) => Some(values),
-                        None => return,
-                    }
-                } else {
-                    None
-                };
-                let a = if let Some(values) = &settings {
-                    match STATE.with(|s| {
-                        s.borrow().as_ref().unwrap().app.configured_file_action(id, values)
-                    }) {
-                        Ok(action) => action,
-                        Err(error) => {
-                            msg(hwnd, &error, MB_OK | MB_ICONWARNING);
-                            return;
-                        }
-                    }
-                } else {
-                    a
-                };
-                let suggestion = STATE.with(|s| {
-                    s.borrow().as_ref().unwrap().app.suggested_export_name(id)
-                });
-                if let Some(p) = file_dialog(
-                    hwnd, a.save, a.extension, a.format, a.pattern, None, suggestion.as_deref(),
-                ) {
-                    let problem = if !a.save {
-                        None
-                    } else if p
-                        .extension()
-                        .and_then(|x| x.to_str())
-                        .is_none_or(|x| !x.eq_ignore_ascii_case(a.extension))
-                    {
-                        Some(format!("Choose a file name ending in .{}.", a.extension))
-                    } else if p.exists() {
-                        Some("A file with this name already exists. Exports never replace files; choose a new name.".into())
-                    } else {
-                        None
-                    };
-                    if let Some(problem) = problem {
-                        msg(hwnd, &problem, MB_OK | MB_ICONWARNING);
-                        return;
-                    }
-                    let r = STATE.with(|s| {
-                        let mut state = s.borrow_mut();
-                        let app = &mut state.as_mut().unwrap().app;
-                        if let Some(values) = &settings {
-                            app.file_action_with_input(id, &p, values)
-                        } else {
-                            app.file_action(id, &p)
-                        }
-                    });
-                    if let Err(e) = r {
-                        msg(hwnd, &e, MB_OK | MB_ICONERROR);
-                    }
-                }
-                refresh();
+                run_file_action_flow(hwnd, id, a, None);
                 return;
             }
             let clipboard_request =
@@ -3590,35 +3706,27 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
                     (a.input_multiline_fields(id), a.password_input(id))
                 });
                 let choices = STATE.with(|s| s.borrow().as_ref().unwrap().app.input_choices(id));
-                if let Some(mut values) =
-                    crate::prompt::show_choices_for_fields(hwnd, &req, &multiline, password, &choices)
-                {
-                    let r = STATE.with(|s| {
-                        s.borrow_mut()
-                            .as_mut()
-                            .unwrap()
-                            .app
-                            .input_action(id, &values)
-                    });
-                    if password {
-                        for value in &mut values {
-                            value.as_bytes_mut().fill(0);
-                        }
-                    }
-                    if let Err(e) = r {
-                        msg(hwnd, &e, MB_OK | MB_ICONERROR);
-                    } else if let Some(path) =
-                        STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.take_pending_open())
+                // A command form: the inspector shows it beside the document and runs it on its button (or applies a
+                // property form live). Password forms still wait for their answer before anything else happens.
+                if password {
+                    if let Some(mut values) =
+                        crate::prompt::show_choices_for_fields(hwnd, &req, &multiline, password, &choices)
                     {
-                        if confirm(hwnd) {
-                            if let Err(e) = open_document_path(path) {
-                                msg(hwnd, &e, MB_OK | MB_ICONERROR);
-                            }
-                        } else {
-                            STATE
-                                .with(|s| s.borrow_mut().as_mut().unwrap().app.cancel_async_open());
-                        }
+                        let _ = apply_input(hwnd, id, &mut values, password, true);
                     }
+                } else {
+                    let live = STATE.with(|s| s.borrow().as_ref().unwrap().app.input_live(id));
+                    LIVE_APPLIED.with(|c| c.set(false));
+                    crate::inspector::show_form(crate::inspector::Form {
+                        command: Some(id),
+                        title: req.title.to_string(),
+                        fields: req.fields.iter().map(|(l, v)| (l.to_string(), v.clone())).collect(),
+                        multiline,
+                        password,
+                        choices,
+                        readonly: Vec::new(),
+                        live,
+                    });
                 }
                 refresh();
                 apply_requested_rich_selection();
@@ -3714,14 +3822,14 @@ unsafe fn update_caption() {
             s.hwnd,
             s.status,
             s.menu,
+            // Windows 11 title: "File — DOC42"; the Modified state is shown only in the status bar.
             format!(
-                "{}{} - {}",
+                "{} — {}",
                 s.path
                     .as_ref()
                     .and_then(|p| p.file_name())
                     .map(|x| x.to_string_lossy().into_owned())
                     .unwrap_or_else(|| crate::localization::text("Untitled")),
-                if s.dirty() { " *" } else { "" },
                 s.app.name()
             ),
             s.status_text(),
@@ -3883,6 +3991,9 @@ unsafe fn select_grid_cell(row: usize, col: Option<usize>) {
     }
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(result) = crate::title_bar::handle(h, m, w, l) {
+        return result;
+    }
     if let Some(result) = crate::chrome::menubar::handle(h, m, w, l) {
         return result;
     }
@@ -3916,6 +4027,29 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
         }
         WM_MOVE | WM_ENTERSIZEMOVE => crate::chrome::snackbar::hide(),
+        WM_LBUTTONDOWN => {
+            let x = (l as u32 & 0xffff) as u16 as i16 as i32;
+            let y = ((l as u32 >> 16) & 0xffff) as u16 as i16 as i32;
+            let fx_table = STATE.with(|s| {
+                let s = s.borrow();
+                let st = s.as_ref()?;
+                let name = st.frame.name_box?;
+                let dpi = GetDpiForWindow(h) as i32;
+                let fx_rect = RECT {
+                    left: name.right,
+                    top: name.top,
+                    right: crate::chrome::scale(dpi, 128),
+                    bottom: name.bottom,
+                };
+                (st.app.uses_custom_grid() && PtInRect(&fx_rect, POINT { x, y }) != 0)
+                    .then_some(st.table)
+            });
+            if let Some(table) = fx_table.filter(|t| !t.is_null()) {
+                crate::grid::activate_fx(table);
+                InvalidateRect(h, null(), 0);
+                return 0;
+            }
+        }
         _ => {}
     }
     if let Some(result) = crate::theme::handle(h, m, w, l) {
@@ -4000,9 +4134,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         }
         WM_COMMAND => {
             let id = (w & 0xffff) as usize;
+            if l != 0 && (w >> 16) as u32 == STN_CLICKED && status_badge_click(h, l as HWND) {
+                return 0;
+            }
             if presenter::command(id as u16, (w >> 16) as u16) {
                 return 0;
             }
+            let notify_code = ((w >> 16) & 0xffff) as u16;
+            let sheet_tab_select = id == LIST && notify_code == LBN_SELCHANGE as u16;
             if id != EDIT && !REFRESHING.with(|r| r.get()) {
                 let table = STATE.with(|s| {
                     s.borrow()
@@ -4010,7 +4149,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         .and_then(|s| s.app.uses_custom_grid().then_some(s.table))
                 });
                 if let Some(table) = table.filter(|h| !h.is_null()) {
-                    if !crate::grid::finish_pending(table) {
+                    if !(sheet_tab_select && crate::grid::is_pointing(table))
+                        && !crate::grid::finish_pending(table)
+                    {
                         return 0;
                     }
                 }
@@ -4403,6 +4544,694 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ => DefWindowProcW(h, m, w, l),
     }
 }
+thread_local! {
+    /// The window style and placement before F11 full screen, restored on the next F11.
+    static FULL_SCREEN_RESTORE: Cell<Option<(isize, WINDOWPLACEMENT)>> = const { Cell::new(None) };
+}
+
+/// F11: a borderless window over the whole monitor, and back.
+unsafe fn toggle_full_screen(hwnd: HWND) {
+    if let Some((style, placement)) = FULL_SCREEN_RESTORE.with(|c| c.take()) {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        SetWindowPlacement(hwnd, &placement);
+        SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        return;
+    }
+    let mut placement: WINDOWPLACEMENT = zeroed();
+    placement.length = size_of::<WINDOWPLACEMENT>() as u32;
+    let mut monitor: MONITORINFO = zeroed();
+    monitor.cbSize = size_of::<MONITORINFO>() as u32;
+    if GetWindowPlacement(hwnd, &mut placement) == 0
+        || GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mut monitor) == 0
+    {
+        return;
+    }
+    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    FULL_SCREEN_RESTORE.with(|c| c.set(Some((style, placement))));
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW as isize));
+    let r = monitor.rcMonitor;
+    SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+}
+
+/// Run a file action: its settings first (if it has any), then the file chooser unless Save As already chose the
+/// file (`preset`), then the action itself.
+unsafe fn run_file_action_flow(hwnd: HWND, id: u16, a: crate::FileAction, preset: Option<PathBuf>) {
+    let settings =
+        STATE.with(|s| s.borrow().as_ref().unwrap().app.file_input_request(id));
+    let settings = if let Some(request) = settings {
+        let choices = STATE.with(|s| s.borrow().as_ref().unwrap().app.input_choices(id));
+        match crate::prompt::show_choices(hwnd, &request, false, false, &choices) {
+            Some(values) => Some(values),
+            None => return,
+        }
+    } else {
+        None
+    };
+    let a = if let Some(values) = &settings {
+        match STATE.with(|s| {
+            s.borrow().as_ref().unwrap().app.configured_file_action(id, values)
+        }) {
+            Ok(action) => action,
+            Err(error) => {
+                msg(hwnd, &error, MB_OK | MB_ICONWARNING);
+                return;
+            }
+        }
+    } else {
+        a
+    };
+    let suggestion = STATE.with(|s| {
+        s.borrow().as_ref().unwrap().app.suggested_export_name(id)
+    });
+    let chosen = match preset {
+        Some(path) => Some(path),
+        None => file_dialog(hwnd, a.save, a.extension, a.format, a.pattern, None, suggestion.as_deref()),
+    };
+    if let Some(p) = chosen {
+        let problem = if !a.save {
+            None
+        } else if p
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_none_or(|x| !x.eq_ignore_ascii_case(a.extension))
+        {
+            Some(format!("Choose a file name ending in .{}.", a.extension))
+        } else if p.exists() {
+            Some("A file with this name already exists. Exports never replace files; choose a new name.".into())
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            msg(hwnd, &problem, MB_OK | MB_ICONWARNING);
+            return;
+        }
+        let r = STATE.with(|s| {
+            let mut state = s.borrow_mut();
+            let app = &mut state.as_mut().unwrap().app;
+            if let Some(values) = &settings {
+                app.file_action_with_input(id, &p, values)
+            } else {
+                app.file_action(id, &p)
+            }
+        });
+        if let Err(e) = r {
+            msg(hwnd, &e, MB_OK | MB_ICONERROR);
+        }
+    }
+    refresh();
+}
+
+thread_local! {
+    /// Save As titles made from file-action titles, kept for the process (the dialog's file types need `'static`).
+    static ACTION_TITLES: RefCell<Vec<(&'static str, &'static str)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The Save As file-type title of a file action ("Export PDF..." becomes "PDF").
+fn action_format_title(title: &'static str) -> &'static str {
+    ACTION_TITLES.with(|cache| {
+        if let Some((_, made)) = cache.borrow().iter().find(|(source, _)| *source == title) {
+            return *made;
+        }
+        let made: &'static str = Box::leak(suite42_app::menus::save_as_title(title).into_boxed_str());
+        cache.borrow_mut().push((title, made));
+        made
+    })
+}
+
+thread_local! {
+    /// A live property change of the inspector form is on the Undo stack (the next change replaces it).
+    static LIVE_APPLIED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run a command with its form's values. `report` shows a failure in a message box; the inspector shows it inline.
+unsafe fn apply_input(hwnd: HWND, id: u16, values: &mut Vec<String>, password: bool, report: bool) -> Result<(), String> {
+    let r = STATE.with(|s| {
+        s.borrow_mut()
+            .as_mut()
+            .unwrap()
+            .app
+            .input_action(id, &values)
+    });
+    if password {
+        for value in values.iter_mut() {
+            value.as_bytes_mut().fill(0);
+        }
+    }
+    if let Err(e) = &r {
+        if report {
+            msg(hwnd, e, MB_OK | MB_ICONERROR);
+        }
+    } else if let Some(path) =
+        STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.take_pending_open())
+    {
+        if confirm(hwnd) {
+            if let Err(e) = open_document_path(path) {
+                msg(hwnd, &e, MB_OK | MB_ICONERROR);
+            }
+        } else {
+            STATE
+                .with(|s| s.borrow_mut().as_mut().unwrap().app.cancel_async_open());
+        }
+    }
+    refresh();
+    apply_requested_rich_selection();
+    r
+}
+
+/// Zoom steps of View › Zoom In/Out, as on Linux.
+const ZOOM_STEPS: [f64; 9] = [0.5, 0.67, 0.75, 0.9, 1.0, 1.25, 1.5, 2.0, 3.0];
+
+/// The app's own command with this title (PDF42/PPT42/IMG42 zoom their pages themselves).
+fn app_command_titled(titles: &[&str]) -> Option<u16> {
+    STATE.with(|s| {
+        let s = s.borrow();
+        let app = &s.as_ref()?.app;
+        let clean = |t: &str| t.replace('&', "").trim_end_matches(['…', '.']).trim().to_lowercase();
+        let wanted = |t: &str| titles.iter().any(|w| w.to_lowercase() == clean(t));
+        app.actions()
+            .iter()
+            .chain(app.view_actions())
+            .find(|(_, t)| wanted(t))
+            .map(|(id, _)| *id)
+            .or_else(|| app.command_specs().iter().find(|c| wanted(c.title)).map(|c| c.id))
+    })
+}
+
+/// The zoom percentage the status bar shows: the app's own zoom, or the host's.
+fn zoom_label() -> String {
+    let zoom = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.app.zoom_level().or(s.app.image_zoom()).or(s.zoom)));
+    format!("{} %", (zoom.unwrap_or(1.0) * 100.0).round() as i32)
+}
+
+unsafe fn zoom_command(hwnd: HWND, id: u16) {
+    // An app with its own zoom keeps it (its pages, slides or picture).
+    let own = match id {
+        crate::menu_table::ZOOM_IN => app_command_titled(&["Zoom In"]),
+        crate::menu_table::ZOOM_OUT => app_command_titled(&["Zoom Out"]),
+        _ => app_command_titled(&["Actual Size", "Zoom to 100%", "100%"]),
+    };
+    if id == crate::menu_table::ACTUAL_SIZE && STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.set_zoom_level(1.0)) {
+        refresh();
+        return;
+    }
+    if let Some(own) = own {
+        command(hwnd, own, 0);
+        sync_zoom_controls(hwnd);
+        return;
+    }
+    let (edit, rich, current) = STATE.with(|s| {
+        let s = s.borrow();
+        let s = s.as_ref().unwrap();
+        (s.edit, s.app.uses_rich_edit() && s.app.zoom_level().is_none(), s.zoom)
+    });
+    let next = match id {
+        crate::menu_table::ACTUAL_SIZE => None,
+        _ => {
+            let now = current.unwrap_or(1.0);
+            let index = ZOOM_STEPS.iter().position(|z| *z >= now - 0.001).unwrap_or(4) as i32;
+            let step = if id == crate::menu_table::ZOOM_IN { 1 } else { -1 };
+            let next = ZOOM_STEPS[(index + step).clamp(0, ZOOM_STEPS.len() as i32 - 1) as usize];
+            (next != 1.0).then_some(next)
+        }
+    };
+    STATE.with(|s| s.borrow_mut().as_mut().unwrap().zoom = next);
+    if rich && !edit.is_null() {
+        // RichEdit scales its text by numerator/denominator; 0/0 turns the zoom off.
+        let (n, d) = next.map_or((0, 0), |z| ((z * 100.0).round() as usize, 100isize));
+        const EM_SETZOOM: u32 = WM_USER + 225;
+        SendMessageW(edit, EM_SETZOOM, n, d);
+    }
+    sync_zoom_controls(hwnd);
+    let (canvas, table) = STATE.with(|s| {
+        let s = s.borrow();
+        let s = s.as_ref().unwrap();
+        (s.canvas, s.table)
+    });
+    InvalidateRect(canvas, null(), 0);
+    if STATE.with(|s| s.borrow().as_ref().unwrap().app.uses_custom_grid()) {
+        crate::grid::refresh(table);
+    }
+    layout(hwnd);
+}
+
+/// Place the status bar's zoom controls (−, percentage, +) ending at `right`; returns the width they take.
+/// They show where the zoom is known: text and pictures the host zooms, and apps that report their zoom.
+unsafe fn place_zoom(hwnd: HWND, right: i32, top: i32, height: i32) -> i32 {
+    // Every document view zooms: the app's own zoom where it has one, the host's for what it draws.
+    let buttons = STATE.with(|s| s.borrow().as_ref().unwrap().zoom_buttons);
+    let shown = height > 0;
+    if buttons[1].is_null() {
+        return 0;
+    }
+    if !shown {
+        for button in buttons {
+            ShowWindow(button, SW_HIDE);
+        }
+        return 0;
+    }
+    sync_zoom_controls(hwnd);
+    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+    let px = |v: i32| crate::chrome::scale(dpi, v);
+    let side = (height - px(4)).clamp(px(16), px(24));
+    let label = px(52);
+    let total = side * 2 + label + px(4);
+    let mut x = right - total - px(8);
+    for (i, button) in buttons.iter().enumerate() {
+        let w = if i == 1 { label } else { side };
+        MoveWindow(*button, x, top + (height - side) / 2, w, side, 1);
+        ShowWindow(*button, SW_SHOW);
+        x += w + px(2);
+    }
+    total + px(16)
+}
+
+/// Show the status bar's zoom controls where zoom applies, with the current percentage.
+unsafe fn sync_zoom_controls(hwnd: HWND) {
+    let buttons = STATE.with(|s| s.borrow().as_ref().map(|s| s.zoom_buttons));
+    let Some(buttons) = buttons else { return };
+    if buttons[1].is_null() {
+        return;
+    }
+    let label = zoom_label();
+    if window_text(buttons[1]) != label {
+        SetWindowTextW(buttons[1], wide(&label).as_ptr());
+        InvalidateRect(buttons[1], null(), 0);
+    }
+    let _ = hwnd;
+}
+
+/// The Document tab of the inspector: name, format, folder, size and state, then the app's status fields.
+unsafe fn sync_inspector() {
+    let rows = STATE.with(|s| {
+        let s = s.borrow();
+        let s = s.as_ref()?;
+        let t = crate::localization::text;
+        let name = s.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| t("Untitled"));
+        let ext = s.path.as_ref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| s.app.extension().to_ascii_lowercase());
+        let mut rows = vec![(t("Name"), name), (t("Format"), format!(".{ext}"))];
+        if let Some(path) = &s.path {
+            if let Some(folder) = path.parent() {
+                rows.push((t("Folder"), folder.display().to_string()));
+            }
+            if let Ok(meta) = std::fs::metadata(path) {
+                let bytes = meta.len();
+                let size = match bytes {
+                    b if b < 1024 => format!("{b} B"),
+                    b if b < 1024 * 1024 => format!("{:.0} KB", b as f64 / 1024.0),
+                    b => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)),
+                };
+                rows.push((t("Size"), size));
+            }
+        }
+        let state = if s.dirty() { t("Modified") } else if s.path.is_some() { t("Saved") } else { t("Not saved yet") };
+        rows.push((t("State"), state));
+        for field in s.app.status().split('|').map(str::trim).filter(|f| !f.is_empty() && !f.contains(['[', ']', '{', '}'])) {
+            rows.push((String::new(), field.to_string()));
+        }
+        // The app's own sections (`App::info_sections`), flattened: the title, its rows, each group's title and rows
+        // (copyable text is listed in full) and the footnote.
+        for section in s.app.info_sections() {
+            rows.push((String::new(), String::new()));
+            rows.push((section.title.clone(), String::new()));
+            rows.extend(section.rows.iter().cloned());
+            for group in &section.groups {
+                rows.push((group.title.clone(), String::new()));
+                rows.extend(group.rows.iter().cloned());
+            }
+            if let Some(note) = &section.footnote {
+                rows.push((String::new(), note.clone()));
+            }
+        }
+        Some((rows, s.app.supports_find_replace()))
+    });
+    if let Some((rows, find)) = rows {
+        crate::inspector::set_document(rows);
+        crate::inspector::set_find_supported(find);
+    }
+    sync_inspector_button();
+}
+
+/// The strip's Inspector button shows whether the pane is open.
+unsafe fn sync_inspector_button() {
+    let button = STATE.with(|s| {
+        s.borrow().as_ref().and_then(|s| s.toolbar.iter().find(|(id, _)| *id == crate::menu_table::TOGGLE_INSPECTOR).map(|(_, b)| *b))
+    });
+    if let Some(button) = button {
+        let checked = if crate::inspector::visible() { BST_CHECKED } else { BST_UNCHECKED };
+        if SendMessageW(button, BM_GETCHECK, 0, 0) as u32 != checked {
+            SendMessageW(button, BM_SETCHECK, checked as usize, 0);
+            InvalidateRect(button, null(), 0);
+        }
+    }
+}
+
+/// File › Revert to Saved: discard the changes and open the saved file again.
+unsafe fn revert(hwnd: HWND) {
+    let (path, dirty) = STATE.with(|s| {
+        let s = s.borrow();
+        let s = s.as_ref().unwrap();
+        (s.session.location().map(|l| l.path.clone()).or_else(|| s.path.clone()), s.dirty())
+    });
+    let Some(path) = path else { return };
+    if !dirty {
+        return;
+    }
+    let question = crate::localization::text("Discard your changes and reopen the saved file?");
+    if msg(hwnd, &question, MB_OKCANCEL | MB_ICONWARNING) != IDOK {
+        return;
+    }
+    if let Err(error) = open_document_path(path) {
+        msg(hwnd, &crate::localization::text(&error), MB_OK | MB_ICONERROR);
+    }
+    let edit = STATE.with(|s| s.borrow().as_ref().unwrap().edit);
+    if STATE.with(|s| s.borrow().as_ref().unwrap().app.uses_rich_edit()) {
+        reload_text_editor(edit);
+    }
+    refresh();
+}
+
+/// Settings…: the interface language (the one setting the Windows app has), asked in the inspector.
+unsafe fn settings(hwnd: HWND) {
+    let languages = crate::localization::LANGUAGES;
+    let names: Vec<String> = languages.iter().map(|l| l.name.to_string()).collect();
+    let current = crate::localization::current().name.to_string();
+    let form = crate::inspector::Form {
+        command: None,
+        title: crate::localization::text("Settings"),
+        fields: vec![(crate::localization::text("Language"), current)],
+        choices: vec![(0, names)],
+        ..Default::default()
+    };
+    let Some(values) = crate::inspector::ask(form) else { return };
+    let Some(index) = languages.iter().position(|l| Some(l.name) == values.first().map(String::as_str)) else { return };
+    if let Err(error) = language_command(hwnd, index) {
+        msg(hwnd, &error, MB_OK | MB_ICONERROR);
+    }
+}
+
+/// File › New from Template…: the templates window; the choice opens in a new window, as File › New does.
+unsafe fn new_from_template(hwnd: HWND) {
+    if !start_window::has_templates() {
+        return;
+    }
+    let choice = match start_window::templates(hwnd) {
+        start_window::Outcome::Template(id) => Some(id),
+        start_window::Outcome::Blank => None,
+        _ => return,
+    };
+    let result = match choice {
+        Some(id) => spawn_template_window(&id),
+        None => spawn_window(None, true),
+    };
+    if let Err(error) = result {
+        msg(hwnd, &error, MB_OK | MB_ICONERROR);
+    }
+}
+
+/// Keep the inspector's open state for the next window (a failed write only loses the preference).
+unsafe fn remember_inspector() {
+    let app = STATE.with(|s| s.borrow().as_ref().unwrap().app.name());
+    let _ = crate::window_layout::save_inspector(app, crate::inspector::visible());
+}
+
+/// A click on the status text: when the app shows a badge that names an inspector section, tell the app and open the
+/// inspector's Document tab, where the app's sections follow the document rows. False for other controls.
+unsafe fn status_badge_click(hwnd: HWND, control: HWND) -> bool {
+    let reveals = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let s = s.as_mut()?;
+        if s.status != control {
+            return None;
+        }
+        let reveals = s.app.status_badge().and_then(|b| b.reveals);
+        if reveals.is_some() {
+            s.app.status_badge_clicked();
+        }
+        Some(reveals.is_some())
+    });
+    match reveals {
+        Some(true) => {
+            host_command(hwnd, crate::menu_table::PROPERTIES);
+            true
+        }
+        Some(false) => true,
+        None => false,
+    }
+}
+
+/// The commands the host adds to the shared table: true when `id` was one of them.
+unsafe fn host_command(hwnd: HWND, id: u16) -> bool {
+    use crate::menu_table as t;
+    match id {
+        t::TOGGLE_INSPECTOR => {
+            crate::inspector::set_visible(!crate::inspector::visible());
+            remember_inspector();
+            sync_inspector();
+            layout(hwnd);
+        }
+        t::PROPERTIES => {
+            crate::inspector::set_visible(true);
+            remember_inspector();
+            crate::inspector::select(crate::inspector::Tab::Document);
+            sync_inspector();
+            layout(hwnd);
+        }
+        t::REVERT => revert(hwnd),
+        t::ZOOM_IN | t::ZOOM_OUT | t::ACTUAL_SIZE => zoom_command(hwnd, id),
+        t::SETTINGS => settings(hwnd),
+        t::NEW_FROM_TEMPLATE => new_from_template(hwnd),
+        _ => return false,
+    }
+    true
+}
+
+/// The ids the inspector posts to the window.
+fn is_inspector_command(id: u16) -> bool {
+    use crate::inspector as i;
+    matches!(id, i::APPLY | i::LIVE | i::REPLACE_ALL | i::CLOSED | i::FIND_NEXT | i::FIND_PREVIOUS | i::REPLACE_ONE)
+}
+
+/// The inspector's buttons and live changes.
+unsafe fn inspector_command(hwnd: HWND, id: u16) {
+    match id {
+        crate::inspector::APPLY => {
+            let Some(command) = crate::inspector::form_command() else { return };
+            let mut values = crate::inspector::values();
+            match apply_input(hwnd, command, &mut values, false, false) {
+                Ok(()) => crate::inspector::close_form(),
+                Err(error) => crate::inspector::set_error(Some(error)),
+            }
+        }
+        crate::inspector::LIVE => {
+            let Some(command) = crate::inspector::form_command() else { return };
+            let mut values = crate::inspector::values();
+            // The previous live change is undone first, so the whole edit stays one Undo step.
+            if LIVE_APPLIED.with(|c| c.get()) {
+                let _ = STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.action(UNDO));
+            }
+            match apply_input(hwnd, command, &mut values, false, false) {
+                Ok(()) => {
+                    LIVE_APPLIED.with(|c| c.set(true));
+                    crate::inspector::set_error(None);
+                }
+                Err(error) => {
+                    LIVE_APPLIED.with(|c| c.set(false));
+                    crate::inspector::set_error(Some(error));
+                }
+            }
+        }
+        crate::inspector::REPLACE_ALL | crate::inspector::FIND_NEXT | crate::inspector::FIND_PREVIOUS | crate::inspector::REPLACE_ONE => {
+            let action = match id {
+                crate::inspector::FIND_NEXT => FindAction::Next,
+                crate::inspector::FIND_PREVIOUS => FindAction::Previous,
+                crate::inspector::REPLACE_ONE => FindAction::Replace,
+                _ => FindAction::ReplaceAll,
+            };
+            if let Err(error) = run_find(hwnd, action) {
+                msg(hwnd, &error, MB_OK | MB_ICONERROR);
+            }
+        }
+        crate::inspector::CLOSED => {
+            LIVE_APPLIED.with(|c| c.set(false));
+            layout(hwnd);
+            // Back to the document (Esc on the Find tab, a closed form).
+            let (edit, canvas, table) = STATE.with(|s| {
+                let s = s.borrow();
+                let s = s.as_ref().unwrap();
+                (s.edit, s.canvas, s.table)
+            });
+            if let Some(target) = [table, edit, canvas].into_iter().find(|h| !h.is_null() && IsWindowVisible(*h) != 0) {
+                SetFocus(target);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The host ids of the shared table's standard commands.
+fn host_ids() -> crate::menu_table::HostIds {
+    crate::menu_table::HostIds {
+        new: NEW,
+        new_window: NEW_WINDOW,
+        open: OPEN,
+        save: SAVE,
+        save_as: SAVE_AS,
+        exit: EXIT,
+        undo: UNDO,
+        redo: REDO,
+        find: FIND,
+        replace: REPLACE,
+        about: ABOUT,
+        toggle_sidebar: TOGGLE_SIDEBAR,
+        toggle_toolbar: TOGGLE_TOOLBAR,
+        toggle_status: TOGGLE_STATUS,
+    }
+}
+
+/// The Windows menu bar from the shared table, the Open Recent popup and the accelerators (flags, key, command).
+/// Win32-only commands (printer calibration, proofing, rulers, language, production, signatures) join the table as
+/// host extras so they keep their groups and separators.
+unsafe fn build_menu_bar(app: &dyn App, print_command: Option<u16>) -> (HMENU, HMENU, Vec<(u8, u16, u16)>) {
+    use suite42_app::menus::{Entry, HostCommands, Key, Os, Shortcut, Target};
+    let entry = |id: u16, title: &str| Entry::Item { target: Target::App(id), title: title.into(), shortcut: None };
+    let find = |titles: &[&str]| {
+        app.command_specs().iter().find(|c| titles.contains(&c.title)).map(|c| c.id).or_else(|| {
+            app.actions().iter().chain(app.view_actions()).find(|(_, t)| titles.contains(t)).map(|(id, _)| *id)
+        })
+    };
+    let mut file = vec![Entry::Item {
+        target: Target::App(CANCEL_OPEN),
+        title: "Cancel opening".into(),
+        shortcut: Some(Shortcut { command: false, shift: false, alt: false, control: false, key: Key::Escape }),
+    }];
+    if app.supports_recovery() {
+        file.push(entry(RECOVER_DOCUMENT, "Recover Unsaved Document…"));
+    }
+    file.push(Entry::Submenu {
+        title: "Printer Calibration".into(),
+        entries: vec![
+            entry(TOGGLE_CALIBRATION, "Use Saved Printer Calibration"),
+            entry(CONFIGURE_CALIBRATION, "Configure Printer Calibration…"),
+            entry(CALIBRATION_SHEET, "Export 100 mm Calibration Sheet…"),
+        ],
+    });
+    let mut extras: Vec<(&'static str, Vec<Entry>)> = vec![("File", file)];
+    if app.uses_rich_edit() {
+        extras.push(("Edit", vec![entry(TOGGLE_PROOFING, "Check Spelling as You Type"), entry(CHECK_SPELLING, "Check Spelling…")]));
+    }
+    let mut view = vec![entry(TOGGLE_RULERS, "Show Rulers")];
+    if app.uses_rich_edit() && app.rich_ruler().is_some() {
+        view.push(entry(TOGGLE_PRINT_LAYOUT, "Print Layout"));
+    }
+    view.push(Entry::Submenu {
+        title: "Language".into(),
+        entries: crate::localization::LANGUAGES
+            .iter()
+            .enumerate()
+            .map(|(index, language)| entry(LANGUAGE_FIRST + index as u16, language.name))
+            .collect(),
+    });
+    extras.push(("View", view));
+    if app.supports_production() || app.supports_technical_elements() {
+        let mut production = Vec::new();
+        if app.supports_production() {
+            production.push(entry(CREATE_BARCODE, "Create Barcode…"));
+        }
+        production.push(entry(EXPORT_TECHNICAL, "Create Symbol or Code…"));
+        if app.supports_technical_elements() {
+            production.push(entry(INSERT_TECHNICAL, "Insert Symbol or Code…"));
+            production.push(entry(EDIT_TECHNICAL, "Edit Symbol or Code…"));
+        }
+        extras.push(("Production", production));
+    }
+    if app.supports_marks() {
+        extras.push((
+            "Signatures && Stamps",
+            vec![
+                entry(CREATE_SIGNATURE, "Create Signature…"),
+                entry(LEARN_SIGNATURE, "Learn Signature from Samples…"),
+                entry(CREATE_STAMP, "Create Stamp…"),
+                Entry::Separator,
+                entry(IMPORT_MARK, "Import to Library…"),
+                entry(INSERT_MARK, "Insert from Library…"),
+            ],
+        ));
+    }
+    let host = HostCommands {
+        templates: app.supports_new() && (app.templates_pending() || !app.templates().is_empty()),
+        revert: true,
+        properties: true,
+        print: print_command,
+        slide_show: find(&["Start Slide Show"]),
+        scan: find(&["From &Scanner...", "From Scanner..."]),
+        extras,
+        ..Default::default()
+    };
+    let menus = suite42_app::menus::menu_bar(app, &host, Os::Windows);
+    let ids = host_ids();
+    let bar = CreateMenu();
+    let mut recent = null_mut();
+    for menu in &menus {
+        let popup = CreatePopupMenu();
+        append_entries(popup, &menu.entries, &ids, app, &mut recent);
+        AppendMenuW(bar, MF_POPUP, popup as usize, wide(&crate::localization::menu(&crate::menu_table::top_title(&menu.title))).as_ptr());
+    }
+    let current = crate::localization::LANGUAGES.iter().position(|l| *l == crate::localization::current());
+    if let Some(index) = current {
+        CheckMenuItem(bar, u32::from(LANGUAGE_FIRST) + index as u32, MF_BYCOMMAND | MF_CHECKED);
+    }
+    if recent.is_null() {
+        recent = CreatePopupMenu();
+    }
+    let all: Vec<Entry> = menus.into_iter().flat_map(|m| m.entries).collect();
+    (bar, recent, crate::menu_table::accelerators(&all, &ids))
+}
+
+/// Append table entries to a Win32 menu. Separators only fall between shown items, so an entry the host leaves
+/// out never leaves a doubled or trailing line. Save As is one item: its dialog lists every format, the former
+/// exports included (Save As converts; there is no Export).
+unsafe fn append_entries(menu: HMENU, entries: &[suite42_app::menus::Entry], ids: &crate::menu_table::HostIds, app: &dyn App, recent: &mut HMENU) {
+    use suite42_app::menus::Entry;
+    let mut shown = false;
+    let mut separator = false;
+    let gap = |shown: &mut bool, separator: &mut bool| {
+        if *shown && *separator {
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        }
+        *separator = false;
+        *shown = true;
+    };
+    for e in entries {
+        match e {
+            Entry::Separator => separator = true,
+            Entry::Recent => {
+                gap(&mut shown, &mut separator);
+                let popup = CreatePopupMenu();
+                *recent = popup;
+                AppendMenuW(menu, MF_POPUP, popup as usize, wide(&crate::localization::menu("Open Recent")).as_ptr());
+            }
+            Entry::Submenu { title, entries } => {
+                gap(&mut shown, &mut separator);
+                let popup = CreatePopupMenu();
+                append_entries(popup, entries, ids, app, recent);
+                AppendMenuW(menu, MF_POPUP, popup as usize, wide(&crate::localization::menu(title)).as_ptr());
+            }
+            Entry::Item { target, title, shortcut } => {
+                let Some(id) = crate::menu_table::command_id(target, ids) else { continue };
+                let (title, keys) = crate::menu_table::item_text(title, *shortcut);
+                let text = match &keys {
+                    Some(keys) => format!("{title}\t{keys}"),
+                    None => title.clone(),
+                };
+                gap(&mut shown, &mut separator);
+                {
+                    item(menu, id, &text);
+                }
+            }
+        }
+    }
+}
+
 unsafe fn item(m: HMENU, id: u16, t: &str) {
     AppendMenuW(
         m,
@@ -4460,203 +5289,10 @@ pub fn run(app: Box<dyn App>) {
             ..zeroed()
         };
         RegisterClassW(&cc);
-        let bar = CreateMenu();
-        let file = CreatePopupMenu();
-        let print_command=app.default_print_command();
-        if app.supports_new() {
-            item(file, NEW, "&New\tCtrl+N");
-        }
-        item(file, NEW_WINDOW, "New &Window\tCtrl+Shift+N");
-        item(file, OPEN, "&Open...\tCtrl+O");
-        let recent_menu = CreatePopupMenu();
-        AppendMenuW(
-            file,
-            MF_POPUP,
-            recent_menu as usize,
-            wide(&crate::localization::menu("Open Recent")).as_ptr(),
-        );
-        item(file, CANCEL_OPEN, "Cancel opening\tEsc");
-        item(file, SAVE, "&Save\tCtrl+S");
-        let save_formats = app.save_formats();
-        if save_formats.is_empty() {
-            item(file, SAVE_AS, "Save &As...\tCtrl+Shift+S");
-        } else {
-            // Mirrors the web app's "Download as" submenu: the full dialog first, then each format.
-            let save_as = CreatePopupMenu();
-            item(save_as, SAVE_AS, "Save As…\tCtrl+Shift+S");
-            AppendMenuW(save_as, MF_SEPARATOR, 0, null());
-            for (index, format) in save_formats.iter().take(64).enumerate() {
-                let extensions = format.extensions.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(", ");
-                let label = format!("{} ({extensions})", crate::localization::text(format.title)).replace('&', "&&");
-                AppendMenuW(save_as, MF_STRING, usize::from(SAVE_AS_FORMAT_FIRST) + index, wide(&label).as_ptr());
-            }
-            AppendMenuW(file, MF_POPUP, save_as as usize, wide(&crate::localization::menu("Save &As")).as_ptr());
-        }
-        if app.supports_recovery(){item(file,RECOVER_DOCUMENT,"Recover Unsaved Document…");}
-        if let Some(id)=print_command{item(file,id,"&Print…\tCtrl+P");}
-        for a in app.file_actions() {
-            item(file, a.id, a.title);
-        }
-        let printing = CreatePopupMenu();
-        item(
-            printing,
-            TOGGLE_CALIBRATION,
-            "Use Saved Printer Calibration",
-        );
-        item(
-            printing,
-            CONFIGURE_CALIBRATION,
-            "Configure Printer Calibration…",
-        );
-        item(
-            printing,
-            CALIBRATION_SHEET,
-            "Export 100 mm Calibration Sheet…",
-        );
-        AppendMenuW(
-            file,
-            MF_POPUP,
-            printing as usize,
-            wide(&crate::localization::menu("Printer Calibration")).as_ptr(),
-        );
-        item(file, EXIT, "E&xit");
-        AppendMenuW(
-            bar,
-            MF_POPUP,
-            file as usize,
-            wide(&crate::localization::menu("&File")).as_ptr(),
-        );
-        let editmenu = CreatePopupMenu();
-        item(editmenu, UNDO, "&Undo\tCtrl+Z");
-        item(editmenu, REDO, "&Redo\tCtrl+Y");
-        if app.supports_find_replace() {
-            item(editmenu, FIND, "&Find...\tCtrl+F");
-            item(editmenu, REPLACE, "&Replace...\tCtrl+H");
-        }
-        if app.uses_rich_edit() {
-            item(editmenu, TOGGLE_PROOFING, "Check Spelling as You Type");
-            item(editmenu,CHECK_SPELLING,"Check Spelling…");
-        }
-        for &(id, t) in app.actions() {
-            if Some(id)!=print_command{item(editmenu, id, t)}
-        }
-        AppendMenuW(
-            bar,
-            MF_POPUP,
-            editmenu as usize,
-            wide(&crate::localization::menu("&Edit")).as_ptr(),
-        );
-        let specs_for_menu = app.command_specs();
-        let view = CreatePopupMenu();
-        for (id,title) in [(TOGGLE_SIDEBAR,"Show Sidebar"),(TOGGLE_TOOLBAR,"Show Toolbar"),(TOGGLE_STATUS,"Show Status Bar"),(TOGGLE_RULERS,"Show Rulers")]{item(view,id,title);}
-        if app.uses_rich_edit() && app.rich_ruler().is_some() {
-            item(view, TOGGLE_PRINT_LAYOUT, "Print Layout");
-        }
-        AppendMenuW(view,MF_SEPARATOR,0,null());
-        for &(id, title) in app.view_actions() {
-            // DOC42's View > Pages / Continuous / Text show the shortcuts `command_specs` gives them.
-            match specs_for_menu.iter().find(|spec| spec.id == id).and_then(|spec| spec.accelerator) {
-                Some(key) => item(view, id, &format!("{title}\t{key}")),
-                None => item(view, id, title),
-            }
-        }
-        let languages = CreatePopupMenu();
-        for (index, language) in crate::localization::LANGUAGES.iter().enumerate() {
-            AppendMenuW(
-                languages,
-                MF_STRING
-                    | if *language == crate::localization::current() {
-                        MF_CHECKED
-                    } else {
-                        MF_UNCHECKED
-                    },
-                usize::from(LANGUAGE_FIRST) + index,
-                wide(language.name).as_ptr(),
-            );
-        }
-        AppendMenuW(
-            view,
-            MF_POPUP,
-            languages as usize,
-            wide(&crate::localization::menu("Language")).as_ptr(),
-        );
-        AppendMenuW(
-            bar,
-            MF_POPUP,
-            view as usize,
-            wide(&crate::localization::menu("&View")).as_ptr(),
-        );
+        // One shared menu/shortcut table for the seven editors (`suite42_app::menus`), presented by Windows rules.
+        let print_command = app.default_print_command();
         let specs = app.command_specs();
-        let mut groups: Vec<(&str, HMENU)> = Vec::new();
-        for spec in &specs {
-            if Some(spec.id)==print_command{continue;}
-            // Listed in the Edit or View menu already: the spec only lends its accelerator.
-            if app.actions().iter().chain(app.view_actions()).any(|(id, _)| *id == spec.id) {
-                continue;
-            }
-            let menu = if let Some((_, menu)) = groups.iter().find(|(name, _)| *name == spec.group)
-            {
-                *menu
-            } else {
-                let menu = CreatePopupMenu();
-                groups.push((spec.group, menu));
-                menu
-            };
-            let title = match spec.accelerator {
-                Some(key) => format!("{}\t{}", spec.title, key),
-                None => spec.title.to_string(),
-            };
-            item(menu, spec.id, &title);
-        }
-        if app.supports_production() || app.supports_technical_elements() {
-            let menu =
-                if let Some((_, menu)) = groups.iter().find(|(name, _)| *name == "Production") {
-                    *menu
-                } else {
-                    let menu = CreatePopupMenu();
-                    groups.push(("Production", menu));
-                    menu
-                };
-            if app.supports_production() {
-                item(menu, CREATE_BARCODE, "Create Barcode…");
-            }
-            item(menu, EXPORT_TECHNICAL, "Create Symbol or Code…");
-            if app.supports_technical_elements() {
-                item(menu, INSERT_TECHNICAL, "Insert Symbol or Code…");
-                item(menu, EDIT_TECHNICAL, "Edit Symbol or Code…");
-            }
-        }
-        for (name, menu) in groups {
-            AppendMenuW(
-                bar,
-                MF_POPUP,
-                menu as usize,
-                wide(&crate::localization::menu(name)).as_ptr(),
-            );
-        }
-        if app.supports_marks() {
-            let menu = CreatePopupMenu();
-            item(menu, CREATE_SIGNATURE, "Create Signature…");
-            item(menu, LEARN_SIGNATURE, "Learn Signature from Samples…");
-            item(menu, CREATE_STAMP, "Create Stamp…");
-            AppendMenuW(menu, MF_SEPARATOR, 0, null());
-            item(menu, IMPORT_MARK, "Import to Library…");
-            item(menu, INSERT_MARK, "Insert from Library…");
-            AppendMenuW(
-                bar,
-                MF_POPUP,
-                menu as usize,
-                wide(&crate::localization::menu("Signatures && Stamps")).as_ptr(),
-            );
-        }
-        let help = CreatePopupMenu();
-        item(help, ABOUT, "&About");
-        AppendMenuW(
-            bar,
-            MF_POPUP,
-            help as usize,
-            wide(&crate::localization::menu("&Help")).as_ptr(),
-        );
+        let (bar, recent_menu, table_accelerators) = build_menu_bar(app.as_ref(), print_command);
         STATE.with(|s| {
             *s.borrow_mut() = Some(State {
                 panels:crate::window_layout::load(app.name()).map(|layout|layout.panels).unwrap_or_default(),
@@ -4697,6 +5333,8 @@ pub fn run(app: Box<dyn App>) {
                 ruler_format: None,
                 presentation_placement: None,
                 presenter: None,
+                zoom: None,
+                zoom_buttons: [null_mut(); 3],
             })
         });
         let h = CreateWindowExW(
@@ -4717,6 +5355,8 @@ pub fn run(app: Box<dyn App>) {
             return;
         }
         crate::theme::frame(h);
+        // One title row: the menu bar moves into it (`title_bar`).
+        crate::title_bar::attach(h, bar, crate::title_bar::Options { icon: true, background: || crate::chrome::palette().background });
         let mut entries: Vec<(u16, &'static str, u8, bool)> = vec![(UNDO, "Undo", 0, false), (REDO, "Redo", 0, false)];
         if let Some(id) = print_command {
             entries.push((id, "Print…", 0, false));
@@ -4749,6 +5389,8 @@ pub fn run(app: Box<dyn App>) {
             .or_else(|| specs.iter().find(|spec| spec.id == id).map(|spec| spec.title))
         });
         entries.retain(|e| Some(e.0) != primary);
+        // The inspector's toggle ends the strip, as on Linux and the Mac.
+        entries.push((crate::menu_table::TOGGLE_INSPECTOR, "Inspector", 9, true));
         let mut toolbar = Vec::new();
         let mut toolbar_info = Vec::new();
         for &(id, title, group, toggle) in &entries {
@@ -4903,6 +5545,8 @@ pub fn run(app: Box<dyn App>) {
         }
         // Spreadsheets have no status row: the status is a centred chip at the end of the sheet-tab bar.
         let chip_style = if sheet_tabs { SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS } else { 0 };
+        // SS_NOTIFY: a click on the status reports STN_CLICKED, which opens the app badge's inspector section.
+        let chip_style = chip_style | SS_NOTIFY;
         let status = CreateWindowExW(
             0,
             wide("STATIC").as_ptr(),
@@ -4935,11 +5579,22 @@ pub fn run(app: Box<dyn App>) {
         } else {
             null_mut()
         };
+        // The inspector pane (272 px, right) and the status bar's zoom controls of the approved frame.
+        crate::inspector::create(h);
+        let mut zoom_buttons = [null_mut(); 3];
+        for (slot, (id, title)) in zoom_buttons.iter_mut().zip([
+            (crate::menu_table::ZOOM_OUT, crate::localization::text("Zoom Out")),
+            (crate::menu_table::ACTUAL_SIZE, "100 %".to_string()),
+            (crate::menu_table::ZOOM_IN, crate::localization::text("Zoom In")),
+        ]) {
+            *slot = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide(&title).as_ptr(), WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, h, id as HMENU, instance, null());
+        }
+        // The status bar owns the file state: Save is Ctrl+S and File › Save; the title row has no Save pill.
         let save_button = CreateWindowExW(
             0,
             wide("BUTTON").as_ptr(),
             wide(&crate::localization::text("Save")).as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+            WS_CHILD | WS_TABSTOP,
             0,
             0,
             0,
@@ -5034,93 +5689,22 @@ pub fn run(app: Box<dyn App>) {
             s.toolbar_primary = toolbar_primary;
             s.toolbar_info = toolbar_info;
             s.save_button = save_button;
+            s.zoom_buttons = zoom_buttons;
             s.sheet_add = sheet_add;
             s.tooltip = tooltip;
             s.ruler_horizontal = ruler_horizontal;
             s.ruler_vertical = ruler_vertical;
         });
         apply_fonts(h);
-        let mut acc = vec![
-            ACCEL {
-                fVirt: FVIRTKEY | FCONTROL,
-                key: b'N' as u16,
-                cmd: NEW,
-            },
-            ACCEL {
-                fVirt: FVIRTKEY | FCONTROL | FSHIFT,
-                key: b'N' as u16,
-                cmd: NEW_WINDOW,
-            },
-            ACCEL {
-                fVirt: FVIRTKEY | FCONTROL,
-                key: b'F' as u16,
-                cmd: FIND,
-            },
-            ACCEL {
-                fVirt: FVIRTKEY | FCONTROL,
-                key: b'H' as u16,
-                cmd: REPLACE,
-            },
-            ACCEL {
-                fVirt: FVIRTKEY | FCONTROL,
-                key: b'O' as u16,
-                cmd: OPEN,
-            },
-            ACCEL {
-                fVirt: FVIRTKEY | FCONTROL,
-                key: b'S' as u16,
-                cmd: SAVE,
-            },
-            ACCEL {
-                fVirt: FVIRTKEY | FCONTROL | FSHIFT,
-                key: b'S' as u16,
-                cmd: SAVE_AS,
-            },
-            ACCEL {
-                fVirt: FVIRTKEY | FCONTROL,
-                key: b'Z' as u16,
-                cmd: UNDO,
-            },
-            ACCEL {
-                fVirt: FVIRTKEY | FCONTROL,
-                key: b'Y' as u16,
-                cmd: REDO,
-            },
-        ];
-        if let Some(cmd)=print_command{acc.push(ACCEL{fVirt:FVIRTKEY|FCONTROL,key:b'P' as u16,cmd});}
-        for spec in &specs {
-            if Some(spec.id)==print_command{continue;}
-            if let Some(key) = spec.accelerator {
-                let parts: Vec<_> = key.split('+').collect();
-                if let Some(last) = parts.last() {
-                    if last.len() == 1 {
-                        let mut flags = FVIRTKEY;
-                        if parts.iter().any(|p| p.eq_ignore_ascii_case("ctrl")) {
-                            flags |= FCONTROL;
-                        }
-                        if parts.iter().any(|p| p.eq_ignore_ascii_case("shift")) {
-                            flags |= FSHIFT;
-                        }
-                        if parts.iter().any(|p| p.eq_ignore_ascii_case("alt")) {
-                            flags |= FALT;
-                        }
-                        // Punctuation keys have their own virtual-key codes (US layout positions).
-                        let key = match last.as_bytes()[0] {
-                            b'/' => 0xBF, // VK_OEM_2
-                            b'[' => 0xDB, // VK_OEM_4
-                            b']' => 0xDD, // VK_OEM_6
-                            other => other.to_ascii_uppercase() as u16,
-                        };
-                        acc.push(ACCEL {
-                            fVirt: flags,
-                            key,
-                            cmd: spec.id,
-                        });
-                    }
-                }
-            }
-        }
+        // Accelerators come from the same table as the menu bar (F12 Save As, Ctrl+W, Alt+F4, F5, F11, …).
+        let acc: Vec<ACCEL> = table_accelerators.iter().map(|&(flags, key, cmd)| ACCEL { fVirt: flags, key, cmd }).collect();
         let a = CreateAcceleratorTableW(acc.as_ptr(), acc.len() as i32);
+        // The inspector opens as the person last left it; at first it is closed (forms open it), except SCN42's,
+        // whose scan settings live there — as on Linux.
+        let app_name = STATE.with(|s| s.borrow().as_ref().unwrap().app.name());
+        if crate::window_layout::load_inspector(app_name).unwrap_or(app_name == "SCN42") {
+            crate::inspector::set_visible(true);
+        }
         update_recent_menu();
         refresh();
         SetTimer(h, 42, 100, None);
@@ -5129,12 +5713,18 @@ pub fn run(app: Box<dyn App>) {
         let should_recover = no_files
             && STATE.with(|slot|{let slot=slot.borrow();let state=slot.as_ref().unwrap();state.app.supports_recovery()&&crate::recovery::directory().is_some_and(|root|!crate::recovery::copies(&root,state.app.name()).is_empty())});
         // The suite's start window only at a launch with nothing to open (see `start_layout::launch`).
-        let blank = std::env::var_os(START_NEW).is_some();
+        let template = std::env::var(START_TEMPLATE).ok().filter(|t| !t.is_empty());
+        let blank = std::env::var_os(START_NEW).is_some() || template.is_some();
         std::env::remove_var(START_NEW);
+        std::env::remove_var(START_TEMPLATE);
         match crate::start_layout::launch(!no_files, should_recover, blank, with_app(|a| a.start_layout())) {
             crate::start_layout::Launch::Blank => {
                 if with_app(|a| a.supports_new()) {
-                    if let Err(error) = with_app(|a| a.new_document()) {
+                    let result = match &template {
+                        Some(id) => with_app(|a| a.new_from_template(id)),
+                        None => with_app(|a| a.new_document()),
+                    };
+                    if let Err(error) = result {
                         msg(h, &crate::localization::text(&error), MB_OK | MB_ICONERROR);
                     }
                     refresh();
@@ -5160,6 +5750,17 @@ pub fn run(app: Box<dyn App>) {
             }
             Err(error) => {
                 msg(h, &error, MB_OK | MB_ICONERROR);
+            }
+        }
+        let initial_grid = STATE.with(|s| {
+            s.borrow()
+                .as_ref()
+                .and_then(|st| (st.app.uses_custom_grid() && IsWindowVisible(st.table) != 0).then_some(st.table))
+        });
+        if let Some(grid_hwnd) = initial_grid.filter(|g| !g.is_null()) {
+            let cur_focus = GetFocus();
+            if cur_focus.is_null() || cur_focus == h {
+                SetFocus(grid_hwnd);
             }
         }
         let mut m: MSG = zeroed();
@@ -5230,7 +5831,13 @@ pub fn run(app: Box<dyn App>) {
             }
             let accelerator = if presenting { 0 } else { TranslateAcceleratorW(h, a, &m) };
             let presenter_tab = rehearsal_canvas.is_some() && m.message == WM_KEYDOWN && m.wParam == 9;
-            let dialog = if (!presenting || presenter_tab) && accelerator == 0 {
+            // Keys in the inspector belong to the pane: Enter runs its form (or Find Next), Esc closes it, Tab moves
+            // through its fields. They never reach the window as IDOK/IDCANCEL, which are Open and Save here.
+            let pane = crate::inspector::hwnd();
+            let in_pane = !pane.is_null() && !m.hwnd.is_null() && IsChild(pane, m.hwnd) != 0;
+            let dialog = if in_pane && accelerator == 0 {
+                IsDialogMessageW(pane, &m)
+            } else if (!presenting || presenter_tab) && accelerator == 0 {
                 IsDialogMessageW(h, &m)
             } else {
                 0
@@ -5414,11 +6021,11 @@ unsafe extern "system" fn canvas_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
             let s = s.borrow();
             let a = &s.as_ref().unwrap().app;
             if hover_move {
-                return (None, a.image_zoom(), Some(crate::CanvasScene::default()), a.presentation_size());
+                return (None, a.image_zoom().or(s.as_ref().unwrap().zoom), Some(crate::CanvasScene::default()), a.presentation_size());
             }
             (
                 a.image(),
-                a.image_zoom(),
+                a.image_zoom().or(s.as_ref().unwrap().zoom),
                 a.canvas_scene(),
                 a.presentation_size(),
             )
@@ -5536,7 +6143,7 @@ unsafe extern "system" fn canvas_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
         let s = s.as_ref().unwrap();
         (
             s.app.image(),
-            s.app.image_zoom(),
+            s.app.image_zoom().or(s.zoom),
             s.app.canvas_scene(),
             s.app.presentation_size(),
             s.app.presentation_white_background(),
@@ -7010,6 +7617,11 @@ pub(super) fn grid_snapshot() -> Option<crate::grid::Snapshot> {
             crate::GridAxis::new(cols,0,(0..cols).map(|c|(c,s.app.grid_column_width(c))).collect()).unwrap(),
             crate::GridAxis::new(rows.len(),0,(0..rows.len()).map(|r|(r,s.app.grid_row_height(r))).collect()).unwrap()
         ));
+        // View › Zoom: the grid is laid out at the zoomed sizes, so hit-testing and scrolling follow.
+        let zoom=if s.app.zoom_level().is_none(){s.zoom.unwrap_or(1.0)}else{1.0};
+        let (widths,heights)=(widths.scaled(zoom),heights.scaled(zoom));
+        let mut pictures=s.app.grid_pictures();
+        for picture in &mut pictures{picture.offset_x*=zoom;picture.offset_y*=zoom;picture.width*=zoom;picture.height*=zoom;}
         Some(crate::grid::Snapshot {
             identity: s.app.grid_view_identity(),
             rows,
@@ -7021,7 +7633,7 @@ pub(super) fn grid_snapshot() -> Option<crate::grid::Snapshot> {
             readonly: s.app.text_readonly(),
             clipboard: s.app.grid_clipboard_commands(),
             choice: s.app.grid_choice_command(),
-            pictures: s.app.grid_pictures(),
+            pictures,
         })
     })
 }
@@ -7074,6 +7686,7 @@ pub(super) unsafe fn grid_select_picture(id: Option<u64>) {
     refresh();
 }
 pub(super) unsafe fn grid_move_picture(id: u64, dx: f64, dy: f64) {
+    let (dx, dy) = (dx / grid_zoom(), dy / grid_zoom());
     let (hwnd, result) = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let state = state.as_mut().unwrap();
@@ -7107,6 +7720,8 @@ pub(super) unsafe fn grid_picture_command(delete: bool) -> bool {
 }
 pub(super) unsafe fn grid_resize(row: bool, index: usize, pixels: u16) {
     cancel_pending_open();
+    // The grid measures in zoomed pixels; the app keeps 100 % sizes.
+    let pixels = (f64::from(pixels) / grid_zoom()).round().clamp(0.0, f64::from(u16::MAX)) as u16;
     let (window, result) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let s = s.as_mut().unwrap();
@@ -7122,11 +7737,113 @@ pub(super) unsafe fn grid_resize(row: bool, index: usize, pixels: u16) {
     }
     refresh();
 }
-pub(super) unsafe fn grid_commit(value: String) -> bool {
+pub(super) fn formula_bar_hwnd() -> Option<HWND> {
+    STATE.with(|s| {
+        let s = s.borrow();
+        let st = s.as_ref()?;
+        (st.app.uses_custom_grid() && !st.edit.is_null()).then_some(st.edit)
+    })
+}
+
+pub(super) fn sheet_list_hwnd() -> Option<HWND> {
+    STATE.with(|s| {
+        let s = s.borrow();
+        let st = s.as_ref()?;
+        (st.app.uses_custom_grid() && st.app.grid_sheets().is_some() && !st.list.is_null())
+            .then_some(st.list)
+    })
+}
+
+pub(super) fn grid_sheets() -> Option<(Vec<String>, usize)> {
+    STATE.with(|s| s.borrow().as_ref()?.app.grid_sheets())
+}
+
+pub(super) unsafe fn grid_select_sheet_preview(sheet: usize) {
+    let (table, list) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let st = s.as_mut().unwrap();
+        st.app.select_grid_sheet(sheet);
+        st.sparse_grid = st
+            .app
+            .sparse_table()
+            .or_else(|| st.app.table().and_then(crate::SparseTable::from_dense));
+        (st.table, st.list)
+    });
+    let prev = REFRESHING.with(|x| x.replace(true));
+    if !list.is_null() {
+        SendMessageW(list, LB_SETCURSEL, sheet, 0);
+    }
+    REFRESHING.with(|x| x.set(prev));
+    if !table.is_null() {
+        crate::grid::refresh(table);
+    }
+}
+
+pub(super) unsafe fn grid_sync_formula_bar_preview(text: &str) {
+    let (hwnd, edit) = STATE.with(|s| {
+        let s = s.borrow();
+        let st = s.as_ref().unwrap();
+        (st.hwnd, st.edit)
+    });
+    if !edit.is_null() {
+        let prev = REFRESHING.with(|x| x.replace(true));
+        SetWindowTextW(edit, wide(text).as_ptr());
+        REFRESHING.with(|x| x.set(prev));
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub(super) unsafe fn grid_apply_formula_bar_live(text: &str) {
+    let origin = STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|st| st.app.uses_custom_grid().then_some(st.table))
+            .filter(|t| !t.is_null())
+            .and_then(|t| crate::grid::formula_origin(t))
+    });
+    let (hwnd, table) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let st = s.as_mut().unwrap();
+        let cur_sheet = st.app.grid_sheets().map(|(_, cur)| cur);
+        if let (Some((orig_sheet, (or, oc))), Some(cur_sheet)) = (origin, cur_sheet) {
+            if orig_sheet != cur_sheet {
+                st.app.select_grid_sheet(orig_sheet);
+                st.app.select_cell(or, oc);
+                let _ = st.app.edit(text.to_string());
+                st.app.select_grid_sheet(cur_sheet);
+            } else {
+                let _ = st.app.edit(text.to_string());
+            }
+        } else {
+            let _ = st.app.edit(text.to_string());
+        }
+        st.sparse_grid = st
+            .app
+            .sparse_table()
+            .or_else(|| st.app.table().and_then(crate::SparseTable::from_dense));
+        (st.hwnd, st.table)
+    });
+    if !table.is_null() {
+        crate::grid::refresh(table);
+    }
+    update_caption();
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub(super) unsafe fn grid_commit_at(
+    origin: Option<(usize, (usize, usize))>,
+    value: String,
+) -> bool {
     cancel_pending_open();
     let (window, result) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let s = s.as_mut().unwrap();
+        if let Some((orig_sheet, (or, oc))) = origin {
+            if s.app.grid_sheets().is_some() {
+                s.app.select_grid_sheet(orig_sheet);
+            }
+            s.app.select_cell(or, oc);
+        }
         (s.hwnd, s.app.edit(value))
     });
     match result {
@@ -7139,6 +7856,10 @@ pub(super) unsafe fn grid_commit(value: String) -> bool {
             false
         }
     }
+}
+
+pub(super) unsafe fn grid_commit(value: String) -> bool {
+    grid_commit_at(None, value)
 }
 
 pub(super) unsafe fn report_event(owner: HWND, id: u16, event: crate::ReportEvent) -> bool {
@@ -7261,49 +7982,17 @@ struct TitleView {
     frame: ChromeFrame,
     presenting: bool,
     app: &'static str,
-    name: String,
-    badge: String,
-    note: Option<String>,
-    save_left: Option<i32>,
     caption: Option<String>,
+    table: HWND,
 }
 
-unsafe fn title_view(hwnd: HWND) -> Option<TitleView> {
-    let view = STATE.with(|s| {
+/// What the window chrome paints; the file name and its state are the title row's and the status bar's.
+unsafe fn title_view(_hwnd: HWND) -> Option<TitleView> {
+    STATE.with(|s| {
         let s = s.try_borrow().ok()?;
         let s = s.as_ref()?;
-        let (name, badge) = match &s.path {
-            Some(path) => (
-                path.file_stem().map(|v| v.to_string_lossy().into_owned()).unwrap_or_default(),
-                path.extension().map(|v| format!(".{}", v.to_string_lossy().to_lowercase())),
-            ),
-            None => (crate::localization::text("Untitled"), None),
-        };
-        let note = if s.async_open.is_some() {
-            Some(crate::localization::text("Opening…"))
-        } else if s.dirty() {
-            Some(crate::localization::text("Edited"))
-        } else {
-            None
-        };
-        Some(TitleView {
-            frame: s.frame.clone(),
-            presenting: s.app.presentation_size().is_some(),
-            app: s.app.name(),
-            name,
-            badge: badge.unwrap_or_else(|| format!(".{}", s.app.extension())),
-            note,
-            caption: s.app.toolbar_caption(),
-            save_left: (!s.save_button.is_null() && IsWindowVisible(s.save_button) != 0).then_some(s.save_button).map(|b| {
-                let mut r: RECT = zeroed();
-                GetWindowRect(b, &mut r);
-                let mut p = POINT { x: r.left, y: r.top };
-                ScreenToClient(hwnd, &mut p);
-                p.x
-            }),
-        })
-    })?;
-    Some(view)
+        Some(TitleView { frame: s.frame.clone(), presenting: s.app.presentation_size().is_some(), app: s.app.name(), caption: s.app.toolbar_caption(), table: s.table })
+    })
 }
 
 unsafe fn paint_chrome(hwnd: HWND, dc: HDC, client: RECT) {
@@ -7318,29 +8007,23 @@ unsafe fn paint_chrome(hwnd: HWND, dc: HDC, client: RECT) {
     let px = |v: i32| scale(dpi, v);
     let accent = ui::accent(view.app);
     let title = view.frame.title;
-    draw_app_mark(dc, RECT { left: px(15), top: px(11), right: px(15) + px(26), bottom: px(11) + px(30) }, accent, view.app);
-    let x = px(52);
-    let right = view.save_left.unwrap_or(title.right) - px(12);
-    let title_font = ui::font(px(ui::TITLE), 400);
-    let small = ui::font(px(12), 400);
-    let badge_width = ui::text_size(dc, small, &view.badge).cx + px(12);
-    let name_width = ui::text_size(dc, title_font, &view.name).cx.min((right - x - badge_width - px(140)).max(px(60)));
-    ui::text(dc, RECT { left: x, top: title.top, right: x + name_width, bottom: title.bottom }, &view.name, p.text, title_font, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    let badge = RECT { left: x + name_width + px(10), top: (title.bottom - px(20)) / 2, right: x + name_width + px(10) + badge_width, bottom: (title.bottom - px(20)) / 2 + px(20) };
-    if badge.right < right {
-        let (w, h) = (f64::from(badge.right - badge.left), f64::from(badge.bottom - badge.top));
-        let one = f64::from(dpi) / 96.0;
-        ui::paint(dc, badge, p.divider, 255, |s| s.round_outline(0.5 * one, 0.5 * one, w - one, h - one, 4.0 * one, one));
-        ui::text(dc, badge, &view.badge, p.secondary, small, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        if let Some(note) = &view.note {
-            ui::text(dc, RECT { left: badge.right + px(12), top: title.top, right, bottom: title.bottom }, note, p.secondary, ui::font(px(ui::SMALL), 400), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        }
+    if title.bottom > title.top {
+        // The one title row: app icon, then the menus, the centred title and the caption buttons (`title_bar`).
+        draw_app_mark(dc, RECT { left: px(12), top: px(10), right: px(12) + px(18), bottom: px(10) + px(21) }, accent, view.app);
+        crate::title_bar::paint(hwnd, dc, client.right);
+    }
+    // The tool strip is flat, with a line under it (and under the title row when there is no strip).
+    let under = view.frame.strip.map_or(title.bottom, |s| s.bottom - 1);
+    ui::fill(dc, &RECT { left: 0, top: under, right: client.right, bottom: under + 1 }, p.separator);
+    if let Some(line) = view.frame.inspector_line {
+        ui::fill(dc, &line, p.separator);
+    }
+    if let Some(line) = view.frame.status_line {
+        ui::fill(dc, &line, p.separator);
     }
     if let Some(strip) = view.frame.strip {
-        let (w, h) = (f64::from(strip.right - strip.left), f64::from(strip.bottom - strip.top));
-        ui::paint(dc, strip, p.strip, 255, |s| s.round_rect(0.0, 0.0, w, h, h / 2.0));
         for x in &view.frame.dividers {
-            ui::fill(dc, &RECT { left: *x, top: strip.top + px(10), right: *x + 1, bottom: strip.bottom - px(10) }, p.divider);
+            ui::fill(dc, &RECT { left: *x, top: strip.top + px(9), right: *x + 1, bottom: strip.bottom - px(9) }, p.divider);
         }
         if let (Some(area), Some(caption)) = (view.frame.caption, &view.caption) {
             ui::text(dc, area, caption, p.secondary, ui::font(px(ui::SMALL), 400), DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -7358,8 +8041,10 @@ unsafe fn paint_chrome(hwnd: HWND, dc: HDC, client: RECT) {
             ui::fill(dc, &RECT { left: name.right, top: name.top, right: name.right + 1, bottom: name.bottom }, p.separator);
             ui::fill(dc, &RECT { left: px(128), top: name.top, right: px(128) + 1, bottom: name.bottom }, p.separator);
             // The cell or range itself is the native name-box control laid over this field.
-            let body = ui::font(px(ui::SMALL), 400);
-            ui::text(dc, RECT { left: name.right, right: px(128), ..name }, "fx", p.secondary, body, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            let fx_active = !view.table.is_null() && crate::grid::is_formula_editing(view.table);
+            let body = ui::font(px(ui::SMALL), if fx_active { 600 } else { 400 });
+            let fx_color = if fx_active { ui::accent(view.app) } else { p.secondary };
+            ui::text(dc, RECT { left: name.right, right: px(128), ..name }, "fx", fx_color, body, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }
     if let Some(line) = view.frame.footer_line {
@@ -7454,6 +8139,8 @@ enum ButtonKind {
     /// An accent pill: Save in the title row, or the app's primary command in the toolbar strip (`true`).
     Pill(crate::chrome::Icon, bool),
     Plain(crate::chrome::Icon),
+    /// Text on the window background (the status bar's zoom percentage).
+    Text,
 }
 
 /// Paints the toolbar buttons, the Save pill and the sheet "+" through `NM_CUSTOMDRAW`, keeping the
@@ -7474,6 +8161,12 @@ unsafe fn custom_draw_button(draw: &NMCUSTOMDRAW) -> Option<LRESULT> {
             ButtonKind::Strip(Some(ui::Icon::More))
         } else if let Some(icon) = crate::text_editor::switch_icon(h) {
             ButtonKind::Plain(icon)
+        } else if h == s.zoom_buttons[0] {
+            ButtonKind::Plain(ui::Icon::ZoomOut)
+        } else if h == s.zoom_buttons[2] {
+            ButtonKind::Plain(ui::Icon::ZoomIn)
+        } else if h == s.zoom_buttons[1] {
+            ButtonKind::Text
         } else {
             let index = s.toolbar.iter().position(|&(_, b)| b == h)?;
             ButtonKind::Strip(s.toolbar_info.get(index).and_then(|info| info.1))
@@ -7510,10 +8203,11 @@ unsafe fn custom_draw_button(draw: &NMCUSTOMDRAW) -> Option<LRESULT> {
                 ui::paint(dc, rc, ink, 255, |s| s.round_outline(one, one, w - 2.0 * one, hgt - 2.0 * one, hgt / 2.0 - one, 1.5 * one));
             }
         }
-        ButtonKind::Strip(_) | ButtonKind::Plain(_) => {
+        ButtonKind::Strip(_) | ButtonKind::Plain(_) | ButtonKind::Text => {
             let (icon, plain) = match kind {
                 ButtonKind::Plain(icon) => (Some(icon), true),
                 ButtonKind::Strip(icon) => (icon, false),
+                ButtonKind::Text => (None, true),
                 ButtonKind::Pill(..) => (None, false),
             };
             let behind = if plain { p.background } else { p.strip };

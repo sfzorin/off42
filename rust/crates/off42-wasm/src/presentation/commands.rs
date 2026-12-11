@@ -11,9 +11,15 @@
 //! `set_cells {object, cells}`, `table {object, action: addRow|addColumn|deleteRow|deleteColumn, index}`,
 //! `arrange {objects, to: front|back|forward|backward}`, `align {objects, mode}`, `delete_objects {objects}`,
 //! `duplicate_objects {objects}`.
+//! Also: `set_layout {layout}` (replaces the slide's title and body boxes by the layout's, keeping their text),
+//! The old layout's other empty text boxes go as well.
+//! `insert {kind: chart, chartType?, grid?, title?}` (a chart with sample data unless `grid` gives tab-separated data:
+//! a header row of series names, then a category and its values per row), `set_chart {object, chartType?, grid?,
+//! title?, legend?}` and `format_runs {object, paragraph, from, to, bold?, italic?, underline?, points?, family?,
+//! color?}` (character formatting of characters `from..to` of one paragraph of a text box).
 use super::Deck;
 use crate::Result;
-use ppt42_core::{geometry::Preset, theme::Theme, ObjectAlignment, ObjectKind, RichParagraph, RichRun, SlideObject, TextAlign, TextStyle};
+use ppt42_core::{chart::Chart, geometry::Preset, theme::Theme, ObjectAlignment, ObjectKind, RichParagraph, RichRun, SlideObject, TextAlign, TextStyle};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -105,6 +111,9 @@ pub(super) fn run(d: &mut Deck, command: Value, media: &[u8]) -> Result<Value> {
             retheme_text(d, &before, &theme_text(d.deck.theme()))?;
             Ok(Value::Null)
         }
+        "set_layout" => set_layout(d, &command),
+        "set_chart" => set_chart(d, &command),
+        "format_runs" => format_runs(d, &command),
         "insert" => insert(d, &command, media),
         "update" => update(d, &command),
         "set_text" => set_text(d, &command),
@@ -450,6 +459,14 @@ fn insert(d: &mut Deck, command: &Value, media: &[u8]) -> Result<Value> {
             suite42_app::slides::scene::decode_image(media).map_err(|e| format!("This picture cannot be read: {e}"))?;
             d.deck.insert_picture_sized(media.to_vec(), finite(width, "width")?, finite(height, "height")?)?
         }
+        "chart" => {
+            if !text.is_empty() {
+                return Err("A chart has no text; give its data as grid".into());
+            }
+            let mut chart = Chart::sample();
+            chart_options(&mut chart, command)?;
+            d.deck.insert_chart(chart)?
+        }
         other => return Err(format!("Unknown object kind: {other}")),
     };
     let mut o = object(d, id)?;
@@ -776,6 +793,146 @@ fn table(d: &mut Deck, command: &Value) -> Result<Value> {
         "deleteRow" | "deleteColumn" => return Err("A table keeps at least one row and one column".into()),
         other => return Err(format!("Unknown table action: {other}")),
     }
+    d.deck.update_object(o)?;
+    Ok(Value::Null)
+}
+
+// MARK: - Layouts, charts and runs
+
+/// Applies a built-in layout to the current slide: its title and body boxes (and other empty text boxes) are
+/// replaced by the layout's, which take their text. Other objects stay where they are.
+fn set_layout(d: &mut Deck, command: &Value) -> Result<Value> {
+    let name: String = field(command, "layout")?;
+    layout(&name)?;
+    let slide = d.deck.slides()[d.deck.current()].clone();
+    if !slide.title.is_empty() || !slide.body.is_empty() {
+        return Err("This slide keeps its outline text outside text boxes; edit it in the outline".into());
+    }
+    let [title, body] = d.outline(&slide);
+    // The title and body boxes go, and so do the old layout's other empty text boxes (placeholders nobody typed in).
+    let mut slots: Vec<u64> = d.text_slots(&slide).into_iter().flatten().collect();
+    let empty: Vec<u64> = slide.objects.iter().filter(|o| o.kind == ObjectKind::Text && o.text.is_empty() && !slots.contains(&o.id)).map(|o| o.id).collect();
+    slots.extend(empty);
+    if !slots.is_empty() {
+        d.deck.delete_objects(&slots)?;
+    }
+    let texts = [Some(title).filter(|t| !t.is_empty()), Some(body).filter(|t| !t.is_empty())];
+    if layout(&name)?.len() < texts.iter().flatten().count() {
+        // A layout with fewer boxes would drop text: the remaining text goes into a plain text box.
+        place_layout(d, &name, &texts)?;
+        let kept = layout(&name)?.len();
+        let rest: Vec<String> = texts.iter().skip(kept).flatten().cloned().collect();
+        if !rest.is_empty() {
+            insert(d, &json!({ "kind": "text", "text": rest.join("\n") }), &[])?;
+        }
+    } else {
+        place_layout(d, &name, &texts)?;
+    }
+    Ok(json!({ "slide": d.deck.current() }))
+}
+
+/// `chartType` (a label of `ppt42_core::chart::TYPES`, such as "Column" or "Pie"), `grid`, `title` and `legend`.
+fn chart_options(chart: &mut Chart, command: &Value) -> Result<()> {
+    if let Some(kind) = optional::<String>(command, "chartType")? {
+        chart.set_type_label(&kind)?;
+    }
+    if let Some(grid) = optional::<String>(command, "grid")? {
+        chart.set_grid(&grid)?;
+    }
+    if let Some(title) = optional::<String>(command, "title")? {
+        chart.title = title.replace(['\r', '\n'], " ");
+    }
+    if let Some(legend) = optional::<bool>(command, "legend")? {
+        chart.legend = legend;
+    }
+    if !chart.valid() {
+        return Err("Invalid chart data".into());
+    }
+    Ok(())
+}
+
+fn set_chart(d: &mut Deck, command: &Value) -> Result<Value> {
+    let id: u64 = field(command, "object")?;
+    let mut chart = object(d, id)?.chart.ok_or("Select a chart")?;
+    chart_options(&mut chart, command)?;
+    d.deck.set_chart(id, chart)?;
+    Ok(Value::Null)
+}
+
+/// Character formatting of characters `from..to` (Unicode scalar values) of one paragraph of a text box.
+fn format_runs(d: &mut Deck, command: &Value) -> Result<Value> {
+    let id: u64 = field(command, "object")?;
+    let paragraph: usize = field(command, "paragraph")?;
+    let from: usize = field(command, "from")?;
+    let to: usize = field(command, "to")?;
+    let bold: Option<bool> = optional(command, "bold")?;
+    let italic: Option<bool> = optional(command, "italic")?;
+    let underline: Option<bool> = optional(command, "underline")?;
+    let points: Option<f64> = optional(command, "points")?;
+    let family: Option<String> = optional(command, "family")?;
+    let ink: Option<String> = optional(command, "color")?;
+    let ink = ink.map(|c| color(&c)).transpose()?;
+    let points = points.map(|p| finite(p, "size").map(|p| p.clamp(1.0, 512.0))).transpose()?;
+    if family.as_ref().is_some_and(|f| f.trim().is_empty() || f.len() > 256) {
+        return Err("Invalid font".into());
+    }
+    if bold.is_none() && italic.is_none() && underline.is_none() && points.is_none() && family.is_none() && ink.is_none() {
+        return Err("Choose bold, italic, underline, a size, a font or a colour".into());
+    }
+    if from >= to {
+        return Err("Select some text".into());
+    }
+    let mut o = object(d, id)?;
+    editable_text(d, &o)?;
+    let slide = current_identity(d);
+    if d.is_original(slide, o.id) && !d.can_edit_rich(slide, o.id) {
+        return Err("This text box cannot take mixed formatting in this file".into());
+    }
+    if o.paragraphs.is_empty() {
+        let style = o.text_style.clone();
+        o.paragraphs = o
+            .text
+            .split('\n')
+            .map(|line| RichParagraph { runs: vec![RichRun { text: line.into(), style: style.clone() }], align: style.align, bullet: false })
+            .collect();
+    }
+    let count = o.paragraphs.len();
+    let p = o.paragraphs.get_mut(paragraph).ok_or_else(|| format!("The text box has {count} paragraphs"))?;
+    let length: usize = p.runs.iter().map(|r| r.text.chars().count()).sum();
+    if to > length {
+        return Err(format!("The paragraph has {length} characters"));
+    }
+    let apply = |s: &mut TextStyle| {
+        if let Some(v) = bold { s.bold = v; }
+        if let Some(v) = italic { s.italic = v; }
+        if let Some(v) = underline { s.underline = v; }
+        if let Some(v) = points { s.points = v; }
+        if let Some(v) = &family { s.family = v.clone(); }
+        if let Some(v) = ink { s.color = v; }
+    };
+    let mut runs: Vec<RichRun> = Vec::new();
+    let mut at = 0;
+    for run in std::mem::take(&mut p.runs) {
+        let n = run.text.chars().count();
+        let (a, b) = (from.clamp(at, at + n) - at, to.clamp(at, at + n) - at);
+        let chars: Vec<char> = run.text.chars().collect();
+        for (range, styled) in [(0..a, false), (a..b, true), (b..n, false)] {
+            if range.is_empty() && !(n == 0 && !styled && range.start == 0 && runs.is_empty()) {
+                continue;
+            }
+            let mut style = run.style.clone();
+            if styled {
+                apply(&mut style);
+            }
+            let text: String = chars[range].iter().collect();
+            match runs.last_mut() {
+                Some(last) if last.style == style => last.text.push_str(&text),
+                _ => runs.push(RichRun { text, style }),
+            }
+        }
+        at += n;
+    }
+    p.runs = runs;
     d.deck.update_object(o)?;
     Ok(Value::Null)
 }

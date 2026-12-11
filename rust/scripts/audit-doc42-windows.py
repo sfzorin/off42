@@ -94,7 +94,7 @@ CHANGES = re.compile(r"(\d+) changes")
 def review_status(process, main):
     for hwnd in ui.windows(process.pid, main):
         value = ui.text(hwnd)
-        if " words · " in value:
+        if re.search(r"\b\d+ words\b", value):
             match = CHANGES.search(value)
             return ("Track changes" in value, int(match.group(1)) if match else 0)
     return None
@@ -248,7 +248,7 @@ def audit_print_layout(binary, output):
         assert desk_window(process, main) is None, "Print Layout is off by default"
         ui.command(main, PRINT_LAYOUT)
         wait_sheets(process, main, lambda s: s == (1, count), f"Print Layout with {count} sheets, editor on sheet 1")
-        assert u.GetMenuState(u.GetMenu(main), PRINT_LAYOUT, 0) & 8, "Print Layout menu item checked"
+        assert u.GetMenuState(ui.window_menu(main), PRINT_LAYOUT, 0) & 8, "Print Layout menu item checked"
         for _ in range(3):
             ui.command(main, 318)
         ui.wait_for(lambda: any(" 25%" in ui.text(h) for h in ui.windows(process.pid, main)), "zoom 25%", process)

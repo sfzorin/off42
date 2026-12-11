@@ -193,6 +193,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { pdfText } from './editor-regressions.mjs';
+import { withoutFilePickers } from './frame.mjs';
 
 const MD = '# Notes\n\nSome **bold** text and a [link](https://off42.cc).\n\n- one\n- two\n';
 
@@ -506,8 +507,8 @@ export async function checkTextFiles(page, { app, ready }) {
   assert.match(await page.textContent(`${root} .doc-status`), /Plain Text · UTF-8 · LF/);
 
   // 11. The toolbar Undo/Redo follow the editor's own history: off with nothing to undo, typing in a row is one step.
-  const undoTool = `${root} .toolbar button[aria-label^="Undo"]`;
-  const redoTool = `${root} .toolbar button[aria-label^="Redo"]`;
+  const undoTool = `${root} .bar-tools button[aria-label^="Undo"]`;
+  const redoTool = `${root} .bar-tools button[aria-label^="Redo"]`;
   await open('notes.txt', 'one\n');
   await page.waitForSelector(`${code}:visible`);
   assert.equal(await page.isDisabled(undoTool), true, 'nothing to undo in a file just opened');
@@ -584,6 +585,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || undefined });
   const ready = async (page) => page.waitForFunction(() => document.body.dataset.ready === 'true', null, { timeout: 90_000 });
   const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(withoutFilePickers);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

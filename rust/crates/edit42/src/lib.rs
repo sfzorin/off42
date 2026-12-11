@@ -15,7 +15,9 @@ use serde_json::Value;
 mod document;
 mod spreadsheet;
 pub use document::{encode_document, format as document_format, DocumentSession};
-pub use spreadsheet::{cell_ref, encode_workbook, open_workbook, SpreadsheetSession};
+pub use spreadsheet::{
+    cell_ref, compose_number_format, encode_workbook, number_format_parts, open_workbook, CellFormat, SpreadsheetSession,
+};
 
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(try_from = "String")]

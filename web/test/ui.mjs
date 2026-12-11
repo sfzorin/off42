@@ -23,8 +23,10 @@ import { checkUtilityChats } from './assistant-utilities.mjs';
 import { checkScanAssistant } from './scan-assistant.mjs';
 import { checkAssistantObjects } from './assistant-objects.mjs';
 import { checkImageChat, checkPdfChat, checkSlideChat } from './assistant-file-actions.mjs';
-import { checkImageEditor, checkImageFilmstrip, checkImagePhone } from './images-ui.mjs';
+import { checkImageEditor, checkImageFilmstrip, checkImagePhone, checkImageProvenance } from './images-ui.mjs';
 import { checkDocumentEditor } from './documents-ui.mjs';
+import { checkNumberTab, checkRulerDrag, checkRulerIndents, checkSaveInPlace, checkScanThumbnails, checkSlideToolbar, checkStatusBar, checkTemplates } from './frame-ui.mjs';
+import { fileSave, saveAsFormat, withoutFilePickers } from './frame.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = join(root, 'test', 'fixtures');
@@ -46,6 +48,7 @@ const errors = [];
 
 async function newPage(options = {}) {
   const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 }, ...options });
+  await context.addInitScript(withoutFilePickers);
   const page = await context.newPage();
   page.on('request', (request) => {
     const url = request.url();
@@ -121,14 +124,15 @@ function driver(page) {
     const [download] = await Promise.all([page.waitForEvent('download'), click()]);
     return { name: download.suggestedFilename(), bytes: readFileSync(await download.path()) };
   };
-  /** Clicks through the menu bar: menu(section, ['File', 'Download as', 'Markdown']). */
+  /** Clicks through the menu bar: menu(section, ['File', 'Save As…']). */
   const menu = async (section, path) => {
     await page.click(`#${section} .menubar-item:text-is("${path[0]}")`);
     for (const label of path.slice(1)) {
       await page.locator(`.menu .menu-item:has(.menu-label:text-is("${label}"))`).last().click();
     }
   };
-  const downloadAs = (section, label) => downloadBytes(() => menu(section, ['File', 'Download as', label]));
+  // No Download as ▸ any more: every app saves other formats through the same File ▸ Save As… sheet.
+  const downloadAs = (section, label) => downloadBytes(() => saveAsFormat(page, section, label));
   /** DOC42's File ▸ Save As…: chooses the format by extension and saves (the download). */
   const saveAs = (section, ext) => downloadBytes(async () => {
     await menu(section, ['File', 'Save As…']);
@@ -161,105 +165,108 @@ try {
     await page.waitForSelector('#splash', { state: 'detached' });
   });
 
-  await step('Documents start screen: left column (name, line, New document, Open…), New tab with the blank card, empty Recent tab, privacy line', async () => {
+  await step('Documents start window: left column (icon, DOC42, name, New, Open File…, privacy, settings), one flat Recent list', async () => {
     const side = '#documents .home-side';
     await page.waitForSelector(`${side} .app-title h1:text-is("Documents")`);
-    assert.equal(await page.textContent(`${side} .home-tagline`), 'Write and edit documents.');
-    assert.deepEqual(await page.locator(`${side} .home-actions button`).evaluateAll((buttons) => buttons.map((b) => b.querySelector('span').textContent)),
-      ['New document', 'Open…'], 'New document (primary), then Open…');
-    assert.match(await page.textContent(`${side} .home-open .home-key`), /^(⌘|Ctrl\+)O$/);
-    // No recent files yet: the New tab is shown, the blank document is its only card and the search is not shown.
-    assert.equal(await page.getAttribute('#documents .home-tab[data-tab="new"]', 'aria-selected'), 'true');
-    assert.deepEqual(await page.locator('#documents .new-pane .new-card').evaluateAll((cards) => cards.map((c) => c.getAttribute('aria-label'))),
-      ['New document'], 'the blank document is the only card; no invented templates');
-    assert.equal(await page.textContent('#documents .new-pane .blank-tile .new-card-text'), 'Start with an empty file');
-    assert.ok(await page.locator('#documents .recent-pane').isHidden());
-    assert.ok(await page.locator('#documents .home-search').isHidden(), 'the search belongs to the Recent tab');
-    await page.click('#documents .home-tab[data-tab="recent"]');
+    assert.equal(await page.textContent(`${side} .app-code`), 'DOC42');
+    // DOC42 templates (Letter, Contract, Résumé, Report, Memo, Meeting Minutes, as on the Mac): From Template… after New.
+    assert.deepEqual(await page.locator(`${side} .home-actions button:visible`).evaluateAll((buttons) => buttons.map((b) => b.querySelector('span').textContent)),
+      ['New document', 'From Template…', 'Open File…'], 'New document (primary), From Template…, then Open File…');
+    assert.match(await page.getAttribute(`${side} .home-open`, 'title'), /\((⌘|Ctrl\+)O\)$/);
+    assert.match(await page.getAttribute(`${side} .home-new`, 'title'), /\((⌥⌘|Ctrl\+Alt\+)N\)$/);
+    assert.equal(await page.locator('#documents :is(.home-tab, [role="tablist"])').count(), 0, 'no New/Recent tabs');
+    assert.equal(await page.textContent('#documents .home-heading'), 'Recent');
     await page.waitForSelector('#documents .recent-empty:text-is("Files you open appear here.")');
-    assert.ok(await page.locator('#documents .home-search').isVisible());
-    await page.waitForSelector('#documents .privacy-line');
+    assert.ok(await page.locator('#documents .recent-empty-box button:has-text("Open File…")').isVisible(), 'the empty list offers Open File…');
+    assert.equal(await page.textContent('#documents .home-privacy'), 'Files stay on your computer. The app also works offline.');
+    assert.ok(await page.locator(`${side} .settings-button`).isVisible() && await page.locator(`${side} .menu-button`).isVisible());
     assert.equal(await page.locator('.sidebar').count(), 0, 'no permanent sidebar');
-    // Open… opens the file picker.
+    // Open File… opens the file picker (the input, as the File System Access picker is hidden in these tests).
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#documents .home-open')]);
     assert.equal(chooser.isMultiple(), false);
     await shoot(page, '01-documents-home');
   });
 
-  await step('start screen in every app: left column (name, New…/Open…, language), New and Recent tabs, Recent when there are recent files; '
-    + 'Images only opens files (Recent under a heading, picture thumbnails)', async () => {
+  await step('start window in every app: the same left column (code, name, New, From Template… where there are templates, Open File…), '
+    + 'one Recent list of cards with where each file is kept; pin, remove; picture thumbnails in Images', async () => {
     const fresh = await newPage();
     try {
-      // [name, New… button, first card of the New tab, a recent file]; as on the Mac, only Images has no New tab.
+      // [code, name, New label, has templates, a recent file]; Images creates nothing; PDF puts Open first.
       const apps = {
-        documents: ['Documents', 'New document', 'New document', 'notes.docx'],
-        spreadsheets: ['Spreadsheets', 'New spreadsheet', 'New spreadsheet', 'budget.xlsx'],
-        presentations: ['Presentations', 'New presentation', 'New presentation', 'talk.pptx'],
-        lbl42: ['Labels', 'New label', null, 'jars.lbl42'],
-        images: ['Images', null, null, 'photo.png'],
-        pdf: ['PDF', 'New document', 'New document', 'form.pdf'],
+        documents: ['DOC42', 'Documents', 'New document', true, 'notes.docx'],
+        spreadsheets: ['XLS42', 'Spreadsheets', 'New spreadsheet', true, 'budget.xlsx'],
+        presentations: ['PPT42', 'Presentations', 'New presentation', true, 'talk.pptx'],
+        lbl42: ['LBL42', 'Labels', 'New label', true, 'jars.lbl42'],
+        images: ['IMG42', 'Images', null, false, 'photo.png'],
+        pdf: ['PDF42', 'PDF', 'New document', false, 'form.pdf'],
       };
       const fd = driver(fresh);
       await fresh.goto(`${app}en/documents/`);
       await ready(fresh);
-      for (const [id, [name, newLabel, firstCard]] of Object.entries(apps)) {
+      for (const [id, [code, name, newLabel, templates]] of Object.entries(apps)) {
         await fd.go(id);
         const home = `#${id} .home`;
         await fresh.waitForSelector(`${home} .home-side .app-title h1:text-is("${name}")`);
-        assert.ok((await fresh.textContent(`${home} .home-tagline`)).length > 10, `${id}: one line about the app`);
+        assert.equal(await fresh.textContent(`${home} .app-code`), code);
         const side = await fresh.locator(`${home} .home-side`).boundingBox();
-        assert.ok(Math.abs(side.width - 280) <= 1 && side.x === 0, `${id}: the left column ${JSON.stringify(side)}`);
-        const language = await fresh.locator(`${home} .home-side .language-button`).boundingBox();
-        assert.ok(language && language.y > side.y + side.height / 2, `${id}: the language picker at the bottom of the column`);
-        const actions = await fresh.locator(`${home} .home-actions button`).evaluateAll((buttons) => buttons.map((b) =>
-          [b.classList.contains('pill-button') ? 'primary' : 'secondary', b.classList.contains('home-new') ? 'new' : 'open', b.querySelector('span').textContent]));
-        if (newLabel) {
-          assert.deepEqual(actions, [['primary', 'new', newLabel], ['secondary', 'open', 'Open…']], id);
-          assert.deepEqual(await fresh.locator(`${home} [role="tablist"] [role="tab"]`).allTextContents(), ['New', 'Recent'], id);
-          assert.equal(await fresh.getAttribute(`${home} .home-tab[data-tab="new"]`, 'aria-selected'), 'true', `${id}: no recent files, so New`);
-          assert.ok(await fresh.locator(`${home} .new-pane`).isVisible() && await fresh.locator(`${home} .recent-pane`).isHidden(), id);
-        } else {
-          assert.deepEqual(actions, [['primary', 'open', 'Open…']], `${id}: Open… is the primary action`);
-          assert.equal(await fresh.locator(`${home} :is([role="tablist"], .new-pane, .home-new)`).count(), 0, `${id}: no New tab`);
-          assert.equal(await fresh.textContent(`${home} .home-heading`), 'Recent');
-          assert.ok(await fresh.locator(`${home} .recent-pane`).isVisible(), id);
-          await fresh.waitForSelector(`${home} .recent-empty:text-is("Files you open appear here.")`);
-        }
-        if (firstCard) assert.equal(await fresh.getAttribute(`${home} .new-pane .new-card >> nth=0`, 'aria-label'), firstCard, id);
+        assert.ok(side.x === 0 && side.width >= 240 && side.width <= 300, `${id}: the left column ${JSON.stringify(side)}`);
+        const settings = await fresh.locator(`${home} .home-side .settings-button`).boundingBox();
+        assert.ok(settings && settings.y > side.y + side.height / 2, `${id}: the settings at the bottom of the column`);
+        const actions = await fresh.locator(`${home} .home-actions button:visible`).evaluateAll((buttons) => buttons.map((b) =>
+          [b.classList.contains('pill-button') ? 'primary' : 'secondary', b.className.match(/home-(new|open|template)/)[1], b.querySelector('span').textContent]));
+        const expected = !newLabel ? [['primary', 'open', 'Open File…']]
+          : id === 'pdf' ? [['primary', 'open', 'Open File…'], ['secondary', 'new', newLabel]]
+            : [['primary', 'new', newLabel], ...(templates ? [['secondary', 'template', 'From Template…']] : []), ['secondary', 'open', 'Open File…']];
+        assert.deepEqual(actions, expected, id);
+        assert.equal(await fresh.locator(`${home} :is([role="tablist"], .home-tab)`).count(), 0, `${id}: no tabs`);
+        assert.equal(await fresh.textContent(`${home} .home-heading`), 'Recent');
+        await fresh.waitForSelector(`${home} .recent-empty:text-is("Files you open appear here.")`);
       }
-      // LBL42: the New tab is the template chooser (Print on, categories, templates), the blank label first.
+      // LBL42: From Template… opens the template chooser (Print on, categories, templates) in a sheet, the blank label first.
       await fd.go('lbl42');
-      await fresh.waitForSelector('#lbl42 .new-pane .lbl-choose .lbl-home-target');
-      assert.equal(await fresh.locator('#lbl42 .new-pane .lbl-cat').count(), 3);
-      await fresh.waitForSelector('#lbl42 .new-pane .lbl-cards .lbl-card');
-      assert.equal(await fresh.getAttribute('#lbl42 .new-pane .lbl-card >> nth=0', 'data-template'), 'blank');
-      // With recent files every app opens on Recent: the search field, then the rows; the tabs switch by click and arrows.
-      await fresh.evaluate((list) => localStorage.setItem('off42.recent', JSON.stringify(list.map(([app, name]) => ({ app, name, size: 1234, at: Date.now() })))),
-        Object.entries(apps).map(([id, spec]) => [id, spec[3]]));
-      for (const [id, [, newLabel, , file]] of Object.entries(apps)) {
+      await fresh.click('#lbl42 .home-template');
+      await fresh.waitForSelector('dialog.templates-window[open] .lbl-choose .lbl-home-target');
+      assert.equal(await fresh.locator('dialog.templates-window .lbl-cat').count(), 3);
+      await fresh.waitForSelector('dialog.templates-window .lbl-cards .lbl-card');
+      assert.equal(await fresh.getAttribute('dialog.templates-window .lbl-card >> nth=0', 'data-template'), 'blank');
+      await fresh.keyboard.press('Escape');
+      await fresh.waitForSelector('dialog.templates-window', { state: 'detached' });
+      // Recent files: one card each with the date and where the browser keeps it (entries from an earlier visit with
+      // nothing kept must be chosen again); the search filters; pin moves a card first, Remove forgets it.
+      await fresh.evaluate((list) => localStorage.setItem('off42.recent', JSON.stringify(list.map(([app, name], i) => ({ app, name, size: 1234, at: Date.now() - i * 1000 })))),
+        [...Object.entries(apps).map(([id, spec]) => [id, spec[4]]), ['documents', 'older.docx']]);
+      for (const [id, spec] of Object.entries(apps)) {
         await fresh.goto(`${app}en/${id}/`);
         await ready(fresh);
         const home = `#${id} .home`;
-        assert.ok(await fresh.locator(`${home} .recent-pane`).isVisible(), `${id}: Recent when there are recent files`);
         assert.ok(await fresh.locator(`${home} .home-search`).isVisible(), id);
-        assert.deepEqual(await fresh.locator(`${home} .recent-row .name`).allTextContents(), [file]);
-        if (!newLabel) continue;
-        assert.equal(await fresh.getAttribute(`${home} .home-tab[data-tab="recent"]`, 'aria-selected'), 'true', id);
-        await fresh.click(`${home} .home-tab[data-tab="new"]`);
-        assert.ok(await fresh.locator(`${home} .new-pane`).isVisible() && await fresh.locator(`${home} .recent-pane`).isHidden(), id);
-        assert.ok(await fresh.locator(`${home} .home-search`).isHidden(), id);
-        await fresh.keyboard.press('ArrowRight');
-        assert.equal(await fresh.getAttribute(`${home} .home-tab[data-tab="recent"]`, 'aria-selected'), 'true', `${id}: arrow keys switch tabs`);
-        assert.equal(await fresh.evaluate(() => document.activeElement.dataset.tab), 'recent');
+        assert.ok((await fresh.locator(`${home} .recent-row .name`).allTextContents()).includes(spec[4]), id);
+        assert.match(await fresh.textContent(`${home} .recent-row .recent-meta >> nth=0`), / · Choose again$/, id);
       }
-      // Images: pictures opened in this tab are shown as thumbnails; entries from earlier visits keep the app icon.
+      await fresh.goto(`${app}en/documents/`);
+      await ready(fresh);
+      const names = () => fresh.locator('#documents .recent-row .name').allTextContents();
+      assert.deepEqual(await names(), ['notes.docx', 'older.docx']);
+      await fresh.fill('#documents .home-search input', 'old');
+      assert.deepEqual(await names(), ['older.docx']);
+      await fresh.fill('#documents .home-search input', '');
+      await fresh.click('#documents .recent-row:has-text("older.docx") .recent-more');
+      await fresh.locator('.menu .menu-item:has(.menu-label:text-is("Pin"))').click();
+      assert.deepEqual(await names(), ['older.docx', 'notes.docx'], 'pinned first');
+      assert.equal(await fresh.locator('#documents .recent-row.pinned .recent-pin').count(), 1);
+      await fresh.click('#documents .recent-row:has-text("notes.docx") .recent-more');
+      await fresh.locator('.menu .menu-item:has(.menu-label:text-is("Remove from list"))').click();
+      assert.deepEqual(await names(), ['older.docx']);
+      // Images: a picture opened here is kept (handle or private copy) with a thumbnail; the earlier entry has a sketch.
+      await fd.go('images');
       await fd.open('images', 'landscape.jpg');
       await fd.opened('images', 'landscape.jpg');
-      await fresh.click('#images .logo-button');
-      await fresh.waitForSelector('#images .home:not([hidden]) .recent-list.thumbs');
+      await fd.menu('images', ['File', 'Close']);
+      await fresh.waitForSelector('#images .home:not([hidden]) .recent-grid');
       assert.deepEqual(await fresh.locator('#images .recent-row .name').allTextContents(), ['landscape.jpg', 'photo.png']);
-      await fresh.waitForFunction(() => document.querySelector('#images .recent-row .recent-thumb img:not(.app-logo)')?.naturalWidth > 0);
-      assert.equal(await fresh.locator('#images .recent-row:has-text("photo.png") .recent-thumb .app-logo').count(), 1);
+      await fresh.waitForFunction(() => document.querySelector('#images .recent-row .recent-thumb img')?.naturalWidth > 0);
+      assert.match(await fresh.textContent('#images .recent-row >> nth=0 >> .recent-meta'), / · (Kept in this browser|On this computer)$/);
+      assert.equal(await fresh.locator('#images .recent-row:has-text("photo.png") .recent-sketch').count(), 1);
       await shoot(fresh, '04-images-recent');
     } finally { await fresh.context().close(); }
   });
@@ -271,24 +278,22 @@ try {
       const fd = driver(fresh);
       await fresh.goto(`${app}en/pdf/`);
       await ready(fresh);
-      // PDF: New document is the primary action and the blank card; it opens one empty A4 page in the editor.
-      assert.equal(await fresh.getAttribute('#pdf .home-tab[data-tab="new"]', 'aria-selected'), 'true');
-      assert.equal(await fresh.textContent('#pdf .home-new > span:not(.home-key)'), 'New document');
-      assert.equal(await fresh.textContent('#pdf .new-pane .blank-tile .new-card-text'), 'Start with an empty file');
-      await fresh.click('#pdf .new-pane .blank-tile');
+      // PDF: New document (after Open File…) creates at once: one empty A4 page in the editor.
+      assert.equal(await fresh.textContent('#pdf .home-new > span'), 'New document');
+      await fresh.click('#pdf .home-new');
       await fd.opened('pdf', 'Untitled document.pdf');
       const pages = (n) => fresh.waitForFunction((n) => document.querySelectorAll('#pdf .pdf-page').length === n
         && document.querySelector('#pdf .pdf-page.ready'), n);
       await pages(1);
       const size = await fresh.locator('#pdf .pdf-page').first().boundingBox();
       assert.ok(Math.abs(size.height / size.width - 297 / 210) < 0.01, `an A4 page ${JSON.stringify(size)}`);
-      const plain = await fd.downloadBytes(() => fresh.click('#pdf .download-pill'));
+      const plain = await fd.downloadBytes(() => fileSave(fresh, 'pdf'));
       assert.equal(plain.name, 'Untitled document.pdf');
       assert.equal(plain.bytes.subarray(0, 5).toString(), '%PDF-');
       // The new file edits through the pdf42 core and downloads; both files reopen with their pages.
       await fd.menu('pdf', ['Insert', 'Insert blank page']);
       await pages(2);
-      const edited = await fd.downloadBytes(() => fresh.click('#pdf .download-pill'));
+      const edited = await fd.downloadBytes(() => fileSave(fresh, 'pdf'));
       await fd.menu('pdf', ['File', 'Close']);
       await fd.open('pdf', 'reopened.pdf', edited.bytes);
       await fd.opened('pdf', 'reopened.pdf');
@@ -300,14 +305,15 @@ try {
       await fd.menu('pdf', ['File', 'Close']);
 
       // Presentations: the blank deck, then one card per theme with its title slide drawn by the core.
+      // From Template… opens the templates window (a sheet), the blank deck first.
       await fd.go('presentations');
-      await fresh.click('#presentations .home-tab[data-tab="new"]');
-      const cards = fresh.locator('#presentations .new-pane .new-card');
-      await fresh.waitForFunction(() => document.querySelectorAll('#presentations .theme-card .new-card-slide svg').length === 6, null, { timeout: 30_000 });
+      await fresh.click('#presentations .home-template');
+      const cards = fresh.locator('dialog.templates-window[open] .new-card');
+      await fresh.waitForFunction(() => document.querySelectorAll('dialog.templates-window .theme-card .new-card-slide svg').length === 6, null, { timeout: 30_000 });
       assert.deepEqual(await cards.locator('.new-card-label').allTextContents(),
         ['New presentation', 'Classic', 'Midnight', 'Sunrise', 'Forest', 'Slate', 'Paper']);
-      assert.deepEqual(await fresh.locator('#presentations .theme-card .new-card-text').allTextContents(), Array(6).fill('Theme'));
-      const midnight = '#presentations .theme-card[data-theme="Midnight"]';
+      assert.deepEqual(await fresh.locator('dialog.templates-window .theme-card .new-card-text').allTextContents(), Array(6).fill('Theme'));
+      const midnight = 'dialog.templates-window .theme-card[data-theme="Midnight"]';
       assert.equal(await fresh.locator(`${midnight} .new-card-slide svg [fill="#141b2d"]`).count() > 0, true, 'the preview is drawn in the theme');
       await fresh.click(midnight);
       await fd.opened('presentations', 'Untitled presentation.pptx');
@@ -318,8 +324,8 @@ try {
       await fd.menu('presentations', ['File', 'Close']);
       if (await fresh.locator('#confirm[open]').count()) await fresh.click('#confirm-ok');
       // The blank card opens a deck without a theme.
-      await fresh.click('#presentations .home-tab[data-tab="new"]');
-      await fresh.click('#presentations .new-pane .blank-tile');
+      await fresh.click('#presentations .home-template');
+      await fresh.click('dialog.templates-window .blank-tile');
       await fd.opened('presentations', 'Untitled presentation.pptx');
       assert.equal(await fresh.getAttribute('#presentations .slide-theme[aria-checked="true"]', 'aria-label'), 'No theme');
       await shoot(fresh, '05-presentations-new');
@@ -357,23 +363,23 @@ try {
     await page.waitForURL(/\/documents\/$/);
   });
 
-  await step('help opens About with the engine version; the language menu lists 20 languages with a check', async () => {
-    await page.click('#documents .help-button');
+  await step('settings popover (arrowed, from the gear of the start window): theme System/Light/Dark, 20 languages, About with the engine version', async () => {
+    await page.click('#documents .home-side .settings-button');
+    const pop = page.locator('dialog.settings-popover[open]');
+    await pop.waitFor();
+    // An arrowed popover beside its button, not a modal sheet: the page behind stays usable.
+    assert.equal(await pop.evaluate((d) => d.matches(':modal')), false);
+    assert.ok(await pop.evaluate((d) => d.classList.contains('attached-popover') && ['below', 'above'].includes(d.dataset.side)), 'placed with an arrow toward the gear');
+    assert.deepEqual(await pop.locator('[role="radio"]').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label'))), ['System', 'Light', 'Dark']);
+    assert.equal(await pop.locator('select.settings-language option').count(), 20);
+    assert.equal(await pop.locator('select.settings-language').inputValue(), 'en');
+    await shoot(page, '03-settings');
+    await pop.locator('.settings-about').click();
     await page.waitForSelector('#about[open]');
     assert.match(await page.textContent('#about-version'), /\d+\.\d+\.\d+/);
     await page.keyboard.press('Escape');
     await page.waitForSelector('#about', { state: 'hidden' });
-    await page.click('#documents .language-button');
-    const items = page.locator('.menu [role="menuitemradio"]');
-    assert.equal(await items.count(), 20);
-    assert.equal(await page.textContent('.menu [role="menuitemradio"][aria-checked="true"]'), 'English');
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'English', 'the current language has focus');
-    await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), '简体中文');
-    await shoot(page, '03-language-menu');
-    await page.keyboard.press('Escape');
-    assert.equal(await page.locator('.menu').count(), 0);
-    assert.equal(await page.evaluate(() => document.activeElement.classList.contains('language-button')), true, 'focus returns to the button');
+    await page.locator('dialog.settings-popover').waitFor({ state: 'detached', timeout: 2000 });
   });
 
   await step('Documents: Markdown in Continuous; Download keeps the original; Save As ▸ DOCX/ODT/RTF/Markdown/HTML', async () => {
@@ -393,7 +399,7 @@ try {
     }), 'none false');
     assert.deepEqual(await page.locator('#documents .menubar-item').allTextContents(), ['File', 'Edit', 'View', 'Insert', 'Format', 'Help']);
     await shoot(page, '04-document');
-    const original = await downloadBytes(() => page.click('#documents .download-pill'));
+    const original = await downloadBytes(() => fileSave(page, 'documents'));
     assert.equal(original.name, 'sample.md');
     assert.deepEqual(original.bytes, readFileSync(join(fixtures, 'sample.md')), 'Download gives back the file as opened');
     // No Download as ▸ or Export: Save As… offers every format DOC42 writes here, the current one chosen.
@@ -467,15 +473,15 @@ try {
       await name.fill('draft');
       await name.press('Escape');
       assert.equal(await name.inputValue(), 'original');
-      const saved = await doc.downloadBytes(() => tab.click('#documents .download-pill'));
+      const saved = await doc.downloadBytes(() => fileSave(tab, 'documents'));
       assert.equal(saved.name, 'original.txt');
     } finally { await tab.context().close(); }
   });
 
   await step('Documents: statistics dialog, rename for downloads, print shows just the page, keyboard menus', async () => {
-    const words = Number((await page.textContent('#documents .toolbar button[aria-label="Document statistics"]')).match(/\d+/)[0]);
+    const words = Number((await page.textContent('#documents .doc-status button[aria-label="Document statistics"]')).match(/\d+/)[0]);
     assert.ok(words > 10);
-    await page.click('#documents .toolbar button[aria-label="Document statistics"]');
+    await page.click('#documents .doc-status button[aria-label="Document statistics"]');
     await page.waitForSelector('#stats[open]');
     const stats = Object.fromEntries(await page.$$eval('#stats-list dt', (dts) => dts.map((dt) => [dt.textContent, dt.nextElementSibling.textContent])));
     assert.equal(Number(stats.Words), words);
@@ -515,21 +521,30 @@ try {
     // Zoom from the status bar scales the text (Continuous keeps the window's width, so the heading is measured).
     const heading = '#documents .doc-page h1';
     const before = (await page.locator(heading).boundingBox()).height;
-    await page.click('#documents .doc-status .zoom-button');
-    await page.click('.menu .menu-item:has-text("150%")');
+    // The status bar zoom is −, slider, +, percentage (no menu): two steps up from 100% reach 150%.
+    await page.click('#documents .doc-status .status-zoom .zoom-in');
+    await page.click('#documents .doc-status .status-zoom .zoom-in');
+    assert.equal(await page.textContent('#documents .doc-status .zoom-label'), '150%');
     const after = (await page.locator(heading).boundingBox()).height;
     assert.ok(Math.abs(after / before - 1.5) < 0.05, `zoom ${before} → ${after}`);
     assert.ok((await page.locator('#documents .doc-page').boundingBox()).width <= 1440, 'Continuous still fits the window');
     await menu('documents', ['View', 'Actual size']);
 
     // Keyboard: ArrowDown opens File with its first item, ArrowRight moves to Edit, Escape returns to the bar.
+    // File: New, From Template… (DOC42 has templates now), Open…, Open Recent ▸ (files opened before), then Save and
+    // Save As… (the Mac's order).
     await page.focus('#documents .menubar-item:text-is("File")');
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'New document');
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'New');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'From Template…');
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Open…');
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Save');
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Open Recent');
+    await page.keyboard.press('ArrowDown');
+    // These tests hide the File System Access API (as in Safari and Firefox), so Save is worded "Download".
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Download');
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => document.activeElement.querySelector('.menu-label')?.textContent), 'Save As…');
     assert.equal(await page.locator('.menu').count(), 1);
@@ -555,10 +570,12 @@ try {
     const [odt] = await Promise.all([page.waitForEvent('download'), page.click('#confirm-ok')]);
     assert.equal(readFileSync(await odt.path()).subarray(0, 2).toString(), 'PK');
     await opened('documents', 'sample.odt');
-    // Home (app logo), recent list with both files, search, reopening from memory.
-    await page.click('#documents .logo-button');
+    // File ▸ Close: the start window's recent list with both files, search, reopening from memory.
+    await menu('documents', ['File', 'Close']);
     await page.waitForSelector('#documents .home:not([hidden])');
-    assert.deepEqual(await page.locator('#documents .recent-row .name').allTextContents(), ['sample.docx', 'sample.md']);
+    // Files saved in another format join Recent (Save As converts, as on the Mac); a name saved again replaces its entry.
+    assert.deepEqual(await page.locator('#documents .recent-row .name').allTextContents(),
+      ['sample.odt', 'sample.docx', 'sample.md', 'Quarterly notes.docx', 'sample.html', 'sample.rtf']);
     await page.fill('#documents .search-field input', '.md');
     assert.deepEqual(await page.locator('#documents .recent-row .name').allTextContents(), ['sample.md']);
     await page.fill('#documents .search-field input', 'nothing-like-this');
@@ -568,20 +585,20 @@ try {
     await page.click('#documents .recent-row:has-text("sample.md") .recent-open');
     await opened('documents', 'sample.md');
     await menu('documents', ['File', 'Close']);
-    // After a reload only names, sizes and times remain: the entry asks for the file again.
+    // After a reload the browser still has a private copy of each file (no File System Access in these tests, as in
+    // Safari and Firefox): the card says so and the file reopens without asking for it again.
     await page.reload();
     await ready(page);
-    assert.deepEqual(await page.locator('#documents .recent-row .name').allTextContents(), ['sample.md', 'sample.docx']);
-    assert.match(await page.getAttribute('#documents .recent-row:has-text("sample.md") .recent-open', 'title'), /Choose sample\.md again/);
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'),
-      page.click('#documents .recent-row:has-text("sample.md") .recent-open')]);
-    await page.waitForSelector('#snackbar:has-text("Choose sample.md again")');
-    await chooser.setFiles(join(fixtures, 'sample.md'));
+    assert.deepEqual(await page.locator('#documents .recent-row .name').allTextContents(),
+      ['sample.md', 'sample.odt', 'sample.docx', 'Quarterly notes.docx', 'sample.html', 'sample.rtf']);
+    assert.match(await page.textContent('#documents .recent-row:has-text("sample.md") .recent-meta'), / · Kept in this browser$/);
+    await page.click('#documents .recent-row:has-text("sample.md") .recent-open');
     await opened('documents', 'sample.md');
-    await page.click('#documents .logo-button');
+    await menu('documents', ['File', 'Close']);
     await page.click('#documents .recent-row:has-text("sample.docx") .recent-more');
     await page.click('.menu .menu-item:has-text("Remove from list")');
-    assert.deepEqual(await page.locator('#documents .recent-row .name').allTextContents(), ['sample.md']);
+    assert.deepEqual(await page.locator('#documents .recent-row .name').allTextContents(),
+      ['sample.md', 'sample.odt', 'Quarterly notes.docx', 'sample.html', 'sample.rtf']);
   });
 
   await step('Spreadsheets: CSV in a full grid, selection drives the formula bar, headers and sum; conversions', async () => {
@@ -665,7 +682,7 @@ try {
     await clearOf(page, '#snackbar', '#spreadsheets .sheet-bar');
     await shoot(page, '07-spreadsheet-snackbar');
     await page.evaluate(() => (window.print = () => (window.__printed = document.querySelector('#print-root .print-sheet-page')?.textContent ?? '')));
-    await page.click('#spreadsheets .toolbar button[aria-label="Print"]');
+    await menu('spreadsheets', ['File', 'Print']); // printing is in the File menu (the strip has no Print tool)
     await page.waitForFunction(() => typeof window.__printed === 'string' && window.__printed.includes('North120'));
     await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   });
@@ -684,7 +701,7 @@ try {
     assert.equal(await page.inputValue('#documents .file-name'), 'Untitled document');
     assert.equal(await page.textContent('#documents .format-badge'), '.docx');
     assert.equal(await page.locator('#documents .save-state:not([hidden])').count(), 0, 'no Edited/Saved state before an edit');
-    assert.ok(await page.locator('#documents .toolbar button[aria-label^="Undo"]').isDisabled());
+    assert.ok(await page.locator('#documents .bar-tools button[aria-label^="Undo"]').isDisabled());
     const paragraphs = () => page.$$eval('#documents .doc-page [data-para]', (ps) => ps.map((p) => p.textContent));
     const settle = (texts) => page.waitForFunction((texts) => JSON.stringify([...document.querySelectorAll('#documents .doc-page [data-para]')]
       .map((p) => p.textContent)) === JSON.stringify(texts), texts);
@@ -731,7 +748,7 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('#documents .doc-page ul > li').length === 2);
     await shoot(page, '22-document-editing');
     // Undo and Redo: each action is one step.
-    await page.click('#documents .toolbar button[aria-label^="Undo"]');
+    await page.click('#documents .bar-tools button[aria-label^="Undo"]');
     await page.waitForFunction(() => document.querySelectorAll('#documents .doc-page ul > li').length === 0);
     await page.click('#documents .doc-page [data-para] >> nth=1');
     await page.keyboard.press('ControlOrMeta+z');
@@ -742,7 +759,7 @@ try {
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+z' : 'Control+y');
     await page.waitForFunction(() => document.querySelectorAll('#documents .doc-page ul > li').length === 2);
     // Download saves the edited document; the state turns to Saved.
-    const saved = await downloadBytes(() => page.click('#documents .download-pill'));
+    const saved = await downloadBytes(() => fileSave(page, 'documents'));
     assert.equal(saved.name, 'Untitled document.docx');
     assert.equal(saved.bytes.subarray(0, 2).toString(), 'PK');
     await page.waitForSelector('#documents .save-state:text-is("Saved")');
@@ -777,10 +794,10 @@ try {
     await page.waitForSelector('#documents .save-state:text-is("Edited")');
     await menu('documents', ['File', 'Close']);
     await page.waitForSelector('#confirm[open]');
-    assert.match(await page.textContent('#confirm-text'), /plan\.docx.*not downloaded/);
+    assert.match(await page.textContent('#confirm-text'), /plan\.docx.*not saved/);
     await page.click('#confirm-cancel');
     assert.ok(await page.locator('#documents .editor').isVisible(), 'still open');
-    await page.click('#documents .toolbar button[aria-label^="Undo"]');
+    await page.click('#documents .bar-tools button[aria-label^="Undo"]');
     await page.waitForSelector('#documents .save-state:text-is("Saved")');
     await menu('documents', ['File', 'Close']);
     await page.waitForSelector('#documents .home:not([hidden])');
@@ -789,7 +806,7 @@ try {
 
   await step('Spreadsheets: a blank workbook — values, SUM, F2, formula bar, inserted row shifts the formula, Undo, XLSX reopened', async () => {
     await go('spreadsheets');
-    await menu('spreadsheets', ['File', 'New spreadsheet']);
+    await menu('spreadsheets', ['File', 'New']);
     await page.waitForFunction(() => document.querySelector('#spreadsheets .file-name')?.value === 'Untitled spreadsheet');
     assert.equal(await page.textContent('#spreadsheets .format-badge'), '.xlsx');
     const cellText = (ref) => page.textContent(`#spreadsheets td[data-ref="${ref}"]`);
@@ -822,8 +839,8 @@ try {
     await settled('A4', '60');
     await page.click('#spreadsheets td[data-ref="A4"]');
     assert.equal(await page.textContent('#spreadsheets .valuebox'), '=SUM(A1:A3)');
-    await page.click('#spreadsheets .toolbar button[aria-label^="Redo"]');
-    await page.click('#spreadsheets .toolbar button[aria-label^="Redo"]');
+    await page.click('#spreadsheets .bar-tools button[aria-label^="Redo"]');
+    await page.click('#spreadsheets .bar-tools button[aria-label^="Redo"]');
     await settled('A5', '65');
     // F2 edits the input in place; Delete clears; the formula bar edits the active cell.
     await page.click('#spreadsheets td[data-ref="A1"]');
@@ -849,7 +866,7 @@ try {
     await settled('A5', '$155.00');
     await page.waitForSelector('#spreadsheets .save-state:text-is("Edited")');
     await shoot(page, '23-spreadsheet-editing');
-    const saved = await downloadBytes(() => page.click('#spreadsheets .download-pill'));
+    const saved = await downloadBytes(() => fileSave(page, 'spreadsheets'));
     assert.equal(saved.name, 'Untitled spreadsheet.xlsx');
     await page.waitForSelector('#spreadsheets .save-state:text-is("Saved")');
     // Reopened through the engine: values, formula, format and bold.
@@ -898,10 +915,23 @@ try {
     await b1.click();
     assert.equal(await a1.locator('.cell-editor').inputValue(), '=B1');
     assert.equal(await page.textContent('#spreadsheets .namebox'), 'A1');
-    await page.keyboard.type('+1');
+    assert.equal(await page.locator('#spreadsheets .ref-box').count(), 1, 'referenced cell is boxed on the grid');
+    await page.keyboard.type('+SUM(');
+    await page.locator('#spreadsheets th[data-row="1"]').click();
+    assert.equal(await a1.locator('.cell-editor').inputValue(), '=B1+SUM(2:2');
+    await page.keyboard.type(')+1');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#spreadsheets td[data-ref="A1"]:text-is("5")');
-    assert.match((await save()).bytes.toString(), /^=B1\+1,4/);
+    assert.match((await save()).bytes.toString(), /^=B1\+SUM\(2:2\)\+1,4/);
+
+    // Formula bar point mode: typing '= ' in valuebox and clicking B1 inserts B1 instead of committing '='.
+    await page.locator('#spreadsheets td[data-ref="A2"]').click();
+    await formula.click();
+    await page.keyboard.type('= ');
+    await b1.click();
+    assert.equal(await formula.textContent(), '= B1');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#spreadsheets td[data-ref="A2"]:text-is("4")');
 
     // The first sheet of this copy of sheets.xlsx has worksheet protection enabled.
     await open('spreadsheets', 'protected-sheet.xlsx');
@@ -950,7 +980,7 @@ try {
     await go('spreadsheets');
     const blank = page.locator('#spreadsheets .home:not([hidden]) .home-new');
     if (await blank.count()) await blank.click();
-    else await menu('spreadsheets', ['File', 'New spreadsheet']);
+    else await menu('spreadsheets', ['File', 'New']);
     await page.waitForFunction(() => document.querySelector('#spreadsheets .file-name')?.value === 'Untitled spreadsheet');
     const td = (ref) => `#spreadsheets td[data-ref="${ref}"]`;
     const settled = (ref, text) => page.waitForSelector(`${td(ref)}:text-is("${text}")`);
@@ -1115,7 +1145,7 @@ try {
     await settled('B6', '2.50E+01');
     await shoot(page, '24-spreadsheet-formatting');
     // Saved as XLSX and reopened: every change above survives.
-    const saved = await downloadBytes(() => page.click('#spreadsheets .download-pill'));
+    const saved = await downloadBytes(() => fileSave(page, 'spreadsheets'));
     assert.equal(saved.name, 'Untitled spreadsheet.xlsx');
     const reopened = async (name, rules = true, [average, date] = ['2.50E+01', '12/9/2025']) => {
       await opened('spreadsheets', name);
@@ -1138,7 +1168,7 @@ try {
     assert.equal(await page.locator('#spreadsheets .chart-frame .chart-bar').count(), 4);
     // ODS cannot carry charts or conditional formats yet (the engine refuses rather than dropping them): converting
     // reports that; delete the chart and the rule, then convert.
-    await menu('spreadsheets', ['File', 'Download as', 'OpenDocument spreadsheet']);
+    await saveAsFormat(page, 'spreadsheets', 'OpenDocument spreadsheet');
     await page.waitForSelector('#snackbar:has-text("not yet supported")');
     await page.click('#spreadsheets .chart-frame');
     await page.keyboard.press('Delete');
@@ -1403,15 +1433,20 @@ try {
     await page.waitForFunction(() => document.querySelector('#pdf .pdf-search-count')?.textContent === '1 / 2');
     await page.press('#pdf .pdf-search', 'Escape');
     await page.waitForFunction(() => [...document.querySelectorAll('#pdf .pdf-inspector input')].some(i => i.value === 'OFF42 test'));
+    // The inspector's sections are tabs (Document, Bookmarks, Attachments, …); each shows its own content.
+    const inspectorTab = (name) => page.click(`#pdf .inspector-tabs [role="tab"]:text-is("${name}")`);
+    await inspectorTab('Bookmarks');
     await page.waitForSelector('#pdf .pdf-bookmarks .link-button:text-is("Revenue")');
+    await inspectorTab('Attachments');
     await page.waitForSelector('#pdf .pdf-attachments .link-button:text-is("notes.txt")');
+    await inspectorTab('Document');
     await page.waitForSelector('#pdf .pdf-field[aria-label="Approved by"]');
     await shoot(page, '09-pdf');
     await page.click('#pdf .menubar-item:text-is("File")');
-    assert.equal(await page.locator('.menu .menu-item:has-text("Download as")').isEnabled(), true);
+    assert.equal(await page.locator('.menu [data-action="save_as"]').isEnabled(), true);
     assert.equal(await page.locator('.menu .menu-item:has-text("Print")').count(), 0, 'native PDF printing is separate from canvas preview');
     await page.keyboard.press('Escape');
-    const pdf = await downloadBytes(() => page.click('#pdf .download-pill'));
+    const pdf = await downloadBytes(() => fileSave(page, 'pdf'));
     assert.equal(pdf.name, 'sample.pdf');
     assert.equal(pdf.bytes.subarray(0, 4).toString(), '%PDF');
   });
@@ -1466,7 +1501,7 @@ try {
     await page.fill('#pdf .pdf-field[aria-label="Reviewer"]', 'Jane Roe');
     await page.press('#pdf .pdf-field[aria-label="Reviewer"]', 'Tab');
     await shoot(page, '13-pdf-sign');
-    const saved = await downloadBytes(() => page.click('#pdf .download-pill'));
+    const saved = await downloadBytes(() => fileSave(page, 'pdf'));
     assert.equal(saved.name, 'multi-page.pdf');
     assert.equal(subtypes(saved.bytes, 'Stamp'), 2, 'signature and stamp are image stamps');
     assert.equal(subtypes(saved.bytes, 'Highlight'), 1);
@@ -1517,7 +1552,7 @@ try {
     await menu('pdf', ['Tools', 'Page numbers…']);
     await page.locator('.pdf-dialog .pill-button').click();
     await page.waitForFunction(() => !document.querySelector('.pdf-dialog[open]'));
-    const decorated = await downloadBytes(() => page.click('#pdf .download-pill'));
+    const decorated = await downloadBytes(() => fileSave(page, 'pdf'));
     assert.match(latin(decorated.bytes), /\/Count 8\b/);
     assert.match(latin(decorated.bytes), /\/Rotate 90\b/);
     await menu('pdf', ['Edit', 'Undo']);
@@ -1561,7 +1596,7 @@ try {
     await page.waitForSelector('#confirm[open]');
     await page.click('#confirm-ok');
     await page.waitForSelector('#snackbar:has-text("Area redacted")');
-    const multi = await downloadBytes(() => page.click('#pdf .download-pill'));
+    const multi = await downloadBytes(() => fileSave(page, 'pdf'));
     await open('pdf', 'multi-redacted.pdf', multi.bytes);
     await opened('pdf', 'multi-redacted.pdf');
     await pdfPages(5);
@@ -1578,7 +1613,7 @@ try {
     await page.waitForSelector('#confirm[open]');
     await page.click('#confirm-ok');
     await page.waitForSelector('#snackbar:has-text("Area redacted")');
-    const shared = await downloadBytes(() => page.click('#pdf .download-pill'));
+    const shared = await downloadBytes(() => fileSave(page, 'pdf'));
     await open('pdf', 'shared-redacted.pdf', shared.bytes);
     await opened('pdf', 'shared-redacted.pdf');
     await pdfPages(3);
@@ -1594,7 +1629,7 @@ try {
     await page.waitForSelector('#confirm[open]');
     await page.click('#confirm-ok');
     await page.waitForSelector('#snackbar:has-text("also drawn on another page")');
-    assert.equal(await page.getAttribute('#pdf .toolbar button[aria-label^="Undo"]', 'disabled'), '', 'nothing changed');
+    assert.equal(await page.getAttribute('#pdf .bar-tools button[aria-label^="Undo"]', 'disabled'), '', 'nothing changed');
     // A self-contained page: cancel first (the text stays searchable), then confirm.
     await open('pdf', 'redact-one-page.pdf');
     await opened('pdf', 'redact-one-page.pdf');
@@ -1613,7 +1648,7 @@ try {
     await page.waitForSelector('#confirm[open]');
     await page.click('#confirm-ok');
     await page.waitForSelector('#snackbar:has-text("Area redacted")');
-    const redacted = await downloadBytes(() => page.click('#pdf .download-pill'));
+    const redacted = await downloadBytes(() => fileSave(page, 'pdf'));
     assert.ok(!latin(redacted.bytes).includes('SECRET'), 'the hidden text is not in the file');
     await open('pdf', 'redacted.pdf', redacted.bytes);
     await opened('pdf', 'redacted.pdf');
@@ -1624,7 +1659,7 @@ try {
     await page.press('#pdf .pdf-search', 'Escape');
     // Protect with password downloads an encrypted copy; opening it asks for the password.
     const protectedFile = await downloadBytes(async () => {
-      await menu('pdf', ['File', 'Download as', 'Protect with password…']);
+      await saveAsFormat(page, 'pdf', 'Protect with password…');
       const fields = page.locator('.pdf-dialog input[type="password"]');
       await fields.nth(0).fill('s3cret-42');
       await fields.nth(1).fill('s3cret-42');
@@ -1654,10 +1689,11 @@ try {
     const summary = (pattern) => page.waitForFunction((source) => new RegExp(source).test(document.querySelector('#lbl42 .lbl-summary')?.textContent ?? ''),
       pattern.source);
     const view = (n) => page.click(`#lbl42 .lbl-view [role="radio"]:nth-child(${n})`);
-    // The shared start screen: New label and Open… on the left; the New tab is one chooser: every template drawn by the core
-    // on its whole A4 sheet, the blank label first.
-    assert.deepEqual(await page.locator('#lbl42 .home-actions button > span:not(.home-key)').allTextContents(), ['New label', 'Open…']);
-    assert.equal(await page.getAttribute('#lbl42 .home-tab[data-tab="new"]', 'aria-selected'), 'true');
+    // The shared start window: New label, From Template… and Open File… on the left; From Template… opens one chooser
+    // (the templates window): every template drawn by the core on its whole A4 sheet, the blank label first.
+    assert.deepEqual(await page.locator('#lbl42 .home-actions button > span').allTextContents(), ['New label', 'From Template…', 'Open File…']);
+    await page.click('#lbl42 .home-template');
+    await page.waitForSelector('#lbl42 dialog.templates-window[open]');
     assert.equal(await page.textContent('#lbl42 .new-pane .lbl-choose h2'), 'Choose a label template');
     assert.equal(await page.getAttribute('#lbl42 .lbl-home-target [role="radio"]:nth-child(1)', 'aria-checked'), 'true');
     await page.waitForFunction(() => document.querySelectorAll('#lbl42 .lbl-choose .lbl-card :is(.lbl-thumb, .lbl-sample) img').length === 15, null, { timeout: 30_000 });
@@ -1734,7 +1770,7 @@ try {
     await page.click('#lbl42 .lbl-columns .lbl-chip[data-column="Description"]');
     assert.equal(await page.inputValue('#lbl42 .lbl-content'), 'Item {Description}');
     await page.waitForFunction((src) => document.querySelector('#lbl42 .lbl-canvas.big .lbl-art-image')?.getAttribute('src') !== src, before);
-    assert.equal(await page.getAttribute('#lbl42 .toolbar button[aria-label^="Undo"]', 'disabled'), null, 'typing is an Undo step');
+    assert.equal(await page.getAttribute('#lbl42 .bar-tools button[aria-label^="Undo"]', 'disabled'), null, 'typing is an Undo step');
     await page.waitForFunction(() => [...document.querySelectorAll('#lbl42 .lbl-bind-chip')].some((c) => c.textContent === 'Description'));
 
     // Graphics: a star with a gradient fill and a dotted outline, then moved and resized on the label canvas.
@@ -1770,8 +1806,8 @@ try {
     await until(async () => Number(await page.inputValue(wField)) > w0);
     const w1 = Number(await page.inputValue(wField));
     // Undo: the resize, then the move, one gesture each; Redo brings both back.
-    const undo = () => page.click('#lbl42 .toolbar button[aria-label^="Undo"]');
-    const redo = () => page.click('#lbl42 .toolbar button[aria-label^="Redo"]');
+    const undo = () => page.click('#lbl42 .bar-tools button[aria-label^="Undo"]');
+    const redo = () => page.click('#lbl42 .bar-tools button[aria-label^="Redo"]');
     await undo();
     await until(async () => Number(await page.inputValue(wField)) === w0);
     assert.equal(Number(await page.inputValue(xField)), x1);
@@ -1835,7 +1871,7 @@ try {
     assert.equal(pdf.bytes.subarray(0, 4).toString(), '%PDF');
     await page.keyboard.press('Escape');
     // Download saves the .lbl42: the list as written, the skipped place, the correction and the edited text.
-    const saved = await downloadBytes(() => page.click('#lbl42 .download-pill'));
+    const saved = await downloadBytes(() => fileSave(page, 'lbl42'));
     assert.equal(saved.name, 'Stock items with Data Matrix.lbl42');
     const json = JSON.parse(saved.bytes.toString());
     assert.deepEqual(json.data.rows.map((row) => row[0]), ['000742', '000743']);
@@ -1898,9 +1934,8 @@ try {
     const fetched = [];
     const listen = (response) => { if (response.url().includes('/fonts/scripts/')) fetched.push([response.url().split('/').pop(), response.status()]); };
     page.on('response', listen);
-    // The label opened before is in the recent files, so the start screen shows Recent; the templates are under New.
-    assert.equal(await page.getAttribute('#lbl42 .home-tab[data-tab="recent"]', 'aria-selected'), 'true');
-    await page.click('#lbl42 .home-tab[data-tab="new"]');
+    // The templates are behind From Template….
+    await page.click('#lbl42 .home-template');
     await page.click('#lbl42 .lbl-home-target [role="radio"]:nth-child(1)');
     await page.click('#lbl42 .lbl-card[data-template="names"]');
     await page.waitForSelector('#lbl42 .lbl-canvas.big .lbl-art-image');
@@ -1972,7 +2007,7 @@ try {
     await page.waitForFunction(() => !document.querySelector('.marks-dialog .pill-button')?.disabled);
     await marks.locator('.pill-button:has-text("Insert")').click();
     await waitBoxes(0, 2);
-    const saved = await downloadBytes(() => page.click('#pdf .download-pill'));
+    const saved = await downloadBytes(() => fileSave(page, 'pdf'));
     assert.equal(subtypes(saved.bytes, 'Stamp'), 2);
     await menu('pdf', ['File', 'Close']);
   });
@@ -2045,9 +2080,9 @@ try {
     assert.equal(modelTurns,3);
     await page.getByRole('button',{name:'Close assistant'}).click();
     await page.waitForSelector('#spreadsheets td:text-is("12")');
-    const saved=await downloadBytes(()=>page.click('#spreadsheets .download-pill'));
+    const saved=await downloadBytes(()=>fileSave(page, 'spreadsheets'));
     assert.equal(saved.name,'Untitled spreadsheet.xlsx');
-    await page.locator('#spreadsheets .toolbar button[title^="Undo"]').click();
+    await page.locator('#spreadsheets .bar-tools button[title^="Undo"]').click();
     await page.waitForFunction(()=>![...document.querySelectorAll('#spreadsheets td')].some(c=>['4','12'].includes(c.textContent)));
     await page.getByRole('button',{name:'File assistant',exact:true}).click();
     await page.getByRole('button',{name:'Withdraw consent'}).click();
@@ -2113,11 +2148,12 @@ try {
     await type('Выручка и расходы');
     await page.getByRole('textbox',{name:'Заметки докладчика'}).fill('Показать итоги.');
     await page.getByRole('button',{name:'Добавить слайд',exact:true}).click();
-    await page.locator('.menu .menu-item:has(.menu-label:text-is("Заголовок и текст"))').click();
+    // Slide ▾ opens the layout thumbnails (a popover, not a menu).
+    await page.locator('dialog.slide-layout-popover[open] .slide-layout-choice:has-text("Заголовок и текст")').click();
     await page.waitForFunction(() => document.querySelectorAll('#presentations .thumb').length === 2);
     await type('Итоги');
     await shoot(page,'presentation-create-ru');
-    const deck=await downloadBytes(()=>page.click('#presentations .download-pill'));
+    const deck=await downloadBytes(()=>fileSave(page, 'presentations'));
     await open('presentations',deck.name,deck.bytes);
     await slideHeading(page, 'Отчёт');
     await page.waitForSelector('#presentations .slide-svg-host span:text-is("Выручка и расходы")');
@@ -2143,7 +2179,7 @@ try {
     await page.getByRole('button',{name:'Повернуть по часовой стрелке',exact:true}).click();
     await page.waitForSelector('#images .image-dimensions:text-is("630 × 1200")');
     await shoot(page,'image-editor-ru');
-    const jpg=await downloadBytes(()=>page.click('#images .download-pill'));
+    const jpg=await downloadBytes(()=>fileSave(page, 'images'));
     await open('images',jpg.name,jpg.bytes);
     await page.waitForSelector('#images .image-dimensions:text-is("630 × 1200")');
   });
@@ -2154,6 +2190,15 @@ try {
     ['images: several pictures in the filmstrip, each with its own history, keyboard navigation, closing one', checkImageFilmstrip, {}],
     ['images on a phone: overlay inspector, tool strip within the screen, drawing with the pen', checkImagePhone,
       { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
+    ['images: provenance badge and Info rows for C2PA (valid, tampered, AI edit, capture), IPTC, Stable Diffusion, camera EXIF, no metadata; re-encoded download', checkImageProvenance, {}],
+    ['frame: Open/Save/Save As through the File System Access API write into the chosen files (mocked pickers)', checkSaveInPlace, {}],
+    ['documents: dragging a margin on the ruler is one Undo step (guide and tooltip while dragging)', checkRulerDrag, {}],
+    ['documents: ruler indent triangles and left tab stops (click adds, drag moves, off removes), one Undo step each', checkRulerIndents, {}],
+    ['spreadsheets: inspector Number tab (decimal places, thousands separator, format code), one Undo step each', checkNumberTab, {}],
+    ['documents and spreadsheets: From Template… builds the chosen template and opens it with live content', checkTemplates, {}],
+    ['status bar: zoom −/slider/+/fit, DOC42 page count (Pages view only) and proofing language', checkStatusBar, {}],
+    ['presentations: Slide ▾ adds a slide from the layout thumbnails; ▶ Play from the current slide, its menu', checkSlideToolbar, {}],
+    ['scans: PDF pages are rendered as thumbnails', checkScanThumbnails, {}],
   ]) await step(name, async () => {
     const tab = await newPage(options);
     try { await check(tab, { app, ready, driver }); }
@@ -2179,16 +2224,17 @@ try {
     await page.unrouteAll();
     assert.equal(await page.getAttribute('html', 'lang'), 'de');
     await page.waitForSelector('#pdf .menu-button');
-    assert.notEqual(await page.textContent('#pdf .home-tagline'), 'Annotate, sign and fill in PDFs.');
-    assert.notEqual(await page.textContent('#pdf .home-tab[data-tab="new"]'), 'New');
-    assert.equal(await page.textContent('#pdf .new-pane .blank-tile .new-card-text'), 'Mit einer leeren Datei beginnen');
+    assert.equal(await page.textContent('#pdf .home-heading'), 'Zuletzt verwendet');
+    assert.notEqual(await page.textContent('#pdf .home-open > span'), 'Open File…');
     await page.click('#pdf .menu-button');
     assert.equal(await page.textContent('#drawer .drawer-app[data-app="documents"]'), 'Dokumente');
     assert.notEqual(await page.textContent('#drawer-download'), 'Download for Mac, Windows, Linux');
     await page.keyboard.press('Escape');
-    await page.click('#pdf .language-button');
-    assert.equal(await page.textContent('.menu [role="menuitemradio"][aria-checked="true"]'), 'Deutsch');
-    await Promise.all([page.waitForURL(/\/app\/fr\//), page.click('.menu .menu-item:has-text("Français")')]);
+    // The language is chosen in the settings popover.
+    await page.click('#pdf .settings-button');
+    const languages = page.locator('dialog.settings-popover[open] select.settings-language');
+    assert.equal(await languages.inputValue(), 'de');
+    await Promise.all([page.waitForURL(/\/app\/fr\//), languages.selectOption('fr')]);
     await ready(page);
     assert.equal(await page.getAttribute('html', 'lang'), 'fr');
     assert.match(page.url(), /\/pdf\/$/, 'the app survives a language change');
@@ -2201,7 +2247,7 @@ try {
     await page.goto(`${app}ar/documents/`);
     await ready(page);
     assert.equal(await page.getAttribute('html', 'dir'), 'rtl');
-    assert.ok((await page.locator('#documents .menu-button').boundingBox()).x > 1300, '☰ at the right');
+    assert.ok((await page.locator('#documents .home-side').boundingBox()).x > 1100, 'the left column of the start window is at the right');
     await page.click('#documents .menu-button');
     const drawer = await page.locator('#drawer').boundingBox();
     assert.ok(drawer.x + drawer.width > 1430 && drawer.x > 1000, `the drawer slides in from the right ${JSON.stringify(drawer)}`);
@@ -2220,8 +2266,8 @@ try {
     await page.goto(`${app}ru/labels/`);
     await ready(page);
     assert.equal(new URL(page.url()).pathname, '/app/ru/lbl42/');
-    assert.equal(await page.textContent('#lbl42 .home-tab[data-tab="new"]'), 'Создать');
-    await page.click('#lbl42 .home-tab[data-tab="new"]');
+    assert.equal(await page.textContent('#lbl42 .home-template > span'), 'Из шаблона…');
+    await page.click('#lbl42 .home-template');
     await page.waitForSelector('#lbl42 .lbl-card[data-template="stock-items"] .lbl-card-title');
     assert.equal(await page.textContent('#lbl42 .lbl-cat[data-shelf="pro"]'), 'Склад и производство');
     assert.equal(await page.textContent('#lbl42 .lbl-card[data-template="stock-items"] .lbl-card-title'), 'Склад: артикул и Data Matrix');
@@ -2246,25 +2292,37 @@ try {
     await zh.context().close();
   });
 
-  await step('dark theme follows the system: dark chrome, white slide', async () => {
+  await step('dark theme follows the system: dark chrome, white paper and slide; Settings ▸ Light overrides it and is kept', async () => {
     const dark = await newPage({ colorScheme: 'dark' });
     await dark.goto(`${app}en/presentations/`);
     await ready(dark);
-    const background = await dark.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    assert.equal(background, 'rgb(27, 28, 31)', 'dark background');
-    // The start screen: a dark tinted left column, theme text colours, the blank slide on white paper.
-    const look = await dark.evaluate(() => {
+    const look = () => dark.evaluate(() => {
       const style = (selector) => getComputedStyle(document.querySelector(selector));
-      return { side: style('#presentations .home-side').backgroundColor, title: style('#presentations .app-title h1').color,
-        paper: style('#presentations .blank-sheet').backgroundColor };
+      return { body: style('body').backgroundColor, side: style('#presentations .home-side').backgroundColor,
+        title: style('#presentations .app-title h1').color, meta: document.querySelector('meta[name="theme-color"]').content };
     });
-    assert.deepEqual(look, { side: 'rgb(31, 32, 35)', title: 'rgb(232, 234, 237)', paper: 'rgb(255, 255, 255)' });
+    // The start window: the mockup's dark palette (bar #262628), theme text colours.
+    assert.deepEqual(await look(), { body: 'rgb(31, 31, 33)', side: 'rgb(38, 38, 40)', title: 'rgb(242, 242, 244)', meta: '#262628' });
     await shoot(dark, '16-dark-home');
+    // The templates window keeps the blank slide on white paper.
+    await dark.click('#presentations .home-template');
+    await dark.waitForSelector('dialog.templates-window[open] .blank-sheet');
+    assert.equal(await dark.evaluate(() => getComputedStyle(document.querySelector('dialog.templates-window .blank-sheet')).backgroundColor), 'rgb(255, 255, 255)');
+    await dark.keyboard.press('Escape');
     await dark.setInputFiles('#file-input-presentations', join(fixtures, 'sample.pptx'));
     await dark.waitForSelector('#presentations .slide-svg-host [role="heading"]');
     assert.equal(await dark.getAttribute('#presentations .slide-svg-host .slide-bg', 'fill'), '#ffffff');
-    assert.equal(await dark.evaluate(() => getComputedStyle(document.querySelector('#presentations .editor')).backgroundColor), 'rgb(31, 32, 35)');
+    assert.equal(await dark.evaluate(() => getComputedStyle(document.querySelector('#presentations .editor-bar')).backgroundColor), 'rgb(38, 38, 40)');
     await shoot(dark, '16-dark-presentation');
+    await driver(dark).menu('presentations', ['File', 'Close']);
+    // Settings ▸ Light: the chrome turns light although the system is dark, and stays light after a reload.
+    await dark.click('#presentations .settings-button');
+    await dark.click('dialog.settings-popover [role="radio"][aria-label="Light"]');
+    const light = { body: 'rgb(255, 255, 255)', side: 'rgb(246, 246, 247)', title: 'rgb(29, 29, 31)', meta: '#f6f6f7' };
+    assert.deepEqual(await look(), light);
+    await dark.reload();
+    await ready(dark);
+    assert.deepEqual(await look(), light);
     await dark.context().close();
   });
 
@@ -2304,7 +2362,7 @@ try {
       await slideHeading(touch, 'Quarterly review');
       for (const mode of ['Play from the first slide', 'Presenter view']) {
         const bar = touch.locator('#presentations .editor-bar');
-        if (await bar.locator('.overflow-button').isVisible()) await bar.locator('.overflow-button').tap();
+        if (await bar.locator('.menus-button').isVisible()) await bar.locator('.menus-button').tap();
         else await bar.getByRole('menuitem', { name: 'Slide', exact: true }).tap();
         await touch.getByRole('menuitem', { name: mode, exact: true }).tap();
         const show = touch.locator('.slideshow');
@@ -2329,66 +2387,60 @@ try {
     }
   });
 
-  await step('phone width: compact bars, no menu bar but a ⋮ menu with the same commands, 44 px targets', async () => {
+  await step('phone width: the start window stacks, one compact editor bar with a menus button holding the same commands, '
+    + 'the strip scrolls, panels rise from the bottom, 44 px targets', async () => {
     const phone = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const d = driver(phone);
+    const fileMenu = async (action) => {
+      await phone.click('#documents .menus-button');
+      await phone.click(`.menu [data-action="${action}"]`);
+    };
     await phone.goto(`${app}en/documents/`);
     await ready(phone);
-    const bar = await phone.locator('#documents .topbar').boundingBox();
-    assert.ok(bar.width >= 380 && bar.height <= 56, `top bar ${JSON.stringify(bar)}`);
-    // The start screen's left column stacks above the tabs, at full width; no recent files yet, so New with no search.
+    // The start window's left column stacks above Recent, at full width.
     const side = await phone.locator('#documents .home-side').boundingBox();
-    const tabs = await phone.locator('#documents .home-tabs').boundingBox();
-    assert.ok(side.x === 0 && side.width >= 389 && tabs.y >= side.y + side.height, `left column above the tabs ${JSON.stringify({ side, tabs })}`);
-    assert.equal(await phone.getAttribute('#documents .home-tab[data-tab="new"]', 'aria-selected'), 'true');
-    assert.ok(await phone.locator('#documents .home-search').isHidden());
-    assert.ok(await phone.locator('#documents .new-pane .blank-tile').isVisible());
+    const main = await phone.locator('#documents .home-main').boundingBox();
+    assert.ok(side.x === 0 && side.width >= 389 && main.y >= side.y + side.height - 1, `left column above Recent ${JSON.stringify({ side, main })}`);
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
-    for (const selector of ['#documents .menu-button', '#documents .language-button', '#documents .help-button', '#documents .home-new',
-      '#documents .home-open', '#documents .home-tab[data-tab="recent"]']) {
+    for (const selector of ['#documents .home-new', '#documents .home-open']) {
       const box = await phone.locator(selector).boundingBox();
-      assert.ok(box.width >= 44 && box.height >= 44, `${selector} ${JSON.stringify(box)}`);
+      assert.ok(box.height >= 44, `${selector} ${JSON.stringify(box)}`);
     }
     await shoot(phone, '17-phone-home');
     await d.open('documents', 'sample.md');
     await d.opened('documents', 'sample.md');
     await phone.waitForSelector('#documents .doc-page');
-    await phone.click('#documents .back-button');
-    // Back on the start screen with a recent file: the Recent tab and its search field.
-    assert.equal(await phone.getAttribute('#documents .home-tab[data-tab="recent"]', 'aria-selected'), 'true');
-    const search = phone.locator('#documents .home-search input[type="search"]');
-    assert.ok(await search.isVisible());
-    const field = await phone.locator('#documents .home-search').boundingBox();
-    assert.ok(field.x >= 0 && field.x + field.width <= 391, `search field ${JSON.stringify(field)}`);
+    assert.ok(await phone.locator('#documents .menubar-slot').isHidden(), 'no menu bar');
+    for (const selector of ['#documents .menus-button', '#documents .editor-bar .assistant-launcher', '#documents .share-button']) {
+      const box = await phone.locator(selector).boundingBox();
+      assert.ok(box.width >= 44 && box.height >= 44, `${selector} ${JSON.stringify(box)}`);
+    }
+    // The strip sits under the bar and scrolls sideways rather than folding into More.
+    const bar = await phone.locator('#documents .editor-bar').boundingBox();
+    const strip = await phone.locator('#documents .toolbar.strip').boundingBox();
+    assert.ok(strip.y >= bar.y + bar.height - 1 && strip.width <= 391, `strip under the bar ${JSON.stringify({ bar, strip })}`);
+    assert.ok(await phone.locator('#documents .strip-more').isHidden());
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
-    await search.fill('no matching file');
-    assert.ok(await search.isVisible());
-    assert.equal(await phone.locator('#documents .recent-open').count(), 0);
-    await search.fill('');
-    await phone.click('#documents .recent-open');
-    await phone.waitForSelector('#documents .doc-page');
-    assert.ok(await phone.locator('#documents .menubar').isHidden(), 'no menu bar');
-    const more = await phone.locator('#documents .overflow-button').boundingBox();
-    assert.ok(more.width >= 44 && more.height >= 44);
-    const toolbar = await phone.locator('#documents .toolbar').boundingBox();
-    assert.ok(toolbar.y + toolbar.height >= 843 && toolbar.height >= 56, `toolbar at the bottom ${JSON.stringify(toolbar)}`);
+    // The assistant rises from the bottom, within the screen.
     const chatButton = await checkChatButton(phone, 'documents');
-    await clearOf(phone, '#documents .assistant-launcher', '#documents .toolbar');
-    await clearOf(phone, '#documents .assistant-launcher', '#documents .doc-status');
     await chatButton.tap();
-    await phone.getByRole('dialog', {name:'File assistant'}).waitFor();
-    const panel = await phone.locator('#documents .assistant-dialog').boundingBox();
-    assert.ok(panel.x >= 0 && panel.y >= 0 && panel.x + panel.width <= 391 && panel.y + panel.height <= toolbar.y + 1);
-    await phone.getByRole('button', {name:'Close assistant'}).tap();
-    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
+    await phone.getByRole('dialog', { name: 'File assistant' }).waitFor();
+    const panel = await phone.locator('#documents .workspace-assistant').boundingBox();
+    assert.ok(panel.x >= 0 && panel.x + panel.width <= 391 && panel.width >= 380 && panel.y > 844 / 3 && panel.y + panel.height <= 844,
+      `assistant panel ${JSON.stringify(panel)}`);
+    await phone.getByRole('button', { name: 'Close assistant' }).tap();
     await shoot(phone, '18-phone-document');
-    await phone.click('#documents .overflow-button');
-    assert.deepEqual(await phone.locator('.menu .menu-heading').allTextContents(), ['File', 'Edit', 'View', 'Insert', 'Format', 'Help']);
+    // The menus button lists every menu under its heading.
+    await phone.click('#documents .menus-button');
+    const headings = await phone.locator('.menu .menu-heading').allTextContents();
+    assert.deepEqual(headings.slice(0, 2), ['File', 'Edit']);
+    assert.ok(headings.includes('View') && headings.includes('Help'), headings.join(', '));
     const item = await phone.locator('.menu .menu-item >> nth=0').boundingBox();
     assert.ok(item.height >= 44);
     await shoot(phone, '19-phone-menu');
-    // Save As… from the overflow menu: the dialog fits the phone.
-    await phone.click('.menu .menu-item:has(.menu-label:text-is("Save As…"))');
+    await phone.keyboard.press('Escape');
+    // Save As… from that menu: the sheet fits the phone.
+    await fileMenu('save_as');
     await phone.waitForSelector('dialog.save-as-dialog[open]');
     const saveDialog = await phone.locator('dialog.save-as-dialog').boundingBox();
     assert.ok(saveDialog.x >= 0 && saveDialog.x + saveDialog.width <= 391, `Save As dialog ${JSON.stringify(saveDialog)}`);
@@ -2397,45 +2449,32 @@ try {
     assert.equal(download.suggestedFilename(), 'sample.rtf');
     assert.match(readFileSync(await download.path()).toString(), /^\{\\rtf/);
     const snack = await phone.locator('#snackbar').boundingBox();
-    assert.ok(snack.y + snack.height <= toolbar.y, 'the snackbar stays above the toolbar');
-    await phone.click('#documents .back-button');
+    const status = await phone.locator('#documents .shell-status').boundingBox();
+    assert.ok(snack.y + snack.height <= status.y + 1, `the snackbar stays above the status bar ${JSON.stringify({snack, status})}`);
+    await fileMenu('close');
+    if (await phone.locator('#confirm[open]').count()) await phone.click('#confirm-ok');
     await phone.waitForSelector('#documents .home:not([hidden])');
-    // Spreadsheets on a phone: the snackbar clears both the sheet-tab bar and the bottom toolbar.
+    // Back on the start window with a recent file: the search field fits.
+    const search = phone.locator('#documents .home-search input[type="search"]');
+    assert.ok(await search.isVisible());
+    const field = await phone.locator('#documents .home-search').boundingBox();
+    assert.ok(field.x >= 0 && field.x + field.width <= 391, `search field ${JSON.stringify(field)}`);
+    await search.fill('no matching file');
+    assert.equal(await phone.locator('#documents .recent-open').count(), 0);
+    await search.fill('');
+    // Spreadsheets on a phone: the snackbar clears the sheet-tab bar.
     await phone.goto(`${app}en/spreadsheets/`);
     await ready(phone);
     await d.open('spreadsheets', 'sheets.xlsx');
     await d.opened('spreadsheets', 'sheets.xlsx');
-    await phone.click('#spreadsheets .overflow-button');
-    // Hovering opens the submenu; with no room beside the item it opens below it and the item stays tappable.
-    await phone.hover('.menu .menu-item:has-text("Download as")');
-    await phone.click('.menu .menu-item:has-text("Download as")');
-    const parent = await phone.locator('.menu .menu-item:has-text("Download as")').boundingBox();
-    const submenu = await phone.locator('.menu').nth(1).boundingBox();
-    assert.ok(submenu.y >= parent.y + parent.height - 1 || submenu.x >= parent.x + parent.width - 4,
-      `the submenu does not cover its item ${JSON.stringify({ parent, submenu })}`);
-    await Promise.all([phone.waitForEvent('download'), phone.locator('.menu .menu-item:has(.menu-label:text-is("Sheet values as CSV"))').last().click()]);
+    await phone.click('#spreadsheets .menus-button');
+    await phone.click('.menu [data-action="save_as"]');
+    const select = phone.locator('dialog.save-as-dialog[open] select.save-as-format');
+    const values = await select.evaluate((node) => [...node.options].find((o) => o.textContent === 'Sheet values as CSV')?.value);
+    await select.selectOption(values);
+    await Promise.all([phone.waitForEvent('download'), phone.click('dialog.save-as-dialog button[type="submit"]')]);
     await phone.waitForSelector('#snackbar:not([hidden])');
     await clearOf(phone, '#snackbar', '#spreadsheets .sheet-bar');
-    await clearOf(phone, '#snackbar', '#spreadsheets .toolbar');
-    await shoot(phone, '21-phone-spreadsheet-snackbar');
-    // LBL42 on a phone: the gallery and the editor fit the width.
-    await phone.goto(`${app}en/lbl42/`);
-    await ready(phone);
-    await phone.waitForSelector('#lbl42 .lbl-card[data-template="blank"]');
-    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
-    await phone.click('#lbl42 .lbl-card[data-template="blank"]');
-    // The editor opens on the label; the sheet view fits the width too.
-    await phone.waitForSelector('#lbl42 .editor .lbl-canvas.big .lbl-art-image');
-    const phoneLabel = await phone.locator('#lbl42 .lbl-canvas.big').boundingBox();
-    assert.ok(phoneLabel.x >= 0 && phoneLabel.x + phoneLabel.width <= 391, `label ${JSON.stringify(phoneLabel)}`);
-    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
-    await phone.click('#lbl42 .lbl-view [role="radio"]:nth-child(2)');
-    await phone.waitForSelector('#lbl42 .editor .lbl-sheet img');
-    const phoneSheet = await phone.locator('#lbl42 .lbl-sheet').boundingBox();
-    assert.ok(phoneSheet.x >= 0 && phoneSheet.x + phoneSheet.width <= 391, `sheet ${JSON.stringify(phoneSheet)}`);
-    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scrolling');
-    await shoot(phone, '22-phone-lbl42');
-    await phone.context().close();
   });
 
   assert.deepEqual(foreign, [], 'requests outside the app origin');

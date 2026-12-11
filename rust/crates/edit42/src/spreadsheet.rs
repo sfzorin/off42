@@ -7,7 +7,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use xls42_core::{CellStyle, GridEdit, Range, SheetId, SortKey, SortOptions, Workbook, MAX_COLS, MAX_ROWS};
 
+mod format;
 mod layout;
+pub use format::{compose_number_format, number_format_parts, CellFormat};
 #[cfg(test)]
 mod tests;
 

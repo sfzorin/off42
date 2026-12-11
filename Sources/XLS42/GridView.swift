@@ -25,15 +25,26 @@ final class GridView: NSView, NSTextFieldDelegate {
 
     private let editor = CellEditorField()
     private(set) var isEditing = false
-    private var editingCell: CellRef?
-    /// While typing a formula, clicking cells inserts references at this range of the editor text.
+    private(set) var editingCell: CellRef?
+    private(set) var editingSheetIndex: Int?
+    var editingInFormulaBar = false
+    /// While typing a formula, clicking cells/headers/arrows inserts references at this range of the editor text.
     private var refInsertion: NSRange?
     private var refAnchor: CellRef?
+    fileprivate var axisAnchor: Int?
+    fileprivate var pointingAxis: SelectionAxis?
+    private var lastCaretRange = NSRange(location: 0, length: 0)
+    private var pointKeyboardMode = false
+    private var arrowPointAnchor: CellRef?
+    private var arrowPointCursor: CellRef?
+    private var updatingEditorProgrammatically = false
 
     var printMode = false
 
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
+    /// While editing a cell/formula, clicks on the grid must reach `mouseDown` before AppKit resigns the field editor.
+    override var acceptsFirstResponder: Bool { !isEditing }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var isOpaque: Bool { true }
 
     /// Sheet drawn when printing a sheet other than the one on screen.
@@ -54,6 +65,15 @@ final class GridView: NSView, NSTextFieldDelegate {
         editor.delegate = self
         editor.isHidden = true
         addSubview(editor)
+        NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self, self.isEditing, let tv = note.object as? NSTextView else { return }
+            if tv === self.editor.currentEditor() || tv === self.controller?.formulaFieldEditor {
+                self.lastCaretRange = tv.selectedRange
+                if !self.updatingEditorProgrammatically {
+                    self.pointKeyboardMode = false
+                }
+            }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -202,7 +222,7 @@ final class GridView: NSView, NSTextFieldDelegate {
                 let ref = CellRef(row: r, col: c)
                 guard let cell = display(ref), !cell.value.isEmpty || cell.isFormula else { continue }
                 if merged.contains(ref) && !merges.contains(where: { $0.start == ref }) { continue }
-                if isEditing, editingCell == ref { continue }
+                if isEditing, (editingSheetIndex ?? sheetIndex) == sheetIndex, editingCell == ref { continue }
                 drawText(cell, at: ref, row: r, visibleMaxCol: c1)
             }
         }
@@ -239,7 +259,11 @@ final class GridView: NSView, NSTextFieldDelegate {
             if hasListDropdown(active), rect(active).intersects(dirty) || listButtonRect(active).intersects(dirty) { drawListButton(active) }
         }
         drawObjects(dirty)
-        if !printMode { drawPageLayout(dirty); drawSelection(); drawReferences() }
+        if !printMode {
+            drawPageLayout(dirty)
+            if !isEditing || (editingSheetIndex ?? sheetIndex) == sheetIndex { drawSelection() }
+            drawReferences()
+        }
         if let target = fillTarget {
             let path = NSBezierPath(rect: rect(target).insetBy(dx: 0.5, dy: 0.5))
             path.setLineDash([4, 3], count: 2, phase: 0)
@@ -609,21 +633,41 @@ final class GridView: NSView, NSTextFieldDelegate {
         overlay?.panesNeedDisplay()
     }
 
-    /// References on this sheet (or naming it).
+    /// References on this sheet (or naming it). Unqualified references belong to the sheet where the formula is edited.
     private var visibleReferences: [(Int, FormulaReference)] {
         guard isEditing else { return [] }
-        return editingReferences.enumerated().filter { $0.element.sheet == nil || $0.element.sheet?.caseInsensitiveCompare(sheet.name) == .orderedSame }
+        let originSheet = editingSheetIndex ?? sheetIndex
+        return editingReferences.enumerated().filter { _, r in
+            if let s = r.sheet { return s.caseInsensitiveCompare(sheet.name) == .orderedSame }
+            return originSheet == sheetIndex
+        }
+    }
+
+    private func clampedReferenceRange(_ r: FormulaReference) -> CellRange {
+        switch r.axis {
+        case .cells:
+            return r.cells
+        case .rows:
+            let r0 = min(max(0, r.cells.start.row), max(0, rowCount - 1))
+            let r1 = min(max(0, r.cells.end.row), max(0, rowCount - 1))
+            return CellRange(CellRef(row: r0, col: 0), CellRef(row: r1, col: max(0, colCount - 1)))
+        case .columns:
+            let c0 = min(max(0, r.cells.start.col), max(0, colCount - 1))
+            let c1 = min(max(0, r.cells.end.col), max(0, colCount - 1))
+            return CellRange(CellRef(row: 0, col: c0), CellRef(row: max(0, rowCount - 1), col: c1))
+        }
     }
 
     private func drawReferences() {
         for (_, r) in visibleReferences {
-            let box = rect(r.cells).insetBy(dx: 0.5, dy: 0.5)
+            let box = rect(clampedReferenceRange(r)).insetBy(dx: 0.5, dy: 0.5)
             r.color.withAlphaComponent(0.08).setFill()
             box.fill()
             r.color.setStroke()
             let path = NSBezierPath(rect: box)
             path.lineWidth = 1.5
             path.stroke()
+            guard r.axis == .cells else { continue }
             r.color.setFill()
             for corner in [NSPoint(x: box.minX, y: box.minY), NSPoint(x: box.maxX, y: box.minY),
                            NSPoint(x: box.minX, y: box.maxY), NSPoint(x: box.maxX, y: box.maxY)] {
@@ -634,7 +678,7 @@ final class GridView: NSView, NSTextFieldDelegate {
 
     /// The reference box under the pointer: (index, resize) — the bottom-right square resizes, the border moves.
     private func referenceBox(at p: NSPoint) -> (Int, Bool)? {
-        for (i, r) in visibleReferences.reversed() {
+        for (i, r) in visibleReferences.reversed() where r.axis == .cells {
             let box = rect(r.cells)
             if NSRect(x: box.maxX - 5, y: box.maxY - 5, width: 10, height: 10).contains(p) { return (i, true) }
             let outer = box.insetBy(dx: -3, dy: -3), inner = box.insetBy(dx: 3, dy: 3)
@@ -650,11 +694,8 @@ final class GridView: NSView, NSTextFieldDelegate {
         let text = FormulaReferences.relabel(r.text, to: range)
         guard text != r.text else { return }
         let s = (editor.stringValue as NSString).replacingCharacters(in: r.range, with: text)
-        editor.stringValue = s
-        window?.makeFirstResponder(editor)
-        editor.currentEditor()?.selectedRange = NSRange(location: r.range.location + (text as NSString).length, length: 0)
-        positionEditor(editingCell ?? active)
-        controller?.editorTextChanged(s)
+        let caret = NSRange(location: r.range.location + (text as NSString).length, length: 0)
+        applyProgrammaticFormulaText(s, caret: caret)
     }
 
     private func drawSelection() {
@@ -822,6 +863,12 @@ final class GridView: NSView, NSTextFieldDelegate {
     }
 
     func selectAllCells() {
+        if isEditing, editor.stringValue.hasPrefix("="), canInsertReference {
+            pointAxis(columns: false, from: 0, to: RefPart.maxRow)
+            finishPointing()
+            return
+        }
+        if isEditing, !commitEdit(move: nil) { return }
         anchor = CellRef(row: 0, col: 0)
         selection = CellRange(anchor, CellRef(row: max(0, (sheet.usedRange?.end.row ?? 0)), col: max(0, (sheet.usedRange?.end.col ?? 0))))
         needsDisplay = true
@@ -915,8 +962,12 @@ final class GridView: NSView, NSTextFieldDelegate {
             return
         }
         if isEditing, editor.stringValue.hasPrefix("="), canInsertReference {
-            refAnchor = ref
-            insertReference(CellRange(ref, ref))
+            let start = event.modifierFlags.contains(.shift) ? (refAnchor ?? arrowPointAnchor ?? ref) : ref
+            refAnchor = start
+            arrowPointAnchor = start
+            arrowPointCursor = ref
+            pointingAxis = nil
+            insertReference(CellRange(start, ref))
             dragging = true
             return
         }
@@ -985,6 +1036,7 @@ final class GridView: NSView, NSTextFieldDelegate {
         }
         let ref = cell(at: point)
         if isEditing, let a = refAnchor {
+            arrowPointCursor = ref
             insertReference(CellRange(a, ref))
             return
         }
@@ -1010,7 +1062,7 @@ final class GridView: NSView, NSTextFieldDelegate {
         default: break
         }
         drag = .none
-        if isEditing { window?.makeFirstResponder(editor); refAnchor = nil }
+        if isEditing { restoreFormulaFocus(); refAnchor = nil }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -1103,21 +1155,35 @@ final class GridView: NSView, NSTextFieldDelegate {
 
     // MARK: - Editing
 
-    func beginEdit(initial: String?) {
+    func beginEdit(initial: String?, inFormulaBar: Bool = false) {
         guard !isEditing else { return }
         if let controller, !controller.guardEditable(CellRange(active, active)) { return }
         isEditing = true
         editingCell = active
+        editingSheetIndex = sheetIndex
+        editingInFormulaBar = inFormulaBar
         let cell = sheet[active]
-        editor.stringValue = initial ?? controller?.editText(at: active) ?? cell.input
+        let text = initial ?? controller?.editText(at: active) ?? cell.input
+        updatingEditorProgrammatically = true
+        editor.stringValue = text
         editor.font = cell.style.font(scale: scale)
         editor.alignment = initial == nil && !cell.input.hasPrefix("=") ? displayAlignment(cell) : .left
         positionEditor(active)
         editor.isHidden = false
-        window?.makeFirstResponder(editor)
-        if let text = editor.currentEditor() {
-            text.selectedRange = NSRange(location: editor.stringValue.utf16.count, length: 0)
+        let endCaret = NSRange(location: editor.stringValue.utf16.count, length: 0)
+        lastCaretRange = endCaret
+        pointKeyboardMode = initial != nil && FormulaReferences.canInsert(in: text, at: endCaret.location, pointed: nil)
+        arrowPointAnchor = nil
+        arrowPointCursor = nil
+        axisAnchor = nil
+        pointingAxis = nil
+        if !inFormulaBar {
+            window?.makeFirstResponder(editor)
+            if let tv = editor.currentEditor() {
+                tv.selectedRange = endCaret
+            }
         }
+        updatingEditorProgrammatically = false
         needsDisplay = true
         controller?.editorTextChanged(editor.stringValue)
     }
@@ -1133,6 +1199,11 @@ final class GridView: NSView, NSTextFieldDelegate {
     }
 
     private func positionEditor(_ ref: CellRef) {
+        if (editingSheetIndex ?? sheetIndex) != sheetIndex {
+            // Keep the field editor alive offscreen while pointing at cells on another sheet.
+            editor.frame = NSRect(x: -10000, y: -10000, width: 120, height: 22)
+            return
+        }
         var r = rect(ref).insetBy(dx: 1, dy: 1)
         if editor.superview !== self { r.origin = toViewport(r.origin) }
         let width = (editor.stringValue as NSString).size(withAttributes: [.font: editor.font ?? NSFont.systemFont(ofSize: 13)]).width + 16
@@ -1143,23 +1214,43 @@ final class GridView: NSView, NSTextFieldDelegate {
     @discardableResult
     func commitEdit(move: (Int, Int)?) -> Bool {
         guard isEditing, let ref = editingCell else { return true }
+        let targetSheet = editingSheetIndex ?? sheetIndex
         let text = editor.stringValue
-        guard controller?.setInput(text, at: ref) != false else { return false }
+        guard controller?.setInput(text, at: ref, sheet: targetSheet) != false else { return false }
+        let switchedSheet = targetSheet != sheetIndex
         endEditing()
+        if switchedSheet {
+            controller?.switchToSheet(targetSheet)
+            select(ref)
+        }
         controller?.selectionDidChange()
         if let (dr, dc) = move { advance(rows: dr, cols: dc) }
         return true
     }
 
     func cancelEdit() {
+        let originSheet = editingSheetIndex
+        let originCell = editingCell
         endEditing()
+        if let originSheet, originSheet != sheetIndex {
+            controller?.switchToSheet(originSheet)
+            if let originCell { select(originCell) }
+        }
         controller?.selectionDidChange()
     }
 
     private func endEditing() {
         isEditing = false
         editingCell = nil
+        editingSheetIndex = nil
+        editingInFormulaBar = false
         refInsertion = nil
+        refAnchor = nil
+        axisAnchor = nil
+        pointingAxis = nil
+        arrowPointAnchor = nil
+        arrowPointCursor = nil
+        pointKeyboardMode = false
         editor.isHidden = true
         window?.makeFirstResponder(self)
         needsDisplay = true
@@ -1172,69 +1263,185 @@ final class GridView: NSView, NSTextFieldDelegate {
     }
     /// Caret in the cell editor (or the formula bar) when a dialog took the focus.
     var savedCaret: NSRange?
-    var editorCaret: NSRange? { editor.currentEditor()?.selectedRange }
+    private var activeFieldEditor: NSTextView? {
+        let expectedLen = (editor.stringValue as NSString).length
+        if let fe = controller?.formulaFieldEditor, window?.firstResponder === fe, (fe.string as NSString).length == expectedLen { return fe }
+        if let ce = editor.currentEditor() as? NSTextView, window?.firstResponder === ce, (ce.string as NSString).length == expectedLen { return ce }
+        return nil
+    }
+    var editorCaret: NSRange? { activeFieldEditor?.selectedRange ?? (isEditing ? lastCaretRange : nil) }
+
+    /// Restores keyboard focus and caret to whichever formula input (`formulaField` or in-cell `editor`) owns this edit.
+    func restoreFormulaFocus() {
+        guard isEditing else { return }
+        updatingEditorProgrammatically = true
+        defer { updatingEditorProgrammatically = false }
+        let len = (editor.stringValue as NSString).length
+        let clamped = NSRange(location: min(lastCaretRange.location, len), length: min(lastCaretRange.length, max(0, len - min(lastCaretRange.location, len))))
+        if editingInFormulaBar, let controller {
+            controller.focusFormulaBar(caret: clamped)
+        } else {
+            window?.makeFirstResponder(editor)
+            editor.currentEditor()?.selectedRange = clamped
+        }
+    }
+
+    private func applyProgrammaticFormulaText(_ s: String, caret: NSRange) {
+        updatingEditorProgrammatically = true
+        editor.stringValue = s
+        lastCaretRange = caret
+        if editingInFormulaBar, let controller {
+            controller.setFormulaBarText(s, caret: caret)
+        } else {
+            window?.makeFirstResponder(editor)
+            editor.currentEditor()?.selectedRange = caret
+        }
+        updatingEditorProgrammatically = false
+        positionEditor(editingCell ?? active)
+        controller?.editorTextChanged(s)
+    }
 
     /// Inserts text at the caret of the cell editor (function wizard while typing a formula).
     func insertIntoEditor(_ text: String) {
         guard isEditing else { return }
         let current = editor.stringValue as NSString
         // Making the editor first responder selects everything, so use the caret saved when the dialog opened.
-        var caret = savedCaret ?? NSRange(location: current.length, length: 0)
+        var caret = savedCaret ?? lastCaretRange
         savedCaret = nil
         if NSMaxRange(caret) > current.length { caret = NSRange(location: current.length, length: 0) }
-        window?.makeFirstResponder(editor)
-        editor.stringValue = current.replacingCharacters(in: caret, with: text)
-        editor.currentEditor()?.selectedRange = NSRange(location: caret.location + (text as NSString).length, length: 0)
+        let next = current.replacingCharacters(in: caret, with: text)
+        let newCaret = NSRange(location: caret.location + (text as NSString).length, length: 0)
+        pointKeyboardMode = FormulaReferences.canInsert(in: next, at: newCaret.location, pointed: nil)
+        applyProgrammaticFormulaText(next, caret: newCaret)
+    }
+
+    /// Text typed in the formula bar is mirrored into the cell editor, keeping formula references and hints live.
+    func setEditorText(_ text: String, selection: NSRange? = nil) {
+        editingInFormulaBar = true
+        if !isEditing {
+            beginEdit(initial: text, inFormulaBar: true)
+        } else {
+            updatingEditorProgrammatically = true
+            editor.stringValue = text
+            updatingEditorProgrammatically = false
+        }
+        refInsertion = nil
+        arrowPointAnchor = nil
+        arrowPointCursor = nil
+        let feCaret: NSRange? = {
+            guard let fe = controller?.formulaFieldEditor, fe.string == text else { return nil }
+            return fe.selectedRange
+        }()
+        let caret = selection ?? feCaret ?? NSRange(location: (text as NSString).length, length: 0)
+        lastCaretRange = caret
+        if let controller, controller.formulaBarString != text || (controller.formulaFieldEditor != nil && controller.formulaFieldEditor?.string != text) {
+            updatingEditorProgrammatically = true
+            controller.setFormulaBarText(text, caret: caret)
+            updatingEditorProgrammatically = false
+        }
+        pointKeyboardMode = FormulaReferences.canInsert(in: text, at: caret.location, pointed: nil)
         positionEditor(editingCell ?? active)
-        controller?.editorTextChanged(editor.stringValue)
+        controller?.editorTextChanged(text)
     }
 
-    /// Text typed in the formula bar is mirrored into the cell editor.
-    func setEditorText(_ text: String) {
-        if !isEditing { beginEdit(initial: text) } else { editor.stringValue = text }
-        positionEditor(active)
+    private var currentCaretRange: NSRange {
+        let len = (editor.stringValue as NSString).length
+        let raw = activeFieldEditor?.selectedRange ?? lastCaretRange
+        let loc = min(max(0, raw.location), len)
+        return NSRange(location: loc, length: min(max(0, raw.length), len - loc))
     }
 
-    private var canInsertReference: Bool {
-        guard let fieldEditor = editor.currentEditor() else { return false }
-        let text = editor.stringValue as NSString
-        let caret = fieldEditor.selectedRange.location
-        if let r = refInsertion, NSMaxRange(r) == caret { return true }
-        guard caret > 0, caret <= text.length else { return false }
-        let prev = text.substring(with: NSRange(location: caret - 1, length: 1))
-        return "=(,;+-*/^&<>:".contains(prev)
+    var canInsertReference: Bool {
+        guard isEditing else { return false }
+        return FormulaReferences.canInsert(in: editor.stringValue, at: currentCaretRange.location, pointed: refInsertion)
     }
 
-    private func insertReference(_ range: CellRange) {
-        guard let fieldEditor = editor.currentEditor() else { return }
-        let text = range.a1
-        let target = refInsertion ?? fieldEditor.selectedRange
-        let s = (editor.stringValue as NSString).replacingCharacters(in: target, with: text)
-        editor.stringValue = s
-        refInsertion = NSRange(location: target.location, length: (text as NSString).length)
-        window?.makeFirstResponder(editor)
-        editor.currentEditor()?.selectedRange = NSRange(location: NSMaxRange(refInsertion!), length: 0)
-        positionEditor(editingCell ?? active)
-        controller?.editorTextChanged(s)
+    private var crossSheetPrefix: String {
+        guard let origin = editingSheetIndex, origin != sheetIndex else { return "" }
+        return Formula.sheetPrefix(sheet.name)
+    }
+
+    private func insertReferenceText(_ refText: String) {
+        let current = editor.stringValue as NSString
+        let target: NSRange
+        if let r = refInsertion, NSMaxRange(r) <= current.length {
+            target = r
+        } else {
+            target = currentCaretRange
+        }
+        let s = current.replacingCharacters(in: target, with: refText)
+        let inserted = NSRange(location: target.location, length: (refText as NSString).length)
+        refInsertion = inserted
+        pointKeyboardMode = true
+        applyProgrammaticFormulaText(s, caret: NSRange(location: NSMaxRange(inserted), length: 0))
+    }
+
+    func insertReference(_ range: CellRange) {
+        insertReferenceText(crossSheetPrefix + range.a1)
+    }
+
+    /// Inserts or updates a whole-row (`3:3`, `3:7`) or whole-column (`B:B`, `B:D`) reference from header clicks/drags.
+    func pointAxis(columns: Bool, from: Int, to: Int) {
+        let a = max(0, min(from, to)), b = max(0, max(from, to))
+        axisAnchor = from
+        pointingAxis = columns ? .columns : .rows
+        let body = columns ? "\(CellRef.columnName(a)):\(CellRef.columnName(b))" : "\(a + 1):\(b + 1)"
+        insertReferenceText(crossSheetPrefix + body)
+    }
+
+    func finishPointing() {
+        pointingAxis = nil
+        restoreFormulaFocus()
+    }
+
+    private func stepArrowPoint(dr: Int, dc: Int, extend: Bool) -> Bool {
+        guard isEditing, pointKeyboardMode, canInsertReference else { return false }
+        let base = ((editingSheetIndex ?? sheetIndex) == sheetIndex ? editingCell : nil) ?? active
+        let current = arrowPointCursor ?? base
+        let next = CellRef(row: min(RefPart.maxRow, max(0, current.row + dr)),
+                           col: min(RefPart.maxCol, max(0, current.col + dc)))
+        let anchor = extend ? (arrowPointAnchor ?? current) : next
+        arrowPointAnchor = anchor
+        arrowPointCursor = next
+        if next.row >= rowCount - 20 || next.col >= colCount - 5 { rebuildLayout() }
+        reveal(next)
+        insertReference(CellRange(anchor, next))
+        return true
     }
 
     func controlTextDidChange(_ obj: Notification) {
         refInsertion = nil
+        arrowPointAnchor = nil
+        arrowPointCursor = nil
+        lastCaretRange = activeFieldEditor?.selectedRange ?? NSRange(location: (editor.stringValue as NSString).length, length: 0)
+        pointKeyboardMode = FormulaReferences.canInsert(in: editor.stringValue, at: lastCaretRange.location, pointed: nil)
         positionEditor(editingCell ?? active)
         controller?.editorTextChanged(editor.stringValue)
     }
 
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    func handleEditorCommand(_ selector: Selector, textView: NSTextView?) -> Bool {
         switch selector {
         case #selector(insertNewline(_:)): commitEdit(move: (1, 0)); return true
         case #selector(insertTab(_:)): commitEdit(move: (0, 1)); return true
         case #selector(insertBacktab(_:)): commitEdit(move: (0, -1)); return true
         case #selector(cancelOperation(_:)): cancelEdit(); return true
+        case #selector(moveUp(_:)) where stepArrowPoint(dr: -1, dc: 0, extend: false): return true
+        case #selector(moveDown(_:)) where stepArrowPoint(dr: 1, dc: 0, extend: false): return true
+        case #selector(moveLeft(_:)) where stepArrowPoint(dr: 0, dc: -1, extend: false): return true
+        case #selector(moveRight(_:)) where stepArrowPoint(dr: 0, dc: 1, extend: false): return true
+        case #selector(moveUpAndModifySelection(_:)) where stepArrowPoint(dr: -1, dc: 0, extend: true): return true
+        case #selector(moveDownAndModifySelection(_:)) where stepArrowPoint(dr: 1, dc: 0, extend: true): return true
+        case #selector(moveLeftAndModifySelection(_:)) where stepArrowPoint(dr: 0, dc: -1, extend: true): return true
+        case #selector(moveRightAndModifySelection(_:)) where stepArrowPoint(dr: 0, dc: 1, extend: true): return true
         case #selector(insertNewlineIgnoringFieldEditor(_:)):
-            textView.insertText("\n", replacementRange: textView.selectedRange())
+            textView?.insertText("\n", replacementRange: textView?.selectedRange() ?? NSRange(location: 0, length: 0))
             return true
         default: return false
         }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        handleEditorCommand(selector, textView: textView)
     }
 }
 
@@ -1430,6 +1637,12 @@ final class HeaderView: NSView {
         }
         let v = gridValue(p)
         let i = isColumns ? grid.col(at: v) : grid.row(at: v)
+        if grid.isEditing, grid.editorText.hasPrefix("="), grid.canInsertReference {
+            let from = event.modifierFlags.contains(.shift) ? (grid.axisAnchor ?? i) : i
+            selectingFrom = from
+            grid.pointAxis(columns: isColumns, from: from, to: i)
+            return
+        }
         if grid.isEditing, !grid.commitEdit(move: nil) { return }
         let from = event.modifierFlags.contains(.shift) ? (isColumns ? grid.anchor.col : grid.anchor.row) : i
         selectingFrom = from
@@ -1448,6 +1661,10 @@ final class HeaderView: NSView {
         guard let from = selectingFrom else { return }
         let v = gridValue(p)
         let i = isColumns ? grid.col(at: v) : grid.row(at: v)
+        if grid.isEditing, grid.pointingAxis != nil {
+            grid.pointAxis(columns: isColumns, from: from, to: i)
+            return
+        }
         if isColumns { grid.selectColumns(from, i) } else { grid.selectRows(from, i) }
     }
 
@@ -1455,6 +1672,9 @@ final class HeaderView: NSView {
         if let b = resizing, let grid {
             let current = isColumns ? grid.sheet.width(b) : grid.sheet.height(b)
             grid.controller?.commitSize(isColumns ? .column(b) : .row(b), current, original: originalSize)
+        }
+        if let grid, grid.isEditing, grid.pointingAxis != nil {
+            grid.finishPointing()
         }
         resizing = nil
         selectingFrom = nil
@@ -1668,11 +1888,13 @@ final class FrozenPane: NSView {
     override func menu(for event: NSEvent) -> NSMenu? { grid?.menu(for: event) }
 }
 
-/// A cell reference in a formula being typed.
+/// A cell, range, whole-row or whole-column reference in a formula being typed.
 struct FormulaReference {
-    let range: NSRange      // of the cell part (without "Sheet!")
+    enum Axis { case cells, rows, columns }
+    let range: NSRange      // of the cell/axis part (without "Sheet!")
     let text: String
     let cells: CellRange
+    let axis: Axis
     let sheet: String?
     let color: NSColor
 }
@@ -1681,7 +1903,73 @@ enum FormulaReferences {
     static let palette: [NSColor] = [.systemBlue, .systemRed, .systemPurple, .systemGreen, .systemOrange, .systemTeal, .systemPink, .systemBrown]
 
     private static let regex = try! NSRegularExpression(pattern:
-        #"(?<![\p{L}\p{N}_.$!])((?:'(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_.]*)!)?(\$?[A-Za-z]{1,3}\$?[0-9]+(?::\$?[A-Za-z]{1,3}\$?[0-9]+)?)(?![\p{L}\p{N}_(])"#)
+        #"(?<![\p{L}\p{N}_.$!])((?:'(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_.]*)!)?(\$?[A-Za-z]{1,3}\$?[0-9]+(?::\$?[A-Za-z]{1,3}\$?[0-9]+)?|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[0-9]+:\$?[0-9]+)(?![\p{L}\p{N}_(])"#)
+
+    /// True when clicking/pointing on the grid should insert or replace a reference at `caret` (UTF-16 index).
+    static func canInsert(in text: String, at caret: Int, pointed: NSRange?) -> Bool {
+        guard text.hasPrefix("=") else { return false }
+        let ns = text as NSString
+        guard caret > 0, caret <= ns.length else { return false }
+        // Reject carets inside unclosed "..." string literals or '...' quoted sheet names.
+        var inDouble = false, inSingle = false, i = 0
+        while i < caret {
+            let u = ns.character(at: i)
+            if inDouble {
+                if u == 34 {
+                    if i + 1 < caret, ns.character(at: i + 1) == 34 { i += 2; continue }
+                    inDouble = false
+                }
+            } else if inSingle {
+                if u == 39 {
+                    if i + 1 < caret, ns.character(at: i + 1) == 39 { i += 2; continue }
+                    inSingle = false
+                }
+            } else if u == 34 {
+                inDouble = true
+            } else if u == 39 {
+                inSingle = true
+            }
+            i += 1
+        }
+        if inDouble || inSingle { return false }
+        if let r = pointed, NSMaxRange(r) == caret, NSMaxRange(r) <= ns.length { return true }
+        var p = caret - 1
+        while p >= 0 {
+            let u = ns.character(at: p)
+            if u == 32 || u == 9 || u == 10 || u == 13 || u == 0x00A0 { p -= 1; continue }
+            guard let scalar = UnicodeScalar(u) else { return false }
+            return "=(,;+-*/^&<>:".unicodeScalars.contains(scalar)
+        }
+        return false
+    }
+
+    private static func parseCol(_ raw: String) -> Int? {
+        guard !raw.isEmpty, raw.count <= 3 else { return nil }
+        var col = 0
+        for u in raw.uppercased().utf8 {
+            guard u >= 65 && u <= 90 else { return nil }
+            col = col * 26 + Int(u - 64)
+        }
+        let zero = col - 1
+        return (0...RefPart.maxCol).contains(zero) ? zero : nil
+    }
+
+    private static func parsePart(_ clean: String) -> (CellRange, FormulaReference.Axis, String)? {
+        if let cells = CellRange(clean) {
+            return (cells, .cells, cells.a1)
+        }
+        let parts = clean.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2 else { return nil }
+        if let c0 = parseCol(parts[0]), let c1 = parseCol(parts[1]) {
+            let lo = min(c0, c1), hi = max(c0, c1)
+            return (CellRange(CellRef(row: 0, col: lo), CellRef(row: RefPart.maxRow, col: hi)), .columns, "\(CellRef.columnName(lo)):\(CellRef.columnName(hi))")
+        }
+        if let r0 = Int(parts[0]), let r1 = Int(parts[1]), r0 >= 1, r1 >= 1, r0 <= RefPart.maxRow + 1, r1 <= RefPart.maxRow + 1 {
+            let lo = min(r0, r1) - 1, hi = max(r0, r1) - 1
+            return (CellRange(CellRef(row: lo, col: 0), CellRef(row: hi, col: RefPart.maxCol)), .rows, "\(lo + 1):\(hi + 1)")
+        }
+        return nil
+    }
 
     /// References outside string literals; the same reference gets the same colour each time.
     static func find(_ text: String) -> [FormulaReference] {
@@ -1697,16 +1985,17 @@ enum FormulaReferences {
         var colors: [String: Int] = [:]
         return regex.matches(in: masked, range: NSRange(location: 0, length: ns.length)).compactMap { m in
             let part = ns.substring(with: m.range(at: 2))
-            guard let cells = CellRange(part.replacingOccurrences(of: "$", with: "")) else { return nil }
+            let clean = part.replacingOccurrences(of: "$", with: "")
+            guard let (cells, axis, canonical) = parsePart(clean) else { return nil }
             var sheet: String?
             if m.range(at: 1).location != NSNotFound {
                 sheet = String(ns.substring(with: m.range(at: 1)).dropLast())
                 if sheet!.hasPrefix("'") { sheet = String(sheet!.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'") }
             }
-            let key = (sheet?.lowercased() ?? "") + "!" + cells.a1
+            let key = (sheet?.lowercased() ?? "") + "!" + canonical
             let index = colors[key] ?? colors.count
             colors[key] = index
-            return FormulaReference(range: m.range(at: 2), text: part, cells: cells, sheet: sheet, color: palette[index % palette.count])
+            return FormulaReference(range: m.range(at: 2), text: part, cells: cells, axis: axis, sheet: sheet, color: palette[index % palette.count])
         }
     }
 

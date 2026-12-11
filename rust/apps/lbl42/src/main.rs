@@ -1562,6 +1562,10 @@ impl suite42_app::App for Lbl {
             },
         })
     }
+    /// The selected element's properties apply live in the inspector.
+    fn input_live(&self, id: u16) -> bool {
+        id == EDIT_ELEMENT
+    }
     fn toolbar_primary(&self) -> Option<u16> {
         self.doc.as_ref().map(|_| PRINT)
     }

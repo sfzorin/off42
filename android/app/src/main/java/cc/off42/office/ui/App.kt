@@ -1,5 +1,7 @@
 package cc.off42.office.ui
 
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -68,6 +70,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import cc.off42.office.templatesFor
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -183,6 +188,8 @@ private class CreateDocument : ActivityResultContract<PendingOutput, Uri?>() {
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType(input.mimeType)
         .putExtra(Intent.EXTRA_TITLE, input.name)
+        // The system picker starts in the folder of the last Save As (the Save As sheet's folder row names it).
+        .apply { lastSaveUri(context)?.let { putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it) } }
 
     override fun parseResult(resultCode: Int, intent: Intent?): Uri? = intent?.data
 }
@@ -255,91 +262,77 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
         )
     }
 
-    val compact = width == WindowWidthSizeClass.Compact
-    val twoPane = width == WindowWidthSizeClass.Expanded && windowSize.heightSizeClass != WindowHeightSizeClass.Compact
+    // The one width switch (owner, 2026-12-08): Expanded width (>= 840 dp) gets the desktop-style frame; compact and
+    // medium widths (phones, small tablets, split screen) get the phone screens. It follows live resizing.
+    val wide = width == WindowWidthSizeClass.Expanded && windowSize.heightSizeClass != WindowHeightSizeClass.Compact
+    val section = state.section
+    val openFile = section.fileKind()?.let { state.selectedFile(it) }?.takeIf { section != Section.SCANS }
+    val navigation = productSections.size > 1 && openFile == null && !(section == Section.LABELS && viewModel.labelEditing)
+    var templatesFor by rememberSaveable { mutableStateOf<String?>(null) }
+    templatesFor?.let { name ->
+        val kind = FileKind.valueOf(name)
+        TemplatesScreen(viewModel, kind, onDismiss = { templatesFor = null },
+            onBlank = { templatesFor = null; viewModel.create(kind) }) { template ->
+            templatesFor = null
+            viewModel.createFromTemplate(template)
+        }
+    }
+    // The app accent is the only per-app difference of the kit (mobile v3).
+    cc.off42.office.ui.theme.KitTheme(kitApp(section)) {
+    val snackbarLift = remember { mutableStateOf(0.dp) }
+    CompositionLocalProvider(LocalWideLayout provides wide, LocalSnackbarLift provides snackbarLift) {
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = { if (compact && productSections.size > 1) PhoneNavigation(state.section, viewModel::show) },
+        // Above a screen's bottom action bar (its height less the system bar inset the Scaffold already keeps).
+        snackbarHost = {
+            val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            SnackbarHost(snackbar, Modifier.padding(bottom = (snackbarLift.value - inset).coerceAtLeast(0.dp)))
+        },
         contentWindowInsets = WindowInsets.safeDrawing,
     ) { padding ->
         Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            if (!compact && productSections.size > 1) {
+            // On a wide home the permanent drawer lists the apps (mobile v3 TabHome); the rail is for screens without it.
+            val homeDrawer = section != Section.SCANS && section != Section.LABELS
+            if (wide && navigation && !homeDrawer) {
                 NavigationRail(Modifier.verticalScroll(rememberScrollState()), windowInsets = WindowInsets(0)) {
                     Spacer(Modifier.padding(top = 8.dp))
-                    productSections.forEach { section ->
+                    productSections.forEach { item ->
                         NavigationRailItem(
-                            selected = state.section == section,
-                            onClick = { viewModel.show(section) },
-                            icon = { ProductIcon(section) },
-                            label = { Text(stringResource(section.shortTitle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.testTag("nav-${section.name}"),
+                            selected = section == item,
+                            onClick = { viewModel.show(item) },
+                            icon = { ProductIcon(item) },
+                            label = { Text(stringResource(item.shortTitle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav-${item.name}"),
                         )
                     }
                 }
             }
-            // Keep the file and its editor at the same composition position through window resizes.
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("busy"))
-                else Spacer(Modifier.padding(top = 4.dp))
-                when (val section = state.section) {
-                    Section.LABELS -> toolState.SaveableStateProvider("labels") { LabelsScreen(viewModel, wide = twoPane) }
-                    Section.SCANS -> ScanScreen(viewModel, state.filesOf(FileKind.IMAGE), state.busy)
+                when (section) {
+                    Section.LABELS -> toolState.SaveableStateProvider("labels") { LabelsScreen(viewModel, state, wide = wide) }
+                    Section.SCANS -> ScanScreen(viewModel, state, state.filesOf(FileKind.IMAGE), state.busy)
                     else -> {
                         val kind = checkNotNull(section.fileKind())
-                        FileSection(viewModel, state.filesOf(kind), state.selectedFile(kind), kind, section, twoPane)
+                        if (openFile != null) {
+                            key(openFile.id) { EditorScreen(viewModel, openFile, state, wide) }
+                        } else {
+                            val canCreate = kind in setOf(FileKind.DOCUMENT, FileKind.SPREADSHEET, FileKind.PRESENTATION, FileKind.PDF, FileKind.IMAGE)
+                            DocumentBrowser(viewModel, state, section,
+                                onNew = if (canCreate) { { viewModel.create(kind) } } else null,
+                                onTemplates = if (templatesFor(kind).isNotEmpty()) { { templatesFor = kind.name } } else null,
+                                templates = templatesFor(kind), onTemplate = viewModel::createFromTemplate)
+                        }
                     }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun PhoneNavigation(current: Section, show: (Section) -> Unit) {
-    val primary = productSections.take(4)
-    NavigationBar {
-        primary.forEach { section ->
-            val selected = current == section
-            val title = stringResource(section.title)
-            NavigationBarItem(
-                selected = selected,
-                onClick = { show(section) },
-                icon = { ProductIcon(section) },
-                label = { Text(stringResource(section.shortTitle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                alwaysShowLabel = false,
-                modifier = Modifier.testTag("nav-${section.name}").semantics {
-                    if (!selected) contentDescription = title
-                },
-            )
-        }
-        if (primary.size == productSections.size) return@NavigationBar
-        var expanded by remember { mutableStateOf(false) }
-        val extra = current.takeUnless { it in primary }
-        Box(Modifier.weight(1f)) {
-            Row { NavigationBarItem(
-                selected = extra != null, onClick = { expanded = true },
-                icon = {
-                    if (extra == null) Icon(SuiteIcons.named("more"), contentDescription = null)
-                    else ProductIcon(extra)
-                },
-                label = { Text(stringResource(extra?.shortTitle ?: R.string.nav_more), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                modifier = Modifier.fillMaxWidth().testTag("nav-more"),
-            ) }
-            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                productSections.filterNot { it in primary }.forEach { section ->
-                    DropdownMenuItem(text = { Text(stringResource(section.title)) },
-                        leadingIcon = { ProductIcon(section) },
-                        onClick = { expanded = false; show(section) },
-                        modifier = Modifier.testTag("nav-${section.name}"))
-                }
-            }
-        }
+    }
     }
 }
 
 /** About OFF42: the developer and a contact address (mail app, or copied when none is installed). */
 @Composable
-private fun AboutDialog(onDismiss: () -> Unit) {
+internal fun AboutDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val email = "s.f.zorin@gmail.com"
     val mailLink = LinkAnnotation.Url("mailto:$email", TextLinkStyles(
@@ -367,200 +360,6 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
     )
-}
-
-/** A file section: the opened files of one kind and the selected file's viewer (side by side on large screens). */
-@Composable
-private fun FileSection(
-    viewModel: Off42ViewModel,
-    files: List<OpenedFile>,
-    selected: OpenedFile?,
-    kind: FileKind,
-    section: Section,
-    twoPane: Boolean,
-) {
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.open(uri)
-    }
-    val open = { picker.launch(pickerTypes(kind)) }
-    val create = { viewModel.create(kind) }
-    val back = { viewModel.select(kind, null) }
-    BackHandler(enabled = !twoPane && selected != null) { back() }
-    Row(Modifier.fillMaxSize()) {
-        if (twoPane || selected == null) {
-            val listWidth = if (twoPane) Modifier.width(280.dp) else Modifier.fillMaxWidth()
-            FileList(files, selected, section, open, create, { viewModel.select(kind, it.id) }, viewModel::requestClose,
-                listWidth.fillMaxHeight())
-        }
-        if (twoPane) VerticalDivider()
-        if (selected != null || twoPane) {
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                if (selected != null) FileDetail(viewModel, selected, onBack = if (twoPane) null else back)
-                else EmptyDetail(section, open)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun FileList(
-    files: List<OpenedFile>,
-    selected: OpenedFile?,
-    section: Section,
-    open: () -> Unit,
-    create: () -> Unit,
-    onSelect: (OpenedFile) -> Unit,
-    onClose: (OpenedFile) -> Unit,
-    modifier: Modifier,
-) {
-    LazyColumn(modifier.testTag("file-list")) {
-        item {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ProductHeading(section)
-                val newLabel = when (section) {
-                    Section.DOCUMENTS -> R.string.new_doc
-                    Section.SPREADSHEETS -> R.string.new_book
-                    Section.PRESENTATIONS -> R.string.new_deck
-                    else -> null
-                }
-                if (newLabel != null) {
-                    Button(onClick = create, modifier = Modifier.testTag("new-file")) { Text(stringResource(newLabel)) }
-                }
-                OutlinedButton(onClick = open, modifier = Modifier.testTag("open-file")) {
-                    Icon(SuiteIcons.named("open"), contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.open_file))
-                }
-                Text(stringResource(R.string.formats_hint, formatsOf(section)), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                var showAbout by rememberSaveable { mutableStateOf(false) }
-                TextButton(onClick = { showAbout = true }, modifier = Modifier.testTag("about")) {
-                    Text(stringResource(R.string.about_off42))
-                }
-                if (showAbout) AboutDialog { showAbout = false }
-            }
-            HorizontalDivider()
-        }
-        if (files.isEmpty()) {
-            item {
-                Text(stringResource(R.string.no_files), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(stringResource(R.string.privacy_note), Modifier.padding(horizontal = 16.dp),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        items(files, key = { it.id }) { file ->
-            ListItem(
-                headlineContent = { Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                supportingContent = { Text(sizeText(file.bytes.size)) },
-                trailingContent = {
-                    IconButton(onClick = { onClose(file) }) {
-                        Icon(SuiteIcons.named("close"), contentDescription = stringResource(R.string.close_file))
-                    }
-                },
-                colors = if (file.id == selected?.id) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                else ListItemDefaults.colors(),
-                modifier = Modifier.clickable { onSelect(file) }.testTag("file-${file.name}"),
-            )
-        }
-    }
-}
-
-private fun formatsOf(section: Section) = when (section) {
-    Section.DOCUMENTS -> "DOCX, ODT, RTF, Markdown, HTML, TXT, JSON, XML, YAML…"
-    Section.SPREADSHEETS -> "XLSX, ODS, XLS, CSV"
-    Section.IMAGES -> "PNG, JPEG, BMP, WebP, GIF"
-    Section.PRESENTATIONS -> "PPTX, ODP"
-    else -> "PDF"
-}
-
-@Composable
-fun sizeText(bytes: Int): String =
-    stringResource(R.string.file_size, String.format(LocalConfiguration.current.locales[0], "%.1f", bytes / 1024.0))
-
-@Composable
-private fun EmptyDetail(section: Section, open: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        ProductIcon(section, Modifier.padding(bottom = 16.dp).size(56.dp))
-        Text(stringResource(R.string.no_files), style = MaterialTheme.typography.bodyLarge)
-        Spacer(Modifier.padding(8.dp))
-        OutlinedButton(onClick = open) { Text(stringResource(R.string.open_file)) }
-        Spacer(Modifier.padding(8.dp))
-        Text(stringResource(R.string.privacy_note), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FileDetail(viewModel: Off42ViewModel, file: OpenedFile, onBack: (() -> Unit)?) {
-    var selectedIndex by rememberSaveable(file.id) { mutableIntStateOf(0) }
-    val maxIndex = when (val content = file.content) {
-        is FileContent.Presentation -> content.slides.lastIndex
-        is FileContent.Spreadsheet -> content.workbook.sheets.lastIndex
-        else -> 0
-    }
-    val current = selectedIndex.coerceIn(0, maxIndex.coerceAtLeast(0))
-    val editorState by viewModel.state.collectAsStateWithLifecycle()
-    if (editorState.editingId == file.id) {
-        OfficeEditor(viewModel, file, editorState.editIndex, editorState.editAddress)
-    }
-    Column(Modifier.fillMaxSize().testTag("file-detail")) {
-        Surface(tonalElevation = 2.dp) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (onBack != null) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
-                        Icon(SuiteIcons.named("back"), contentDescription = stringResource(R.string.back))
-                    }
-                } else {
-                    Spacer(Modifier.width(8.dp))
-                }
-                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    Text(file.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("file-title"))
-                    Text(sizeText(file.bytes.size), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                // Markdown, HTML and text files have Undo/Redo in their own toolbars (after their pending typing).
-                val textual = file.content is FileContent.Markup || file.content is FileContent.Text
-                if (file.content != null && !textual && (file.content as? FileContent.Spreadsheet)?.workbook?.readOnly != true) {
-                    if (file.id in editorState.previous) IconButton(onClick = { viewModel.history(file, true) }) {
-                        Icon(SuiteIcons.named("undo"), stringResource(R.string.editor_undo))
-                    }
-                    if (file.id in editorState.following) IconButton(onClick = { viewModel.history(file, false) }) {
-                        Icon(SuiteIcons.named("redo"), stringResource(R.string.editor_redo))
-                    }
-                    // Word 97 files are read only: they are edited after Save As .docx.
-                    if (file.kind != FileKind.IMAGE && file.kind != FileKind.PDF && cc.off42.office.savesInOwnFormat(file.extension)) IconButton(onClick = { viewModel.edit(file.id, current) },
-                        modifier = Modifier.testTag("edit-file")) {
-                        Icon(SuiteIcons.named("rename"), stringResource(R.string.edit_office))
-                    }
-                }
-            }
-        }
-        val error = file.error
-        when (val content = file.content) {
-            null -> ErrorText(error ?: "", Modifier.padding(16.dp))
-            is FileContent.Document -> DocumentViewer(viewModel, file, content)
-            is FileContent.Markup -> MarkupViewer(viewModel, file, content, editorState)
-            is FileContent.Text -> TextFileViewer(viewModel, file, content, editorState)
-            is FileContent.Spreadsheet -> SpreadsheetViewer(viewModel, file, content.workbook, current) { selectedIndex = it }
-            is FileContent.Presentation -> PresentationViewer(viewModel, file, content.slides, current) { selectedIndex = it }
-            is FileContent.Image -> {
-                PngImage(content.png, file.name, Modifier.weight(1f).fillMaxWidth(), checker = true)
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "rotate") }) { Text(stringResource(R.string.image_rotate)) }
-                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "rotate_left") }) { Text(stringResource(R.string.image_rotate_left)) }
-                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "flip_vertical") }) { Text(stringResource(R.string.image_flip_vertical)) }
-                    TextButton(enabled = !editorState.busy, onClick = { viewModel.transformImage(file, "flip") }) { Text(stringResource(R.string.image_flip)) }
-                }
-                SaveAsRow(cc.off42.mobile.saveFormats(file.kind)) { viewModel.saveAs(file, it) }
-            }
-            is FileContent.Pdf -> PdfViewer(viewModel, file, content.info, editorState.busy)
-        }
-    }
 }
 
 @Composable
@@ -622,4 +421,39 @@ fun rememberShare(): (String, String, ByteArray) -> Unit {
         }
         Unit
     } }
+}
+
+/** The kit accent of a section (the apps of the combined preview take their own app's colour). */
+fun kitApp(section: Section): cc.off42.office.ui.theme.KitApp = when (section) {
+    Section.DOCUMENTS -> cc.off42.office.ui.theme.KitApp.DOC
+    Section.SPREADSHEETS -> cc.off42.office.ui.theme.KitApp.XLS
+    Section.PRESENTATIONS -> cc.off42.office.ui.theme.KitApp.PPT
+    Section.PDF -> cc.off42.office.ui.theme.KitApp.PDF
+    Section.IMAGES -> cc.off42.office.ui.theme.KitApp.IMG
+    Section.SCANS -> cc.off42.office.ui.theme.KitApp.SCN
+    Section.LABELS -> cc.off42.office.ui.theme.KitApp.LBL
+}
+
+/** The document the last Save As wrote (its folder is where the next save starts). */
+fun lastSaveUri(context: Context): Uri? =
+    context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("last-save", null)?.let(Uri::parse)
+
+fun rememberLastSave(context: Context, uri: Uri) =
+    context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("last-save", uri.toString()).apply()
+
+/** The folder of the last Save As, as far as its address tells ("Documents", "Downloads", "Google Drive"), or null. */
+fun lastSaveFolder(context: Context): String? {
+    val uri = lastSaveUri(context) ?: return null
+    val authority = uri.authority.orEmpty()
+    return when {
+        authority == cc.off42.office.DOWNLOADS_AUTHORITY -> context.getString(R.string.place_downloads)
+        authority == cc.off42.office.DRIVE_AUTHORITY -> context.getString(R.string.place_drive)
+        authority == "com.android.externalstorage.documents" -> runCatching {
+            android.provider.DocumentsContract.getDocumentId(uri).substringAfter(':').substringBeforeLast('/', "")
+                .substringAfterLast('/').ifEmpty { context.getString(R.string.place_device) }
+        }.getOrNull()
+        else -> runCatching {
+            context.packageManager.resolveContentProvider(authority, 0)?.loadLabel(context.packageManager)?.toString()
+        }.getOrNull()
+    }
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { init } from '@embedpdf/pdfium';
+import { withoutFilePickers } from './frame.mjs';
 
 export async function pdfText(bytes, inspectPage) {
   const engine = await init({ wasmBinary: readFileSync(new URL(import.meta.resolve('@embedpdf/pdfium/pdfium.wasm'))) });
@@ -162,6 +163,7 @@ export async function documentComposition(page) {
 
 export async function pickBeforeEngine(browser, app) {
   const context = await browser.newContext();
+  await context.addInitScript(withoutFilePickers);
   const page = await context.newPage();
   let fail;
   const hold = new Promise(resolve => { fail = resolve; });

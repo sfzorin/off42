@@ -1,5 +1,29 @@
 //! Links and named text bookmarks share the document's transaction history.
 use super::*;
+/// Links (or unlinks, with `None`) a byte range of a paragraph, refusing table-of-contents entries.
+pub(super) fn set_link_in(
+    s: &mut State,
+    paragraph: u64,
+    range: std::ops::Range<usize>,
+    target: Option<String>,
+) -> Result<(), Error> {
+    if cached_toc_paragraph(s, paragraph) {
+        return Err(Error::Unsupported(
+            "update the imported TOC before editing its cached entries".into(),
+        ));
+    }
+    if s.tables_of_contents
+        .iter()
+        .flat_map(|toc| &toc.entries)
+        .any(|entry| entry.paragraph == paragraph)
+    {
+        return Err(Error::Unsupported(
+            "edit generated table-of-contents links by updating the TOC".into(),
+        ));
+    }
+    let p = paragraph_mut(s, paragraph).ok_or_else(|| Error::Invalid("link paragraph".into()))?;
+    apply_link(p, range, target)
+}
 pub(super) fn apply_link(
     p: &mut Paragraph,
     range: std::ops::Range<usize>,
@@ -56,23 +80,7 @@ impl RichDocument {
         selection: Selection,
     ) -> Result<bool, Error> {
         self.transact(|s| {
-            if cached_toc_paragraph(s, paragraph) {
-                return Err(Error::Unsupported(
-                    "update the imported TOC before editing its cached entries".into(),
-                ));
-            }
-            if s.tables_of_contents
-                .iter()
-                .flat_map(|toc| &toc.entries)
-                .any(|entry| entry.paragraph == paragraph)
-            {
-                return Err(Error::Unsupported(
-                    "edit generated table-of-contents links by updating the TOC".into(),
-                ));
-            }
-            let p = paragraph_mut(s, paragraph)
-                .ok_or_else(|| Error::Invalid("link paragraph".into()))?;
-            apply_link(p, range, target)?;
+            set_link_in(s, paragraph, range, target)?;
             s.selection = selection;
             Ok(())
         })

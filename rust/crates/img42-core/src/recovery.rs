@@ -231,6 +231,7 @@ impl ImageDocument {
             png_color,
             tiff_text,
             icc,
+            source: None,
             current: raster.clone(),
             saved: raster,
             undo: Vec::new(),

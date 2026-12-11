@@ -257,6 +257,31 @@ extension UITest {
         doc.undoManager?.redo()
         check("corrected edit Redo restores value", cell("A1").value == .number(5))
 
+        // Formula point-mode regressions: '=' key, window mouse click, row/column headers, cross-sheet and Undo/Redo.
+        clean()
+        input("12", "B1"); input("18", "B2")
+        select("A1"); key("=")
+        check("= enters formula mode immediately", w.grid.isEditing && w.grid.editorText == "=" && w.grid.canInsertReference)
+        w.window?.contentView?.layoutSubtreeIfNeeded()
+        let clickPt = w.grid.convert(NSPoint(x: w.grid.rect(ref("B1")).midX, y: w.grid.rect(ref("B1")).midY), to: nil)
+        if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: clickPt, modifierFlags: [], timestamp: 0,
+                                         windowNumber: w.window?.windowNumber ?? 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 1),
+           let up = NSEvent.mouseEvent(with: .leftMouseUp, location: clickPt, modifierFlags: [], timestamp: 0,
+                                       windowNumber: w.window?.windowNumber ?? 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 0) {
+            w.window?.sendEvent(down)
+            w.window?.sendEvent(up)
+        }
+        check("clicking cell in formula mode inserts B1 without exiting", w.grid.isEditing && w.grid.editorText == "=B1")
+        w.grid.setEditorText("=SUM(")
+        w.grid.pointAxis(columns: false, from: 0, to: 1)
+        w.grid.finishPointing()
+        w.grid.setEditorText(w.grid.editorText + ")")
+        check("row axis formula commits and evaluates", w.grid.commitEdit(move: (1, 0)) && cell("A1").value == .number(30))
+        doc.undoManager?.undo()
+        check("Undo formula point-mode edit clears cell", cell("A1").input.isEmpty)
+        doc.undoManager?.redo()
+        check("Redo formula point-mode edit restores 30", cell("A1").value == .number(30))
+
         print("XLS deep editing regressions: \(checks - failures)/\(checks) passed")
         return failures
     }

@@ -22,10 +22,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handle(intent)
         setContent {
-            Off42Theme {
+            val dark = when (viewModel.themeMode) {
+                "light" -> false
+                "dark" -> true
+                else -> androidx.compose.foundation.isSystemInDarkTheme()
+            }
+            Off42Theme(dark = dark) {
                 Off42App(viewModel, calculateWindowSizeClass(this))
             }
         }
+    }
+
+    /** Edits are written back to their files when the app goes to the background (no Save, no copies). */
+    override fun onStop() {
+        viewModel.saveNow()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

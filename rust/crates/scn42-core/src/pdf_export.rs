@@ -86,6 +86,45 @@ impl ScanDocument {
     }
 }
 
+impl ScanDocument {
+    /// The scan as PDF bytes, as `export_pdf_with_options` writes it (for hosts without a file system).
+    pub fn pdf_bytes(&self, options: PdfExportOptions) -> Result<Vec<u8>, String> {
+        pdf(self.pages(), options)
+    }
+}
+
+/// A PDF of page images with an invisible, searchable text layer from each page's `words` (pixel boxes, origin
+/// top left), for hosts that recognise text themselves (Vision on iOS, ML Kit on Android). Pages need not come from
+/// a `ScanDocument`; each is checked (RGBA size, word boxes inside the page) before anything is written.
+pub fn searchable_pdf(pages: &[Page], options: PdfExportOptions) -> Result<Vec<u8>, String> {
+    if pages.len() > 1000 {
+        return Err("A scanned PDF has at most 1000 pages".into());
+    }
+    for page in pages {
+        let len = (page.width as usize).checked_mul(page.height as usize).and_then(|n| n.checked_mul(4));
+        if page.width == 0
+            || page.height == 0
+            || page.width > 10000
+            || page.height > 10000
+            || len != Some(page.pixels.len())
+            || !(1..=9600).contains(&page.dpi_x)
+            || !(1..=9600).contains(&page.dpi_y)
+        {
+            return Err("Invalid page image or resolution".into());
+        }
+        if page.words.iter().any(|w| {
+            w.text.is_empty()
+                || w.width == 0
+                || w.height == 0
+                || w.x.checked_add(w.width).is_none_or(|v| v > page.width)
+                || w.y.checked_add(w.height).is_none_or(|v| v > page.height)
+        }) {
+            return Err("A text box lies outside its page or is empty".into());
+        }
+    }
+    pdf(pages, options)
+}
+
 fn pdf(pages: &[Page], options: PdfExportOptions) -> Result<Vec<u8>, String> {
     if pages.is_empty() {
         return Err("cannot export an empty scan".into());
@@ -225,6 +264,43 @@ fn image_stream(page: &Page, raster: PdfRaster) -> Result<Stream, String> {
 mod tests {
     use super::*;
     use crate::OcrWord;
+
+    fn page(words: Vec<OcrWord>) -> Page {
+        Page {
+            id: 1,
+            ocr_language: "und".into(),
+            width: 200,
+            height: 100,
+            dpi_x: 100,
+            dpi_y: 100,
+            pixels: vec![255u8; 200 * 100 * 4].into(),
+            words: words.into(),
+        }
+    }
+
+    #[test]
+    fn searchable_pdf_from_host_recognition_has_a_text_layer() {
+        let words = vec![
+            OcrWord { text: "Invoice".into(), x: 10, y: 10, width: 60, height: 12 },
+            OcrWord { text: "Счёт".into(), x: 80, y: 10, width: 40, height: 12 },
+        ];
+        let bytes = searchable_pdf(&[page(words), page(Vec::new())], PdfExportOptions::default()).unwrap();
+        let doc = Document::load_mem(&bytes).unwrap();
+        assert_eq!(doc.get_pages().len(), 2);
+        let text = doc.extract_text(&[1]).unwrap();
+        assert!(text.contains("Invoice") && text.contains("Счёт"), "{text:?}");
+        let content = String::from_utf8(doc.get_page_content(doc.get_pages()[&1])).unwrap();
+        assert!(content.contains("3 Tr"), "invisible text: {content}");
+        // 200 px at 100 dpi is 144 pt.
+        let media = doc.get_dictionary(doc.get_pages()[&1]).unwrap().get(b"MediaBox").unwrap().as_array().unwrap().clone();
+        assert_eq!(media[2].as_float().unwrap().round(), 144.0);
+        let outside = vec![OcrWord { text: "x".into(), x: 190, y: 0, width: 20, height: 5 }];
+        assert!(searchable_pdf(&[page(outside)], PdfExportOptions::default()).is_err());
+        assert!(searchable_pdf(&[], PdfExportOptions::default()).is_err());
+        let mut scan = ScanDocument::new();
+        scan.add_rgba(2, 2, vec![0; 16]).unwrap();
+        assert_eq!(Document::load_mem(&scan.pdf_bytes(PdfExportOptions::default()).unwrap()).unwrap().get_pages().len(), 1);
+    }
 
     #[test]
     fn compressed_export_preserves_physical_geometry_and_controls_ocr_and_bilevel_pixels() {

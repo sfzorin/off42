@@ -17,7 +17,7 @@ import { icon } from '../icons';
 import { language, t } from '../i18n';
 import { type Context, type Editor, type FileApp, mayDiscard, navigate, openEditor } from '../shell/app';
 import { colorWell, numberField, ObjectLayer, pair, row, section, segmented, slider, type Box, type ChangePhase, type LayerItem } from '../shell/kit';
-import { attempt, busy, dropdown, notify, SEP, tool, type MenuItem } from '../shell/ui';
+import { attempt, busy, dropdown, notify, SEP, tool, type MenuItem, showAttached } from '../shell/ui';
 import { download, MAC, message, shortcut } from '../shell/util';
 import { mountUtilityAssistant, type UtilityAction, type UtilityField } from '../utility-assistant';
 
@@ -195,7 +195,7 @@ function modalDialog(title: string, className: string, ...children: Child[]): HT
   });
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
-  dialog.showModal();
+  showAttached(dialog);
   return dialog;
 }
 
@@ -1793,7 +1793,12 @@ export async function viewLabel(ctx: Context): Promise<Editor> {
     doc: () => doc, report: () => report, summary: () => statusText.textContent ?? '', selected: () => selected,
     edit: async (mutate) => { await edit(mutate); rebuildPanels(true); },
     setTable, selectElement: (id) => select(groupOf([id])), sheetPdf, printerFile,
-    save: () => { ctx.save(JSON.stringify(doc, null, 2) + '\n', 'lbl42'); saved = JSON.stringify(doc); ctx.changed(); },
+    save: async () => {
+      const text = JSON.stringify(doc, null, 2) + '\n';
+      if (!(await ctx.save(text, 'lbl42'))) return;
+      saved = JSON.stringify(JSON.parse(text));
+      ctx.changed();
+    },
     fitStock,
     fields: () => [
       ...field('target', t('lbl.printOn'), targetControl),

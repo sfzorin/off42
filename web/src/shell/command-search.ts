@@ -1,7 +1,7 @@
 import { el } from '../dom';
 import { t } from '../i18n';
 import { icon } from '../icons';
-import { attempt, setupDialog } from './ui';
+import { attempt, setupDialog, showAttached } from './ui';
 
 type Command = { label: string; run: () => unknown };
 
@@ -57,5 +57,5 @@ export function searchCommands(commands: () => Command[], returnFocus: HTMLEleme
   setupDialog(dialog);
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
   document.body.append(dialog);
-  dialog.showModal();
+  showAttached(dialog);
 }

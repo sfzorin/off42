@@ -17,10 +17,31 @@ struct OFF42App: App {
 
 /// Launch hooks for the UI tests only, driven by environment variables that only XCUITest sets:
 /// OFF42_UITEST_OPEN (file paths, one per line, opened through the same path as "Open in") and
-/// OFF42_UITEST_START (a section, optionally "/tool"). OFF42_UITEST_EXPORT_DIR is read by AppModel.
+/// OFF42_UITEST_START (a section, optionally "/tool"), OFF42_UITEST_DOCUMENTS (fixtures copied into the app's Documents
+/// when missing, so folder tests do not depend on what an earlier run left there). OFF42_UITEST_EXPORT_DIR is read by AppModel.
 @MainActor
 enum UITestHooks {
+    /// Files are edited and saved in place, so a fixture from outside the app's Documents (the test bundle, the
+    /// store gallery) is opened as a fresh copy in the temporary folder; files in Documents open where they are.
+    static func testCopy(of url: URL) -> URL {
+        let documents = FileStore.documents.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        guard !url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(documents) else { return url }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("uitest-open", isDirectory: true)
+        let copy = folder.appendingPathComponent(url.lastPathComponent)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: copy)
+        guard (try? FileManager.default.copyItem(at: url, to: copy)) != nil else { return url }
+        return copy
+    }
+
     static func apply(to model: AppModel, environment: [String: String] = ProcessInfo.processInfo.environment) async {
+        if let paths = environment["OFF42_UITEST_DOCUMENTS"] {
+            for path in paths.split(separator: "\n") where !path.isEmpty {
+                let source = URL(fileURLWithPath: String(path))
+                let target = FileStore.documents.appendingPathComponent(source.lastPathComponent)
+                if !FileManager.default.fileExists(atPath: target.path) { try? FileManager.default.copyItem(at: source, to: target) }
+            }
+        }
         if let start = environment["OFF42_UITEST_START"] {
             let parts = start.split(separator: "/").map(String.init)
             if let section = AppSection(rawValue: parts[0]) {
@@ -34,7 +55,7 @@ enum UITestHooks {
         #endif
         if let paths = environment["OFF42_UITEST_OPEN"] {
             for path in paths.split(separator: "\n") where !path.isEmpty {
-                await model.open(url: URL(fileURLWithPath: String(path)))
+                await model.open(url: testCopy(of: URL(fileURLWithPath: String(path))))
             }
         }
     }

@@ -229,6 +229,12 @@ fun CodeEditorPane(
     onRedo: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit = {},
+    /** Phones (mobile v3): no tool row or status bar; [find] opens Find from the app bar; [keys] sit above the keyboard. */
+    compact: Boolean = false,
+    readOnly: Boolean = false,
+    find: Boolean = false,
+    keys: (@Composable (CodeKeys) -> Unit)? = null,
+    commands: CodeCommands? = null,
 ) {
     val context = LocalContext.current
     val preferences = remember(context) { context.textPreferences() }
@@ -253,9 +259,17 @@ fun CodeEditorPane(
         scope.launch { vertical.animateScrollTo((top - 48).coerceAtLeast(0)) }
     }
 
+    if (commands != null) {
+        // The phone's ⋮ menu reaches the tools the compact editor has no row for.
+        commands.comment = ::comment
+        commands.goToLine = { goToLine = true }
+        androidx.compose.runtime.SideEffect { commands.wrap = wrap }
+        commands.toggleWrap = { wrap = !wrap; preferences.edit().putBoolean("wrap", wrap).apply() }
+        commands.zoom = { bigger -> fontSize = (fontSize + if (bigger) 2 else -2).coerceIn(8, 32); preferences.edit().putInt("size", fontSize).apply() }
+    }
     Column(modifier) {
         // Toolbar.
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+        if (!compact) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.testTag("text-undo")) {
                 Icon(SuiteIcons.named("undo"), stringResource(R.string.editor_undo))
@@ -285,8 +299,8 @@ fun CodeEditorPane(
                 Icon(SuiteIcons.named("zoomIn"), stringResource(R.string.text_zoom_in))
             }
         }
-        if (finding) FindBar(state, onFound = { reveal(it); focus.requestFocus() })
-        HorizontalDivider()
+        if (if (compact) find else finding) FindBar(state, onFound = { reveal(it); if (!readOnly) focus.requestFocus() })
+        if (!compact) HorizontalDivider()
 
         // Colouring is computed off the main thread for the text as typed; until it arrives the previous colours move with the edit.
         val dark = isSystemInDarkTheme()
@@ -299,6 +313,9 @@ fun CodeEditorPane(
         val textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = fontSize.sp, lineHeight = (fontSize * 1.4).sp,
             color = MaterialTheme.colorScheme.onSurface)
         val (caretLine, caretColumn) = remember(value.text, value.selection) { lineColumn(value.text, value.selection.start) }
+        val position = if (value.selection.collapsed) stringResource(R.string.text_line_column, caretLine, caretColumn)
+            else stringResource(R.string.text_selected, value.selection.length)
+        androidx.compose.runtime.SideEffect { commands?.position = position }
         val lines = remember(value.text) { lineStarts(value.text) }
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer()
@@ -341,6 +358,7 @@ fun CodeEditorPane(
                             } else new
                         },
                         textStyle = textStyle,
+                        readOnly = readOnly,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         visualTransformation = highlighting,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
@@ -379,6 +397,16 @@ fun CodeEditorPane(
             }
         }
 
+        // Phones: the app's key strip above the keyboard while editing (Markdown marks, or code symbols and Tab).
+        if (compact) {
+            if (!readOnly && keys != null) keys(CodeKeys(
+                tab = ::tab,
+                insert = { text -> state.set(insertAt(value, text, "")) },
+                wrap = { before, after -> state.set(insertAt(value, before, after)) },
+                linePrefix = { prefix -> state.set(prefixLine(value, prefix)) },
+            ))
+            return@Column
+        }
         // Accessory keys above the keyboard (phones have no Tab key).
         HorizontalDivider()
         // The status bar: accessory keys and the caret position, then (Markdown/HTML) the view buttons at its right end.
@@ -409,6 +437,37 @@ fun CodeEditorPane(
         reveal(offset)
         focus.requestFocus()
     }
+}
+
+/** The compact editor's tools for the phone's ⋮ menu and title (set while the editor is shown). */
+class CodeCommands {
+    var comment: () -> Unit = {}
+    var goToLine: () -> Unit = {}
+    var wrap by mutableStateOf(true)
+    var toggleWrap: () -> Unit = {}
+    var zoom: (Boolean) -> Unit = {}
+    var position by mutableStateOf("")
+}
+
+/** What a phone key strip can do to the text: Tab, type [insert], wrap the selection, or start the caret's line. */
+class CodeKeys(val tab: () -> Unit, val insert: (String) -> Unit, val wrap: (String, String) -> Unit, val linePrefix: (String) -> Unit)
+
+/** [before] and [after] around the selection (the caret between them when nothing is selected). */
+fun insertAt(value: TextFieldValue, before: String, after: String): TextState {
+    val start = value.selection.min
+    val end = value.selection.max
+    val text = value.text.substring(0, start) + before + value.text.substring(start, end) + after + value.text.substring(end)
+    return TextState(text, start + before.length, end + before.length)
+}
+
+/** [prefix] at the start of the caret's line; when the line already starts with it, removes it (a toggle). */
+fun prefixLine(value: TextFieldValue, prefix: String): TextState {
+    val text = value.text
+    val lineStart = text.lastIndexOf('\n', (value.selection.min - 1).coerceAtLeast(-1)).let { if (value.selection.min == 0) 0 else it + 1 }
+    val has = text.startsWith(prefix, lineStart)
+    val next = if (has) text.removeRange(lineStart, lineStart + prefix.length) else text.substring(0, lineStart) + prefix + text.substring(lineStart)
+    val shift = if (has) -prefix.length else prefix.length
+    return TextState(next, (value.selection.start + shift).coerceIn(lineStart, next.length), (value.selection.end + shift).coerceIn(lineStart, next.length))
 }
 
 @Composable

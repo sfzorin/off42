@@ -62,7 +62,8 @@ export async function attempt(action: () => unknown) {
 
 /** A toolbar button: icon (and optional text), with its name as tooltip and accessible label. */
 export function tool(iconName: string, label: string, action: () => unknown, text?: string | HTMLElement): HTMLButtonElement {
-  const b = el('button', { type: 'button', className: `tool${text ? ' with-text' : ''}`, title: label, aria: { label } }, icon(iconName));
+  const b = el('button', { type: 'button', className: `tool${text ? ' with-text' : ''}`, title: label, aria: { label },
+    dataset: { tool: iconName } }, icon(iconName));
   if (text) b.append(typeof text === 'string' ? el('span', { textContent: text }) : text);
   b.addEventListener('click', () => busy(b, action));
   return b;
@@ -86,7 +87,7 @@ export function ask(text: string, ok: string): Promise<boolean> {
   const dialog = $<HTMLDialogElement>('confirm');
   $('confirm-text').textContent = text;
   $('confirm-ok').textContent = ok;
-  dialog.showModal();
+  showSheet(dialog);
   return new Promise((resolve) => {
     const done = (value: boolean) => {
       dialog.close();
@@ -106,10 +107,10 @@ export function ask(text: string, ok: string): Promise<boolean> {
 export function showStats(rows: [string, string][]) {
   $('stats-list').replaceChildren(...rows.flatMap(([label, value]) =>
     [el('dt', { textContent: label }), el('dd', { textContent: value, dir: 'auto' })]));
-  $<HTMLDialogElement>('stats').showModal();
+  showAttached($<HTMLDialogElement>('stats'));
 }
 
-export const showAbout = () => $<HTMLDialogElement>('about').showModal();
+export const showAbout = () => showSheet($<HTMLDialogElement>('about'));
 
 // MARK: - Menus
 //
@@ -169,21 +170,30 @@ export function placeMenu(menu: HTMLElement, anchor: HTMLElement, side: boolean,
       top = r.bottom + 2;
     }
   } else {
-    left = alignEnd !== rtl() ? r.right - w : r.left;
-    top = r.bottom + 4;
-    if (top + h > vh - 8 && r.top - h - 4 > 8) top = r.top - h - 4;
+    // A menu from a toolbar button hangs from it on an arrow (menu-bar menus drop straight down, as on the Mac).
+    const arrowed = menu.classList.contains('arrowed');
+    const gap = arrowed ? 9 : 4;
+    left = arrowed ? r.left + r.width / 2 - Math.min(w / 2, 28) : alignEnd !== rtl() ? r.right - w : r.left;
+    if (arrowed && (alignEnd !== rtl())) left = r.left + r.width / 2 - w + Math.min(w / 2, 28);
+    top = r.bottom + gap;
+    menu.dataset.side = 'below';
+    if (top + h > vh - 8 && r.top - h - gap > 8) {
+      top = r.top - h - gap;
+      menu.dataset.side = 'above';
+    }
   }
   left = Math.min(Math.max(8, left), vw - w - 8);
   top = Math.max(8, Math.min(top, vh - h - 8));
   menu.style.left = `${Math.max(8, left)}px`;
   menu.style.top = `${top}px`;
+  menu.style.setProperty('--arrow-x', `${Math.min(Math.max(14, r.left + r.width / 2 - Math.max(8, left)), w - 14)}px`);
 }
 
 export function showMenu(items: MenuItem[], anchor: HTMLElement, level = 0,
   options: { focus?: 'first' | 'last' | false; alignEnd?: boolean; label?: string } = {}) {
   closeMenus(level);
   restingPointer = { ...pointer };
-  const menu = el('div', { className: 'menu', role: 'menu' });
+  const menu = el('div', { className: level === 0 && !anchor.classList.contains('menubar-item') && !anchor.closest('.menu') ? 'menu arrowed' : 'menu', role: 'menu' });
   if (options.label) menu.setAttribute('aria-label', options.label);
   menu.style.maxHeight = `${window.innerHeight - 16}px`;
   const entries: { button: HTMLButtonElement; item: Command }[] = [];
@@ -199,6 +209,7 @@ export function showMenu(items: MenuItem[], anchor: HTMLElement, level = 0,
     const b = el('button', { type: 'button', className: 'menu-item', disabled: !!item.disabled, tabIndex: -1,
       role: item.checked === undefined ? 'menuitem' : item.radio ? 'menuitemradio' : 'menuitemcheckbox' });
     if (item.checked !== undefined) b.setAttribute('aria-checked', String(item.checked));
+    if (item.actionId) b.dataset.action = item.actionId;
     const lead = el('span', { className: 'menu-icon' });
     if (item.checked) lead.append(icon('check'));
     else if (item.icon) lead.append(icon(item.icon));
@@ -243,6 +254,7 @@ export function activate(item: Command, b: HTMLButtonElement, level: number) {
     showMenu(item.submenu(), b, level + 1, { focus: 'first' });
     return;
   }
+  rememberMenuRoot();
   closeMenus(0, true);
   if (item.run) attempt(item.run);
 }
@@ -333,3 +345,114 @@ document.addEventListener('pointerdown', (e) => {
   closeMenus(0);
 }, true);
 window.addEventListener('resize', () => closeMenus(0));
+
+// MARK: - Popovers (DESIGN.md, "Inspector pattern"): whatever a control opens is attached to that control with an
+// arrow and no gap; only whole-document questions (Save As, discarding changes) are sheets under the toolbar.
+
+/** The control that opened what comes next: the menu-bar menu a command was chosen in, or the button last pressed. */
+let invoker: HTMLElement | null = null;
+const remember = (target: EventTarget | null) => {
+  const control = (target as HTMLElement | null)?.closest?.<HTMLElement>('button, [role="button"], select, .status-item');
+  if (!control || control.closest('.menu, .attached-popover')) return;
+  invoker = control;
+};
+document.addEventListener('pointerdown', (e) => remember(e.target), true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') remember(e.target); }, true);
+
+/** Notes the root of the open menu before a command runs, so its form attaches to the menu's button. */
+export function rememberMenuRoot() {
+  const root = openMenus[0]?.anchor;
+  if (root) invoker = root;
+}
+
+/** The visible control to attach a popover to: `preferred`, the remembered invoker, or null (then a sheet). */
+export function anchorFor(preferred?: HTMLElement | null): HTMLElement | null {
+  for (const candidate of [preferred, invoker]) {
+    if (!candidate?.isConnected) continue;
+    const r = candidate.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight) return candidate;
+  }
+  return null;
+}
+
+/** Places `box` (position: fixed) under or above `anchor`, with its arrow pointing at the anchor's centre. */
+export function placeAttached(box: HTMLElement, anchor: HTMLElement | null) {
+  const vw = document.documentElement.clientWidth;
+  const vh = window.innerHeight;
+  const w = box.offsetWidth;
+  const h = box.offsetHeight;
+  if (!anchor) {
+    // Nothing to point at: a sheet hanging from the toolbar.
+    const bar = document.querySelector<HTMLElement>('.screen:not([hidden]) .editor-bar');
+    const top = bar ? bar.getBoundingClientRect().bottom : 56;
+    box.style.left = `${Math.max(8, (vw - w) / 2)}px`;
+    box.style.top = `${Math.max(8, Math.min(top, vh - h - 8))}px`;
+    box.dataset.side = 'none';
+    return;
+  }
+  const r = anchor.getBoundingClientRect();
+  const arrow = 9;
+  const below = r.bottom + arrow;
+  const above = r.top - arrow - h;
+  const side = below + h <= vh - 8 || above < 8 ? 'below' : 'above';
+  const top = side === 'below' ? Math.min(below, Math.max(8, vh - h - 8)) : above;
+  const centre = r.left + r.width / 2;
+  const left = Math.min(Math.max(8, centre - w / 2), vw - w - 8);
+  box.style.left = `${left}px`;
+  box.style.top = `${Math.max(8, top)}px`;
+  box.style.setProperty('--arrow-x', `${Math.min(Math.max(16, centre - left), w - 16)}px`);
+  box.dataset.side = side;
+}
+
+/**
+ * Shows a `<dialog>` as a popover attached to the control that opened it (non-modal, arrow, closes on Escape or a
+ * click outside, which also fires `cancel`). The dialog keeps its own form and close handling.
+ */
+export function showAttached(dialog: HTMLDialogElement, anchor?: HTMLElement | null) {
+  const target = anchorFor(anchor);
+  dialog.classList.add('attached-popover');
+  if (!dialog.isConnected) document.body.append(dialog);
+  dialog.show();
+  placeAttached(dialog, target);
+  const reposition = () => dialog.open && placeAttached(dialog, anchorFor(target));
+  const observer = new ResizeObserver(reposition);
+  observer.observe(dialog);
+  const dismiss = () => {
+    if (!dialog.open) return;
+    if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+  };
+  const outside = (e: PointerEvent) => {
+    const node = e.target as Node;
+    if (dialog.contains(node) || (target && target.contains(node))) return;
+    // Menus and colour palettes opened from inside the popover belong to it.
+    if ((node as HTMLElement).closest?.('.menu, .kit-palette, .attached-popover')) return;
+    dismiss();
+  };
+  const keys = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      dismiss();
+    }
+  };
+  document.addEventListener('pointerdown', outside, true);
+  dialog.addEventListener('keydown', keys);
+  window.addEventListener('resize', reposition);
+  dialog.addEventListener('close', () => {
+    observer.disconnect();
+    document.removeEventListener('pointerdown', outside, true);
+    dialog.removeEventListener('keydown', keys);
+    window.removeEventListener('resize', reposition);
+    if (target?.isConnected && dialog.contains(document.activeElement)) target.focus({ preventScroll: true });
+  }, { once: true });
+  const first = dialog.querySelector<HTMLElement>('[autofocus], input:not([type="hidden"]):not(:disabled), select, textarea, button:not(:disabled)');
+  first?.focus({ preventScroll: true });
+}
+
+/** Shows a `<dialog>` as a sheet under the toolbar (modal: for questions about the whole document). */
+export function showSheet(dialog: HTMLDialogElement) {
+  dialog.classList.add('sheet');
+  if (!dialog.isConnected) document.body.append(dialog);
+  dialog.showModal();
+  placeAttached(dialog, null);
+}

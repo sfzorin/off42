@@ -258,6 +258,18 @@ impl Deck {
         presentation_encode(&self.deck, self.source.as_ref(), format)
     }
 
+    /// One slide as [`deck_slide`] gives it (SVG and, with `{"objects": true}`, the editable objects), for hosts that
+    /// keep the deck themselves.
+    pub fn slide_json(&self, index: usize, options: &str) -> Result<Value> {
+        render::slide(self, index, options)
+    }
+
+    /// The deck as a PDF with the options of `crate::presentation_pdf` (see [`deck_pdf`]).
+    pub fn pdf(&self, options: &str) -> Result<Vec<u8>> {
+        let options = suite42_app::print_pdf::slide_pdf_options(options)?;
+        suite42_app::slides::pdf::export_with(&self.deck, self.source.as_ref(), options)
+    }
+
     // Permissions of the source package: what the overlay writers can write back without losing content.
 
     fn can_edit_notes(&self, slide: u64) -> bool {

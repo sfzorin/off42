@@ -37,6 +37,25 @@ impl GridAxis {
     pub fn len(&self) -> usize {
         self.0.count
     }
+    /// The same axis with every length multiplied by `factor` (a host's zoom), rounded, keeping at least one pixel
+    /// for cells that had any length.
+    pub fn scaled(&self, factor: f64) -> Self {
+        if !factor.is_finite() || factor <= 0.0 || (factor - 1.0).abs() < 1e-9 {
+            return self.clone();
+        }
+        let scale = |v: i32| if v <= 0 { v } else { ((f64::from(v) * factor).round() as i32).max(1) };
+        let default = scale(self.0.default);
+        let lengths: BTreeMap<usize, i32> = self.0.lengths.iter().map(|(&i, &v)| (i, scale(v))).filter(|(_, v)| *v != default).collect();
+        let mut sum = 0;
+        let deltas = lengths
+            .iter()
+            .map(|(&i, &v)| {
+                sum += i64::from(v) - i64::from(default);
+                (i, sum)
+            })
+            .collect();
+        Self(Arc::new(Axis { count: self.0.count, default, lengths, deltas }))
+    }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -90,6 +109,17 @@ impl Index<usize> for GridAxis {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scaled_axes_keep_offsets_consistent() {
+        let axis = GridAxis::new(5, 20, [(1, 40), (3, 0)].into_iter().collect()).unwrap();
+        let double = axis.scaled(2.0);
+        assert_eq!(double.len(), 5);
+        assert_eq!(double.iter().copied().collect::<Vec<_>>(), [40, 80, 40, 0, 40], "hidden cells stay hidden");
+        assert_eq!(double.total(), 2 * axis.total());
+        assert_eq!(double.offset(2), 120);
+        assert_eq!(double.index_at(119), Some(1));
+        assert_eq!(axis.scaled(1.0).total(), axis.total());
+    }
     #[test]
     fn full_height_axes_retain_far_coordinates_hidden_runs_and_shared_storage() {
         let axis =

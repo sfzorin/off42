@@ -427,6 +427,15 @@ fn technical_id(selection: pdf42_core::AnnotationSelection) -> u64 {
     }
 }
 impl suite42_app::App for Pdf {
+    fn zoom_level(&self) -> Option<f64> {
+        Some(if self.zoom == 0.0 { 1.0 } else { self.zoom })
+    }
+    fn set_zoom_level(&mut self, zoom: f64) -> bool {
+        self.zoom = zoom.clamp(0.25, 3.0);
+        self.pan = suite42_app::Point::default();
+        let _ = self.request_render();
+        true
+    }
     fn pdf_page_source(&self) -> Result<Option<(std::sync::Arc<[u8]>, usize)>, String> {
         let Some(doc) = &self.doc else { return Ok(None) };
         let source = match doc.signature_source() {
@@ -3976,8 +3985,7 @@ mod linux_window {
         std::fs::write(&source, include_bytes!("../fixtures/page-export.pdf")).unwrap();
         std::fs::write(dir.path().join("LICENSE"), b"attached text").unwrap();
         let mut window = egui42::testing::harness(Box::new(super::Pdf::default()), Some(&source), false);
-        window.get_by_label("File").click();
-        window.run_steps(3);
+        egui42::testing::open_main_menu(&mut window);
         let menu = window.get_by_label("Import").rect();
         window.hover_at(menu.center());
         window.run_steps(4);
@@ -3987,27 +3995,23 @@ mod linux_window {
         window.run_steps(2);
         window.get_all_by_label("Open").last().unwrap().click();
         window.run_steps(3);
-        window.get_by_label("Save").click();
+        // The status bar owns the file state; Ctrl+S saves.
+        { use egui42::testing::egui; window.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::COMMAND, egui::Key::S); }
         window.run_steps(3);
         assert!(pdf42_core::PdfDocument::open(&source).unwrap().attachments().unwrap().iter().any(|name| name == "LICENSE"));
     }
 
     #[test]
     fn extract_current_page_from_file_menu_preserves_the_open_file() {
-        use egui42::testing::egui_kittest::kittest::{NodeT as _, Queryable};
+        use egui42::testing::egui_kittest::kittest::Queryable;
 
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("report.pdf");
         let original = include_bytes!("../fixtures/page-export.pdf");
         std::fs::write(&source, original).unwrap();
         let mut window = egui42::testing::harness(Box::new(super::Pdf::default()), Some(&source), false);
-        window.get_by_label("File").click();
-        window.run_steps(3);
-        let menu = window.get_all_by_label_contains("Save as").last().unwrap().rect();
-        window.hover_at(menu.center());
-        window.run_steps(4);
-        window.get_by_label_contains("Extract Current Page").click();
-        window.run_steps(3);
+        // Save As converts: the former "Save as › Extract Current Page" is one of its formats.
+        egui42::testing::save_as(&mut window, "Extract Current Page");
         window.get_all_by_label("Save").last().unwrap().click();
         window.run_steps(4);
         let result = lopdf::Document::load(dir.path().join("report-1.pdf")).unwrap();

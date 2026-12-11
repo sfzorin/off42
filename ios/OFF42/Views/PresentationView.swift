@@ -3,22 +3,29 @@ import SwiftUI
 /// A deck as the engine reads it: every slide's title, text, tables and pictures, shown as 16:9 slides with a
 /// slide strip that follows the width of the editor and the speaker notes below the slide.
 struct PresentationView: View {
+    @Environment(EditorState.self) private var state
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let file: OpenedFile
     let slides: [Slide]
     @Binding var current: Int
+    @State private var sorter = false
 
     var body: some View {
         Group {
             if slides.isEmpty {
                 ContentUnavailableView { Label { Text(tr("slides_untitled")) } icon: { Image(suite: "rectangle.on.rectangle", side: 40) } }
+            } else if sorter {
+                SlideSorter(slides: slides, current: $current) { sorter = false }
             } else {
                 GeometryReader { area in
                     // Split View can leave a narrow editor even on a large iPad.
                     if area.size.width >= 600 {
                         HStack(spacing: 0) {
-                            SlideStrip(slides: slides, current: $current, axis: .vertical)
-                                .frame(width: 152)
-                            Divider()
+                            if state.sidebar || sizeClass != .regular {
+                                SlideStrip(slides: slides, current: $current, axis: .vertical)
+                                    .frame(width: 152)
+                                Divider()
+                            }
                             stage
                         }
                     } else {
@@ -33,12 +40,32 @@ struct PresentationView: View {
             }
         }
         .onChange(of: slides.count) { _, count in current = min(current, max(0, count - 1)) }
+        .environment(\.slideSource, SlideSource(bytes: file.bytes, ext: file.ext))
         .background(Color(.systemGray5))
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                SaveMenu(file: file, formats: PdfOutput.officeFormats(saveFormats(kind: file.kind)))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if sizeClass == .regular && !slides.isEmpty {
+                EditorStatusBar(text: tr("slide_of", min(current, slides.count - 1) + 1, slides.count), identifier: "slide-position") {
+                    HStack(spacing: 2) {
+                        viewButton(tr("slides_normal"), "slides", active: !sorter, id: "view-normal") { sorter = false }
+                        viewButton(tr("slides_sorter"), "grid", active: sorter, id: "view-sorter") { sorter = true }
+                    }
+                }
             }
         }
+    }
+
+    private func viewButton(_ title: String, _ symbol: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(suite: symbol)
+                .frame(width: 40, height: 30)
+                .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .background(active ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 
     private var stage: some View {
@@ -46,8 +73,13 @@ struct PresentationView: View {
             ScrollView {
                 let index = min(current, slides.count - 1)
                 VStack(alignment: .leading, spacing: 16) {
-                    SlideCanvas(slide: slides[index], index: index, width: max(proxy.size.width - 40, 120))
-                        .accessibilityIdentifier("slide-canvas")
+                    // Tapping the slide opens its text in the inspector (the half-height panel on iPhone).
+                    Button { state.inspector = true } label: {
+                        SlideCanvas(slide: slides[index], index: index, width: max(proxy.size.width - 40, 120))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(tr("editor_slide_body"))
+                    .accessibilityIdentifier("slide-canvas")
                     if !slides[index].notes.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(tr("slides_notes_title")).font(.headline)
@@ -62,6 +94,139 @@ struct PresentationView: View {
                 }
                 .padding(20)
             }
+        }
+    }
+}
+
+/// The Sorter view: every slide as a card in a grid; a tap goes back to that slide.
+private struct SlideSorter: View {
+    let slides: [Slide]
+    @Binding var current: Int
+    let done: () -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 18)], spacing: 18) {
+                ForEach(slides.indices, id: \.self) { index in
+                    Button { current = index; done() } label: {
+                        VStack(spacing: 6) {
+                            SlideCanvas(slide: slides[index], index: index, width: 180, thumbnail: true)
+                                .overlay(RoundedRectangle(cornerRadius: 4)
+                                    .stroke(index == current ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 3))
+                            Text(index + 1, format: .number).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tr("slide_n", index + 1) + ", " + SlideCanvas.title(of: slides[index]))
+                    .accessibilityIdentifier("sorter-\(index)")
+                }
+            }
+            .padding(20)
+        }
+        .accessibilityIdentifier("slide-sorter")
+    }
+}
+
+/// The slide's title, text and speaker notes, written as typing pauses (one Undo step per pause), and Add Slide.
+struct SlideInspector: View {
+    @Environment(AppModel.self) private var model
+    @Environment(EditorState.self) private var state
+    let file: OpenedFile
+    let slides: [Slide]
+    @State private var field: OfficeField?
+    @State private var original: OfficeField?
+    @State private var pending: Task<Void, Never>?
+    @State private var message = ""
+
+    static let pause: Duration = .milliseconds(900)
+
+    var body: some View {
+        Form {
+            if field != nil {
+                Section(tr("editor_title")) { input(\.title, "editor_title", lines: 1...3) }
+                Section(tr("editor_slide_body")) { input(\.text, "editor_slide_body", lines: 3...10) }
+                Section(tr("slides_notes_title")) { input(\.notes, "slides_notes_title", lines: 2...8) }
+            } else if message.isEmpty {
+                ProgressView()
+            }
+            if !message.isEmpty { Text(message).foregroundStyle(.red) }
+            Section {
+                Button { addSlide() } label: { Label(tr("editor_add_slide"), suite: "plus") }
+                    .accessibilityIdentifier("add-slide")
+            }
+        }
+        .task(id: "\(state.index)/\(file.bytes.hashValue)") { await read() }
+        .onDisappear { flush() }
+    }
+
+    private func input(_ path: WritableKeyPath<OfficeField, String>, _ key: String, lines: ClosedRange<Int>) -> some View {
+        TextField(tr(key), text: Binding(get: { field?[keyPath: path] ?? "" }, set: { value in
+            field?[keyPath: path] = value
+            schedule()
+        }), axis: .vertical)
+        .lineLimit(lines)
+        .accessibilityIdentifier(key)
+    }
+
+    private func read() async {
+        // Text typed into this slide is kept while its own write comes back.
+        if let field, field != original { return }
+        let bytes = file.bytes, ext = file.ext, index = state.index
+        do {
+            let value = try await Engine.run { try officeRead(bytes: bytes, ext: ext, index: UInt32(index), address: "") }
+            field = value
+            original = value
+            message = ""
+        } catch { message = error.engineMessage }
+    }
+
+    private func schedule() {
+        pending?.cancel()
+        pending = Task {
+            try? await Task.sleep(for: Self.pause)
+            guard !Task.isCancelled else { return }
+            flush()
+        }
+    }
+
+    private func flush() {
+        pending?.cancel()
+        guard let value = field, value != original else { return }
+        write(value, at: state.index)
+    }
+
+    private func write(_ value: OfficeField, at index: Int) {
+        original = value
+        let source = file
+        Task {
+            do {
+                let bytes = try await Engine.run { try officeWrite(bytes: source.bytes, ext: source.ext, index: UInt32(index), address: "", field: value) }
+                try await model.replace(source, with: bytes)
+            } catch is CancellationError {
+            } catch { message = error.engineMessage }
+        }
+    }
+
+    /// A new slide after the last one, shown at once (text still being typed is written first).
+    private func addSlide() {
+        pending?.cancel()
+        let unsaved = field != original ? field : nil, index = state.index, id = file.id, count = slides.count
+        original = field
+        Task {
+            do {
+                if let unsaved, let current = model.files.first(where: { $0.id == id }) {
+                    let bytes = try await Engine.run { try officeWrite(bytes: current.bytes, ext: current.ext, index: UInt32(index), address: "", field: unsaved) }
+                    try await model.replace(current, with: bytes)
+                }
+                guard let current = model.files.first(where: { $0.id == id }) else { return }
+                let empty = OfficeField(count: UInt32(count), title: "", text: "", notes: "")
+                let bytes = try await Engine.run { try officeWrite(bytes: current.bytes, ext: current.ext, index: UInt32(count), address: "", field: empty) }
+                try await model.replace(current, with: bytes)
+                field = nil
+                original = nil
+                state.index = count
+            } catch is CancellationError {
+            } catch { message = error.engineMessage }
         }
     }
 }
@@ -160,6 +325,9 @@ struct SlideCanvas: View {
         .frame(width: width, alignment: .topLeading)
         .frame(minHeight: width * 9 / 16, alignment: .topLeading)
         .background(Color.white)
+        // In an open deck, the slide as PPT42 draws it (pictures, shapes, the deck's fonts); the outline above
+        // stays for VoiceOver and shows while it is drawn.
+        .modifier(RenderedSlide(index: index, width: width))
         .clipShape(RoundedRectangle(cornerRadius: thumbnail ? 4 : 6))
         .shadow(color: .black.opacity(0.18), radius: thumbnail ? 1.5 : 4, y: 1)
         .opacity(slide.hidden ? 0.6 : 1)

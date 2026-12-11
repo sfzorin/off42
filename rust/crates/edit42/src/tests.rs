@@ -783,3 +783,40 @@ fn assistant_reads_wide_sheets_by_address_and_aggregates_in_the_engine() {
     assert!(book.undo());
     assert_eq!(shown(&book, "IF15"), "");
 }
+
+#[test]
+fn paragraph_indents_and_tab_stops_are_one_step_each_and_saved() {
+    let mut session = sample_document();
+    let ids = ids(&session);
+    let (a, b) = (ids[0], ids[1]);
+    let before = snapshot(&session);
+    assert_eq!(before["blocks"][0]["leftIndent"], 0.0);
+    assert_eq!(before["blocks"][0]["tabs"], json!([]));
+    apply(&mut session, json!({ "command": "set_paragraph_indent", "ids": [a, b], "left_pt": 36, "first_line_pt": -18, "right_pt": 12.5 }));
+    apply(&mut session, json!({ "command": "set_paragraph_indent", "ids": [b], "first_line_pt": 24 }));
+    apply(&mut session, json!({ "command": "set_tab_stops", "ids": [a], "stops": [{ "pos_pt": 144 }, { "pos_pt": 72, "align": "left" }] }));
+    let check = |session: &Session| {
+        let s = snapshot(session);
+        let (p, q) = (&s["blocks"][0], &s["blocks"][1]);
+        assert_eq!((p["leftIndent"].as_f64(), p["firstLineIndent"].as_f64(), p["rightIndent"].as_f64()), (Some(36.0), Some(-18.0), Some(12.5)));
+        assert_eq!((q["leftIndent"].as_f64(), q["firstLineIndent"].as_f64()), (Some(36.0), Some(24.0)));
+        assert_eq!(p["indent"], 36);
+        assert_eq!(p["tabs"], json!([{ "pos": 72.0, "align": "left" }, { "pos": 144.0, "align": "left" }]));
+        assert_eq!(q["tabs"], json!([]));
+    };
+    check(&session);
+    for format in ["docx", "odt"] {
+        let reopened = Session::open(&session.save(format, false).unwrap(), format).unwrap();
+        check(&reopened);
+    }
+    assert!(session.apply(&json!({ "command": "set_tab_stops", "ids": [a], "stops": [{ "pos_pt": 10, "align": "center" }] }).to_string()).is_err());
+    assert!(session.apply(&json!({ "command": "set_paragraph_indent", "ids": [a], "left_pt": -5 }).to_string()).is_err());
+    assert!(session.apply(&json!({ "command": "set_paragraph_indent", "ids": [a] }).to_string()).is_err());
+    assert!(session.undo());
+    assert_eq!(snapshot(&session)["blocks"][0]["tabs"], json!([]));
+    assert!(session.undo());
+    assert_eq!(snapshot(&session)["blocks"][1]["firstLineIndent"], -18.0);
+    assert!(session.undo());
+    assert_eq!(snapshot(&session)["blocks"][0]["leftIndent"], 0.0);
+    apply(&mut session, json!({ "command": "set_tab_stops", "ids": [a], "stops": [] }));
+}

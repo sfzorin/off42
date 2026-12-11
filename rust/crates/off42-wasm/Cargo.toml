@@ -23,8 +23,15 @@ label42 = { path = "../label42", default-features = false }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 # Presentations convert pictures browsers cannot show (already linked through suite42-app).
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ppt42-core = { path = "../ppt42-core" }
+# Searchable scans from host-recognised text (src/engine.rs).
+scn42-core = { path = "../scn42-core" }
+
+# C2PA signature verification (src/provenance.rs). Not for iOS: off42-mobile links this crate into the iOS store
+# engine, which is built without cryptography.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+img42-core = { path = "../img42-core", features = ["c2pa-verify"] }
 
 [dev-dependencies]
 lopdf = "0.47"

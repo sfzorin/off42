@@ -15,7 +15,7 @@ import { language, t } from '../i18n';
 import { icon } from '../icons';
 import { type Context, type Editor, fullScreenItem, isMod, toggleTool, zoomControl } from '../shell/app';
 import { numberField, pair } from '../shell/kit';
-import { type MenuItem, SEP, ask, attempt, dropdown, notify, showStats, tool } from '../shell/ui';
+import { type MenuItem, SEP, ask, attempt, dropdown, notify, showStats, tool, showAttached } from '../shell/ui';
 import { MAC, bytesText, message, number, shortcut, stem } from '../shell/util';
 import { CodeEditor } from './code-editor';
 import { type DocView, rememberedView, statusBar, viewSwitch } from './doc-views';
@@ -84,7 +84,7 @@ function formDialog(title: string, fields: Field[], ok: string, extra?: string):
       dialog.close();
     };
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
     const first = inputs.find((i) => !i.disabled && !i.value) ?? inputs.find((i) => !i.disabled);
     first?.focus();
     first?.select();
@@ -367,7 +367,7 @@ export async function viewTextFile(ctx: Context): Promise<Editor> {
       // Input still on its way counts: the download includes everything typed before Save.
       await editor.settle();
       if (!edited && !file.blank) return ctx.save(file.bytes, kind);
-      ctx.save(await ownBytes(), kind);
+      if (!(await ctx.save(await ownBytes(), kind))) return;
       savedText = editor.value;
       shownDirty = false;
       ctx.changed();
@@ -826,7 +826,7 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
       void send(() => ({ op: 'table', at: keep.to, rows: rows.value(), columns: columns.value() }));
     };
     document.body.append(dialog);
-    dialog.showModal();
+    showAttached(dialog);
   };
 
   // MARK: Input
@@ -1259,7 +1259,7 @@ export async function viewMarkup(ctx: Context): Promise<Editor> {
       // Keystrokes queued for the engine count: the download includes everything typed before Save.
       await run(async () => { await markup.settle(); });
       if (!edited && !file.blank && !(mode === 'markup' && markup.value !== source)) return ctx.save(file.bytes, kind);
-      ctx.save(await bytes(), kind);
+      if (!(await ctx.save(await bytes(), kind))) return;
       history.markSaved();
       updateState();
     },

@@ -77,8 +77,10 @@ pub struct AppInfo {
     pub exe: &'static str,
     pub title: &'static str,
     pub accent: Color32,
-    /// Light tint used for the primary button and the selected item in the app drawer.
+    /// Light tint of the app's colour (the web's primary pills).
+    #[allow(dead_code)]
     pub pill: Color32,
+    #[allow(dead_code)]
     pub pill_text: Color32,
     pub logo: crate::icons::Logo,
 }
@@ -244,6 +246,7 @@ pub fn palette(ctx: &egui::Context) -> Palette {
 }
 
 /// Primary button colours: the light tint in light mode, a deep tint in dark mode.
+#[allow(dead_code)]
 pub fn pill(info: &AppInfo, p: &Palette) -> (Color32, Color32) {
     if p.dark {
         (mix(info.accent, p.bg, 0.55), mix(info.accent, Color32::WHITE, 0.8))

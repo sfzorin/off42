@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fileSave, withoutFilePickers } from './frame.mjs';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'review.docx');
 
@@ -34,8 +35,8 @@ function helpers(page) {
     const st = span.style;
     return { size: st.fontSize, color: st.color, background: st.backgroundColor, lines: st.textDecorationLine, weight: st.fontWeight };
   }, [root, text]);
-  const undoButton = page.locator('#documents .toolbar button[aria-label^="Undo"]');
-  const redoButton = page.locator('#documents .toolbar button[aria-label^="Redo"]');
+  const undoButton = page.locator('#documents .bar-tools button[aria-label^="Undo"]');
+  const redoButton = page.locator('#documents .bar-tools button[aria-label^="Redo"]');
   const inspector = page.locator('#documents .workspace-inspector');
   const swatch = (colour) => page.locator(`.kit-palette .kit-swatch[title="${colour}"]`).click();
   const tableShape = (index = 0) => page.evaluate(([root, index]) => {
@@ -236,7 +237,7 @@ export async function checkDocumentEditor(page, { app, ready, driver }) {
   await page.waitForFunction(() => document.querySelector('#documents .doc-page').style.getPropertyValue('--page-padding').startsWith('10mm'));
 
   // Downloaded and reopened: every change is in the Word file.
-  const saved = await downloadBytes(() => page.click('#documents .download-pill'));
+  const saved = await downloadBytes(() => fileSave(page, 'documents'));
   assert.equal(saved.name, 'review.docx');
   await open('documents', 'reviewed.docx', saved.bytes);
   await opened('documents', 'reviewed.docx');
@@ -287,6 +288,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     },
   });
   const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(withoutFilePickers);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

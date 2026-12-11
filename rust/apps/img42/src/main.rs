@@ -3,12 +3,14 @@ use suite42_app::image::{batch, uniform_background};
 mod pdf_view;
 mod live_text;
 mod recovery;
+mod provenance;
 use img42_core::ImageDocument;
 use std::path::{Path, PathBuf};
 const EXPORT_SELECTION: u16 = 51;
 #[derive(Default)]
 struct Img {
     live_text:live_text::LiveText,
+    provenance: provenance::Tracker,
     background: uniform_background::Removal,
     batch: Option<batch::Worker>,
     batch_outcomes: Vec<String>,
@@ -91,7 +93,8 @@ impl suite42_app::App for Img {
             self.mask = None;
             self.gesture.clear();
         }
-        let mut changed = self.live_text.poll(self.doc.as_ref()) || background_changed;
+        let provenance_changed = self.provenance.poll(self.source_path.as_deref());
+        let mut changed = self.live_text.poll(self.doc.as_ref()) || background_changed || provenance_changed;
         let mut done = None;
         if let Some(worker) = &self.batch {
             loop {
@@ -331,6 +334,7 @@ impl suite42_app::App for Img {
                 if let Some(path) = self.pending_save_path.take() {
                     self.source_path = Some(path);
                 }
+                self.provenance.invalidate();
                 for (i, state) in states.into_iter().enumerate() {
                     let doc = if i == self.frame_index {
                         self.doc.as_mut()
@@ -429,6 +433,9 @@ impl suite42_app::App for Img {
     fn toolbar_actions(&self)->&'static [u16]{&[37,38,10,11,12,13,14]}
     fn command_state(&self,id:u16)->suite42_app::CommandState {suite42_app::CommandState{enabled:self.enabled(id),checked:id==49&&self.tool==0}}
     fn clipboard_request(&self,id:u16)->Option<suite42_app::ClipboardRequest> {
+        if id == provenance::COPY_PROMPT {
+            return self.provenance.prompt(self.source_path.as_deref()).map(suite42_app::ClipboardRequest::WriteText);
+        }
         if !matches!(id,44|45)||(id==44&&self.tool!=0){return None;}
         self.live_text.text(self.doc.as_ref()?,id==45).map(suite42_app::ClipboardRequest::WriteText)
     }
@@ -708,8 +715,15 @@ impl suite42_app::App for Img {
         .map_err(|e| e.to_string())
     }
 
+    /// Where the picture came from (AI generator, camera, editor), read in the background; a click opens Info.
+    fn status_badge(&self) -> Option<suite42_app::StatusBadge> {
+        self.provenance.for_path(self.source_path.as_deref()).and_then(provenance::status_badge)
+    }
+    fn info_sections(&self) -> Vec<suite42_app::InfoSection> {
+        self.provenance.for_path(self.source_path.as_deref()).map(provenance::info_section).into_iter().collect()
+    }
     fn view_actions(&self) -> &'static [(u16, &'static str)] {
-        &[(12, "Zoom &In"), (13, "Zoom &Out"), (14, "&Fit to Window")]
+        provenance::view_actions(&[(12, "Zoom &In"), (13, "Zoom &Out"), (14, "&Fit to Window")])
     }
     fn items(&self) -> Vec<String> {
         (0..self.frames.len())
@@ -832,6 +846,10 @@ impl suite42_app::App for Img {
     fn image_zoom(&self) -> Option<f64> {
         self.zoom
     }
+    fn set_zoom_level(&mut self, zoom: f64) -> bool {
+        self.zoom = Some(zoom.clamp(0.05, 16.0));
+        true
+    }
     fn set_image_pointer_scale(&mut self, dip_per_pixel: f64) {
         self.image_pointer_scale = dip_per_pixel;
     }
@@ -915,8 +933,16 @@ impl suite42_app::App for Img {
     fn can_save(&self) -> bool {
         self.doc.is_some()
     }
+    fn dialog_request(&self, id: u16) -> Option<suite42_app::DialogRequest> {
+        (id == provenance::COMMAND).then(|| suite42_app::DialogRequest::Information {
+            title: provenance::window_title(),
+            text: self.provenance.for_path(self.source_path.as_deref()).map(provenance::info_text).unwrap_or_else(provenance::footnote),
+        })
+    }
     fn enabled(&self, id: u16) -> bool {
         match id {
+            provenance::COMMAND => self.provenance.for_path(self.source_path.as_deref()).is_some(),
+            provenance::COPY_PROMPT => self.provenance.prompt(self.source_path.as_deref()).is_some(),
             uniform_background::COMMAND => self.doc.is_some() && !self.background.running(),
             43|49=>self.doc.is_some(),
             44|47=>self.tool==0&&self.doc.as_ref().is_some_and(|d|self.live_text.selected(d)),
@@ -969,11 +995,13 @@ impl suite42_app::App for Img {
         if self.frames.len() > 1 {
             return Err("Use TIFF or GIF save to retain every frame".into());
         }
-        self.doc
+        let result = self.doc
             .as_mut()
             .ok_or("Open an image first")?
             .save_as_png(p)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        self.provenance.invalidate();
+        result
     }
     fn edit(&mut self, _: String) -> Result<(), String> {
         Ok(())
@@ -994,6 +1022,9 @@ impl suite42_app::App for Img {
         self.frame_index
     }
     fn action(&mut self, id: u16) -> Result<(), String> {
+        if matches!(id, provenance::COMMAND | provenance::COPY_PROMPT) {
+            return Ok(());
+        }
         if matches!(id, 4 | 5) {
             self.background = uniform_background::Removal::default();
         }

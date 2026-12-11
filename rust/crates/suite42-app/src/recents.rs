@@ -108,6 +108,53 @@ pub fn clear(app: &str) -> Result<(), String> {
         vec![],
     )
 }
+/// Pinned documents of the start window, kept apart from the recent list (whose stored format stays as it is) and
+/// listed first. Pins survive the recent list's limit.
+pub const PIN_LIMIT: usize = 50;
+fn pins_location(app: &str) -> Option<PathBuf> {
+    location(app).map(|recent| recent.with_file_name(format!("{app}.pinned.json")))
+}
+fn read_pins_at(location: &Path) -> Vec<PathBuf> {
+    let mut pins = read_at_limit(location, PIN_LIMIT);
+    pins.truncate(PIN_LIMIT);
+    pins
+}
+fn read_at_limit(location: &Path, limit: usize) -> Vec<PathBuf> {
+    let data = (|| -> Option<Recent> {
+        let file = std::fs::File::open(location).ok()?;
+        let mut data = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut data).ok()?;
+        if data.len() as u64 > MAX_BYTES {
+            return None;
+        }
+        serde_json::from_slice(&data).ok()
+    })();
+    match data.filter(|d| d.version == 1 && d.paths.len() <= limit) {
+        Some(d) if d.paths.iter().all(|p| valid(p)) => d.paths,
+        _ => vec![],
+    }
+}
+/// The app's pinned documents, most recently pinned first.
+pub fn load_pinned(app: &str) -> Vec<PathBuf> {
+    pins_location(app).map(|p| read_pins_at(&p)).unwrap_or_default()
+}
+fn set_pinned_at(location: &Path, path: &Path, pinned: bool) -> Result<Vec<PathBuf>, String> {
+    if !valid(path) {
+        return Err("Invalid recent document path".into());
+    }
+    let mut pins = read_pins_at(location);
+    pins.retain(|p| p != path);
+    if pinned {
+        pins.insert(0, path.to_owned());
+        pins.truncate(PIN_LIMIT);
+    }
+    write_at(location, pins.clone())?;
+    Ok(pins)
+}
+/// Pin or unpin a document; returns the new pinned list.
+pub fn set_pinned(app: &str, path: &Path, pinned: bool) -> Result<Vec<PathBuf>, String> {
+    set_pinned_at(&pins_location(app).ok_or("Recent documents directory unavailable")?, path, pinned)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +191,23 @@ mod tests {
         assert_eq!(reordered.len(), 10);
         write_at(&preferences, vec![]).unwrap();
         assert!(read_at(&preferences).is_empty());
+    }
+    #[test]
+    fn pins_are_stored_apart_from_the_recent_list() {
+        let directory = tempfile::tempdir().unwrap();
+        let pins = directory.path().join("DOC42.pinned.json");
+        let a = directory.path().join("a.docx");
+        let b = directory.path().join("b.docx");
+        assert_eq!(set_pinned_at(&pins, &a, true).unwrap(), [a.clone()]);
+        assert_eq!(set_pinned_at(&pins, &b, true).unwrap(), [b.clone(), a.clone()]);
+        assert_eq!(set_pinned_at(&pins, &a, false).unwrap(), [b.clone()]);
+        assert_eq!(read_pins_at(&pins), [b.clone()]);
+        assert_eq!(
+            std::fs::read_to_string(&pins).unwrap(),
+            format!(r#"{{"version":1,"paths":[{}]}}"#, serde_json::to_string(&b).unwrap())
+        );
+        assert!(set_pinned_at(&pins, Path::new("relative.docx"), true).is_err());
+        assert_eq!(pins_location("DOC42").map(|p| p.file_name().unwrap().to_owned()), Some("DOC42.pinned.json".into()));
     }
     #[test]
     fn malformed_oversized_and_relative_preferences_are_ignored() {

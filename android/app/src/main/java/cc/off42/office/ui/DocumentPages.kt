@@ -17,12 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,7 +35,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -45,19 +43,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cc.off42.office.DocumentView
-import cc.off42.office.OpenedFile
 import cc.off42.office.R
-import cc.off42.office.documentPdfFor
 import cc.off42.office.documentViewHtml
-import cc.off42.office.engine
-import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.delay
+import cc.off42.office.ui.theme.LocalPaper
 
-/** How long the Pages view waits after a change before laying the document out again. */
-private const val RELAYOUT_DELAY_MS = 400L
-
-/** The grey desk behind the pages. */
-private val desk = Color(0xFFE5E5EA)
 
 /**
  * The Pages view: the engine's paginated layout (the same pages as the desktop and Save As PDF) drawn by
@@ -66,32 +55,12 @@ private val desk = Color(0xFFE5E5EA)
  * shortly after the document changes. When the engine cannot lay the document out, the page-wide HTML sheet is shown.
  */
 @Composable
-fun DocumentPages(file: OpenedFile, html: String, modifier: Modifier) {
-    val context = LocalContext.current
-    var pages by remember(file.id) { mutableStateOf<PdfPages?>(null) }
-    var failed by remember(file.id) { mutableStateOf(false) }
-    LaunchedEffect(file.id, file.bytes) {
-        // Debounced: the first layout starts at once, later ones after the changes have settled.
-        if (pages != null) delay(RELAYOUT_DELAY_MS)
-        try {
-            val pdf = engine { documentPdfFor(file) }
-            val opened = PdfPages.open(context, pdf).getOrThrow()
-            pages?.close()
-            pages = opened
-            failed = false
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            failed = pages == null
-        }
-    }
-    DisposableEffect(file.id) { onDispose { pages?.close() } }
-
-    val current = pages
+fun DocumentPages(html: String, modifier: Modifier, rendered: RenderedPages, list: LazyListState) {
+    val current = rendered.pages
     when {
-        current != null -> PageSheets(current, modifier)
-        failed -> DocumentPreview(documentViewHtml(html, DocumentView.PAGES), modifier)
-        else -> Box(modifier.fillMaxSize().background(desk), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        current != null -> PageSheets(current, modifier, list)
+        rendered.failed -> DocumentPreview(documentViewHtml(html, DocumentView.PAGES), modifier)
+        else -> Box(modifier.fillMaxSize().background(LocalPaper.current.desk), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     }
 }
 
@@ -111,16 +80,16 @@ private fun Modifier.pinchZoom(scale: () -> Float, change: (Float) -> Unit): Mod
 }
 
 @Composable
-private fun PageSheets(pages: PdfPages, modifier: Modifier) {
+private fun PageSheets(pages: PdfPages, modifier: Modifier, list: LazyListState) {
     var scale by rememberSaveable { mutableFloatStateOf(1f) }
-    BoxWithConstraints(modifier.fillMaxSize().background(desk).pinchZoom({ scale }) { scale = it }) {
+    BoxWithConstraints(modifier.fillMaxSize().background(LocalPaper.current.desk).pinchZoom({ scale }) { scale = it }) {
         val margin = 16.dp
         val fit = (maxWidth - margin * 2).coerceIn(120.dp, 820.dp)
         val sheet = fit * scale
         val content = maxOf(maxWidth, sheet + margin * 2)
         Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
             LazyColumn(
-                Modifier.width(content).fillMaxHeight().testTag("doc-pages"),
+                Modifier.width(content).fillMaxHeight().testTag("doc-pages"), state = list,
                 contentPadding = PaddingValues(vertical = margin),
                 verticalArrangement = Arrangement.spacedBy(margin),
                 horizontalAlignment = Alignment.CenterHorizontally,

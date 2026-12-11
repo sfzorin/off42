@@ -23,6 +23,14 @@ export function section(title: string, children: Child[], options: { collapsed?:
   return node;
 }
 
+/** Brings an inspector section into view: the inspector chooses its tab and expands it (Page Setup…, Review). */
+export function reveal(node: HTMLElement) {
+  const target = node.classList.contains('kit-section') ? node : node.querySelector<HTMLElement>('.kit-section') ?? node;
+  target.classList.remove('collapsed');
+  target.querySelector('.kit-section-header')?.setAttribute('aria-expanded', 'true');
+  target.dispatchEvent(new CustomEvent('kit-reveal', { bubbles: true }));
+}
+
 /** A label and its control on one inspector line (`wide` puts the control under the label). */
 export function row(label: string, control: Child, options: { wide?: boolean; hint?: string } = {}): HTMLElement {
   return el('label', { className: `kit-row${options.wide ? ' wide' : ''}`, title: options.hint ?? '' },
