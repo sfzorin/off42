@@ -197,7 +197,7 @@ pub fn apply_inspector_form(h: &mut Harness<'static, Host>) {
     let pane = h.get_by_label("Inspector").rect();
     let button = h
         .query_all_by_label(&title)
-        .filter(|n| n.accesskit_node().role() == eframe::egui::accesskit::Role::Button && pane.contains_rect(n.rect()))
+        .filter(|n| n.accesskit_node().role() == eframe::egui::accesskit::Role::Button && pane.contains(n.rect().left_center()))
         .last()
         .expect("the form's command button");
     button.click();

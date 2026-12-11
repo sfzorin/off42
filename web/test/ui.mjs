@@ -932,6 +932,7 @@ try {
     assert.equal(await formula.textContent(), '= B1');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#spreadsheets td[data-ref="A2"]:text-is("4")');
+    assert.match((await save()).bytes.toString(), /^=B1\+SUM\(2:2\)\+1,4\r?\n= ?B1/);
 
     // The first sheet of this copy of sheets.xlsx has worksheet protection enabled.
     await open('spreadsheets', 'protected-sheet.xlsx');

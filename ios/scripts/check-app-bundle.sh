@@ -60,7 +60,17 @@ check_category NSPrivacyAccessedAPICategoryFileTimestamp 'stat|fstat|fstatat|lst
 check_category NSPrivacyAccessedAPICategorySystemBootTime 'mach_absolute_time'
 check_category NSPrivacyAccessedAPICategoryDiskSpace 'statfs|fstatfs|statvfs|fstatvfs'
 # Foundation/UIKit APIs of those categories, user defaults and keyboards, by name.
-api=$(strings -a "$binary" | grep -E 'NSUserDefaults|UserDefaults|systemUptime|activeInputModes|volumeAvailableCapacity|creationDate|contentModificationDate|fileModificationDate' | sort -u || true)
+defaults_api=$(strings -a "$binary" | grep -E 'NSUserDefaults|UserDefaults' | sort -u || true)
+if [ -n "$defaults_api" ]; then
+  echo "NSPrivacyAccessedAPICategoryUserDefaults: $(echo $defaults_api)"
+  declared NSPrivacyAccessedAPICategoryUserDefaults || { echo "  not declared in PrivacyInfo.xcprivacy"; status=1; }
+fi
+timestamp_api=$(strings -a "$binary" | grep -E 'creationDate|contentModificationDate|fileModificationDate' | sort -u || true)
+if [ -n "$timestamp_api" ]; then
+  echo "NSPrivacyAccessedAPICategoryFileTimestamp (Foundation): $(echo $timestamp_api)"
+  declared NSPrivacyAccessedAPICategoryFileTimestamp || { echo "  not declared in PrivacyInfo.xcprivacy"; status=1; }
+fi
+api=$(strings -a "$binary" | grep -E 'systemUptime|activeInputModes|volumeAvailableCapacity' | sort -u || true)
 if [ -n "$api" ]; then
   echo "Required-reason Foundation APIs named in the binary:"
   echo "$api"

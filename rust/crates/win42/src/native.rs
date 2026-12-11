@@ -1085,14 +1085,15 @@ unsafe fn refresh() {
     ShowWindow(canvas, if image { SW_SHOW } else { SW_HIDE });
     InvalidateRect(canvas, null(), 1);
     // DOC42: the status-bar view buttons, and the Pages view taking the keyboard when it opens.
-    let (switch_changed, pages, print_layout) = STATE.with(|s| {
+    let (switch_segments, tooltip, pages, print_layout) = STATE.with(|s| {
         let s = s.borrow();
         let s = s.as_ref().unwrap();
         let app = s.app.as_ref();
         // Pages | Continuous of a paginated document is the Print Layout desk on or off.
         let print_layout = app.continuous_layout().filter(|_| app.uses_rich_edit() && app.rich_ruler().is_some()).map(|continuous| !continuous);
-        (crate::text_editor::sync_switch(hwnd, app, s.tooltip), app.page_view().is_some(), print_layout)
+        (crate::text_editor::switch_segments(app), s.tooltip, app.page_view().is_some(), print_layout)
     });
+    let switch_changed = crate::text_editor::sync_switch(hwnd, switch_segments, tooltip);
     if let Some(on) = print_layout.filter(|on| *on != crate::rich_pages::requested()) {
         STATE.with(|s| s.borrow_mut().as_mut().unwrap().ruler_format = None);
         crate::rich_pages::set_requested(edit, on);
@@ -3120,11 +3121,12 @@ unsafe fn command(hwnd: HWND, id: u16, notify: u16) {
             crate::rich_pages::set_requested(edit, on);
             // DOC42 keeps its Pages | Continuous view in step with the menu.
             STATE.with(|s| s.borrow_mut().as_mut().unwrap().app.set_continuous_layout(!on));
-            STATE.with(|s| {
+            let (segs, tooltip) = STATE.with(|s| {
                 let s = s.borrow();
                 let s = s.as_ref().unwrap();
-                crate::text_editor::sync_switch(hwnd, s.app.as_ref(), s.tooltip);
+                (crate::text_editor::switch_segments(s.app.as_ref()), s.tooltip)
             });
+            crate::text_editor::sync_switch(hwnd, segs, tooltip);
             layout(hwnd);
             sync_panel_menu();
             SetFocus(edit);

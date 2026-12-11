@@ -205,66 +205,85 @@ mod native {
 
     /// The icon a status-bar view button paints (see `custom_draw_button`).
     pub(crate) fn switch_icon(button: HWND) -> Option<crate::chrome::Icon> {
-        SWITCH.with(|s| s.borrow().iter().position(|b| *b == button)).and_then(|i| SWITCH_ICONS.with(|icons| icons.borrow().get(i).copied()))
+        let index = SWITCH.with(|s| s.try_borrow().ok()?.iter().position(|b| *b == button))?;
+        SWITCH_ICONS.with(|icons| icons.try_borrow().ok()?.get(index).copied())
+    }
+
+    /// Extract localized labels and icons from `app.view_switch()` before releasing `STATE` borrow.
+    pub(crate) fn switch_segments(app: &dyn App) -> Option<(Vec<(u16, String, crate::chrome::Icon)>, usize)> {
+        app.view_switch().map(|(segs, selected)| {
+            let mapped = segs
+                .iter()
+                .map(|&(id, title)| (id, view_label(app, id, title), view_icon(title)))
+                .collect();
+            (mapped, selected)
+        })
     }
 
     /// Create, label and check the view buttons for `app`; returns whether their visibility changed.
-    pub(crate) unsafe fn sync_switch(hwnd: HWND, app: &dyn App, tooltip: HWND) -> bool {
-        let switch = app.view_switch();
-        let wanted = switch.as_ref().map_or(0, |s| s.0.len());
+    pub(crate) unsafe fn sync_switch(
+        hwnd: HWND,
+        segments: Option<(Vec<(u16, String, crate::chrome::Icon)>, usize)>,
+        tooltip: HWND,
+    ) -> bool {
+        let wanted = segments.as_ref().map_or(0, |s| s.0.len());
         let instance = GetWindowLongPtrW(hwnd, GWLP_HINSTANCE);
-        let before = SWITCH.with(|s| s.borrow().iter().filter(|b| IsWindowVisible(**b) != 0).count());
-        SWITCH.with(|buttons| {
-            let mut buttons = buttons.borrow_mut();
-            while buttons.len() < wanted {
-                let style = WS_CHILD | WS_TABSTOP | BS_PUSHLIKE_RADIO | if buttons.is_empty() { WS_GROUP } else { 0 };
-                let button = CreateWindowExW(0, wide("BUTTON").as_ptr(), null_mut(), style, 0, 0, 0, 0, hwnd, (SWITCH_BASE + buttons.len() as isize) as _, instance as _, null_mut());
-                if button.is_null() {
-                    break;
-                }
-                crate::theme::chrome(&[button]);
-                if !tooltip.is_null() {
-                    let mut info: TTTOOLINFOW = zeroed();
-                    info.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
-                    info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
-                    info.hwnd = hwnd;
-                    info.uId = button as usize;
-                    let mut empty = wide("");
-                    info.lpszText = empty.as_mut_ptr();
-                    SendMessageW(tooltip, TTM_ADDTOOLW, 0, &info as *const _ as isize);
-                }
-                buttons.push(button);
+        let mut buttons = SWITCH.with(|s| s.borrow().clone());
+        let before = buttons.iter().filter(|b| IsWindowVisible(**b) != 0).count();
+        while buttons.len() < wanted {
+            let style = WS_CHILD | WS_TABSTOP | BS_PUSHLIKE_RADIO | if buttons.is_empty() { WS_GROUP } else { 0 };
+            let button = CreateWindowExW(0, wide("BUTTON").as_ptr(), null_mut(), style, 0, 0, 0, 0, hwnd, (SWITCH_BASE + buttons.len() as isize) as _, instance as _, null_mut());
+            if button.is_null() {
+                break;
             }
-            let mut icons = Vec::new();
-            for (i, button) in buttons.iter().enumerate() {
-                match switch.as_ref().and_then(|(segments, selected)| segments.get(i).map(|s| (s, i == *selected))) {
-                    Some(((id, title), checked)) => {
-                        // The view's command arrives as WM_COMMAND like a menu item; the window text is the
-                        // accessible name, painted as an icon.
-                        SetWindowLongPtrW(*button, GWLP_ID, *id as isize);
-                        let label = wide(&view_label(app, *id, title));
-                        SetWindowTextW(*button, label.as_ptr());
-                        if !tooltip.is_null() {
-                            let mut info: TTTOOLINFOW = zeroed();
-                            info.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
-                            info.hwnd = hwnd;
-                            info.uId = *button as usize;
-                            info.lpszText = label.as_ptr() as *mut u16;
-                            SendMessageW(tooltip, TTM_UPDATETIPTEXTW, 0, &info as *const _ as isize);
-                        }
-                        SendMessageW(*button, BM_SETCHECK, usize::from(checked), 0);
-                        InvalidateRect(*button, null_mut(), 0);
-                        ShowWindow(*button, SW_SHOW);
-                        icons.push(view_icon(title));
+            crate::theme::chrome(&[button]);
+            if !tooltip.is_null() {
+                let mut info: TTTOOLINFOW = zeroed();
+                info.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
+                info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+                info.hwnd = hwnd;
+                info.uId = button as usize;
+                let mut empty = wide("");
+                info.lpszText = empty.as_mut_ptr();
+                SendMessageW(tooltip, TTM_ADDTOOLW, 0, &info as *const _ as isize);
+            }
+            buttons.push(button);
+        }
+        let icons: Vec<crate::chrome::Icon> = (0..buttons.len())
+            .map(|i| {
+                segments
+                    .as_ref()
+                    .and_then(|(segs, _)| segs.get(i).map(|(_, _, icon)| *icon))
+                    .unwrap_or(crate::chrome::Icon::Command)
+            })
+            .collect();
+        SWITCH.with(|s| *s.borrow_mut() = buttons.clone());
+        SWITCH_ICONS.with(|i| *i.borrow_mut() = icons);
+        for (i, button) in buttons.iter().enumerate() {
+            match segments.as_ref().and_then(|(segs, selected)| segs.get(i).map(|s| (s, i == *selected))) {
+                Some(((id, label_str, _), checked)) => {
+                    // The view's command arrives as WM_COMMAND like a menu item; the window text is the
+                    // accessible name, painted as an icon.
+                    SetWindowLongPtrW(*button, GWLP_ID, *id as isize);
+                    let label = wide(label_str);
+                    SetWindowTextW(*button, label.as_ptr());
+                    if !tooltip.is_null() {
+                        let mut info: TTTOOLINFOW = zeroed();
+                        info.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
+                        info.hwnd = hwnd;
+                        info.uId = *button as usize;
+                        info.lpszText = label.as_ptr() as *mut u16;
+                        SendMessageW(tooltip, TTM_UPDATETIPTEXTW, 0, &info as *const _ as isize);
                     }
-                    None => {
-                        ShowWindow(*button, SW_HIDE);
-                        icons.push(crate::chrome::Icon::Command);
-                    }
+                    SendMessageW(*button, BM_SETCHECK, usize::from(checked), 0);
+                    InvalidateRect(*button, null_mut(), 0);
+                    ShowWindow(*button, SW_SHOW);
+                }
+                None => {
+                    ShowWindow(*button, SW_HIDE);
                 }
             }
-            SWITCH_ICONS.with(|i| *i.borrow_mut() = icons);
-        });
+        }
         before != wanted
     }
 
