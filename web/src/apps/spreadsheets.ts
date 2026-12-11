@@ -532,7 +532,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     const anchorCell = covered.get(key(r1, c1)) ?? { r: r1, c: c1 };
     const b = box(anchorCell.r, anchorCell.c);
     const m = merges.get(key(anchorCell.r, anchorCell.c));
-    fillHandle.hidden = hiddenRows.has(r1) || hiddenCols.has(c1) || (!m && b.w === 0);
+    fillHandle.hidden = !!editing || hiddenRows.has(r1) || hiddenCols.has(c1) || (!m && b.w === 0);
     fillHandle.style.left = `${b.x + b.w - 4}px`;
     fillHandle.style.top = `${b.y + b.h - 4}px`;
   }
@@ -1399,6 +1399,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     pointKeyboard = typed && canInsertReference(text, text.length, null);
     td.classList.add('editing');
     td.replaceChildren(mirror, input);
+    placeFillHandle();
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
     valueBox.textContent = text;
@@ -1449,6 +1450,7 @@ export async function viewSpreadsheet(ctx: Context): Promise<Editor> {
     hint.hidden = true;
     done.td.classList.remove('editing', 'formula-editing');
     fillCell(done.td, done.r, done.c);
+    placeFillHandle();
     return done;
   };
   const commitEdit = (advanceMove?: [number, number]) => {

@@ -374,6 +374,13 @@ try {
       assert.equal(await tab.locator('#drawer .drawer-home').isHidden(), true, 'already on the start window');
       await tab.keyboard.press('Escape');
       await tab.locator('#drawer').waitFor({ state: 'hidden' });
+      // Russian settings popover segmented buttons fit without vertical clipping.
+      await tab.click('#documents .settings-button');
+      await tab.waitForSelector('dialog.settings-popover[open]');
+      const segOverflow = await tab.locator('dialog.settings-popover .kit-segmented button').evaluateAll((bs) =>
+        bs.filter((b) => b.scrollHeight > b.clientHeight + 1).map((b) => b.textContent));
+      assert.deepEqual(segOverflow, [], 'Russian theme segmented buttons fit without clipping');
+      await tab.keyboard.press('Escape');
 
       // Create a new DOC42 document; the editor bar now starts with the clickable app logo button.
       await tab.click('#documents .home-new');
@@ -401,6 +408,13 @@ try {
       await tab.click('.menu .menu-item:has(.menu-label:text-is("Новая таблица"))');
       await tab.waitForURL(/\/spreadsheets\/$/);
       await tab.waitForSelector('#spreadsheets .editor:not([hidden]) td[data-ref="A1"]');
+      // Sheet tabs hang from the top of .sheet-bar (attached to the grid, not the bottom status bar).
+      const tabHang = await tab.evaluate(() => {
+        const bar = document.querySelector('#spreadsheets .sheet-bar').getBoundingClientRect();
+        const active = document.querySelector('#spreadsheets .sheet-tab[aria-selected="true"]').getBoundingClientRect();
+        return { topGap: active.top - bar.top, bottomGap: bar.bottom - active.bottom };
+      });
+      assert.ok(tabHang.topGap <= 1 && tabHang.bottomGap >= 3, `active sheet tab hangs from the grid ${JSON.stringify(tabHang)}`);
 
       // Switch to Presentations via XLS42's app-logo button, and open a Markdown file across apps via Open File… button.
       await tab.click('#spreadsheets .editor-bar .app-logo-button');
@@ -972,6 +986,17 @@ try {
     await page.keyboard.type('=');
     await b1.click();
     assert.equal(await a1.locator('.cell-editor').inputValue(), '=B1');
+    // The cell editor matches the cell height (no min-height: 40px leak) and hides the fill handle while editing.
+    const editorGeo = await page.evaluate(() => {
+      const td = document.querySelector('#spreadsheets td[data-ref="A1"]');
+      const input = td?.querySelector('.cell-editor');
+      const handle = document.querySelector('#spreadsheets .fill-handle');
+      const tr = td?.getBoundingClientRect();
+      const ir = input?.getBoundingClientRect();
+      return { tdH: tr?.height, inputH: ir?.height, handleHidden: handle?.hidden };
+    });
+    assert.ok(Math.abs(editorGeo.inputH - editorGeo.tdH) <= 1, `cell editor matches cell height ${JSON.stringify(editorGeo)}`);
+    assert.equal(editorGeo.handleHidden, true, 'fill handle hides while editing a cell');
     assert.equal(await page.textContent('#spreadsheets .namebox'), 'A1');
     assert.equal(await page.locator('#spreadsheets .ref-box').count(), 1, 'referenced cell is boxed on the grid');
     await page.keyboard.type('+SUM(');

@@ -458,7 +458,7 @@ dialog::backdrop { background: var(--scrim); }
 [dir="rtl"] .kit-section.collapsed .chevron { transform: rotate(90deg); }
 .kit-section.collapsed .kit-section-body { display: none; }
 .kit-section-body { display: grid; gap: 8px; padding: 0 12px 12px; }
-.kit-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 28px; }
+.kit-row { display: grid; grid-template-columns: 98px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 28px; }
 .kit-row.wide { grid-template-columns: 1fr; gap: 4px; }
 .kit-label { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kit-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -466,8 +466,9 @@ dialog::backdrop { background: var(--scrim); }
   padding-inline: 6px; gap: 4px; min-width: 0; }
 .kit-number-field:focus-within { box-shadow: 0 0 0 2px var(--focus); }
 .kit-number-label { color: var(--muted); font-size: 11px; font-weight: 600; }
-.kit-number { border: 0; background: none; color: var(--text); width: 100%; min-width: 0; font: inherit; font-size: 13px;
+.kit-number { border: 0; background: none; color: var(--text); width: 100%; min-width: 0; min-height: 0; height: 100%; font: inherit; font-size: 13px;
   font-variant-numeric: tabular-nums; outline: none; padding: 0; }
+.kit-number:focus { box-shadow: none; }
 .kit-unit { color: var(--muted); font-size: 11px; }
 .kit-stepper { display: inline-flex; align-items: center; gap: 2px; }
 .kit-stepper .kit-number-field { width: 52px; }
@@ -476,8 +477,8 @@ dialog::backdrop { background: var(--scrim); }
 .kit-slider { width: 100%; accent-color: var(--app); }
 .kit-slider-value { font-size: 12px; color: var(--muted); text-align: end; font-variant-numeric: tabular-nums; }
 .kit-segmented { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--field); gap: 2px; }
-.kit-segmented button { flex: 1; height: 24px; min-width: 28px; border: 0; border-radius: 5px; background: none; color: var(--icon);
-  font-size: 12px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; }
+.kit-segmented button { flex: 1; min-height: 24px; height: auto; min-width: 28px; border: 0; border-radius: 5px; background: none; color: var(--icon);
+  font-size: 12px; line-height: 1.25; padding: 3px 8px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
 .kit-segmented button[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 15%); }
 .kit-segmented .icon { width: 15px; height: 15px; }
 
@@ -656,7 +657,7 @@ dialog::backdrop { background: var(--scrim); }
   .code-lines .tw { color: #d7aefb; }
 }
 .text-dialog-row { display: grid; grid-template-columns: 7rem 1fr; align-items: center; gap: 8px; }
-.text-dialog-row input { height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
+.text-dialog-row input { min-height: 0; height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
 .text-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .text-dialog-extra { margin-inline-end: auto; }
 /* Save As: name with the format's extension after it, the format list and the line about what the format drops. */
@@ -664,7 +665,7 @@ dialog::backdrop { background: var(--scrim); }
 .save-as-file { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .save-as-file input { flex: 1; min-width: 0; }
 .save-as-ext { color: var(--muted); }
-.text-dialog-row select { height: 30px; min-width: 0; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 4px;
+.text-dialog-row select { min-height: 0; height: 30px; min-width: 0; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 4px;
   background: var(--surface); color: var(--text); }
 .save-as-loss { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--chrome); color: var(--muted); font-size: 12px; line-height: 1.4; }
 .save-as-loss[hidden] { display: none; }
@@ -715,16 +716,17 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 13px; font
 .grid td.u { text-decoration: underline; }
 .grid td.editing { padding: 0; position: relative; overflow: visible; }
 .cell-editor-mirror {
-  position: absolute; inset: 0; display: flex; align-items: center; padding: 0 6px; font: inherit; font-variant-numeric: tabular-nums;
+  position: absolute; inset: 0; display: flex; align-items: center; padding: 0 6px; font: inherit; line-height: normal; font-variant-numeric: tabular-nums;
   white-space: pre; overflow: hidden; pointer-events: none; background: var(--surface); color: var(--text); z-index: 1;
 }
 .cell-editor-mirror:empty, .grid td.editing:not(.formula-editing) .cell-editor-mirror { display: none; }
 .cell-editor-mirror-text { display: inline-block; will-change: transform; }
 .cell-editor {
-  position: absolute; inset: 0; width: 100%; min-width: 100%; height: 100%; border: 0; border-radius: 0; margin: 0; padding: 0 6px;
-  font: inherit; font-variant-numeric: tabular-nums; background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 2px var(--select);
-  outline: none; z-index: 2;
+  position: absolute; inset: 0; width: 100%; min-width: 100%; height: 100%; min-height: 0; border: 0; border-radius: 0; margin: 0; padding: 0 6px;
+  font: inherit; line-height: normal; font-variant-numeric: tabular-nums; background: var(--surface); color: var(--text);
+  box-shadow: inset 0 0 0 2px var(--select); outline: none; z-index: 2;
 }
+.cell-editor:focus { border: 0; box-shadow: inset 0 0 0 2px var(--select); }
 .grid td.formula-editing .cell-editor {
   background: transparent; color: transparent; caret-color: var(--text); -webkit-text-fill-color: transparent;
 }
@@ -740,12 +742,19 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 13px; font
 ::highlight(xls-ref-5) { color: var(--xls-ref-5); background-color: rgb(0 123 143 / 10%); }
 ::highlight(xls-ref-6) { color: var(--xls-ref-6); background-color: rgb(194 24 91 / 10%); }
 ::highlight(xls-ref-7) { color: var(--xls-ref-7); background-color: rgb(109 76 65 / 10%); }
-.sheet-bar { height: 40px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-top: 1px solid var(--grid-line); background: var(--chrome); }
-.sheet-tabs { display: flex; align-items: flex-end; align-self: stretch; gap: 2px; overflow-x: auto; min-width: 0; margin-inline-start: 8px; scrollbar-width: none; }
-.sheet-tab { height: 32px; border: 0; background: transparent; color: var(--icon); padding: 0 14px; border-radius: 4px 4px 0 0; white-space: nowrap; }
-.sheet-tab:hover { background: var(--hover); }
-.sheet-tab[aria-selected="true"] { background: var(--select-bg); color: #0b57d0; font-weight: 600; }
-@media (prefers-color-scheme: dark) { .sheet-tab[aria-selected="true"] { color: var(--pressed-text); } }
+.sheet-bar { height: 36px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-top: 1px solid var(--grid-line); background: var(--chrome); }
+.sheet-tabs { display: flex; align-items: flex-start; align-self: stretch; gap: 2px; overflow-x: auto; min-width: 0; margin-inline-start: 6px; scrollbar-width: none; }
+.sheet-tab {
+  height: 30px; border: 1px solid transparent; border-top: 0; background: transparent; color: var(--muted); padding: 0 14px;
+  border-radius: 0 0 6px 6px; white-space: nowrap; font-size: 13px;
+}
+.sheet-tab:hover { background: var(--hover); color: var(--text); }
+.sheet-tab[aria-selected="true"] {
+  background: var(--surface); color: var(--app); font-weight: 600;
+  border-color: var(--grid-line); border-bottom: 2px solid var(--app);
+  margin-top: -1px; padding-top: 1px; box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+}
+@media (prefers-color-scheme: dark) { .sheet-tab[aria-selected="true"] { color: var(--app); } }
 .sheet-note { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .status-chip { margin-inline-start: auto; height: 28px; border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 10px; display: flex; align-items: center; font-size: 13px; color: var(--icon); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sheet-note:not(:empty) + .status-chip, .sheet-note:empty + .status-chip { margin-inline-start: auto; }
@@ -786,18 +795,18 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 13px; font
 .formula-hint .hint-summary { font-family: system-ui, sans-serif; color: var(--muted); }
 .find-bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 8px; background: var(--chrome); border-bottom: 1px solid var(--grid-line); font-size: 13px; }
 .find-bar[hidden] { display: none; }
-.find-bar input[type="search"], .find-bar input[type="text"] { width: 180px; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
+.find-bar input[type="search"], .find-bar input[type="text"] { width: 180px; min-height: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
 .find-status { color: var(--muted); font-size: 12px; }
 .xls-check { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .sheet-tab { display: inline-flex; align-items: center; gap: 4px; }
-.sheet-tab-input { height: 28px; width: 140px; align-self: center; padding: 0 8px; border: 1px solid var(--select); border-radius: 4px; background: var(--surface); color: var(--text); }
+.sheet-tab-input { min-height: 0; height: 26px; width: 140px; align-self: center; padding: 0 8px; border: 1px solid var(--select); border-radius: 4px; background: var(--surface); color: var(--text); }
 .xls-dialog { width: min(420px, calc(100vw - 32px)); flex-direction: column; gap: 12px; }
 .xls-dialog.wide { width: min(640px, calc(100vw - 32px)); }
 .xls-dialog-title { margin: 0; }
 .xls-form { display: flex; flex-direction: column; gap: 10px; }
 .xls-form .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .xls-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
-.xls-field input, .xls-field select, .fn-filters input, .fn-filters select { height: 32px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
+.xls-field input, .xls-field select, .fn-filters input, .fn-filters select { min-height: 0; height: 32px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
 .xls-note { margin: 0; font-size: 13px; color: var(--muted); }
 .fn-filters { display: flex; gap: 8px; }
 .fn-filters input { flex: 1; min-width: 0; }
@@ -815,7 +824,7 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 13px; font
 .rule { display: flex; align-items: center; gap: 6px; }
 .rule > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rule-sample { padding: 0 6px; border-radius: 3px; border: 1px solid var(--line); }
-.xls-text { height: 32px; width: 100%; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
+.xls-text { min-height: 0; height: 30px; width: 100%; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
 .xls-select { height: 32px; width: 100%; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 0 6px 0 10px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
 .xls-select-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xls-buttons { display: flex; flex-wrap: wrap; gap: 2px; }
@@ -1623,16 +1632,16 @@ body:has(#spreadsheets:not([hidden]) .sheet-bar) .snackbar { bottom: 64px; }
 .pdf-text-edit { position: absolute; pointer-events: auto; box-sizing: border-box; padding: 0 4px; border: 2px solid var(--focus, #2f6fe4); border-radius: 3px;
   background: #fff; color: #111; font-family: inherit; box-shadow: 0 2px 10px #0003; }
 .pdf-goto-group { display: inline-flex; align-items: center; gap: 4px; padding-inline: 4px; }
-.pdf-goto { width: 3.2em; height: 22px; text-align: center; border: 1px solid var(--line); border-radius: 5px; background: var(--field, transparent); color: var(--text); font: inherit; font-size: 12px; }
+.pdf-goto { width: 3.2em; min-height: 0; height: 22px; text-align: center; border: 1px solid var(--line); border-radius: 5px; background: var(--field, transparent); color: var(--text); font: inherit; font-size: 12px; padding: 0 4px; }
 .pdf-position { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); }
-.pdf-search { width: 11rem; height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--field, transparent); color: var(--text); font: inherit; font-size: 12px; }
+.pdf-search { width: 11rem; min-height: 0; height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--field, transparent); color: var(--text); font: inherit; font-size: 12px; }
 .pdf-search-count { font-size: 12px; color: var(--muted); padding-inline: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pdf-sign-button { color: var(--app); font-weight: 600; }
 .pdf-thumb { display: block; width: 100%; height: auto; }
 .pdf-inspector { display: flex; flex-direction: column; }
 .pdf-inspector .kit-actions { display: flex; gap: 8px; margin-top: 6px; }
 .pdf-inspector .kit-actions.wrap { flex-wrap: wrap; }
-.pdf-inspector .kit-text, .pdf-inspector .kit-textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px;
+.pdf-inspector .kit-text, .pdf-inspector .kit-textarea { width: 100%; min-width: 0; min-height: 0; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px;
   background: var(--field, transparent); color: var(--text); font: inherit; font-size: 12px; }
 .pdf-bookmarks, .pdf-attachments { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .pdf-bookmarks li, .pdf-attachments li { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -1790,12 +1799,13 @@ dialog.attached-popover:not(.strip-popover) { max-width: min(560px, calc(100vw -
 .save-as-note { font-size: 12px; color: var(--muted); }
 
 /* Settings popover (theme and language). */
-.settings-popover { width: 300px; display: grid; gap: 12px; }
+.settings-popover { width: max(320px, max-content); max-width: calc(100vw - 24px); display: grid; gap: 12px; }
 .settings-popover[open] { display: grid; }
 .settings-popover h2 { font-size: 15px; font-weight: 700; }
 .settings-row { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
 .settings-row .kit-segmented { display: flex; }
-.settings-row select { min-height: 32px; height: 32px; font-size: 13px; color: var(--text); }
+.settings-row .kit-segmented button { flex: 1 0 auto; min-height: 26px; padding: 4px 10px; }
+.settings-row select { min-height: 32px; height: 32px; padding: 4px 32px 4px 10px; font-size: 13px; color: var(--text); }
 .settings-note { font-size: 11px; color: var(--muted); }
 .settings-actions { display: flex; justify-content: flex-end; }
 
@@ -1856,7 +1866,7 @@ dialog.attached-popover:not(.strip-popover) { max-width: min(560px, calc(100vw -
 .workspace.with-assistant .workspace-assistant { display: flex; }
 .workspace.with-assistant .workspace-inspector { display: none; }
 .inspector-tabs { display: flex; margin: 0 12px 10px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--text) 7%, transparent); }
-.inspector-tabs button { flex: 1; min-width: 0; height: 24px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inspector-tabs button { flex: 1; min-width: 0; min-height: 24px; height: auto; padding: 3px 8px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inspector-tabs button[aria-checked="true"] { color: var(--text); font-weight: 600; background: var(--card); }
 .inspector.tabbed .kit-section.tab-hidden { display: none; }
 .inspector.tabbed .kit-section { border-bottom: 0; }
@@ -2014,9 +2024,8 @@ dialog.attached-popover:not(.strip-popover) { max-width: min(560px, calc(100vw -
   .doc-ruler .num { color: #a1a1a6; }
 }
 
-/* Many inspector sections (XLS42 has five): the tabs keep whole labels and scroll sideways rather than truncate. */
-.inspector-tabs { overflow-x: auto; scrollbar-width: none; }
-.inspector-tabs::-webkit-scrollbar { display: none; }
+/* Many inspector sections (XLS42 has six): wrap cleanly into compact rows so no tab label is clipped at the edge. */
+.inspector-tabs { flex-wrap: wrap; gap: 2px; overflow-x: visible; }
 .inspector-tabs button { flex: 1 0 auto; overflow: visible; text-overflow: clip; }
 
 /* SCN42 (web): the start window's left column; the scan's pages as cards on the right; file state in the status bar. */
