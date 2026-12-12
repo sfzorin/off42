@@ -505,16 +505,23 @@ export async function checkImageProvenance(page, { app, ready, driver }) {
     assert.match(await page.textContent('#images .image-provenance-footnote'), footnote);
   }
 
-  // Saving an edited picture re-encodes it: the downloaded file has no credentials, and Info says so.
+  // Editing preserves the AI declaration as unsigned XMP. Check the downloaded bytes by reopening them.
   await load(f.aiC2pa);
   await page.click('#images .tool[aria-label="Rotate clockwise"]');
   await page.waitForSelector('#images .image-dimensions:text-is("16 × 24")');
   const saved = await downloadBytes(() => fileSave(page, 'images'));
   assert.equal(saved.name, 'c2pa-ai.jpg');
   await page.waitForSelector('#images .image-provenance-note:not([hidden])');
-  assert.equal(await page.textContent('#images .image-provenance-note'), 'The saved file does not carry this information.');
-  assert.equal(await badge.evaluate((b) => b.hidden), true);
-  assert.deepEqual(await rows(), { Verdict: 'No provenance information' });
+  assert.equal(await page.textContent('#images .image-provenance-note'),
+    'The saved file records the provenance as unsigned XMP metadata; the signed Content Credentials are not kept.');
+  const savedInfo = await rows();
+  assert.equal(savedInfo.Verdict, 'Contains AI elements');
+  assert.equal(savedInfo.Source, 'IPTC / XMP metadata');
+  assert.equal(savedInfo.Signature, undefined);
+  assert.deepEqual(await badge.evaluate((b) => [b.hidden, b.dataset.signature,
+    b.querySelector('.image-provenance-mark').hidden]), [false, 'none', true]);
+  assert.deepEqual(await load(saved), savedInfo, 'the downloaded JPEG retains the same unsigned provenance');
+  await page.waitForSelector('#images .image-dimensions:text-is("16 × 24")');
 }
 
 // Standalone: node test/images-ui.mjs [--dir dist]
