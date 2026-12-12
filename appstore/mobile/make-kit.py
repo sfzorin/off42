@@ -76,6 +76,9 @@ def write_fields(target, data):
 
 def build(app, options, locales, missing):
     target = options.output / app
+    write_fields(target / "google-play", {"contact-email": "info@dnn.cc"})
+    for store in ("app-store", "mac-app-store"):
+        write_fields(target / store, {"copyright": "2026 UAB DANNIE LT"})
     icon = Image.open(ROOT / "Resources" / app / "AppIcon.icns").convert("RGBA")
     save(matte(icon.resize((512, 512), Image.Resampling.LANCZOS)), target / "google-play/icon-512.png")
     for lang, catalog in locales.items():

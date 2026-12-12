@@ -10,7 +10,7 @@
   "app.engineFailed": "Az OFF42 motor nem tudott elindulni: {error}",
   "app.engine": "OFF42 motor {version} · WebAssembly",
   "app.site": "Az OFF42-ről",
-  "app.developer": "Fejlesztő: Sergey Zorin",
+  "app.developer": "Fejlesztő: Dannie LT UAB",
   "tab.marks": "Aláírások és bélyegzők",
   "common.downloadPng": "PNG letöltése",
   "common.newImpression": "Új lenyomat",

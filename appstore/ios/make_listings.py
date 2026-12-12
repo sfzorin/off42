@@ -42,7 +42,7 @@ def listing(language, texts, play):
         raise SystemExit(f"{play_locale}: Play description has no paragraphs")
     return {
         "appStoreLocale": store,
-        "copyright": "2026 Sergey Zorin",
+        "copyright": "2026 UAB DANNIE LT",
         "name": texts["name"],
         "subtitle": texts["subtitle"],
         "promotionalText": play[play_locale]["short"],

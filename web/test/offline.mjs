@@ -24,9 +24,9 @@ const pdfiumHelp = 'https://emscripten.org/docs/getting_started/FAQ.html#how-do-
 const files = [index, ...readdirSync(join(dist, 'assets'))
   .filter((f) => /\.(js|css)$/.test(f)).map((f) => join(dist, 'assets', f))];
 for (const file of files) {
-  // The About dialog links to the developer's profile. Only an explicit click opens it.
+  // The About dialog links to the publisher's website. Only an explicit click opens it.
   const source = file === index
-    ? html.replace(/(<a\s+href=")https:\/\/www\.linkedin\.com\/in\/sfzorin\/(?=")/g, '$1')
+    ? html.replace(/(<a\s+href=")https:\/\/dnn\.cc\/(?=")/g, '$1')
     : readFileSync(file, 'utf8');
   for (const url of source.match(/https?:\/\/[^"'`\s)<>]+/g) ?? []) {
     assert.ok(allowed.has(url) || (file.includes('/pdf.worker-') && url === pdfiumHelp) || url.startsWith('http://www.w3.org/'), `unexpected remote URL ${url} in ${file}`);

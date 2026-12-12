@@ -6,8 +6,8 @@ Each of the seven products in the [Android app list](../README.md) has a separat
 | --- | --- |
 | Privacy policy | https://off42.cc/en/privacy/ (also in the other 19 language paths, for example https://off42.cc/ru/privacy/) |
 | Support page | https://off42.cc/en/support/ |
-| Developer | Sergey Zorin |
-| Contact email | [s.f.zorin@gmail.com](mailto:s.f.zorin@gmail.com) |
+| Developer | Dannie LT UAB |
+| Contact email | [info@dnn.cc](mailto:info@dnn.cc) |
 
 ## Data safety
 

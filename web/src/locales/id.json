@@ -10,7 +10,7 @@
   "app.engineFailed": "Mesin OFF42 tidak dapat dijalankan: {error}",
   "app.engine": "Mesin OFF42 {version} · WebAssembly",
   "app.site": "Tentang OFF42",
-  "app.developer": "Dikembangkan oleh Sergey Zorin",
+  "app.developer": "Dikembangkan oleh Dannie LT UAB",
   "tab.marks": "Tanda tangan & stempel",
   "common.downloadPng": "Unduh PNG",
   "common.newImpression": "Cetakan baru",

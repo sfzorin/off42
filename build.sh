@@ -134,10 +134,7 @@ for APP_NAME in $APPS; do
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
   cp "$PRODUCTS/$APP_NAME" "$APP/Contents/MacOS/"
   cp "$RES/Info.plist" "$APP/Contents/"
-  case "$APP_NAME" in
-    PDF42|DOC42|XLS42|PPT42|IMG42|SCN42)
-      cp -R Resources/DesktopAbout/. "$APP/Contents/Resources/" ;;
-  esac
+  cp -R Resources/DesktopAbout/. "$APP/Contents/Resources/"
   cp "$RES/AppIcon.icns" "$APP/Contents/Resources/"
   cp -R "$PRODUCTS/Suite42_Shared.bundle" "$APP/Contents/Resources/"
   [[ -d $PRODUCTS/Suite42_$APP_NAME.bundle ]] && cp -R "$PRODUCTS/Suite42_$APP_NAME.bundle" "$APP/Contents/Resources/"

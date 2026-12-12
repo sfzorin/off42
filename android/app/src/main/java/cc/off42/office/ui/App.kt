@@ -334,7 +334,7 @@ fun Off42App(viewModel: Off42ViewModel, windowSize: WindowSizeClass) {
 @Composable
 internal fun AboutDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val email = "s.f.zorin@gmail.com"
+    val email = "info@dnn.cc"
     val mailLink = LinkAnnotation.Url("mailto:$email", TextLinkStyles(
         style = SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
     )) {

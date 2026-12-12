@@ -10,7 +10,7 @@
   "app.engineFailed": "Die OFF42-Engine konnte nicht starten: {error}",
   "app.engine": "OFF42-Engine {version} · WebAssembly",
   "app.site": "Über OFF42",
-  "app.developer": "Entwickelt von Sergey Zorin",
+  "app.developer": "Entwickelt von Dannie LT UAB",
   "tab.marks": "Unterschriften und Stempel",
   "common.downloadPng": "PNG herunterladen",
   "common.newImpression": "Neuer Abdruck",

@@ -83,17 +83,12 @@ pub struct FileAction {
 pub const CREATE_LABEL_SHEET_COMMAND: u16 = 65518;
 
 
-/// Contact shown in the About panel of the six OFF42 desktop applications.
+/// Contact shown in the About panel of the OFF42 desktop applications.
 pub fn desktop_developer(app: &str) -> Option<(&'static str, &'static str)> {
-    if !matches!(app, "DOC42" | "XLS42" | "PPT42" | "PDF42" | "IMG42" | "SCN42") {
+    if !matches!(app, "DOC42" | "XLS42" | "PPT42" | "PDF42" | "IMG42" | "SCN42" | "LBL42") {
         return None;
     }
-    let name = if crate::localization::current().code == "ru" {
-        "Сергей Зорин"
-    } else {
-        "Sergey Zorin"
-    };
-    Some((name, "s.f.zorin@gmail.com"))
+    Some(("Dannie LT UAB", "info@dnn.cc"))
 }
 
 /// Portable contract between a document model and its shell (the Win32 host today).

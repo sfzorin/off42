@@ -76,4 +76,4 @@ In PDF42 the markup strip is shown by default; the status bar switches between o
 
 ## Developer and support
 
-OFF42 is Sergey Zorin’s personal project. For questions about the app, email [s.f.zorin@gmail.com](mailto:s.f.zorin@gmail.com). You can also find [Sergey Zorin on LinkedIn](https://www.linkedin.com/in/sfzorin/).
+Dannie LT UAB publishes OFF42. For help with any of the seven apps, email [info@dnn.cc](mailto:info@dnn.cc). [Company website](https://dnn.cc/)

@@ -10,7 +10,7 @@
   "app.engineFailed": "ไม่สามารถเริ่มเอนจิน OFF42 ได้: {error}",
   "app.engine": "เอนจิน OFF42 {version} · WebAssembly",
   "app.site": "เกี่ยวกับ OFF42",
-  "app.developer": "พัฒนาโดย Sergey Zorin",
+  "app.developer": "พัฒนาโดย Dannie LT UAB",
   "tab.marks": "ลายเซ็นและตราประทับ",
   "common.downloadPng": "ดาวน์โหลด PNG",
   "common.newImpression": "ประทับใหม่",

@@ -119,10 +119,8 @@ jobs:
           foreach ($app in 'img42','doc42','xls42','ppt42','pdf42','scn42','lbl42') {
             $ico = (Resolve-Path "resources/app-icons/$app.ico").Path
             Set-Content -Path "$icons/$app-icon.rc" -Value "1 ICON `"$($ico -replace '\\','\\\\')`""
-            if ($app -ne 'lbl42') {
-              python scripts/windows-version-info.py $app "$icons/$app-icon.rc"
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            }
+            python scripts/windows-version-info.py $app "$icons/$app-icon.rc"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             rc.exe /fo "$icons/$app-icon.res" "$icons/$app-icon.rc"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

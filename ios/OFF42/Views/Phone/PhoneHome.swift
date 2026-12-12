@@ -1142,7 +1142,7 @@ private struct HomeSettings: View {
                     group(tr("about_off42").replacingOccurrences(of: "OFF42", with: model.productName)) {
                         Text(tr("developer_credit")).font(.system(size: 15)).padding(.vertical, 6)
                         Text(tr("privacy_note").replacingOccurrences(of: "OFF42", with: model.productName)).font(.system(size: 13)).foregroundStyle(Theme.sub)
-                        Link("s.f.zorin@gmail.com", destination: URL(string: "mailto:s.f.zorin@gmail.com")!).font(.system(size: 15)).padding(.vertical, 8)
+                        Link("info@dnn.cc", destination: URL(string: "mailto:info@dnn.cc")!).font(.system(size: 15)).padding(.vertical, 8)
                     }
                 }
                 .padding(.bottom, 24)

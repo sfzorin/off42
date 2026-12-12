@@ -10,7 +10,7 @@
   "app.engineFailed": "تعذّر تشغيل محرّك OFF42: {error}",
   "app.engine": "محرّك OFF42 {version} · WebAssembly",
   "app.site": "عن OFF42",
-  "app.developer": "طوّره Sergey Zorin",
+  "app.developer": "طوّره Dannie LT UAB",
   "tab.marks": "التوقيعات والأختام",
   "common.downloadPng": "تنزيل PNG",
   "common.newImpression": "بصمة جديدة",

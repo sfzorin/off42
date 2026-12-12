@@ -269,7 +269,7 @@ def main():
         doc = {
             "siteLanguage": lang,
             "appStoreLocale": locale,
-            "copyright": "2026 Sergey Zorin",
+            "copyright": "2026 UAB DANNIE LT",
             "note": None if locale else "App Store Connect has no Filipino localization; kept for reference only.",
             "privacyPolicyURL": PRIVACY_URL.format(lang=lang),
             "supportURL": SUPPORT_URL.format(lang=lang),

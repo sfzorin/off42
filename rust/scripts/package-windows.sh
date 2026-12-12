@@ -14,9 +14,7 @@ mkdir -p "$OUT"
 # Each app's icon (the same picture as on macOS) is linked by scripts/windows-icon-build.rs.
 for app in img42 doc42 xls42 ppt42 pdf42 scn42 lbl42; do
     printf '1 ICON "%s"\n' "$ROOT/rust/resources/app-icons/$app.ico" > "$OUT/$app-icon.rc"
-    if [ "$app" != lbl42 ]; then
-        python3 scripts/windows-version-info.py "$app" "$OUT/$app-icon.rc"
-    fi
+    python3 scripts/windows-version-info.py "$app" "$OUT/$app-icon.rc"
     x86_64-w64-mingw32-windres "$OUT/$app-icon.rc" -O coff -o "$OUT/$app-icon.o"
 done
 OFF42_WINDOWS_RES_DIR="$OUT" RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=$OUT/windows-app-res.o" cargo build --locked --release --target "$TARGET" -p img42 -p doc42 -p xls42 -p ppt42 -p pdf42 -p scn42 -p lbl42

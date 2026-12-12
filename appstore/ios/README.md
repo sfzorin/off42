@@ -24,8 +24,10 @@ The following listing drafts and privacy notes describe the older combined OFF42
 | Support URL | https://off42.cc/en/support/ |
 | Marketing URL | https://off42.cc/ |
 | Privacy Policy URL | https://off42.cc/en/privacy/ |
-| Developer and App Review contact | Sergey Zorin · [s.f.zorin@gmail.com](mailto:s.f.zorin@gmail.com) |
-| Version copyright | 2026 Sergey Zorin |
+| Publisher | Dannie LT UAB · [dnn.cc](https://dnn.cc/) |
+| App Review contact | Sergey Zorin, using the private work email configured in App Store Connect |
+| Public support | [info@dnn.cc](mailto:info@dnn.cc) |
+| Version copyright | 2026 UAB DANNIE LT |
 | Category | Productivity (primary); Business (secondary, optional) |
 | Price | Free, no in-app purchases |
 

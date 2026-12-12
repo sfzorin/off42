@@ -204,7 +204,7 @@ private struct Sidebar: View {
             }
             DisclosureGroup(tr("about_off42")) {
                 Text(tr("developer_credit"))
-                Link("s.f.zorin@gmail.com", destination: URL(string: "mailto:s.f.zorin@gmail.com")!)
+                Link("info@dnn.cc", destination: URL(string: "mailto:info@dnn.cc")!)
             }
         }
         .listStyle(.insetGrouped)

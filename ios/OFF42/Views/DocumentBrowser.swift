@@ -82,7 +82,7 @@ struct DocumentBrowser: View {
                 Section(tr("about_off42").replacingOccurrences(of: "OFF42", with: edition)) {
                     Text(tr("developer_credit"))
                     Text(tr("privacy_note").replacingOccurrences(of: "OFF42", with: edition))
-                    Link("s.f.zorin@gmail.com", destination: URL(string: "mailto:s.f.zorin@gmail.com")!)
+                    Link("info@dnn.cc", destination: URL(string: "mailto:info@dnn.cc")!)
                 }
             } label: {
                 Image(suite: "more")
